@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { applyPreferencesToDom, useWorkbench } from '../store'
-import type { AppPreferences } from '../types'
+import type { AppPreferences, ComfyInstall, ComfySetup } from '../types'
+import { IconComfy, IconFolder, IconPalette, IconSun } from '../components/NavIcons'
 
 const DEFAULT_PREFS: AppPreferences = {
   outputDir: '',
@@ -52,9 +53,9 @@ export function AssetSettingsView() {
   const { prefs, setPrefs, save, savedNotice } = usePreferencesForm()
 
   return (
-    <section className="card" style={{ maxWidth: 680 }}>
+    <section className="card desktop-settings-panel">
       <div className="row between">
-        <h2>🔆 资产管理设置</h2>
+        <h2><IconFolder /> 资产管理设置</h2>
         {savedNotice && <span className="badge ok">已保存生效</span>}
       </div>
       <p className="muted">
@@ -113,9 +114,9 @@ export function ComfySettingsView() {
   const { prefs, setPrefs, save, savedNotice } = usePreferencesForm()
 
   return (
-    <section className="card" style={{ maxWidth: 680 }}>
+    <section className="card desktop-settings-panel">
       <div className="row between">
-        <h2>📄 ComfyUI 设置</h2>
+        <h2><IconComfy /> ComfyUI 设置</h2>
         {savedNotice && <span className="badge ok">已保存生效</span>}
       </div>
       <p className="muted">
@@ -184,7 +185,256 @@ export function ComfySettingsView() {
           保存 ComfyUI 设置
         </button>
       </div>
+
+      <ComfyRuntimePanel
+        installDir={prefs.comfyInstallDir}
+        serverUrl={prefs.comfyServerUrl}
+        onPickInstallDir={(dir) => setPrefs({ ...prefs, comfyInstallDir: dir })}
+        onPersist={(next) => void save(next)}
+        prefs={prefs}
+      />
     </section>
+  )
+}
+
+function ComfyRuntimePanel({
+  installDir,
+  serverUrl,
+  prefs,
+  onPickInstallDir,
+  onPersist,
+}: {
+  installDir: string
+  serverUrl: string
+  prefs: AppPreferences
+  onPickInstallDir: (dir: string) => void
+  onPersist: (next: AppPreferences) => void
+}) {
+  const [setup, setSetup] = useState<ComfySetup | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const [logs, setLogs] = useState('')
+  const [installs, setInstalls] = useState<ComfyInstall[]>([])
+
+  const port = (() => {
+    const m = serverUrl.match(/:(\d+)/)
+    return m ? Number(m[1]) : 8188
+  })()
+
+  const refresh = useCallback(async () => {
+    try {
+      const info = await api.comfySetupInfo(installDir || undefined)
+      setSetup(info)
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err))
+    }
+  }, [installDir])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const info = await api.comfySetupInfo(installDir || undefined)
+        if (!cancelled) setSetup(info)
+      } catch (err) {
+        if (!cancelled) {
+          setNotice(err instanceof Error ? err.message : String(err))
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [installDir])
+
+  async function guard(key: string, action: () => Promise<string | void>) {
+    setBusy(key)
+    setNotice('')
+    try {
+      const message = await action()
+      if (typeof message === 'string' && message) setNotice(message)
+      await refresh()
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function toggleAutostart(enabled: boolean) {
+    if (enabled && !installDir.trim()) {
+      setNotice('请先选择 ComfyUI 安装目录，再开启开机自启')
+      return
+    }
+    await guard('autostart', async () => {
+      const next = await api.setComfyAutostart(enabled, installDir)
+      setSetup(next)
+      return enabled ? '已开启开机自启' : '已关闭开机自启'
+    })
+  }
+
+  async function loadLogs() {
+    if (!setup) return
+    await guard('logs', async () => {
+      const out = await api.readComfyLog(setup.outputLog, 40)
+      const err = await api.readComfyLog(setup.errorLog, 60)
+      const status = await api.readComfyLog(setup.statusLog, 20)
+      const chunks = [
+        status && `【自启记录】\n${status}`,
+        err && `【运行日志】\n${err}`,
+        out && `【输出】\n${out}`,
+      ].filter(Boolean)
+      setLogs(chunks.join('\n\n') || '暂无日志文件')
+    })
+  }
+
+  return (
+    <div className="comfy-runtime-panel">
+      <div className="row between">
+        <h3>运行与自启管理</h3>
+        <div className="row">
+          <span className={`conn-dot ${setup?.running ? 'ok' : 'fail'}`} />
+          <span className="muted">
+            {setup?.running ? `服务运行中（:${port}）` : '服务未运行'}
+          </span>
+        </div>
+      </div>
+
+      <p className="muted">
+        由小美画布统一管理 ComfyUI 的启动、停止、开机自启与日志，无需再手动运行 bat 脚本。
+      </p>
+
+      <div className="comfy-manage-row">
+        <div>
+          <div className="comfy-manage-label">安装目录</div>
+          <div className="mono muted">
+            {installDir || '尚未设置（ComfyUI 工作台可一键扫描）'}
+          </div>
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            className="btn small"
+            onClick={async () => {
+              const found = await api.detectComfyInstalls()
+              setInstalls(found)
+              if (found.length === 0) setNotice('未扫描到本机 ComfyUI 安装')
+            }}
+          >
+            扫描本机
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={async () => {
+              const dir = await api.pickFolder()
+              if (dir) {
+                onPickInstallDir(dir)
+                onPersist({ ...prefs, comfyInstallDir: dir })
+              }
+            }}
+          >
+            选择目录…
+          </button>
+        </div>
+      </div>
+
+      {installs.length > 0 && (
+        <div className="comfy-install-list">
+          {installs.map((item) => (
+            <div key={item.path} className="comfy-install-item">
+              <div>
+                <div className="mono">{item.path}</div>
+                <div className="muted">{item.hint}</div>
+              </div>
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={() => {
+                  onPickInstallDir(item.path)
+                  onPersist({ ...prefs, comfyInstallDir: item.path })
+                  setNotice(`已选用 ${item.path}`)
+                }}
+              >
+                使用此目录
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="row">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy !== null || !installDir}
+          onClick={() => void guard('start', () => api.startComfy(installDir))}
+        >
+          {busy === 'start' ? '启动中…' : '▶ 启动 ComfyUI'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy !== null || !setup?.running}
+          onClick={() => void guard('stop', () => api.stopComfy(port))}
+        >
+          {busy === 'stop' ? '停止中…' : '■ 停止 ComfyUI'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy !== null}
+          onClick={() => void guard('refresh', async () => undefined)}
+        >
+          ↻ 刷新状态
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!installDir}
+          onClick={() => void api.openComfyFolder(installDir)}
+        >
+          打开安装目录
+        </button>
+      </div>
+
+      <label className="row comfy-autostart-row">
+        <input
+          type="checkbox"
+          checked={setup?.autostartEnabled ?? false}
+          disabled={busy !== null}
+          onChange={(e) => void toggleAutostart(e.target.checked)}
+        />
+        <span>开机自动启动 ComfyUI（登录后隐藏窗口运行，已启动则跳过）</span>
+      </label>
+
+      {setup?.autostartEnabled && setup.autostartPath && (
+        <div className="muted mono">自启入口：{setup.autostartPath}</div>
+      )}
+
+      <div className="row">
+        <button
+          type="button"
+          className="btn small"
+          disabled={busy !== null}
+          onClick={() => void loadLogs()}
+        >
+          {busy === 'logs' ? '读取中…' : '查看运行日志'}
+        </button>
+        {logs && (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => setLogs('')}
+          >
+            收起日志
+          </button>
+        )}
+      </div>
+
+      {logs && <pre className="comfy-log-box">{logs}</pre>}
+      {notice && <div className="comfy-notice">{notice}</div>}
+    </div>
   )
 }
 
@@ -192,9 +442,9 @@ export function AppearanceSettingsView() {
   const { prefs, save, savedNotice } = usePreferencesForm()
 
   return (
-    <section className="card" style={{ maxWidth: 680 }}>
+    <section className="card desktop-settings-panel">
       <div className="row between">
-        <h2>🎨 外观设置</h2>
+        <h2><IconPalette /> 外观设置</h2>
         {savedNotice && <span className="badge ok">已保存生效</span>}
       </div>
       <p className="muted">自定义界面主题、文字缩放比例与画布网格样式，立即生效。</p>
@@ -207,14 +457,14 @@ export function AppearanceSettingsView() {
             className={prefs.themeMode === 'light' ? 'active' : ''}
             onClick={() => void save({ ...prefs, themeMode: 'light' })}
           >
-            ☀️ 浅色模式
+            <IconSun /> 浅色模式
           </button>
           <button
             type="button"
             className={prefs.themeMode === 'dark' ? 'active' : ''}
             onClick={() => void save({ ...prefs, themeMode: 'dark' })}
           >
-            🌙 深色模式
+            深色模式
           </button>
         </div>
       </div>

@@ -5,6 +5,7 @@ import type {
   CliTransport,
   ComfyInstall,
   ComfyProbe,
+  ComfySetup,
   WebSearchResult,
   Asset,
   AssetImportInput,
@@ -114,4 +115,15 @@ export const api = {
   probeComfy: (url: string) => call<ComfyProbe>('probe_comfy', { url }),
   detectComfyInstalls: () => call<ComfyInstall[]>('detect_comfy_installs'),
   launchComfy: (dir: string) => call<string>('launch_comfy', { dir }),
+
+  comfySetupInfo: (installDir?: string) =>
+    call<ComfySetup>('comfy_setup_info', installDir ? { installDir } : {}),
+  setComfyAutostart: (enabled: boolean, installDir: string) =>
+    call<ComfySetup>('set_comfy_autostart', { enabled, installDir }),
+  startComfy: (installDir: string) => call<string>('start_comfy', { installDir }),
+  stopComfy: (port?: number) =>
+    call<string>('stop_comfy', port ? { port } : {}),
+  readComfyLog: (path: string, maxLines?: number) =>
+    call<string>('read_comfy_log', { path, maxLines }),
+  openComfyFolder: (path: string) => call<void>('open_comfy_folder', { path }),
 }

@@ -195,3 +195,14 @@ export interface ComfyInstall {
   hasLauncher: boolean
   hint: string
 }
+
+export interface ComfySetup {
+  installDir: string
+  running: boolean
+  autostartEnabled: boolean
+  autostartPath: string
+  canAutostart: boolean
+  outputLog: string
+  errorLog: string
+  statusLog: string
+}

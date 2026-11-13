@@ -21,17 +21,19 @@ pub struct SharedState {
     pub db: Mutex<Connection>,
     pub wake: Condvar,
     pub output_dir: Mutex<PathBuf>,
+    pub data_dir: PathBuf,
 }
 
 #[derive(Clone)]
 pub struct AppState(pub Arc<SharedState>);
 
 impl AppState {
-    pub fn new(conn: Connection, output_dir: PathBuf) -> Self {
+    pub fn new(conn: Connection, output_dir: PathBuf, data_dir: PathBuf) -> Self {
         Self(Arc::new(SharedState {
             db: Mutex::new(conn),
             wake: Condvar::new(),
             output_dir: Mutex::new(output_dir),
+            data_dir,
         }))
     }
 
@@ -812,4 +814,66 @@ pub fn launch_comfy(dir: String) -> AppResult<String> {
     Err(AppError::Invalid(
         "该目录没有找到 run_nvidia_gpu.bat / run_cpu.bat，请手动启动 ComfyUI 后点击重试".into(),
     ))
+}
+
+#[tauri::command]
+pub fn comfy_setup_info(
+    state: State<'_, AppState>,
+    install_dir: Option<String>,
+) -> AppResult<crate::comfy_manager::ComfySetup> {
+    use rusqlite::OptionalExtension;
+
+    let stored = {
+        let conn = lock(&state)?;
+        conn.query_row(
+            "SELECT value FROM kv_store WHERE key = 'app_preferences'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|raw| serde_json::from_str::<AppPreferences>(&raw).ok())
+    };
+
+    let dir = install_dir.unwrap_or_else(|| {
+        stored
+            .as_ref()
+            .map(|p| p.comfy_install_dir.clone())
+            .unwrap_or_default()
+    });
+    let url = stored
+        .as_ref()
+        .map(|p| p.comfy_server_url.clone())
+        .unwrap_or_else(|| "http://127.0.0.1:8188".into());
+    let port = crate::comfy_manager::port_of(&url);
+    Ok(crate::comfy_manager::info(&state.0.data_dir, &dir, port))
+}
+
+#[tauri::command]
+pub fn set_comfy_autostart(
+    state: State<'_, AppState>,
+    enabled: bool,
+    install_dir: String,
+) -> AppResult<crate::comfy_manager::ComfySetup> {
+    let setup = crate::comfy_manager::set_autostart(&state.0.data_dir, enabled, &install_dir)?;
+    Ok(setup)
+}
+
+#[tauri::command]
+pub fn start_comfy(install_dir: String) -> AppResult<String> {
+    crate::comfy_manager::start(&install_dir)
+}
+
+#[tauri::command]
+pub fn stop_comfy(port: Option<u16>) -> AppResult<String> {
+    crate::comfy_manager::stop(port.unwrap_or(8188))
+}
+
+#[tauri::command]
+pub fn read_comfy_log(path: String, max_lines: Option<usize>) -> AppResult<String> {
+    crate::comfy_manager::log_tail(&path, max_lines.unwrap_or(80))
+}
+
+#[tauri::command]
+pub fn open_comfy_folder(path: String) -> AppResult<()> {
+    crate::comfy_manager::open_in_explorer(&path)
 }

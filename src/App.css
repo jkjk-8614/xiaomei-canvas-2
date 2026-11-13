@@ -371,6 +371,66 @@ html,
   padding: 10px 12px;
 }
 
+/* ===== ComfyUI 运行与自启管理面板 ===== */
+.comfy-runtime-panel {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #eef1f4;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comfy-runtime-panel h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.comfy-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #e4e9e6;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.comfy-manage-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #344054;
+}
+
+.comfy-autostart-row {
+  font-size: 13px;
+  cursor: pointer;
+  gap: 8px;
+}
+
+.comfy-log-box {
+  background: #0f172a;
+  color: #cbd5e1;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
+
+.comfy-notice {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
 .side-footer {
   margin-top: auto;
   display: flex;
@@ -1579,7 +1639,7 @@ textarea:focus {
   gap: 6px;
 }
 
-/* ===== 原版各二级页面通用 Banner、商品分析台、设计大脑、API 设置、3D 软装样式 ===== */
+/* ===== 原版各二级页面通用 Banner、商品分析台、设计大脑、API 设置样式 ===== */
 .page-container {
   display: flex;
   flex-direction: column;
@@ -1708,53 +1768,6 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.workflow-steps {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.step-pill {
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid #dce2e8;
-  background: #f8fafc;
-  font-size: 12px;
-  color: #475467;
-}
-
-.step-pill.active {
-  background: #eef8fd;
-  border-color: #93cde8;
-  color: #0b6fa4;
-  font-weight: 600;
-}
-
-.stage-3d-preview {
-  height: 360px;
-  border-radius: 14px;
-  background: radial-gradient(circle at center, #f8fafc, #e2e8f0);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  perspective: 800px;
-}
-
-.cube-wireframe {
-  width: 220px;
-  height: 220px;
-  border: 2px dashed #0b6fa4;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.78);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  box-shadow: 0 18px 36px rgba(11, 111, 164, 0.14);
-  transition: transform 0.12s ease-out;
 }
 
 html[data-theme='dark'] {

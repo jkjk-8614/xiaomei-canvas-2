@@ -1,6 +1,7 @@
 mod assets;
 mod canvases;
 mod chat_client;
+mod comfy_manager;
 mod commands;
 mod db;
 mod error;
@@ -27,7 +28,7 @@ pub fn run() {
       }
       let data_dir = app.path().app_data_dir()?;
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
-      let state = commands::AppState::new(conn, data_dir.join("outputs"));
+      let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone());
       commands::spawn_worker(state.clone());
       app.manage(state);
       Ok(())
@@ -88,6 +89,12 @@ pub fn run() {
       commands::probe_comfy,
       commands::detect_comfy_installs,
       commands::launch_comfy,
+      commands::comfy_setup_info,
+      commands::set_comfy_autostart,
+      commands::start_comfy,
+      commands::stop_comfy,
+      commands::read_comfy_log,
+      commands::open_comfy_folder,
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
