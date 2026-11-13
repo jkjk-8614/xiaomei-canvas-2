@@ -1,10 +1,36 @@
+﻿/* ===== 设计参数层（提取自原版设计语言，仅数值，不含原版代码） ===== */
+:root {
+  --xm-page: #f4efe4;
+  --xm-grid: #d9cbb6;
+  --xm-panel: rgba(255, 251, 244, 0.94);
+  --xm-card: rgba(255, 252, 246, 0.97);
+  --xm-soft: #f7f1e6;
+  --xm-line: #e4d8c4;
+  --xm-text: #243027;
+  --xm-muted: #6b6256;
+  --xm-faint: #8a7d6c;
+  --xm-strong: #1f6a4a;
+  --xm-accent: #0e7490;
+  --xm-primary: #b66a17;
+  --xm-primary-hover: #a96013;
+  --xm-ink-deep: #1f2a24;
+  --xm-nav-paper: #fffefa;
+  --xm-nav-edge: #e5e0d8;
+  --xm-nav-rule: #e7e3dd;
+  --xm-nav-current: #fff6e9;
+  --xm-nav-current-edge: #e8bd88;
+  --xm-nav-badge: #f7f8fa;
+  --xm-nav-badge-ink: #64748b;
+  --xm-shadow-warm: 0 18px 38px rgba(63, 48, 31, 0.12);
+  --xm-shadow-card: 0 3px 10px rgba(45, 42, 38, 0.035);
+}
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei', sans-serif;
   line-height: 1.5;
-  color: #18201c;
-  background: #f5f6f4;
+  color: var(--xm-text);
+  background: var(--xm-page);
 }
 
 * {
@@ -25,8 +51,8 @@ html,
 }
 
 .sidebar-light {
-  background: #eee;
-  border-right: 1px solid #dedede;
+  background: var(--xm-nav-paper);
+  border-right: 1px solid var(--xm-nav-edge);
   padding: 16px 14px 24px;
   overflow-y: auto;
   display: flex;
@@ -45,7 +71,7 @@ html,
   height: 35px;
   border-radius: 10px;
   background: #ffffff;
-  border: 1px solid #dde2e6;
+  border: 1px solid var(--xm-nav-edge);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -56,7 +82,7 @@ html,
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #18201c;
+  background: var(--xm-text);
 }
 
 .nav-section {
@@ -67,7 +93,7 @@ html,
 
 .side-divider {
   height: 1px;
-  background: #e2e6e9;
+  background: var(--xm-nav-rule);
   margin: 4px 6px;
 }
 
@@ -80,21 +106,21 @@ html,
   border: none;
   background: transparent;
   min-height: 41px;
-  color: #525458;
+  color: var(--xm-muted);
   font-size: 13.5px;
   cursor: pointer;
   text-align: left;
 }
 
 .side-item:hover {
-  background: #e9eef2;
+  background: var(--xm-soft);
 }
 
 .side-item.active {
-  background: #def2f8;
-  color: #106d83;
+  background: var(--xm-nav-current);
+  color: var(--xm-primary);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 #106d83;
+  box-shadow: inset 3px 0 0 var(--xm-nav-current-edge);
 }
 
 .side-icon {
@@ -127,7 +153,7 @@ html,
   opacity: 1;
 }
 
-/* ===== 右下角完成通知 ===== */
+/* ===== 鍙充笅瑙掑畬鎴愰€氱煡 ===== */
 .toast-host {
   position: fixed;
   right: 20px;
@@ -144,7 +170,7 @@ html,
   align-items: flex-start;
   gap: 10px;
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 12px 14px;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
@@ -205,7 +231,7 @@ html,
 }
 
 .toast-text span {
-  color: #667085;
+  color: var(--xm-muted);
 }
 
 .toast-close {
@@ -218,10 +244,10 @@ html,
 }
 
 .toast-close:hover {
-  color: #475467;
+  color: var(--xm-muted);
 }
 
-/* ===== ComfyUI 内嵌工作台 ===== */
+/* ===== ComfyUI 鍐呭祵宸ヤ綔鍙?===== */
 .main.main-comfy-bleed {
   padding: 0;
   overflow: hidden;
@@ -236,7 +262,7 @@ html,
 
 .comfy-toolbar {
   background: #ffffff;
-  border-bottom: 1px solid #e3e7ea;
+  border-bottom: 1px solid var(--xm-nav-edge);
   padding: 12px 20px;
   display: flex;
   align-items: center;
@@ -291,7 +317,7 @@ html,
 .comfy-frame-wrap {
   flex: 1;
   min-height: 0;
-  background: #1f2429;
+  background: var(--xm-ink-deep);
 }
 
 .comfy-frame {
@@ -301,7 +327,7 @@ html,
   display: block;
 }
 
-/* ===== ComfyUI 未连接引导面板 ===== */
+/* ===== ComfyUI 鏈繛鎺ュ紩瀵奸潰鏉?===== */
 .comfy-offline {
   flex: 1;
   min-height: 0;
@@ -316,7 +342,7 @@ html,
 .comfy-offline-card {
   width: min(640px, 100%);
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 16px;
   padding: 28px 30px;
   display: flex;
@@ -342,18 +368,18 @@ html,
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
-  color: #344054;
+  color: var(--xm-muted);
 }
 
 .comfy-steps code {
-  background: #f2f4f7;
+  background: var(--xm-soft);
   border-radius: 5px;
   padding: 1px 5px;
   font-size: 12px;
 }
 
 .comfy-install-list {
-  border-top: 1px solid #eef1f4;
+  border-top: 1px solid var(--xm-line);
   padding-top: 12px;
   display: flex;
   flex-direction: column;
@@ -366,16 +392,16 @@ html,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border: 1px solid #e4e9e6;
+  border: 1px solid var(--xm-line);
   border-radius: 10px;
   padding: 10px 12px;
 }
 
-/* ===== ComfyUI 运行与自启管理面板 ===== */
+/* ===== ComfyUI 杩愯涓庤嚜鍚鐞嗛潰鏉?===== */
 .comfy-runtime-panel {
   margin-top: 20px;
   padding-top: 18px;
-  border-top: 1px solid #eef1f4;
+  border-top: 1px solid var(--xm-line);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -391,7 +417,7 @@ html,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border: 1px solid #e4e9e6;
+  border: 1px solid var(--xm-line);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -399,7 +425,7 @@ html,
 .comfy-manage-label {
   font-size: 12px;
   font-weight: 600;
-  color: #344054;
+  color: var(--xm-muted);
 }
 
 .comfy-autostart-row {
@@ -449,7 +475,7 @@ html,
   border-radius: 9px;
   border: 1px solid #dce1e5;
   background: #ffffff;
-  color: #344054;
+  color: var(--xm-muted);
   font-size: 12.5px;
   cursor: pointer;
 }
@@ -458,7 +484,7 @@ html,
 .footer-action.active {
   background: #e7f4fb;
   border-color: #93cde8;
-  color: #0b6fa4;
+  color: var(--xm-strong);
   font-weight: 600;
 }
 
@@ -487,7 +513,7 @@ html,
 
 .pill {
   background: #f59e0b;
-  color: #141c18;
+  color: var(--xm-ink-deep);
   border-radius: 999px;
   padding: 1px 8px;
   font-size: 12px;
@@ -496,6 +522,7 @@ html,
 
 .main {
   padding: 24px;
+  background: var(--xm-page);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -516,8 +543,9 @@ html,
 }
 
 .card {
-  background: #ffffff;
-  border: 1px solid #e1e6e3;
+  background: var(--xm-card);
+  box-shadow: var(--xm-shadow-card);
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 20px;
   display: flex;
@@ -560,15 +588,15 @@ textarea {
   font: inherit;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #ccd5d0;
+  border: 1px solid var(--xm-line);
   background: #ffffff;
-  color: #18201c;
+  color: var(--xm-text);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid #2fa36b;
+  outline: 2px solid var(--xm-strong);
   border-color: transparent;
 }
 
@@ -588,14 +616,14 @@ textarea:focus {
   font-size: 13px;
   padding: 8px 14px;
   border-radius: 8px;
-  border: 1px solid #ccd5d0;
+  border: 1px solid var(--xm-line);
   background: #ffffff;
-  color: #18201c;
+  color: var(--xm-text);
   cursor: pointer;
 }
 
 .btn:hover:not(:disabled) {
-  background: #eef2ef;
+  background: var(--xm-soft);
 }
 
 .btn:disabled {
@@ -604,14 +632,14 @@ textarea:focus {
 }
 
 .btn.primary {
-  background: #1f7a4c;
-  border-color: #1f7a4c;
+  background: var(--xm-strong);
+  border-color: var(--xm-strong);
   color: #ffffff;
   font-weight: 600;
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #19633e;
+  background: #1a5c40;
 }
 
 .btn.danger {
@@ -626,7 +654,7 @@ textarea:focus {
 
 .segmented {
   display: inline-flex;
-  background: #eef2ef;
+  background: var(--xm-soft);
   border-radius: 8px;
   padding: 3px;
   gap: 2px;
@@ -644,7 +672,7 @@ textarea:focus {
 
 .segmented button.active {
   background: #ffffff;
-  color: #18201c;
+  color: var(--xm-text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
@@ -662,7 +690,7 @@ textarea:focus {
 
 .provider-item,
 .task-item {
-  border: 1px solid #e4e9e6;
+  border: 1px solid var(--xm-line);
   border-radius: 10px;
   padding: 12px;
   display: flex;
@@ -689,7 +717,7 @@ textarea:focus {
 
 .chip {
   font-size: 12px;
-  background: #eef2ef;
+  background: var(--xm-soft);
   color: #25332c;
   padding: 2px 8px;
   border-radius: 6px;
@@ -787,7 +815,7 @@ textarea:focus {
 }
 
 .empty-box {
-  border: 1px dashed #ccd5d0;
+  border: 1px dashed var(--xm-line);
   border-radius: 10px;
   padding: 20px;
   text-align: center;
@@ -831,7 +859,7 @@ textarea:focus {
 
 .canvas-toolbar {
   background: #ffffff;
-  border: 1px solid #e1e6e3;
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 10px 16px;
   display: flex;
@@ -843,7 +871,7 @@ textarea:focus {
 .canvas-stage {
   flex: 1;
   background: #ffffff;
-  border: 1px solid #e1e6e3;
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   overflow: hidden;
 }
@@ -861,7 +889,7 @@ textarea:focus {
 }
 
 .flow-card.prompt-card {
-  border-top: 4px solid #2fa36b;
+  border-top: 4px solid var(--xm-strong);
 }
 
 .flow-card.asset-card {
@@ -875,7 +903,7 @@ textarea:focus {
 
 .flow-card.chat-card {
   width: 360px;
-  border-top: 4px solid #0b6fa4;
+  border-top: 4px solid var(--xm-strong);
 }
 
 .chat-ref-strip {
@@ -922,15 +950,15 @@ textarea:focus {
 
 .pill-subtle {
   font-size: 11px;
-  background: #f2f4f7;
-  color: #475467;
+  background: var(--xm-soft);
+  color: var(--xm-muted);
   padding: 2px 8px;
   border-radius: 6px;
 }
 
 .btn.dark-run {
-  background: #1f2429;
-  border-color: #1f2429;
+  background: var(--xm-ink-deep);
+  border-color: var(--xm-ink-deep);
   color: #ffffff;
   font-weight: 600;
 }
@@ -954,13 +982,13 @@ textarea:focus {
   gap: 14px;
 }
 
-/* ===== 全屏小美画布舞台与顶部/底部悬浮栏 ===== */
+/* ===== 鍏ㄥ睆灏忕編鐢诲竷鑸炲彴涓庨《閮?搴曢儴鎮诞鏍?===== */
 .canvas-fullscreen {
   position: relative;
   width: 100%;
   flex: 1;
   min-height: 0;
-  background: #f2f2f2;
+  background: var(--xm-page);
 }
 
 .canvas-floating-top {
@@ -998,7 +1026,7 @@ textarea:focus {
 
 .top-pill-btn.primary-tint {
   border-color: #93cde8;
-  color: #0b6fa4;
+  color: var(--xm-strong);
   font-weight: 600;
 }
 
@@ -1007,7 +1035,7 @@ textarea:focus {
   height: 100%;
 }
 
-/* ===== 图1 同款：20 种节点 3×7 九宫格选择器 ===== */
+/* ===== 鍥? 鍚屾锛?0 绉嶈妭鐐?3脳7 涔濆鏍奸€夋嫨鍣?===== */
 .node-picker-panel {
   background: #f8fafc;
   border: 1px solid #e2e8f0;
@@ -1049,7 +1077,7 @@ textarea:focus {
   width: 38px;
   height: 38px;
   border-radius: 10px;
-  background: #f2f4f7;
+  background: var(--xm-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1064,13 +1092,13 @@ textarea:focus {
 
 .catalog-card span {
   font-size: 12px;
-  color: #667085;
+  color: var(--xm-muted);
 }
 
-/* ===== 图2 同款：上传节点 / 智能对话节点 / 绘画节点 + 悬浮输入舱 ===== */
+/* ===== 鍥? 鍚屾锛氫笂浼犺妭鐐?/ 鏅鸿兘瀵硅瘽鑺傜偣 / 缁樼敾鑺傜偣 + 鎮诞杈撳叆鑸?===== */
 .xm-node {
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 18px;
   padding: 14px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
@@ -1103,7 +1131,7 @@ textarea:focus {
 
 .xm-node-foot {
   font-size: 11.5px;
-  color: #667085;
+  color: var(--xm-muted);
 }
 
 .upload-node-card {
@@ -1111,7 +1139,7 @@ textarea:focus {
 }
 
 .upload-dropzone {
-  background: #f2f4f7;
+  background: var(--xm-soft);
   border-radius: 14px;
   height: 150px;
   display: flex;
@@ -1148,7 +1176,7 @@ textarea:focus {
 
 .upload-dropzone span {
   font-size: 11.5px;
-  color: #667085;
+  color: var(--xm-muted);
 }
 
 .upload-preview-img {
@@ -1168,7 +1196,7 @@ textarea:focus {
 
 .pill-outline {
   font-size: 11.5px;
-  color: #0b6fa4;
+  color: var(--xm-strong);
   border: 1px solid #b8dff0;
   background: #f2f9fd;
   padding: 2px 10px;
@@ -1186,9 +1214,9 @@ textarea:focus {
   font-size: 12px;
   padding: 5px 8px;
   border-radius: 8px;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   background: #ffffff;
-  color: #344054;
+  color: var(--xm-muted);
   cursor: pointer;
   text-align: center;
 }
@@ -1202,11 +1230,11 @@ textarea:focus {
 
 .xm-field span {
   font-weight: 600;
-  color: #344054;
+  color: var(--xm-muted);
 }
 
 .gray-box {
-  background: #f2f4f7;
+  background: var(--xm-soft);
   border: 1px solid #e4e7ec;
   border-radius: 10px;
   font-size: 12.5px;
@@ -1232,13 +1260,13 @@ textarea:focus {
   border-radius: 7px;
   border: 1px solid #dce2e8;
   background: #ffffff;
-  color: #475467;
+  color: var(--xm-muted);
   cursor: pointer;
 }
 
 .mode-toggle button.active {
-  background: #0b6fa4;
-  border-color: #0b6fa4;
+  background: var(--xm-strong);
+  border-color: var(--xm-strong);
   color: #ffffff;
   font-weight: 600;
 }
@@ -1267,13 +1295,8 @@ textarea:focus {
   width: 260px;
 }
 
-.paint-node-card.selected-ring {
-  border-color: #0b6fa4;
-  box-shadow: 0 0 0 2px rgba(11, 111, 164, 0.2);
-}
-
 .paint-stage-box {
-  background: #f2f4f7;
+  background: var(--xm-soft);
   border-radius: 14px;
   height: 210px;
   display: flex;
@@ -1305,7 +1328,7 @@ textarea:focus {
 
 .paint-stage-box span {
   font-size: 11.5px;
-  color: #667085;
+  color: var(--xm-muted);
 }
 
 .paint-result-img {
@@ -1318,7 +1341,7 @@ textarea:focus {
 .paint-composer {
   width: 540px;
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 18px;
   padding: 14px;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
@@ -1340,7 +1363,7 @@ textarea:focus {
 .composer-textarea-wrap textarea {
   width: 100%;
   border-radius: 12px;
-  border: 1px solid #344054;
+  border: 1px solid var(--xm-muted);
   padding: 10px 42px 10px 12px;
   font-size: 13px;
 }
@@ -1368,7 +1391,7 @@ textarea:focus {
   font-size: 12px;
   padding: 5px 10px;
   border-radius: 999px;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   background: #f8fafc;
 }
 
@@ -1384,7 +1407,7 @@ textarea:focus {
 }
 
 .composer-go-btn:hover {
-  background: #0b6fa4;
+  background: var(--xm-strong);
 }
 
 .specialist-node-card {
@@ -1395,7 +1418,7 @@ textarea:focus {
   width: 10px !important;
   height: 10px !important;
   background: #ffffff !important;
-  border: 2px solid #0b6fa4 !important;
+  border: 2px solid var(--xm-strong) !important;
 }
 
 .edge-remove-btn {
@@ -1421,7 +1444,7 @@ textarea:focus {
   color: #b91c1c;
 }
 
-/* ===== 左下角小地图工具坞 + 右下角绿色小美悬浮球 ===== */
+/* ===== 宸︿笅瑙掑皬鍦板浘宸ュ叿鍧?+ 鍙充笅瑙掔豢鑹插皬缇庢偓娴悆 ===== */
 .minimap-dock {
   position: absolute;
   left: 30px;
@@ -1432,22 +1455,6 @@ textarea:focus {
   align-items: flex-start;
   gap: 8px;
 }
-
-.canvas-minimap-frame {
-  position: absolute;
-  z-index: 4;
-  left: 22px;
-  bottom: 22px;
-  width: 304px;
-  height: 190px;
-  border-radius: 15px;
-  border: 1px solid #dedede;
-  background: #fdfdfd;
-  box-shadow: 0 6px 24px #0001;
-}
-
-.canvas-minimap-frame.map-hidden { height: 48px; }
-.canvas-minimap-frame .react-flow__minimap { left: 0; bottom: 0; border: 1px solid #dedede; }
 
 .dock-bar {
   width: 288px;
@@ -1460,7 +1467,7 @@ textarea:focus {
 .dock-bar button {
   border: none;
   background: transparent;
-  color: #475467;
+  color: var(--xm-muted);
   font-size: 13px;
   padding: 3px 6px;
   border-radius: 6px;
@@ -1507,7 +1514,7 @@ textarea:focus {
   display: block;
 }
 
-/* ===== 第一张截图同款：电商分屏策划组大卡片 (Storyboard Group) ===== */
+/* ===== 绗竴寮犳埅鍥惧悓娆撅細鐢靛晢鍒嗗睆绛栧垝缁勫ぇ鍗＄墖 (Storyboard Group) ===== */
 .storyboard-card {
   width: 500px;
   padding: 14px;
@@ -1519,21 +1526,21 @@ textarea:focus {
   justify-content: flex-end;
   gap: 6px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #eef1f4;
+  border-bottom: 1px solid var(--xm-line);
 }
 
 .sb-tool-btn {
   padding: 4px 9px;
   border-radius: 7px;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   background: #ffffff;
-  color: #344054;
+  color: var(--xm-muted);
   font-size: 11.5px;
   cursor: pointer;
 }
 
 .sb-tool-btn:hover {
-  background: #f2f4f7;
+  background: var(--xm-soft);
 }
 
 .sb-tool-btn.danger {
@@ -1639,7 +1646,7 @@ textarea:focus {
   gap: 6px;
 }
 
-/* ===== 原版各二级页面通用 Banner、商品分析台、设计大脑、API 设置样式 ===== */
+/* ===== 鍘熺増鍚勪簩绾ч〉闈㈤€氱敤 Banner銆佸晢鍝佸垎鏋愬彴銆佽璁″ぇ鑴戙€丄PI 璁剧疆鏍峰紡 ===== */
 .page-container {
   display: flex;
   flex-direction: column;
@@ -1648,7 +1655,7 @@ textarea:focus {
 
 .page-banner {
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 14px;
   padding: 18px 22px;
   display: flex;
@@ -1667,7 +1674,7 @@ textarea:focus {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #0b6fa4;
+  color: var(--xm-strong);
   text-transform: uppercase;
   margin-bottom: 4px;
 }
@@ -1690,7 +1697,7 @@ textarea:focus {
 
 .commerce-browser-bar {
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 8px 12px;
   display: flex;
@@ -1704,7 +1711,7 @@ textarea:focus {
   align-items: center;
   gap: 6px;
   background: #eef6fb;
-  color: #0b6fa4;
+  color: var(--xm-strong);
   border: 1px solid #bee1f4;
   padding: 4px 10px;
   border-radius: 8px;
@@ -1714,7 +1721,7 @@ textarea:focus {
 
 .xm-mini-badge {
   font-style: normal;
-  background: #0b6fa4;
+  background: var(--xm-strong);
   color: #ffffff;
   border-radius: 5px;
   padding: 1px 5px;
@@ -1741,7 +1748,7 @@ textarea:focus {
 
 .commerce-subbar {
   background: #ffffff;
-  border: 1px solid #e2e7ec;
+  border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 10px 16px;
   display: flex;
@@ -1810,7 +1817,7 @@ html[data-theme='dark'] .side-item {
 }
 
 .node-result {
-  border-top: 1px solid #e4e9e6;
+  border-top: 1px solid var(--xm-line);
   padding-top: 8px;
   display: flex;
   flex-direction: column;
@@ -1820,7 +1827,7 @@ html[data-theme='dark'] .side-item {
 .handle-prompt {
   width: 11px !important;
   height: 11px !important;
-  background: #2fa36b !important;
+  background: var(--xm-strong) !important;
 }
 
 .handle-image {

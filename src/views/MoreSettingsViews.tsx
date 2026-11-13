@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import { applyPreferencesToDom, useWorkbench } from '../store'
+import { useWorkbench } from '../store'
 import type { AppPreferences, ComfyInstall, ComfySetup } from '../types'
-import { IconComfy, IconFolder, IconPalette, IconSun } from '../components/NavIcons'
+import { IconComfy, IconFolder } from '../components/NavIcons'
 
 const DEFAULT_PREFS: AppPreferences = {
   outputDir: '',
@@ -11,7 +11,9 @@ const DEFAULT_PREFS: AppPreferences = {
   comfyInstallDir: '',
   comfyTimeoutSecs: 180,
   themeMode: 'light',
+  uiFont: 'system',
   uiScale: 100,
+  accentColor: 'teal',
   canvasGridStyle: 'dots',
 }
 
@@ -24,19 +26,16 @@ function usePreferencesForm() {
       try {
         const loaded = await api.getAppPreferences()
         setPrefs(loaded)
-        applyPreferencesToDom(loaded)
       } catch {
         // ignore outside Tauri
       }
     })()
   }, [])
 
-  async function save(next: AppPreferences) {
-    setPrefs(next)
-    applyPreferencesToDom(next)
+  async function save(patch: Partial<AppPreferences>) {
+    setPrefs((current) => ({ ...current, ...patch }))
     try {
-      const saved = await api.saveAppPreferences(next)
-      setPrefs(saved)
+      await api.saveAppPreferences(patch)
       setSavedNotice(true)
       window.setTimeout(() => setSavedNotice(false), 1800)
     } catch (err) {
@@ -101,7 +100,7 @@ export function AssetSettingsView() {
         <button
           type="button"
           className="btn primary"
-          onClick={() => void save(prefs)}
+          onClick={() => void save({ outputDir: prefs.outputDir, autoIndexOutputs: prefs.autoIndexOutputs })}
         >
           保存资产管理设置
         </button>
@@ -180,7 +179,11 @@ export function ComfySettingsView() {
         <button
           type="button"
           className="btn primary"
-          onClick={() => void save(prefs)}
+          onClick={() => void save({
+            comfyServerUrl: prefs.comfyServerUrl,
+            comfyInstallDir: prefs.comfyInstallDir,
+            comfyTimeoutSecs: prefs.comfyTimeoutSecs,
+          })}
         >
           保存 ComfyUI 设置
         </button>
@@ -190,8 +193,7 @@ export function ComfySettingsView() {
         installDir={prefs.comfyInstallDir}
         serverUrl={prefs.comfyServerUrl}
         onPickInstallDir={(dir) => setPrefs({ ...prefs, comfyInstallDir: dir })}
-        onPersist={(next) => void save(next)}
-        prefs={prefs}
+        onPersist={(dir) => void save({ comfyInstallDir: dir })}
       />
     </section>
   )
@@ -200,15 +202,13 @@ export function ComfySettingsView() {
 function ComfyRuntimePanel({
   installDir,
   serverUrl,
-  prefs,
   onPickInstallDir,
   onPersist,
 }: {
   installDir: string
   serverUrl: string
-  prefs: AppPreferences
   onPickInstallDir: (dir: string) => void
-  onPersist: (next: AppPreferences) => void
+  onPersist: (dir: string) => void
 }) {
   const [setup, setSetup] = useState<ComfySetup | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -330,7 +330,7 @@ function ComfyRuntimePanel({
               const dir = await api.pickFolder()
               if (dir) {
                 onPickInstallDir(dir)
-                onPersist({ ...prefs, comfyInstallDir: dir })
+                onPersist(dir)
               }
             }}
           >
@@ -352,7 +352,7 @@ function ComfyRuntimePanel({
                 className="btn small primary"
                 onClick={() => {
                   onPickInstallDir(item.path)
-                  onPersist({ ...prefs, comfyInstallDir: item.path })
+                  onPersist(item.path)
                   setNotice(`已选用 ${item.path}`)
                 }}
               >
@@ -438,79 +438,3 @@ function ComfyRuntimePanel({
   )
 }
 
-export function AppearanceSettingsView() {
-  const { prefs, save, savedNotice } = usePreferencesForm()
-
-  return (
-    <section className="card desktop-settings-panel">
-      <div className="row between">
-        <h2><IconPalette /> 外观设置</h2>
-        {savedNotice && <span className="badge ok">已保存生效</span>}
-      </div>
-      <p className="muted">自定义界面主题、文字缩放比例与画布网格样式，立即生效。</p>
-
-      <div className="field">
-        <span>主题模式</span>
-        <div className="segmented">
-          <button
-            type="button"
-            className={prefs.themeMode === 'light' ? 'active' : ''}
-            onClick={() => void save({ ...prefs, themeMode: 'light' })}
-          >
-            <IconSun /> 浅色模式
-          </button>
-          <button
-            type="button"
-            className={prefs.themeMode === 'dark' ? 'active' : ''}
-            onClick={() => void save({ ...prefs, themeMode: 'dark' })}
-          >
-            深色模式
-          </button>
-        </div>
-      </div>
-
-      <div className="field">
-        <span>界面缩放比例（当前 {prefs.uiScale}%）</span>
-        <div className="segmented">
-          {[90, 100, 110].map((scale) => (
-            <button
-              key={scale}
-              type="button"
-              className={prefs.uiScale === scale ? 'active' : ''}
-              onClick={() => void save({ ...prefs, uiScale: scale })}
-            >
-              {scale}%
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="field">
-        <span>画布背景样式</span>
-        <div className="segmented">
-          <button
-            type="button"
-            className={prefs.canvasGridStyle === 'dots' ? 'active' : ''}
-            onClick={() => void save({ ...prefs, canvasGridStyle: 'dots' })}
-          >
-            点阵网格
-          </button>
-          <button
-            type="button"
-            className={prefs.canvasGridStyle === 'lines' ? 'active' : ''}
-            onClick={() => void save({ ...prefs, canvasGridStyle: 'lines' })}
-          >
-            十字方格
-          </button>
-          <button
-            type="button"
-            className={prefs.canvasGridStyle === 'solid' ? 'active' : ''}
-            onClick={() => void save({ ...prefs, canvasGridStyle: 'solid' })}
-          >
-            纯色背景
-          </button>
-        </div>
-      </div>
-    </section>
-  )
-}
