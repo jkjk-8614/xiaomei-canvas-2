@@ -207,7 +207,7 @@ html:is([data-theme='soft'], [data-theme='paper']) .canvas-workspace {
 .workspace-trash-actions button { flex: 1; }
 .workspace-empty { min-height: 100%; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; }
 .workspace-trash .workspace-empty { min-height: 55%; }
-.workspace-empty-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--work-line); background: var(--work-surface); font-size: 23px; }
+.workspace-empty-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--work-line); background: var(--work-surface); font-size: 1.4375rem; }
 .workspace-error { padding: 6px 10px; background: #fce8e8; color: #8a1e24; overflow-wrap: anywhere; }
 .workspace-dialog { width: min(315px, 90vw); padding: 12px; color: var(--work-text); background: var(--work-surface); border: 1px solid var(--work-line); border-radius: 12px; box-shadow: 0 12px 30px #0002; }
 .workspace-dialog::backdrop { background: #0001; }

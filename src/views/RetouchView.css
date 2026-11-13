@@ -1,0 +1,26 @@
+﻿.desktop-page-ps { padding: 0; gap: 0; overflow: hidden; }
+.retouch-workspace { flex: 1; display: flex; flex-direction: column; min-height: 0; font-size: 0.8125rem; }
+.retouch-export, .retouch-toolbar { padding: 6px 12px; border-bottom: 1px solid var(--desktop-line); background: var(--desktop-panel); }
+.retouch-toolbar { background: var(--desktop-neutral); }
+.retouch-toolbar strong { margin-right: 6px; }
+.retouch-editor { display: grid; grid-template-columns: 44px minmax(0, 1fr) clamp(150px, 20vw, 290px); flex: 1; min-height: 0; }
+.retouch-tools { display: flex; flex-direction: column; align-items: center; gap: 5px; padding-top: 9px; border-right: 1px solid var(--desktop-line); background: var(--desktop-neutral); }
+.retouch-tools .btn { width: 32px; height: 31px; padding: 0; display: grid; place-items: center; }
+.retouch-tools .btn[aria-pressed='true'] { background: var(--desktop-tint); border-color: var(--desktop-accent); }
+.retouch-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-width: 0; overflow: auto; background: #d4d4d4; padding: 18px; }
+html[data-theme='dark'] .retouch-stage { background: #383c42; }
+.retouch-stage h1 { margin: 0; color: var(--desktop-fg); }
+.retouch-preview { position: relative; max-width: 100%; }
+.retouch-preview canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 175px); object-fit: contain; }
+.retouch-preview.cropping { cursor: crosshair; touch-action: none; }
+.retouch-crop { position: absolute; border: 2px solid var(--c-card); outline: 1px solid var(--c-accent); box-shadow: 0 0 0 500vmax #0005; pointer-events: none; }
+.retouch-preview.cropping { overflow: hidden; }
+.retouch-properties { overflow: auto; border-left: 1px solid var(--desktop-line); background: var(--desktop-neutral); }
+.retouch-properties section { display: grid; align-content: start; gap: 9px; min-height: 140px; border-bottom: 1px solid var(--desktop-line); padding: 10px 12px; }
+.retouch-properties h2 { margin: 0; font-size: 0.8125rem; }
+.retouch-properties small { display: flex; align-items: center; gap: 6px; color: var(--desktop-muted); overflow-wrap: anywhere; }
+.retouch-properties .field input { width: 100%; }
+@media (max-width: 690px) {
+  .retouch-editor { grid-template-columns: 38px minmax(0, 1fr) 120px; }
+  .retouch-stage { padding: 8px; }
+}

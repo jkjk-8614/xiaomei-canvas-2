@@ -221,12 +221,12 @@ html,
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   line-height: 1.45;
 }
 
 .toast-text strong {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--c-text);
 }
 
@@ -273,12 +273,12 @@ html,
 
 .comfy-toolbar h1 {
   margin: 0 0 2px;
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .comfy-url-input {
   width: 240px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   padding: 6px 10px;
 }
 
@@ -309,7 +309,7 @@ html,
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   color: #92400e;
   flex-wrap: wrap;
 }
@@ -352,13 +352,13 @@ html,
 }
 
 .comfy-offline-icon {
-  font-size: 34px;
+  font-size: 2.125rem;
   line-height: 1;
 }
 
 .comfy-offline-card h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 
 .comfy-steps {
@@ -367,7 +367,7 @@ html,
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--xm-muted);
 }
 
@@ -375,7 +375,7 @@ html,
   background: var(--xm-soft);
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .comfy-install-list {
@@ -384,7 +384,7 @@ html,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .comfy-install-item {
@@ -409,7 +409,7 @@ html,
 
 .comfy-runtime-panel h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 .comfy-manage-row {
@@ -423,13 +423,13 @@ html,
 }
 
 .comfy-manage-label {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--xm-muted);
 }
 
 .comfy-autostart-row {
-  font-size: 13px;
+  font-size: 0.8125rem;
   cursor: pointer;
   gap: 8px;
 }
@@ -439,7 +439,7 @@ html,
   color: var(--c-line-strong);
   border-radius: 10px;
   padding: 12px 14px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.6;
   max-height: 260px;
   overflow: auto;
@@ -454,7 +454,7 @@ html,
   color: #075985;
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .side-footer {
@@ -500,14 +500,14 @@ html,
 }
 
 .clock-time {
-  font-size: 30px;
+  font-size: 1.875rem;
   font-weight: 800;
   letter-spacing: 1px;
   line-height: 1.15;
 }
 
 .clock-date {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: #b8cfd9;
   margin-top: 2px;
 }
@@ -517,7 +517,7 @@ html,
   color: var(--xm-ink-deep);
   border-radius: 999px;
   padding: 1px 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
@@ -556,7 +556,7 @@ html,
 
 .card h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 1.0625rem;
 }
 
 .stack {
@@ -650,7 +650,7 @@ textarea:focus {
 
 .btn.small {
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .segmented {
@@ -666,7 +666,7 @@ textarea:focus {
   background: transparent;
   padding: 5px 12px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 0.75rem;
   cursor: pointer;
   color: #3a4840;
 }
@@ -717,7 +717,7 @@ textarea:focus {
 }
 
 .chip {
-  font-size: 12px;
+  font-size: 0.75rem;
   background: var(--xm-soft);
   color: #25332c;
   padding: 2px 8px;
@@ -727,7 +727,7 @@ textarea:focus {
 
 .badge {
   display: inline-block;
-  font-size: 11px;
+  font-size: 0.6875rem;
   padding: 2px 8px;
   border-radius: 999px;
   margin-left: 6px;
@@ -763,13 +763,13 @@ textarea:focus {
 
 .prompt-line {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   white-space: pre-wrap;
 }
 
 .error-line {
   margin: 0;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: #b42318;
 }
 
@@ -793,13 +793,13 @@ textarea:focus {
 
 .muted {
   color: #637069;
-  font-size: 12px;
+  font-size: 0.75rem;
   margin: 0;
 }
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .banner-error {
@@ -812,7 +812,7 @@ textarea:focus {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .empty-box {
@@ -940,17 +940,17 @@ textarea:focus {
 
 .skill-select {
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   flex: 1;
 }
 
 .chat-output-box {
   background: var(--c-card);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .pill-subtle {
-  font-size: 11px;
+  font-size: 0.6875rem;
   background: var(--xm-soft);
   color: var(--xm-muted);
   padding: 2px 8px;
@@ -1015,7 +1015,7 @@ textarea:focus {
   border: 1px solid var(--c-line);
   background: var(--c-card);
   color: var(--c-text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
@@ -1082,17 +1082,17 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 1.125rem;
   margin-bottom: 4px;
 }
 
 .catalog-card strong {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--c-text);
 }
 
 .catalog-card span {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--xm-muted);
 }
 
@@ -1112,7 +1112,7 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--c-text);
 }
@@ -1121,7 +1121,7 @@ textarea:focus {
   border: none;
   background: transparent;
   color: var(--c-faint);
-  font-size: 16px;
+  font-size: 1rem;
   cursor: pointer;
   padding: 0 4px;
 }
@@ -1131,7 +1131,7 @@ textarea:focus {
 }
 
 .xm-node-foot {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   color: var(--xm-muted);
 }
 
@@ -1166,17 +1166,17 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 1.125rem;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
 }
 
 .upload-dropzone strong {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--c-text);
 }
 
 .upload-dropzone span {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   color: var(--xm-muted);
 }
 
@@ -1196,7 +1196,7 @@ textarea:focus {
 }
 
 .pill-outline {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   color: var(--xm-strong);
   border: 1px solid #b8dff0;
   background: #f2f9fd;
@@ -1212,7 +1212,7 @@ textarea:focus {
 
 .tool-pill-btn,
 .tool-pill-select {
-  font-size: 12px;
+  font-size: 0.75rem;
   padding: 5px 8px;
   border-radius: 8px;
   border: 1px solid var(--xm-line);
@@ -1226,7 +1226,7 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .xm-field span {
@@ -1238,7 +1238,7 @@ textarea:focus {
   background: var(--xm-soft);
   border: 1px solid var(--c-line);
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   resize: vertical;
 }
 
@@ -1246,7 +1246,7 @@ textarea:focus {
   background: var(--c-card);
   border: 1px solid var(--c-line);
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   resize: vertical;
 }
 
@@ -1256,7 +1256,7 @@ textarea:focus {
 }
 
 .mode-toggle button {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   padding: 4px 10px;
   border-radius: 7px;
   border: 1px solid #dce2e8;
@@ -1281,7 +1281,7 @@ textarea:focus {
 
 .chat-bottom-bar select,
 .chat-bottom-bar input {
-  font-size: 12px;
+  font-size: 0.75rem;
   padding: 6px 8px;
 }
 
@@ -1318,17 +1318,17 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
+  font-size: 1.25rem;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
 .paint-stage-box strong {
-  font-size: 13.5px;
+  font-size: 0.8438rem;
   color: var(--c-text);
 }
 
 .paint-stage-box span {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   color: var(--xm-muted);
 }
 
@@ -1366,7 +1366,7 @@ textarea:focus {
   border-radius: 12px;
   border: 1px solid var(--xm-muted);
   padding: 10px 42px 10px 12px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .composer-tpl-btn {
@@ -1377,7 +1377,7 @@ textarea:focus {
   height: 28px;
   padding: 0 4px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .composer-bottom-bar {
@@ -1389,7 +1389,7 @@ textarea:focus {
 
 .composer-pill-select,
 .composer-pill-input {
-  font-size: 12px;
+  font-size: 0.75rem;
   padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid var(--xm-line);
@@ -1403,7 +1403,7 @@ textarea:focus {
   border: none;
   background: #181d22;
   color: var(--c-card);
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
 }
 
@@ -1430,7 +1430,7 @@ textarea:focus {
   border: 1px solid var(--c-line-strong);
   background: var(--c-card);
   color: var(--c-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1;
   cursor: pointer;
   pointer-events: all;
@@ -1469,7 +1469,7 @@ textarea:focus {
   border: none;
   background: transparent;
   color: var(--xm-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   padding: 3px 6px;
   border-radius: 6px;
   cursor: pointer;
@@ -1536,7 +1536,7 @@ textarea:focus {
   border: 1px solid var(--xm-line);
   background: var(--c-card);
   color: var(--xm-muted);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   cursor: pointer;
 }
 
@@ -1590,7 +1590,7 @@ textarea:focus {
   left: 8px;
   background: rgba(15, 23, 42, 0.72);
   color: var(--c-card);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
@@ -1602,7 +1602,7 @@ textarea:focus {
   right: 8px;
   background: rgba(15, 23, 42, 0.65);
   color: #a7f3d0;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   padding: 2px 7px;
   border-radius: 999px;
 }
@@ -1615,11 +1615,11 @@ textarea:focus {
 }
 
 .sb-placeholder strong {
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .sb-placeholder small {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: #6b5740;
 }
 
@@ -1627,17 +1627,17 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
 }
 
 .sb-screen-meta strong {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--c-text);
 }
 
 .sb-done-dot {
   color: #16a34a;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
@@ -1668,11 +1668,11 @@ textarea:focus {
 
 .page-banner h1 {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-size: 1.25rem;
 }
 
 .eyebrow {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--xm-strong);
@@ -1684,10 +1684,10 @@ textarea:focus {
 .shell-compact .sidebar-light { padding-inline: 12px; }
 .shell-compact .nav-section { gap: 8px; }
 .shell-compact .side-item { position: relative; min-height: 42px; padding: 6px; justify-content: center; }
-.shell-compact .side-item .pill { position: absolute; inset: 0 0 auto auto; padding: 0 3px; font-size: 9px; }
+.shell-compact .side-item .pill { position: absolute; inset: 0 0 auto auto; padding: 0 3px; font-size: 0.5625rem; }
 .shell-compact .side-label, .shell-compact .clock-date { display: none; }
 .shell-compact .clock-card { min-height: 56px; padding: 0; display: grid; place-items: center; }
-.shell-compact .clock-time { font-size: 12px; letter-spacing: 0; }
+.shell-compact .clock-time { font-size: 0.75rem; letter-spacing: 0; }
 .shell-compact .more-settings-stack { position: fixed; z-index: 30; bottom: 90px; left: 64px; padding: 8px; background: #f3f3f3; border: 1px solid #ddd; border-radius: 9px; }
 
 .commerce-workbench {
@@ -1716,7 +1716,7 @@ textarea:focus {
   border: 1px solid #bee1f4;
   padding: 4px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 600;
 }
 
@@ -1726,7 +1726,7 @@ textarea:focus {
   color: var(--c-card);
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .commerce-address-box {
@@ -1808,7 +1808,7 @@ html[data-theme='dark'] .side-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .asset-node-preview {
