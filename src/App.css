@@ -1301,6 +1301,204 @@ textarea:focus {
   gap: 6px;
 }
 
+/* ===== 原版各二级页面通用 Banner、商品分析台、设计大脑、API 设置、3D 软装样式 ===== */
+.page-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.page-banner {
+  background: #ffffff;
+  border: 1px solid #e2e7ec;
+  border-radius: 14px;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.page-banner h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #0b6fa4;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.api-layout {
+  display: grid;
+  grid-template-columns: 330px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.api-sidebar {
+  min-height: 520px;
+}
+
+.provider-nav-item {
+  border: 1px solid #e4e9e6;
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.provider-nav-item:hover {
+  background: #f4f7f9;
+}
+
+.provider-nav-item.active {
+  border-color: #0b6fa4;
+  background: #eef8fd;
+}
+
+.commerce-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.commerce-browser-bar {
+  background: #ffffff;
+  border: 1px solid #e2e7ec;
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.commerce-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #eef6fb;
+  color: #0b6fa4;
+  border: 1px solid #bee1f4;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.xm-mini-badge {
+  font-style: normal;
+  background: #0b6fa4;
+  color: #ffffff;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.commerce-address-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f4f6f8;
+  border: 1px solid #dde2e7;
+  border-radius: 9px;
+  padding: 4px 10px;
+}
+
+.commerce-address-box input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 4px;
+}
+
+.commerce-subbar {
+  background: #ffffff;
+  border: 1px solid #e2e7ec;
+  border-radius: 12px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.commerce-three-col {
+  display: grid;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.brain-layout {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 16px;
+  min-height: calc(100vh - 56px);
+}
+
+.brain-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.workflow-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.step-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #dce2e8;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #475467;
+}
+
+.step-pill.active {
+  background: #eef8fd;
+  border-color: #93cde8;
+  color: #0b6fa4;
+  font-weight: 600;
+}
+
+.stage-3d-preview {
+  height: 360px;
+  border-radius: 14px;
+  background: radial-gradient(circle at center, #f8fafc, #e2e8f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 800px;
+}
+
+.cube-wireframe {
+  width: 220px;
+  height: 220px;
+  border: 2px dashed #0b6fa4;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.78);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 18px 36px rgba(11, 111, 164, 0.14);
+  transition: transform 0.12s ease-out;
+}
+
 html[data-theme='dark'] {
   color-scheme: dark;
   background: #0f1419;

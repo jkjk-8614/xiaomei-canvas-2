@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import { api } from './api'
 import { applyPreferencesToDom, useWorkbench, type NavTab } from './store'
-import { AssetsView } from './views/AssetsView'
 import { CanvasView } from './views/CanvasView'
 import {
+  AssetManagerHubView,
   CommerceAnalysisView,
   DesignBrainView,
   ExternalBridgeView,
@@ -83,7 +83,6 @@ export function App() {
     refreshSkills,
   } = useWorkbench()
 
-  const [assetSubTab, setAssetSubTab] = useState<'assets' | 'prompts'>('assets')
   const [moreOpen, setMoreOpen] = useState(true)
 
   useEffect(() => {
@@ -230,27 +229,7 @@ export function App() {
         {tab === 'deepseek' && <DeepSeekView />}
         {tab === 'commerce' && <CommerceAnalysisView />}
         {tab === 'soft3d' && <ExternalBridgeView mode="soft3d" />}
-        {tab === 'assets' && (
-          <div className="stack">
-            <div className="segmented" style={{ alignSelf: 'flex-start' }}>
-              <button
-                type="button"
-                className={assetSubTab === 'assets' ? 'active' : ''}
-                onClick={() => setAssetSubTab('assets')}
-              >
-                本地图片素材库
-              </button>
-              <button
-                type="button"
-                className={assetSubTab === 'prompts' ? 'active' : ''}
-                onClick={() => setAssetSubTab('prompts')}
-              >
-                提示词模板库
-              </button>
-            </div>
-            {assetSubTab === 'assets' ? <AssetsView /> : <PromptsView />}
-          </div>
-        )}
+        {tab === 'assets' && <AssetManagerHubView />}
         {tab === 'prompts' && <PromptsView />}
         {tab === 'history' && <HistoryView />}
         {tab === 'inspiration' && <InspirationView />}
