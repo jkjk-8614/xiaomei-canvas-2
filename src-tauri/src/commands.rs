@@ -751,43 +751,17 @@ pub async fn probe_comfy(url: String) -> AppResult<ComfyProbe> {
 
 #[tauri::command]
 pub fn detect_comfy_installs() -> AppResult<Vec<ComfyInstall>> {
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(home) = std::env::var("USERPROFILE") {
-        for name in ["ComfyUI", "ComfyUI_windows_portable", "Documents/ComfyUI"] {
-            roots.push(std::path::PathBuf::from(&home).join(name));
-        }
-    }
-    for drive in ["C", "D", "E", "F"] {
-        for name in ["ComfyUI", "ComfyUI_windows_portable", "ComfyUI_windows_portable_nvidia"] {
-            roots.push(std::path::PathBuf::from(format!("{drive}:\\")).join(name));
-        }
-    }
-
     let mut out: Vec<ComfyInstall> = Vec::new();
-    for root in roots {
-        if !root.is_dir() {
+    for root in crate::comfy_manager::candidate_dirs() {
+        let Some((has_launcher, hint)) = crate::comfy_manager::probe_install(&root) else {
             continue;
-        }
-        let launcher = ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"]
-            .iter()
-            .map(|n| root.join(n))
-            .find(|p| p.is_file());
-        let has_entry = root.join("main.py").is_file()
-            || root.join("ComfyUI").join("main.py").is_file()
-            || root.join("core").join("main.py").is_file();
-        if launcher.is_none() && !has_entry {
-            continue;
-        }
-        let hint = match &launcher {
-            Some(p) => format!("找到启动脚本：{}", p.display()),
-            None => "找到 ComfyUI 源码目录（需自行用 python main.py --port 8188 启动）".into(),
         };
         out.push(ComfyInstall {
             path: root.to_string_lossy().into_owned(),
-            has_launcher: launcher.is_some(),
+            has_launcher,
             hint,
         });
-        if out.len() >= 5 {
+        if out.len() >= 8 {
             break;
         }
     }
@@ -834,12 +808,24 @@ pub fn comfy_setup_info(
         .and_then(|raw| serde_json::from_str::<AppPreferences>(&raw).ok())
     };
 
-    let dir = install_dir.unwrap_or_else(|| {
+    let mut dir = install_dir.unwrap_or_else(|| {
         stored
             .as_ref()
             .map(|p| p.comfy_install_dir.clone())
             .unwrap_or_default()
     });
+
+    // 已保存目录失效时，自动选用本机检测到的第一个可用引擎
+    if crate::comfy_manager::probe_install(std::path::Path::new(dir.trim())).is_none() {
+        for candidate in crate::comfy_manager::candidate_dirs() {
+            if let Some((_, hint)) = crate::comfy_manager::probe_install(&candidate) {
+                let _ = hint;
+                dir = candidate.to_string_lossy().into_owned();
+                break;
+            }
+        }
+    }
+
     let url = stored
         .as_ref()
         .map(|p| p.comfy_server_url.clone())

@@ -298,6 +298,83 @@ pub fn open_in_explorer(path: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// 判断目录是否像一个可用的 ComfyUI 安装
+pub fn probe_install(dir: &Path) -> Option<(bool, String)> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let launcher = ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"]
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file());
+    let embedded = dir.join("python_embeded").join("python.exe").is_file();
+    let entry = dir.join("main.py").is_file()
+        || dir.join("ComfyUI").join("main.py").is_file()
+        || dir.join("core").join("main.py").is_file();
+    if launcher.is_none() && !embedded && !entry {
+        return None;
+    }
+    let hint = if embedded && launcher.is_some() {
+        "便携版：自带 Python 与启动脚本，可直接一键启动".to_string()
+    } else if let Some(p) = &launcher {
+        format!("找到启动脚本：{}", p.display())
+    } else if entry {
+        "找到 ComfyUI 源码目录（需自行用 python main.py --port 8188 启动）".into()
+    } else {
+        "找到自带 Python 的 ComfyUI 目录".into()
+    };
+    Some((launcher.is_some() || embedded, hint))
+}
+
+/// 候选目录：程序所在项目的 ComfyUI、用户目录、各盘根目录及一层子目录
+pub fn candidate_dirs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+
+    // 1) 应用自身所在项目目录（开发态向上 6 层，打包态即安装目录）
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().take(6) {
+            for name in ["ComfyUI", "comfyui", "vendor/ComfyUI"] {
+                out.push(ancestor.join(name));
+            }
+        }
+    }
+
+    // 2) 用户目录常见位置
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        for name in ["ComfyUI", "ComfyUI_windows_portable", "Documents/ComfyUI"] {
+            out.push(PathBuf::from(&home).join(name));
+        }
+    }
+
+    // 3) 各盘根目录 + 一层子目录
+    for drive in ["C", "D", "E", "F"] {
+        let root = PathBuf::from(format!("{drive}:\\"));
+        for name in [
+            "ComfyUI",
+            "ComfyUI_windows_portable",
+            "ComfyUI_windows_portable_nvidia",
+        ] {
+            out.push(root.join(name));
+        }
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten().take(60) {
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    let p = entry.path();
+                    let lower = entry.file_name().to_string_lossy().to_lowercase();
+                    if lower.contains("comfy") || lower.contains("小美") {
+                        out.push(p.join("ComfyUI"));
+                        out.push(p.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
