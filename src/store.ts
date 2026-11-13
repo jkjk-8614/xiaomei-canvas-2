@@ -5,7 +5,6 @@ import type {
   Asset,
   AssetImportInput,
   AssetUpdateInput,
-  CanvasProject,
   ChatRequest,
   ChatResponse,
   PromptTemplate,
@@ -47,17 +46,27 @@ export interface DraftTask {
   referencePaths: string[]
 }
 
+export interface Toast {
+  id: string
+  title: string
+  body: string
+  tone: 'success' | 'error'
+}
+
 interface WorkbenchStore {
   tab: NavTab
   providers: Provider[]
   tasks: Task[]
   prompts: PromptTemplate[]
   assets: Asset[]
-  canvases: CanvasProject[]
   skills: Skill[]
   bannerError: string | null
   draft: DraftTask
   imageCache: Record<string, string>
+  toasts: Toast[]
+
+  pushToast: (toast: Omit<Toast, 'id'>) => void
+  dismissToast: (id: string) => void
 
   setTab: (tab: NavTab) => void
   clearError: () => void
@@ -70,12 +79,7 @@ interface WorkbenchStore {
   refreshTasks: () => Promise<void>
   refreshPrompts: () => Promise<void>
   refreshAssets: () => Promise<void>
-  refreshCanvases: () => Promise<void>
   refreshSkills: () => Promise<void>
-
-  createCanvas: (title: string, graphJson?: string) => Promise<CanvasProject | null>
-  renameCanvas: (id: string, title: string) => Promise<CanvasProject | null>
-  deleteCanvas: (id: string) => Promise<void>
 
   createSkill: (input: SkillInput) => Promise<Skill | null>
   deleteSkill: (id: string) => Promise<void>
@@ -124,10 +128,21 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   tasks: [],
   prompts: [],
   assets: [],
-  canvases: [],
   skills: [],
   bannerError: null,
   imageCache: {},
+  toasts: [],
+
+  pushToast: (toast) =>
+    set((state) => ({
+      toasts: [
+        ...state.toasts.slice(-2),
+        { ...toast, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` },
+      ],
+    })),
+
+  dismissToast: (id) =>
+    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
   draft: {
     kind: 'text2image',
     providerId: '',
@@ -208,7 +223,29 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   refreshTasks: async () => {
     try {
       const tasks = await api.listTasks()
+      const previous = get().tasks
+      const finished = tasks.filter((t) => {
+        const before = previous.find((p) => p.id === t.id)
+        if (!before) return false
+        const wasActive = before.status === 'queued' || before.status === 'running'
+        return wasActive && (t.status === 'succeeded' || t.status === 'failed')
+      })
       set({ tasks })
+      for (const t of finished) {
+        if (t.status === 'succeeded') {
+          get().pushToast({
+            title: '小美画布 · 生图完成',
+            body: `${t.model} 已完成，生成 ${t.resultPaths.length} 张图片`,
+            tone: 'success',
+          })
+        } else {
+          get().pushToast({
+            title: '小美画布 · 生图失败',
+            body: t.error || `${t.model} 生成失败，可在历史记录中重试`,
+            tone: 'error',
+          })
+        }
+      }
       for (const t of tasks) {
         for (const p of t.resultPaths) {
           void get().ensureImageUrl(p)
@@ -242,52 +279,10 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     }
   },
 
-  refreshCanvases: async () => {
-    try {
-      const canvases = await api.listCanvases()
-      set({ canvases })
-    } catch (err) {
-      set({ bannerError: formatErr(err) })
-    }
-  },
-
   refreshSkills: async () => {
     try {
       const skills = await api.listSkills()
       set({ skills })
-    } catch (err) {
-      set({ bannerError: formatErr(err) })
-    }
-  },
-
-  createCanvas: async (title, graphJson) => {
-    try {
-      const created = await api.createCanvas({ title, graphJson })
-      await get().refreshCanvases()
-      set({ bannerError: null })
-      return created
-    } catch (err) {
-      set({ bannerError: formatErr(err) })
-      return null
-    }
-  },
-
-  renameCanvas: async (id, title) => {
-    try {
-      const updated = await api.renameCanvas(id, title)
-      await get().refreshCanvases()
-      set({ bannerError: null })
-      return updated
-    } catch (err) {
-      set({ bannerError: formatErr(err) })
-      return null
-    }
-  },
-
-  deleteCanvas: async (id) => {
-    try {
-      await api.deleteCanvas(id)
-      await get().refreshCanvases()
     } catch (err) {
       set({ bannerError: formatErr(err) })
     }

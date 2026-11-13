@@ -2,6 +2,26 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import { api } from './api'
 import { applyPreferencesToDom, useWorkbench, type NavTab } from './store'
+import {
+  IconBrain,
+  IconBulb,
+  IconCanvas,
+  IconChart,
+  IconChat,
+  IconClock,
+  IconComfy,
+  IconCube,
+  IconDoc,
+  IconFolder,
+  IconGear,
+  IconLayers,
+  IconLink,
+  IconPalette,
+  IconRefresh,
+  IconSun,
+  IconTray,
+} from './components/NavIcons'
+import { ToastHost } from './components/ToastHost'
 import { CanvasView } from './views/CanvasView'
 import {
   AssetManagerHubView,
@@ -10,6 +30,7 @@ import {
   ExternalBridgeView,
   InspirationView,
 } from './views/CommerceView'
+import { ComfyView } from './views/ComfyView'
 import { DeepSeekView } from './views/DeepSeekView'
 import { GenerateView } from './views/GenerateView'
 import { HistoryView } from './views/HistoryView'
@@ -21,17 +42,21 @@ import {
 import { PromptsView } from './views/PromptsView'
 import { SettingsView } from './views/SettingsView'
 
-const NAV_ITEMS: Array<{ key: NavTab; icon: string; label: string }> = [
-  { key: 'comfyui', icon: '🌐', label: 'ComfyUI' },
-  { key: 'deepseek', icon: '💬', label: 'DeepSeek' },
-  { key: 'canvas', icon: '⊞', label: '小美画布' },
-  { key: 'commerce', icon: '📈', label: '商品分析' },
-  { key: 'soft3d', icon: '🧊', label: '3D 软装' },
-  { key: 'assets', icon: '🗂️', label: '资产管理' },
-  { key: 'history', icon: '🕒', label: '历史记录' },
-  { key: 'inspiration', icon: '💡', label: '灵感案例' },
-  { key: 'brain', icon: '⚓', label: '设计大脑' },
-  { key: 'ps', icon: '❖', label: 'PS 修图' },
+const NAV_ITEMS: Array<{
+  key: NavTab
+  icon: React.ReactNode
+  label: string
+}> = [
+  { key: 'comfyui', icon: <IconComfy />, label: 'ComfyUI' },
+  { key: 'deepseek', icon: <IconChat />, label: 'DeepSeek' },
+  { key: 'canvas', icon: <IconCanvas />, label: '小美画布' },
+  { key: 'commerce', icon: <IconChart />, label: '商品分析' },
+  { key: 'soft3d', icon: <IconCube />, label: '3D 软装' },
+  { key: 'assets', icon: <IconFolder />, label: '资产管理' },
+  { key: 'history', icon: <IconClock />, label: '历史记录' },
+  { key: 'inspiration', icon: <IconBulb />, label: '灵感案例' },
+  { key: 'brain', icon: <IconBrain />, label: '设计大脑' },
+  { key: 'ps', icon: <IconLayers />, label: 'PS 修图' },
 ]
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -43,9 +68,14 @@ function formatLunarDay(date: Date): string {
       day: 'numeric',
     })
     const raw = fmt.format(date)
-    return raw.replace(/\d+/, '') || '十月初五'
+    const day = Number(raw.match(/\d+/)?.[0])
+    const digits = '一二三四五六七八九'
+    const dayText = day <= 10 ? `初${day === 10 ? '十' : digits[day - 1]}`
+      : day < 20 ? `十${digits[day - 11]}` : day === 20 ? '二十'
+      : day < 30 ? `廿${digits[day - 21]}` : '三十'
+    return day ? raw.replace(/\d+日?/, dayText) : raw
   } catch {
-    return '十月初五'
+    return ''
   }
 }
 
@@ -57,7 +87,7 @@ function SidebarClock() {
   }, [])
   const hh = String(now.getHours()).padStart(2, '0')
   const mm = String(now.getMinutes()).padStart(2, '0')
-  const dateLine = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}·${formatLunarDay(now)}`
+  const dateLine = [`${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}`, formatLunarDay(now)].filter(Boolean).join(' · ')
   return (
     <div className="clock-card">
       <div className="clock-time">
@@ -79,18 +109,16 @@ export function App() {
     refreshTasks,
     refreshPrompts,
     refreshAssets,
-    refreshCanvases,
     refreshSkills,
   } = useWorkbench()
 
-  const [moreOpen, setMoreOpen] = useState(true)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   useEffect(() => {
     void refreshProviders()
     void refreshTasks()
     void refreshPrompts()
     void refreshAssets()
-    void refreshCanvases()
     void refreshSkills()
     void (async () => {
       try {
@@ -105,7 +133,6 @@ export function App() {
     refreshTasks,
     refreshPrompts,
     refreshAssets,
-    refreshCanvases,
     refreshSkills,
   ])
 
@@ -159,7 +186,7 @@ export function App() {
               window.alert('当前已是小美画布 Next 最新版本 (v0.1.0)')
             }
           >
-            🔄 检查更新
+            <IconRefresh /> 检查更新
           </button>
 
           <button
@@ -167,15 +194,16 @@ export function App() {
             className={`footer-action ${tab === 'settings' ? 'active' : ''}`}
             onClick={() => setTab('settings')}
           >
-            🔗 API 设置
+            <IconLink /> API 设置
           </button>
 
           <button
             type="button"
             className="footer-action"
             onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
           >
-            ⚙️ 更多设置 {moreOpen ? '⌃' : '⌄'}
+            <IconGear /> 更多设置 {moreOpen ? '⌃' : '⌄'}
           </button>
 
           {moreOpen && (
@@ -185,28 +213,28 @@ export function App() {
                 className={`footer-action ${tab === 'asset_settings' ? 'active' : ''}`}
                 onClick={() => setTab('asset_settings')}
               >
-                🔆 资产管理设置
+                <IconSun /> 资产管理设置
               </button>
               <button
                 type="button"
                 className={`footer-action ${tab === 'comfy_settings' ? 'active' : ''}`}
                 onClick={() => setTab('comfy_settings')}
               >
-                📄 ComfyUI 设置
+                <IconDoc /> ComfyUI 设置
               </button>
               <button
                 type="button"
                 className={`footer-action ${tab === 'appearance_settings' ? 'active' : ''}`}
                 onClick={() => setTab('appearance_settings')}
               >
-                🎨 外观设置
+                <IconPalette /> 外观设置
               </button>
               <button
                 type="button"
                 className="footer-action"
                 onClick={() => void api.hideToTray()}
               >
-                🖥️ 隐藏到托盘
+                <IconTray /> 隐藏到托盘
               </button>
             </div>
           )}
@@ -215,7 +243,11 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`main ${tab === 'canvas' ? 'main-canvas-bleed' : ''}`}>
+      <main
+        className={`main ${tab === 'canvas' ? 'main-canvas-bleed' : ''} ${
+          tab === 'comfyui' ? 'main-comfy-bleed' : ''
+        }`}
+      >
         {bannerError && (
           <div className="banner-error" role="alert">
             <span>{bannerError}</span>
@@ -234,7 +266,7 @@ export function App() {
         {tab === 'history' && <HistoryView />}
         {tab === 'inspiration' && <InspirationView />}
         {tab === 'brain' && <DesignBrainView />}
-        {tab === 'comfyui' && <ExternalBridgeView mode="comfyui" />}
+        {tab === 'comfyui' && <ComfyView />}
         {tab === 'ps' && <ExternalBridgeView mode="ps" />}
         {tab === 'generate' && <GenerateView />}
         {tab === 'settings' && <SettingsView />}
@@ -242,6 +274,8 @@ export function App() {
         {tab === 'comfy_settings' && <ComfySettingsView />}
         {tab === 'appearance_settings' && <AppearanceSettingsView />}
       </main>
+
+      <ToastHost />
     </div>
   )
 }
