@@ -1,33 +1,32 @@
-﻿/* ===== 设计参数层（提取自原版设计语言，仅数值，不含原版代码） ===== */
+﻿/* 旧变量名保留为别名，统一指向 theme.css 的全局主题变量 */
 :root {
-  --xm-page: #f4efe4;
-  --xm-grid: #d9cbb6;
-  --xm-panel: rgba(255, 251, 244, 0.94);
-  --xm-card: rgba(255, 252, 246, 0.97);
-  --xm-soft: #f7f1e6;
-  --xm-line: #e4d8c4;
-  --xm-text: #243027;
-  --xm-muted: #6b6256;
-  --xm-faint: #8a7d6c;
-  --xm-strong: #1f6a4a;
-  --xm-accent: #0e7490;
-  --xm-primary: #b66a17;
-  --xm-primary-hover: #a96013;
-  --xm-ink-deep: #1f2a24;
-  --xm-nav-paper: #fffefa;
-  --xm-nav-edge: #e5e0d8;
-  --xm-nav-rule: #e7e3dd;
-  --xm-nav-current: #fff6e9;
-  --xm-nav-current-edge: #e8bd88;
-  --xm-nav-badge: #f7f8fa;
-  --xm-nav-badge-ink: #64748b;
-  --xm-shadow-warm: 0 18px 38px rgba(63, 48, 31, 0.12);
-  --xm-shadow-card: 0 3px 10px rgba(45, 42, 38, 0.035);
+  --ui-accent: var(--c-accent);
+  --xm-page: var(--c-bg);
+  --xm-grid: var(--c-grid);
+  --xm-panel: var(--c-panel);
+  --xm-card: var(--c-card);
+  --xm-soft: var(--c-soft);
+  --xm-line: var(--c-line);
+  --xm-text: var(--c-text);
+  --xm-muted: var(--c-muted);
+  --xm-faint: var(--c-faint);
+  --xm-strong: var(--c-accent);
+  --xm-accent: var(--c-accent);
+  --xm-primary: var(--c-accent);
+  --xm-primary-hover: var(--c-accent);
+  --xm-ink-deep: #12171d;
+  --xm-nav-paper: var(--c-panel);
+  --xm-nav-edge: var(--c-line);
+  --xm-nav-rule: var(--c-line);
+  --xm-nav-current: var(--c-accent-soft);
+  --xm-nav-current-edge: var(--c-accent);
+  --xm-nav-badge: var(--c-soft);
+  --xm-nav-badge-ink: var(--c-muted);
+  --xm-shadow-warm: var(--c-shadow-float);
+  --xm-shadow-card: var(--c-shadow-card);
 }
+
 :root {
-  color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', sans-serif;
   line-height: 1.5;
   color: var(--xm-text);
   background: var(--xm-page);
@@ -70,7 +69,7 @@ html,
   width: 36px;
   height: 35px;
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-nav-edge);
   display: flex;
   align-items: center;
@@ -107,7 +106,8 @@ html,
   background: transparent;
   min-height: 41px;
   color: var(--xm-muted);
-  font-size: 13.5px;
+  font-family: inherit;
+  font-size: 0.84375rem;
   cursor: pointer;
   text-align: left;
 }
@@ -169,7 +169,7 @@ html,
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 12px 14px;
@@ -209,7 +209,7 @@ html,
 
 .toast-card.success .toast-icon {
   background: #dcfce7;
-  color: #15803d;
+  color: var(--c-accent);
 }
 
 .toast-card.error .toast-icon {
@@ -227,7 +227,7 @@ html,
 
 .toast-text strong {
   font-size: 13px;
-  color: #111827;
+  color: var(--c-text);
 }
 
 .toast-text span {
@@ -237,7 +237,7 @@ html,
 .toast-close {
   border: none;
   background: transparent;
-  color: #98a2b3;
+  color: var(--c-faint);
   cursor: pointer;
   padding: 2px;
   display: flex;
@@ -261,7 +261,7 @@ html,
 }
 
 .comfy-toolbar {
-  background: #ffffff;
+  background: var(--c-card);
   border-bottom: 1px solid var(--xm-nav-edge);
   padding: 12px 20px;
   display: flex;
@@ -286,7 +286,7 @@ html,
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: var(--c-line-strong);
   display: inline-block;
 }
 
@@ -303,7 +303,7 @@ html,
 }
 
 .comfy-hint {
-  background: #fffbeb;
+  background: var(--c-card)beb;
   border-bottom: 1px solid #fde68a;
   padding: 10px 20px;
   display: flex;
@@ -336,12 +336,12 @@ html,
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  background: #f7f8fa;
+  background: var(--c-bg);
 }
 
 .comfy-offline-card {
   width: min(640px, 100%);
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 16px;
   padding: 28px 30px;
@@ -436,7 +436,7 @@ html,
 
 .comfy-log-box {
   background: #0f172a;
-  color: #cbd5e1;
+  color: var(--c-line-strong);
   border-radius: 10px;
   padding: 12px 14px;
   font-size: 11.5px;
@@ -473,10 +473,11 @@ html,
 .footer-action {
   padding: 7px 10px;
   border-radius: 9px;
-  border: 1px solid #dce1e5;
-  background: #ffffff;
+  border: 1px solid var(--c-line);
+  background: var(--c-card);
   color: var(--xm-muted);
-  font-size: 12.5px;
+  font-family: inherit;
+  font-size: 0.78125rem;
   cursor: pointer;
 }
 
@@ -490,7 +491,7 @@ html,
 
 .clock-card {
   background: linear-gradient(145deg, #1b3544, #0f2027);
-  color: #ffffff;
+  color: var(--c-card);
   border-radius: 12px;
   padding: 9px 7px;
   margin-top: 8px;
@@ -574,7 +575,7 @@ html,
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .field span {
@@ -589,7 +590,7 @@ textarea {
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--xm-line);
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-text);
 }
 
@@ -613,11 +614,11 @@ textarea:focus {
 
 .btn {
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
   padding: 8px 14px;
   border-radius: 8px;
   border: 1px solid var(--xm-line);
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-text);
   cursor: pointer;
 }
@@ -634,12 +635,12 @@ textarea:focus {
 .btn.primary {
   background: var(--xm-strong);
   border-color: var(--xm-strong);
-  color: #ffffff;
+  color: var(--c-card);
   font-weight: 600;
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #1a5c40;
+  background: var(--c-accent);
 }
 
 .btn.danger {
@@ -671,7 +672,7 @@ textarea:focus {
 }
 
 .segmented button.active {
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -756,7 +757,7 @@ textarea:focus {
 }
 
 .badge.status-cancelled {
-  background: #e5e7eb;
+  background: var(--c-line);
   color: #374151;
 }
 
@@ -833,7 +834,7 @@ textarea:focus {
 }
 
 .lightbox-inner {
-  background: #ffffff;
+  background: var(--c-card);
   border-radius: 12px;
   padding: 16px;
   max-width: 88vw;
@@ -858,7 +859,7 @@ textarea:focus {
 }
 
 .canvas-toolbar {
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 10px 16px;
@@ -870,7 +871,7 @@ textarea:focus {
 
 .canvas-stage {
   flex: 1;
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 12px;
   overflow: hidden;
@@ -878,7 +879,7 @@ textarea:focus {
 
 .flow-card {
   width: 280px;
-  background: #ffffff;
+  background: var(--c-card);
   border: 1.5px solid #cbd5d0;
   border-radius: 12px;
   padding: 12px;
@@ -916,7 +917,7 @@ textarea:focus {
   width: 44px;
   height: 44px;
   border-radius: 8px;
-  border: 1px solid #d0d7dc;
+  border: 1px solid var(--c-line);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -944,7 +945,7 @@ textarea:focus {
 }
 
 .chat-output-box {
-  background: #fbfcfd;
+  background: var(--c-card);
   font-size: 12.5px;
 }
 
@@ -959,7 +960,7 @@ textarea:focus {
 .btn.dark-run {
   background: var(--xm-ink-deep);
   border-color: var(--xm-ink-deep);
-  color: #ffffff;
+  color: var(--c-card);
   font-weight: 600;
 }
 
@@ -1011,9 +1012,9 @@ textarea:focus {
   padding: 7px 14px;
   min-height: 38px;
   border-radius: 8px;
-  border: 1px solid #dde2e7;
-  background: #ffffff;
-  color: #1f2937;
+  border: 1px solid var(--c-line);
+  background: var(--c-card);
+  color: var(--c-text);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -1021,7 +1022,7 @@ textarea:focus {
 }
 
 .top-pill-btn:hover {
-  background: #f1f5f9;
+  background: var(--c-soft);
 }
 
 .top-pill-btn.primary-tint {
@@ -1037,7 +1038,7 @@ textarea:focus {
 
 /* ===== 鍥? 鍚屾锛?0 绉嶈妭鐐?3脳7 涔濆鏍奸€夋嫨鍣?===== */
 .node-picker-panel {
-  background: #f8fafc;
+  background: var(--c-soft-2);
   border: 1px solid #e2e8f0;
   border-radius: 22px;
   padding: 20px;
@@ -1054,8 +1055,8 @@ textarea:focus {
 }
 
 .catalog-card {
-  background: #ffffff;
-  border: 1px solid #e6ebf0;
+  background: var(--c-card);
+  border: 1px solid var(--c-line);
   border-radius: 16px;
   padding: 16px 18px;
   display: flex;
@@ -1087,7 +1088,7 @@ textarea:focus {
 
 .catalog-card strong {
   font-size: 14px;
-  color: #111827;
+  color: var(--c-text);
 }
 
 .catalog-card span {
@@ -1097,7 +1098,7 @@ textarea:focus {
 
 /* ===== 鍥? 鍚屾锛氫笂浼犺妭鐐?/ 鏅鸿兘瀵硅瘽鑺傜偣 / 缁樼敾鑺傜偣 + 鎮诞杈撳叆鑸?===== */
 .xm-node {
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 18px;
   padding: 14px;
@@ -1113,13 +1114,13 @@ textarea:focus {
   justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--c-text);
 }
 
 .node-close {
   border: none;
   background: transparent;
-  color: #98a2b3;
+  color: var(--c-faint);
   font-size: 16px;
   cursor: pointer;
   padding: 0 4px;
@@ -1161,7 +1162,7 @@ textarea:focus {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--c-card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1171,7 +1172,7 @@ textarea:focus {
 
 .upload-dropzone strong {
   font-size: 13px;
-  color: #1f2937;
+  color: var(--c-text);
 }
 
 .upload-dropzone span {
@@ -1215,7 +1216,7 @@ textarea:focus {
   padding: 5px 8px;
   border-radius: 8px;
   border: 1px solid var(--xm-line);
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-muted);
   cursor: pointer;
   text-align: center;
@@ -1235,15 +1236,15 @@ textarea:focus {
 
 .gray-box {
   background: var(--xm-soft);
-  border: 1px solid #e4e7ec;
+  border: 1px solid var(--c-line);
   border-radius: 10px;
   font-size: 12.5px;
   resize: vertical;
 }
 
 .white-box {
-  background: #ffffff;
-  border: 1px solid #e4e7ec;
+  background: var(--c-card);
+  border: 1px solid var(--c-line);
   border-radius: 10px;
   font-size: 12.5px;
   resize: vertical;
@@ -1259,7 +1260,7 @@ textarea:focus {
   padding: 4px 10px;
   border-radius: 7px;
   border: 1px solid #dce2e8;
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-muted);
   cursor: pointer;
 }
@@ -1267,7 +1268,7 @@ textarea:focus {
 .mode-toggle button.active {
   background: var(--xm-strong);
   border-color: var(--xm-strong);
-  color: #ffffff;
+  color: var(--c-card);
   font-weight: 600;
 }
 
@@ -1313,7 +1314,7 @@ textarea:focus {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--c-card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1323,7 +1324,7 @@ textarea:focus {
 
 .paint-stage-box strong {
   font-size: 13.5px;
-  color: #1f2937;
+  color: var(--c-text);
 }
 
 .paint-stage-box span {
@@ -1340,7 +1341,7 @@ textarea:focus {
 
 .paint-composer {
   width: 540px;
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 18px;
   padding: 14px;
@@ -1392,7 +1393,7 @@ textarea:focus {
   padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid var(--xm-line);
-  background: #f8fafc;
+  background: var(--c-soft-2);
 }
 
 .composer-go-btn {
@@ -1401,7 +1402,7 @@ textarea:focus {
   border-radius: 10px;
   border: none;
   background: #181d22;
-  color: #ffffff;
+  color: var(--c-card);
   font-size: 15px;
   cursor: pointer;
 }
@@ -1417,7 +1418,7 @@ textarea:focus {
 .xm-handle {
   width: 10px !important;
   height: 10px !important;
-  background: #ffffff !important;
+  background: var(--c-card) !important;
   border: 2px solid var(--xm-strong) !important;
 }
 
@@ -1426,9 +1427,9 @@ textarea:focus {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #64748b;
+  border: 1px solid var(--c-line-strong);
+  background: var(--c-card);
+  color: var(--c-muted);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
@@ -1475,13 +1476,13 @@ textarea:focus {
 }
 
 .dock-bar button:hover {
-  background: #f1f5f9;
+  background: var(--c-soft);
 }
 
 .dock-bar input[type='range'] {
   width: 58px;
   padding: 0;
-  accent-color: #106d83;
+  accent-color: var(--c-accent);
 }
 
 .xiaomei-mascot-orb {
@@ -1533,7 +1534,7 @@ textarea:focus {
   padding: 4px 9px;
   border-radius: 7px;
   border: 1px solid var(--xm-line);
-  background: #ffffff;
+  background: var(--c-card);
   color: var(--xm-muted);
   font-size: 11.5px;
   cursor: pointer;
@@ -1555,10 +1556,10 @@ textarea:focus {
 }
 
 .sb-screen-card {
-  border: 1px solid #e4e7ec;
+  border: 1px solid var(--c-line);
   border-radius: 12px;
   padding: 10px;
-  background: #fbfcfd;
+  background: var(--c-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1588,7 +1589,7 @@ textarea:focus {
   top: 8px;
   left: 8px;
   background: rgba(15, 23, 42, 0.72);
-  color: #ffffff;
+  color: var(--c-card);
   font-size: 11px;
   font-weight: 700;
   padding: 2px 7px;
@@ -1631,7 +1632,7 @@ textarea:focus {
 
 .sb-screen-meta strong {
   font-size: 12px;
-  color: #1f2937;
+  color: var(--c-text);
 }
 
 .sb-done-dot {
@@ -1654,7 +1655,7 @@ textarea:focus {
 }
 
 .page-banner {
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 14px;
   padding: 18px 22px;
@@ -1696,7 +1697,7 @@ textarea:focus {
 }
 
 .commerce-browser-bar {
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 8px 12px;
@@ -1722,7 +1723,7 @@ textarea:focus {
 .xm-mini-badge {
   font-style: normal;
   background: var(--xm-strong);
-  color: #ffffff;
+  color: var(--c-card);
   border-radius: 5px;
   padding: 1px 5px;
   font-size: 11px;
@@ -1733,8 +1734,8 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #f4f6f8;
-  border: 1px solid #dde2e7;
+  background: var(--c-soft);
+  border: 1px solid var(--c-line);
   border-radius: 9px;
   padding: 4px 10px;
 }
@@ -1747,7 +1748,7 @@ textarea:focus {
 }
 
 .commerce-subbar {
-  background: #ffffff;
+  background: var(--c-card);
   border: 1px solid var(--xm-line);
   border-radius: 12px;
   padding: 10px 16px;
@@ -1780,7 +1781,7 @@ textarea:focus {
 html[data-theme='dark'] {
   color-scheme: dark;
   background: #0f1419;
-  color: #e5e7eb;
+  color: var(--c-line);
 }
 
 html[data-theme='dark'] .sidebar-light,
@@ -1796,11 +1797,11 @@ html[data-theme='dark'] .footer-action,
 html[data-theme='dark'] .top-pill-btn {
   background: #1c242d;
   border-color: #2e3a48;
-  color: #e5e7eb;
+  color: var(--c-line);
 }
 
 html[data-theme='dark'] .side-item {
-  color: #cbd5e1;
+  color: var(--c-line-strong);
 }
 
 .flow-card-head {
