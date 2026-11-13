@@ -1,0 +1,431 @@
+import { create } from 'zustand'
+import { api } from './api'
+import type {
+  Asset,
+  AssetImportInput,
+  AssetUpdateInput,
+  PromptTemplate,
+  PromptTemplateInput,
+  Provider,
+  ProviderInput,
+  Task,
+  TaskInput,
+  TaskKind,
+} from './types'
+
+export type NavTab = 'canvas' | 'generate' | 'assets' | 'prompts' | 'history' | 'settings'
+
+export interface DraftTask {
+  kind: TaskKind
+  providerId: string
+  model: string
+  prompt: string
+  size: string
+  n: number
+  referencePaths: string[]
+}
+
+interface WorkbenchStore {
+  tab: NavTab
+  providers: Provider[]
+  tasks: Task[]
+  prompts: PromptTemplate[]
+  assets: Asset[]
+  bannerError: string | null
+  draft: DraftTask
+  imageCache: Record<string, string>
+
+  setTab: (tab: NavTab) => void
+  clearError: () => void
+  patchDraft: (patch: Partial<DraftTask>) => void
+  reuseTaskToDraft: (task: Task) => void
+  applyPromptTemplate: (tpl: PromptTemplate) => void
+  attachAssetAsReference: (asset: Asset) => void
+
+  refreshProviders: () => Promise<void>
+  refreshTasks: () => Promise<void>
+  refreshPrompts: () => Promise<void>
+  refreshAssets: () => Promise<void>
+
+  createProvider: (input: ProviderInput) => Promise<Provider | null>
+  updateProvider: (id: string, input: ProviderInput) => Promise<Provider | null>
+  deleteProvider: (id: string) => Promise<boolean>
+  setProviderKey: (id: string, key: string) => Promise<Provider | null>
+  clearProviderKey: (id: string) => Promise<Provider | null>
+  fetchProviderModels: (id: string) => Promise<Provider | null>
+
+  submitDraftTask: () => Promise<Task | null>
+  cancelTask: (id: string) => Promise<void>
+  retryTask: (id: string) => Promise<void>
+  deleteTask: (id: string) => Promise<void>
+
+  createPromptTemplate: (input: PromptTemplateInput) => Promise<PromptTemplate | null>
+  updatePromptTemplate: (id: string, input: PromptTemplateInput) => Promise<PromptTemplate | null>
+  deletePromptTemplate: (id: string) => Promise<boolean>
+
+  importAsset: (input: AssetImportInput) => Promise<Asset | null>
+  updateAsset: (id: string, input: AssetUpdateInput) => Promise<Asset | null>
+  trashAsset: (id: string) => Promise<void>
+  restoreAsset: (id: string) => Promise<void>
+  purgeAsset: (id: string) => Promise<void>
+  pickImageFiles: (multiple: boolean) => Promise<string[]>
+
+  ensureImageUrl: (path: string) => Promise<void>
+}
+
+function formatErr(err: unknown): string {
+  if (typeof err === 'string') return err
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+
+export const useWorkbench = create<WorkbenchStore>((set, get) => ({
+  tab: 'canvas',
+  providers: [],
+  tasks: [],
+  prompts: [],
+  assets: [],
+  bannerError: null,
+  imageCache: {},
+  draft: {
+    kind: 'text2image',
+    providerId: '',
+    model: '',
+    prompt: '',
+    size: '1024x1024',
+    n: 1,
+    referencePaths: [],
+  },
+
+  setTab: (tab) => set({ tab }),
+  clearError: () => set({ bannerError: null }),
+
+  patchDraft: (patch) =>
+    set((state) => ({
+      draft: { ...state.draft, ...patch },
+    })),
+
+  reuseTaskToDraft: (task) =>
+    set({
+      tab: 'generate',
+      draft: {
+        kind: task.kind,
+        providerId: task.providerId,
+        model: task.model,
+        prompt: task.prompt,
+        size: task.params.size ?? '1024x1024',
+        n: task.params.n ?? 1,
+        referencePaths: [...task.referencePaths],
+      },
+    }),
+
+  applyPromptTemplate: (tpl) =>
+    set((state) => ({
+      tab: 'generate',
+      draft: { ...state.draft, prompt: tpl.body },
+    })),
+
+  attachAssetAsReference: (asset) =>
+    set((state) => {
+      const nextRefs = state.draft.referencePaths.includes(asset.path)
+        ? state.draft.referencePaths
+        : [...state.draft.referencePaths, asset.path]
+      return {
+        tab: 'generate',
+        draft: {
+          ...state.draft,
+          kind: 'image2image',
+          referencePaths: nextRefs,
+        },
+      }
+    }),
+
+  refreshProviders: async () => {
+    try {
+      const providers = await api.listProviders()
+      set((state) => {
+        const current = providers.find((p) => p.id === state.draft.providerId) ?? providers[0]
+        const nextProviderId = current?.id ?? ''
+        const nextModel =
+          current && current.models.includes(state.draft.model)
+            ? state.draft.model
+            : (current?.models[0] ?? '')
+        return {
+          providers,
+          draft: {
+            ...state.draft,
+            providerId: nextProviderId,
+            model: nextModel,
+          },
+        }
+      })
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  refreshTasks: async () => {
+    try {
+      const tasks = await api.listTasks()
+      set({ tasks })
+      for (const t of tasks) {
+        for (const p of t.resultPaths) {
+          void get().ensureImageUrl(p)
+        }
+      }
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  refreshPrompts: async () => {
+    try {
+      const prompts = await api.listPromptTemplates()
+      set({ prompts })
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  refreshAssets: async () => {
+    try {
+      const assets = await api.listAssets(true)
+      set({ assets })
+      for (const a of assets) {
+        if (!a.deletedAt) {
+          void get().ensureImageUrl(a.path)
+        }
+      }
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  createProvider: async (input) => {
+    try {
+      const created = await api.createProvider(input)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  updateProvider: async (id, input) => {
+    try {
+      const updated = await api.updateProvider(id, input)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  deleteProvider: async (id) => {
+    try {
+      await api.deleteProvider(id)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return true
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return false
+    }
+  },
+
+  setProviderKey: async (id, key) => {
+    try {
+      const updated = await api.setProviderKey(id, key)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  clearProviderKey: async (id) => {
+    try {
+      const updated = await api.clearProviderKey(id)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  fetchProviderModels: async (id) => {
+    try {
+      const updated = await api.fetchProviderModels(id)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  submitDraftTask: async () => {
+    const { draft } = get()
+    const payload: TaskInput = {
+      kind: draft.kind,
+      providerId: draft.providerId,
+      model: draft.model,
+      prompt: draft.prompt,
+      params: { size: draft.size, n: draft.n },
+      referencePaths: draft.kind === 'image2image' ? draft.referencePaths : [],
+    }
+    try {
+      const created = await api.createTask(payload)
+      set({ bannerError: null })
+      await get().refreshTasks()
+      return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  cancelTask: async (id) => {
+    try {
+      await api.cancelTask(id)
+      await get().refreshTasks()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  retryTask: async (id) => {
+    try {
+      await api.retryTask(id)
+      await get().refreshTasks()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  deleteTask: async (id) => {
+    try {
+      await api.deleteTask(id)
+      await get().refreshTasks()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  createPromptTemplate: async (input) => {
+    try {
+      const created = await api.createPromptTemplate(input)
+      await get().refreshPrompts()
+      set({ bannerError: null })
+      return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  updatePromptTemplate: async (id, input) => {
+    try {
+      const updated = await api.updatePromptTemplate(id, input)
+      await get().refreshPrompts()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  deletePromptTemplate: async (id) => {
+    try {
+      await api.deletePromptTemplate(id)
+      await get().refreshPrompts()
+      set({ bannerError: null })
+      return true
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return false
+    }
+  },
+
+  importAsset: async (input) => {
+    try {
+      const imported = await api.importAsset(input)
+      await get().refreshAssets()
+      set({ bannerError: null })
+      return imported
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  updateAsset: async (id, input) => {
+    try {
+      const updated = await api.updateAsset(id, input)
+      await get().refreshAssets()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  trashAsset: async (id) => {
+    try {
+      await api.trashAsset(id)
+      await get().refreshAssets()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  restoreAsset: async (id) => {
+    try {
+      await api.restoreAsset(id)
+      await get().refreshAssets()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  purgeAsset: async (id) => {
+    try {
+      await api.purgeAsset(id)
+      await get().refreshAssets()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  pickImageFiles: async (multiple) => {
+    try {
+      return await api.pickImageFiles(multiple)
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return []
+    }
+  },
+
+  ensureImageUrl: async (path) => {
+    if (!path || get().imageCache[path]) return
+    try {
+      const dataUrl = await api.readImageDataUrl(path)
+      set((state) => ({
+        imageCache: { ...state.imageCache, [path]: dataUrl },
+      }))
+    } catch {
+      // ignore missing file preview
+    }
+  },
+}))

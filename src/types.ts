@@ -1,0 +1,87 @@
+export type TaskKind = 'text2image' | 'image2image'
+
+export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+export interface Provider {
+  id: string
+  name: string
+  baseUrl: string
+  models: string[]
+  hasKey: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ProviderInput {
+  name: string
+  baseUrl: string
+  models: string[]
+}
+
+export interface TaskParams {
+  size?: string
+  n?: number
+}
+
+export interface Task {
+  id: string
+  kind: TaskKind
+  status: TaskStatus
+  providerId: string
+  model: string
+  prompt: string
+  params: TaskParams
+  referencePaths: string[]
+  resultPaths: string[]
+  error: string | null
+  attempts: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TaskInput {
+  kind: TaskKind
+  providerId: string
+  model: string
+  prompt: string
+  params?: TaskParams
+  referencePaths?: string[]
+}
+
+export interface PromptTemplate {
+  id: string
+  title: string
+  body: string
+  tags: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PromptTemplateInput {
+  title: string
+  body: string
+  tags: string[]
+}
+
+export interface Asset {
+  id: string
+  path: string
+  name: string
+  folder: string
+  width: number | null
+  height: number | null
+  size: number
+  importedAt: number
+  deletedAt: number | null
+}
+
+export interface AssetImportInput {
+  path: string
+  name?: string
+  folder: string
+}
+
+export interface AssetUpdateInput {
+  name: string
+  folder: string
+}

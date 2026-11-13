@@ -1,0 +1,423 @@
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+use crate::db::now;
+use crate::error::{AppError, AppResult};
+use crate::providers;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    Text2Image,
+    Image2Image,
+}
+
+impl TaskKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            TaskKind::Text2Image => "text2image",
+            TaskKind::Image2Image => "image2image",
+        }
+    }
+
+    fn parse(s: &str) -> AppResult<Self> {
+        match s {
+            "text2image" => Ok(TaskKind::Text2Image),
+            "image2image" => Ok(TaskKind::Image2Image),
+            other => Err(AppError::Invalid(format!("未知任务类型：{other}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl TaskStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            TaskStatus::Queued => "queued",
+            TaskStatus::Running => "running",
+            TaskStatus::Succeeded => "succeeded",
+            TaskStatus::Failed => "failed",
+            TaskStatus::Cancelled => "cancelled",
+        }
+    }
+
+    fn parse(s: &str) -> AppResult<Self> {
+        match s {
+            "queued" => Ok(TaskStatus::Queued),
+            "running" => Ok(TaskStatus::Running),
+            "succeeded" => Ok(TaskStatus::Succeeded),
+            "failed" => Ok(TaskStatus::Failed),
+            "cancelled" => Ok(TaskStatus::Cancelled),
+            other => Err(AppError::Invalid(format!("未知任务状态：{other}"))),
+        }
+    }
+
+    pub fn can_transition_to(self, next: TaskStatus) -> bool {
+        use TaskStatus::*;
+        matches!(
+            (self, next),
+            (Queued, Running)
+                | (Queued, Cancelled)
+                | (Running, Succeeded)
+                | (Running, Failed)
+                | (Running, Cancelled)
+                | (Failed, Queued)
+                | (Cancelled, Queued)
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub kind: TaskKind,
+    pub status: TaskStatus,
+    pub provider_id: String,
+    pub model: String,
+    pub prompt: String,
+    pub params: serde_json::Value,
+    pub reference_paths: Vec<String>,
+    pub result_paths: Vec<String>,
+    pub error: Option<String>,
+    pub attempts: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskInput {
+    pub kind: TaskKind,
+    pub provider_id: String,
+    pub model: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+    #[serde(default)]
+    pub reference_paths: Vec<String>,
+}
+
+#[cfg(test)]
+pub trait Runner {
+    fn run(&self, task: &Task) -> Result<Vec<String>, String>;
+}
+
+fn json_column<T: serde::de::DeserializeOwned>(row: &Row, idx: usize, name: &str) -> rusqlite::Result<T> {
+    let text: String = row.get(name)?;
+    serde_json::from_str(&text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
+    let kind_text: String = row.get("kind")?;
+    let status_text: String = row.get("status")?;
+    let kind = TaskKind::parse(&kind_text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let status = TaskStatus::parse(&status_text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(Task {
+        id: row.get("id")?,
+        kind,
+        status,
+        provider_id: row.get("provider_id")?,
+        model: row.get("model")?,
+        prompt: row.get("prompt")?,
+        params: json_column(row, 6, "params")?,
+        reference_paths: json_column(row, 7, "reference_paths")?,
+        result_paths: json_column(row, 8, "result_paths")?,
+        error: row.get("error")?,
+        attempts: row.get("attempts")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
+    if input.prompt.trim().is_empty() {
+        return Err(AppError::Invalid("提示词不能为空".into()));
+    }
+    if input.model.trim().is_empty() {
+        return Err(AppError::Invalid("请选择模型".into()));
+    }
+    match input.kind {
+        TaskKind::Image2Image if input.reference_paths.is_empty() => {
+            return Err(AppError::Invalid("图生图至少需要一张参考图".into()));
+        }
+        TaskKind::Text2Image if !input.reference_paths.is_empty() => {
+            return Err(AppError::Invalid("文生图不能包含参考图".into()));
+        }
+        _ => {}
+    }
+    let provider = providers::get(conn, &input.provider_id)?;
+    if !provider.models.is_empty() && !provider.models.contains(&input.model) {
+        return Err(AppError::Invalid("模型不在该平台的模型列表中".into()));
+    }
+    Ok(())
+}
+
+pub fn create(conn: &Connection, id: &str, input: TaskInput) -> AppResult<Task> {
+    validate(conn, &input)?;
+    let ts = now();
+    let params_text = if input.params.is_null() {
+        "{}".to_string()
+    } else {
+        input.params.to_string()
+    };
+    conn.execute(
+        "INSERT INTO tasks (id, kind, status, provider_id, model, prompt, params, reference_paths,
+                            result_paths, error, attempts, created_at, updated_at)
+         VALUES (?1, ?2, 'queued', ?3, ?4, ?5, ?6, ?7, '[]', NULL, 0, ?8, ?8)",
+        params![
+            id,
+            input.kind.as_str(),
+            input.provider_id,
+            input.model.trim(),
+            input.prompt.trim(),
+            params_text,
+            serde_json::to_string(&input.reference_paths).unwrap_or_else(|_| "[]".into()),
+            ts
+        ],
+    )?;
+    get(conn, id)
+}
+
+pub fn get(conn: &Connection, id: &str) -> AppResult<Task> {
+    conn.query_row("SELECT * FROM tasks WHERE id = ?1", params![id], row_to_task)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(format!("任务 {id}")))
+}
+
+pub fn list(conn: &Connection, status: Option<TaskStatus>) -> AppResult<Vec<Task>> {
+    let rows = match status {
+        Some(s) => {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM tasks WHERE status = ?1 ORDER BY created_at DESC, rowid DESC",
+            )?;
+            let v = stmt.query_map(params![s.as_str()], row_to_task)?;
+            v.collect::<rusqlite::Result<Vec<_>>>()?
+        }
+        None => {
+            let mut stmt = conn.prepare("SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC")?;
+            let v = stmt.query_map([], row_to_task)?;
+            v.collect::<rusqlite::Result<Vec<_>>>()?
+        }
+    };
+    Ok(rows)
+}
+
+pub fn next_queued(conn: &Connection) -> AppResult<Option<Task>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM tasks WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1",
+            [],
+            row_to_task,
+        )
+        .optional()?)
+}
+
+pub fn transition(
+    conn: &Connection,
+    id: &str,
+    next: TaskStatus,
+    error: Option<String>,
+) -> AppResult<Task> {
+    let task = get(conn, id)?;
+    if !task.status.can_transition_to(next) {
+        return Err(AppError::State(format!(
+            "{} 不能转为 {}",
+            task.status.as_str(),
+            next.as_str()
+        )));
+    }
+    let attempts = if next == TaskStatus::Running {
+        task.attempts + 1
+    } else {
+        task.attempts
+    };
+    let error = if next == TaskStatus::Failed { error } else { None };
+    conn.execute(
+        "UPDATE tasks SET status = ?2, attempts = ?3, error = ?4, updated_at = ?5 WHERE id = ?1",
+        params![id, next.as_str(), attempts, error, now()],
+    )?;
+    get(conn, id)
+}
+
+pub fn cancel(conn: &Connection, id: &str) -> AppResult<Task> {
+    transition(conn, id, TaskStatus::Cancelled, None)
+}
+
+pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
+    transition(conn, id, TaskStatus::Queued, None)
+}
+
+pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
+    let task = get(conn, id)?;
+    if task.status == TaskStatus::Running {
+        return Err(AppError::State("运行中的任务无法删除，请先取消".into()));
+    }
+    conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn claim_next(conn: &Connection) -> AppResult<Option<Task>> {
+    let Some(queued) = next_queued(conn)? else {
+        return Ok(None);
+    };
+    transition(conn, &queued.id, TaskStatus::Running, None).map(Some)
+}
+
+pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>) -> AppResult<Task> {
+    let current = get(conn, id)?;
+    if current.status == TaskStatus::Cancelled {
+        return Ok(current);
+    }
+    match outcome {
+        Ok(paths) => {
+            conn.execute(
+                "UPDATE tasks SET result_paths = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())],
+            )?;
+            transition(conn, id, TaskStatus::Succeeded, None)
+        }
+        Err(message) => transition(conn, id, TaskStatus::Failed, Some(message)),
+    }
+}
+
+#[cfg(test)]
+pub fn run_once(conn: &Connection, runner: &dyn Runner) -> AppResult<Option<Task>> {
+    let Some(running) = claim_next(conn)? else {
+        return Ok(None);
+    };
+    let outcome = runner.run(&running);
+    finish(conn, &running.id, outcome).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    struct Ok1;
+    impl Runner for Ok1 {
+        fn run(&self, _task: &Task) -> Result<Vec<String>, String> {
+            Ok(vec!["C:/out/1.png".into()])
+        }
+    }
+
+    struct Fail;
+    impl Runner for Fail {
+        fn run(&self, _task: &Task) -> Result<Vec<String>, String> {
+            Err("接口返回 500".into())
+        }
+    }
+
+    fn setup() -> Connection {
+        let conn = open_in_memory().unwrap();
+        providers::create(
+            &conn,
+            "p1",
+            providers::ProviderInput {
+                name: "平台".into(),
+                base_url: "https://api.example.com".into(),
+                models: vec!["img-1".into()],
+            },
+        )
+        .unwrap();
+        conn
+    }
+
+    fn text_input(prompt: &str) -> TaskInput {
+        TaskInput {
+            kind: TaskKind::Text2Image,
+            provider_id: "p1".into(),
+            model: "img-1".into(),
+            prompt: prompt.into(),
+            params: serde_json::Value::Null,
+            reference_paths: vec![],
+        }
+    }
+
+    #[test]
+    fn transition_table() {
+        use TaskStatus::*;
+        assert!(Queued.can_transition_to(Running));
+        assert!(Running.can_transition_to(Succeeded));
+        assert!(Failed.can_transition_to(Queued));
+        assert!(!Succeeded.can_transition_to(Queued));
+        assert!(!Queued.can_transition_to(Succeeded));
+        assert!(!Cancelled.can_transition_to(Running));
+    }
+
+    #[test]
+    fn validates_input() {
+        let conn = setup();
+        assert!(create(&conn, "t0", text_input("  ")).is_err());
+        assert!(create(&conn, "t0", TaskInput { model: "other".into(), ..text_input("a") }).is_err());
+        let i2i = TaskInput { kind: TaskKind::Image2Image, ..text_input("a") };
+        assert!(create(&conn, "t0", i2i).is_err());
+        assert!(create(&conn, "t0", text_input("a cat")).is_ok());
+    }
+
+    #[test]
+    fn run_success_sets_results() {
+        let conn = setup();
+        create(&conn, "t1", text_input("a")).unwrap();
+        let done = run_once(&conn, &Ok1).unwrap().unwrap();
+        assert_eq!(done.status, TaskStatus::Succeeded);
+        assert_eq!(done.result_paths, vec!["C:/out/1.png"]);
+        assert_eq!(done.attempts, 1);
+        assert!(run_once(&conn, &Ok1).unwrap().is_none());
+    }
+
+    #[test]
+    fn failure_then_retry() {
+        let conn = setup();
+        create(&conn, "t1", text_input("a")).unwrap();
+        let failed = run_once(&conn, &Fail).unwrap().unwrap();
+        assert_eq!(failed.status, TaskStatus::Failed);
+        assert_eq!(failed.error.as_deref(), Some("接口返回 500"));
+
+        let queued = retry(&conn, "t1").unwrap();
+        assert_eq!(queued.status, TaskStatus::Queued);
+        assert!(queued.error.is_none());
+
+        let ok = run_once(&conn, &Ok1).unwrap().unwrap();
+        assert_eq!(ok.status, TaskStatus::Succeeded);
+        assert_eq!(ok.attempts, 2);
+    }
+
+    #[test]
+    fn cancel_queued_skips_run() {
+        let conn = setup();
+        create(&conn, "t1", text_input("a")).unwrap();
+        create(&conn, "t2", text_input("b")).unwrap();
+        cancel(&conn, "t1").unwrap();
+        let next = run_once(&conn, &Ok1).unwrap().unwrap();
+        assert_eq!(next.id, "t2");
+        assert_eq!(get(&conn, "t1").unwrap().status, TaskStatus::Cancelled);
+    }
+
+    #[test]
+    fn fifo_order() {
+        let conn = setup();
+        create(&conn, "a", text_input("1")).unwrap();
+        create(&conn, "b", text_input("2")).unwrap();
+        assert_eq!(next_queued(&conn).unwrap().unwrap().id, "a");
+        assert_eq!(list(&conn, Some(TaskStatus::Queued)).unwrap().len(), 2);
+        delete(&conn, "a").unwrap();
+        assert_eq!(list(&conn, None).unwrap().len(), 1);
+    }
+}
