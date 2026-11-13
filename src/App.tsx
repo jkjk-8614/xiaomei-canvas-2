@@ -148,9 +148,11 @@ export function App() {
           <button
             type="button"
             className="footer-action"
-            onClick={() => setTab('generate')}
+            onClick={() =>
+              window.alert('当前已是小美画布 Next 最新版本 (v0.1.0)')
+            }
           >
-            ✨ 快速生图台
+            🔄 检查更新
           </button>
           <button
             type="button"
@@ -159,11 +161,18 @@ export function App() {
           >
             🔗 API 设置
           </button>
+          <button
+            type="button"
+            className={`footer-action ${tab === 'generate' ? 'active' : ''}`}
+            onClick={() => setTab('generate')}
+          >
+            ⚙️ 更多设置 ⌄
+          </button>
           <SidebarClock />
         </div>
       </aside>
 
-      <main className="main">
+      <main className={`main ${tab === 'canvas' ? 'main-canvas-bleed' : ''}`}>
         {bannerError && (
           <div className="banner-error" role="alert">
             <span>{bannerError}</span>

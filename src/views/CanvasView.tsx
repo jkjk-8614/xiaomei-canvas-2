@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
-  Controls,
+  BaseEdge,
+  EdgeLabelRenderer,
   Handle,
   MiniMap,
   Position,
   ReactFlow,
   addEdge,
+  getBezierPath,
   useEdgesState,
   useNodesState,
+  useReactFlow,
+  ReactFlowProvider,
   type Connection,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from '@xyflow/react'
@@ -19,20 +24,215 @@ import { api } from '../api'
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
 
-export interface PromptNodeData extends Record<string, unknown> {
-  text: string
-  onChange?: (id: string, patch: Record<string, unknown>) => void
-  onDelete?: (id: string) => void
+export type BlueprintKind =
+  | 'upload'
+  | 'paint'
+  | 'video'
+  | 'ai_render'
+  | 'one_click_clone'
+  | 'color_restore'
+  | 'camera_control'
+  | 'group_box'
+  | 'prompt_text'
+  | 'batch_gen'
+  | 'smart_chat'
+  | 'expert_team'
+  | 'compare_slider'
+  | 'sketch_board'
+  | 'comfy_flow'
+  | 'multi_table'
+  | 'video_timeline'
+  | 'product_guard'
+  | 'local_fusion'
+  | 'product_retouch'
+
+export interface NodeCatalogEntry {
+  kind: BlueprintKind
+  icon: string
+  title: string
+  subtitle: string
+  accent: string
+  engineType: 'uploadNode' | 'paintNode' | 'chatNode' | 'promptNode' | 'specialistNode'
 }
 
-export interface AssetNodeData extends Record<string, unknown> {
+const NODE_CATALOG: NodeCatalogEntry[] = [
+  {
+    kind: 'upload',
+    icon: '☁️',
+    title: '上传节点',
+    subtitle: '图片、影音、WPS / Office、PDF、XMind',
+    accent: '#475467',
+    engineType: 'uploadNode',
+  },
+  {
+    kind: 'paint',
+    icon: '🎨',
+    title: '绘画',
+    subtitle: '使用模型生成或编辑图片',
+    accent: '#0b6fa4',
+    engineType: 'paintNode',
+  },
+  {
+    kind: 'video',
+    icon: '🎞️',
+    title: '视频',
+    subtitle: '文生视频、图生视频和参考视频',
+    accent: '#7c3aed',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'ai_render',
+    icon: '✨',
+    title: 'AI 渲染',
+    subtitle: '白模、风格和产品参考，生成电商视觉',
+    accent: '#0b6fa4',
+    engineType: 'paintNode',
+  },
+  {
+    kind: 'one_click_clone',
+    icon: '❐',
+    title: '一键复刻',
+    subtitle: '用商品图替换版式模板中的商品',
+    accent: '#0b6fa4',
+    engineType: 'paintNode',
+  },
+  {
+    kind: 'color_restore',
+    icon: '🎨',
+    title: '色彩还原',
+    subtitle: '参考图调色，保留原有明暗',
+    accent: '#0891b2',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'camera_control',
+    icon: '⌖',
+    title: '视角控制',
+    subtitle: '内置相机控制，参考图可传递到绘画',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'group_box',
+    icon: '⊞',
+    title: '分组',
+    subtitle: '把提示词、图片、循环收进同一组',
+    accent: '#667085',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'prompt_text',
+    icon: '¶',
+    title: '提示词',
+    subtitle: '手写或用 LLM 生成文本',
+    accent: '#1f7a4c',
+    engineType: 'promptNode',
+  },
+  {
+    kind: 'batch_gen',
+    icon: '⇄',
+    title: '批量生成',
+    subtitle: '循环执行绘画节点，生成多张图片',
+    accent: '#0b6fa4',
+    engineType: 'paintNode',
+  },
+  {
+    kind: 'smart_chat',
+    icon: '🤖',
+    title: '智能对话',
+    subtitle: '持久分析节点；仅用于高级工作流',
+    accent: '#0b6fa4',
+    engineType: 'chatNode',
+  },
+  {
+    kind: 'expert_team',
+    icon: '品',
+    title: '专家协作',
+    subtitle: '在一个节点内连接多位 Skill 专家',
+    accent: '#15803d',
+    engineType: 'chatNode',
+  },
+  {
+    kind: 'compare_slider',
+    icon: '◫',
+    title: '对比',
+    subtitle: '滑动对比两张图片',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'sketch_board',
+    icon: '✒️',
+    title: '手绘板',
+    subtitle: '支持鼠绘、手写和数位板压感',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'comfy_flow',
+    icon: '☍',
+    title: 'ComfyUI',
+    subtitle: '调用本地工作流，接入上游素材',
+    accent: '#ea580c',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'multi_table',
+    icon: '田',
+    title: '多维表格',
+    subtitle: '整理商品、镜头和提示词数据',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'video_timeline',
+    icon: '🎬',
+    title: '视频时间线',
+    subtitle: '编排画面、配音、字幕并导出成片',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'product_guard',
+    icon: '🛡️',
+    title: '产品保护',
+    subtitle: '保护产品形状、文字和花纹',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'local_fusion',
+    icon: '⬚',
+    title: '智能局部融合',
+    subtitle: '修好局部，再无缝融回完整原图',
+    accent: '#475467',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'product_retouch',
+    icon: '✦',
+    title: '产品精修',
+    subtitle: '连接商品图，优化材质、光影与清晰度',
+    accent: '#0b6fa4',
+    engineType: 'paintNode',
+  },
+]
+
+export interface UploadNodeData extends Record<string, unknown> {
   path: string
   label: string
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onDelete?: (id: string) => void
 }
 
+export interface PromptNodeData extends Record<string, unknown> {
+  text: string
+  onChange?: (id: string, patch: Record<string, unknown>) => void
+  onDelete?: (id: string) => void
+}
+
 export interface ChatNodeData extends Record<string, unknown> {
+  title?: string
   systemPrompt: string
   userPrompt: string
   outputText: string
@@ -46,10 +246,13 @@ export interface ChatNodeData extends Record<string, unknown> {
   onDelete?: (id: string) => void
 }
 
-export interface GeneratorNodeData extends Record<string, unknown> {
+export interface PaintNodeData extends Record<string, unknown> {
+  title?: string
+  subtitle?: string
   providerId: string
   model: string
   size: string
+  ratioLabel?: string
   n: number
   extraPrompt: string
   lastTaskId?: string
@@ -58,7 +261,24 @@ export interface GeneratorNodeData extends Record<string, unknown> {
   onDelete?: (id: string) => void
 }
 
-const SIZE_OPTIONS = ['1024x1024', '1536x1024', '1024x1536', '512x512']
+export interface SpecialistNodeData extends Record<string, unknown> {
+  kind: BlueprintKind
+  title: string
+  subtitle: string
+  icon: string
+  note: string
+  compareValue?: number
+  linkedImagePaths?: string[]
+  onChange?: (id: string, patch: Record<string, unknown>) => void
+  onDelete?: (id: string) => void
+}
+
+const SIZE_PRESETS: Array<{ label: string; size: string }> = [
+  { label: '1:1 · 4K', size: '1024x1024' },
+  { label: '3:2 · 横版', size: '1536x1024' },
+  { label: '2:3 · 竖版', size: '1024x1536' },
+  { label: '1:1 · 标准', size: '512x512' },
+]
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   queued: '排队中',
@@ -68,16 +288,117 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消',
 }
 
+function RemovableEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  style,
+  markerEnd,
+  data,
+}: EdgeProps) {
+  const [edgePath, labelX, labelY] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+  })
+  const onRemove = (data as { onRemove?: (edgeId: string) => void } | undefined)?.onRemove
+
+  return (
+    <>
+      <BaseEdge path={edgePath} markerEnd={markerEnd} style={style} />
+      <EdgeLabelRenderer>
+        <button
+          type="button"
+          className="edge-remove-btn nodrag nopan"
+          style={{
+            transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+          }}
+          title="断开连线"
+          onClick={(e) => {
+            e.stopPropagation()
+            onRemove?.(id)
+          }}
+        >
+          ×
+        </button>
+      </EdgeLabelRenderer>
+    </>
+  )
+}
+
+function UploadNodeCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
+  const { imageCache, pickImageFiles, ensureImageUrl } = useWorkbench()
+
+  useEffect(() => {
+    if (data.path) {
+      void ensureImageUrl(data.path)
+    }
+  }, [data.path, ensureImageUrl])
+
+  async function handlePick() {
+    const picked = await pickImageFiles(false)
+    if (picked[0]) {
+      const name = picked[0].split(/[\\/]/).pop() ?? picked[0]
+      data.onChange?.(id, { path: picked[0], label: name })
+    }
+  }
+
+  return (
+    <div className="xm-node upload-node-card">
+      <div className="xm-node-header">
+        <span>上传节点</span>
+        <button
+          type="button"
+          className="node-close nodrag"
+          onClick={() => data.onDelete?.(id)}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="upload-dropzone nodrag" onClick={handlePick}>
+        {data.path && imageCache[data.path] ? (
+          <img src={imageCache[data.path]} alt={data.label} className="upload-preview-img" />
+        ) : (
+          <>
+            <div className="upload-circle-icon">☁️</div>
+            <strong>上传节点</strong>
+            <span>点击/拖入图片、影音或策划文件</span>
+          </>
+        )}
+      </div>
+
+      <div className="xm-node-foot">
+        {data.label || '点击/拖入图片、影音或策划文件'}
+      </div>
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="image"
+        className="xm-handle"
+      />
+    </div>
+  )
+}
+
 function PromptNodeCard({ id, data }: NodeProps<Node<PromptNodeData>>) {
   const { prompts } = useWorkbench()
 
   return (
-    <div className="flow-card prompt-card">
-      <div className="flow-card-head">
-        <strong>提示词节点</strong>
+    <div className="xm-node prompt-node-card">
+      <div className="xm-node-header">
+        <span>¶ 提示词</span>
         <button
           type="button"
-          className="btn small danger nodrag"
+          className="node-close nodrag"
           onClick={() => data.onDelete?.(id)}
         >
           ×
@@ -92,7 +413,7 @@ function PromptNodeCard({ id, data }: NodeProps<Node<PromptNodeData>>) {
             if (tpl) data.onChange?.(id, { text: tpl.body })
           }}
         >
-          <option value="">套用提示词模板…</option>
+          <option value="">从提示词库套用…</option>
           {prompts.map((p) => (
             <option key={p.id} value={p.id}>
               {p.title}
@@ -105,92 +426,13 @@ function PromptNodeCard({ id, data }: NodeProps<Node<PromptNodeData>>) {
         rows={4}
         value={data.text ?? ''}
         onChange={(e) => data.onChange?.(id, { text: e.target.value })}
-        placeholder="输入画面描述，连线到生图节点…"
+        placeholder="手写或用 LLM 生成文本…"
       />
       <Handle
         type="source"
         position={Position.Right}
         id="prompt"
-        className="handle-prompt"
-      />
-    </div>
-  )
-}
-
-function AssetNodeCard({ id, data }: NodeProps<Node<AssetNodeData>>) {
-  const { assets, imageCache, pickImageFiles, ensureImageUrl } = useWorkbench()
-  const activeAssets = assets.filter((a) => a.deletedAt === null)
-
-  useEffect(() => {
-    if (data.path) {
-      void ensureImageUrl(data.path)
-    }
-  }, [data.path, ensureImageUrl])
-
-  return (
-    <div className="flow-card asset-card">
-      <div className="flow-card-head">
-        <strong>参考图节点</strong>
-        <button
-          type="button"
-          className="btn small danger nodrag"
-          onClick={() => data.onDelete?.(id)}
-        >
-          ×
-        </button>
-      </div>
-
-      <div className="row">
-        <button
-          type="button"
-          className="btn small primary nodrag"
-          onClick={async () => {
-            const picked = await pickImageFiles(false)
-            if (picked[0]) {
-              const name = picked[0].split(/[\\/]/).pop() ?? picked[0]
-              data.onChange?.(id, { path: picked[0], label: name })
-            }
-          }}
-        >
-          浏览本地图片…
-        </button>
-        {activeAssets.length > 0 && (
-          <select
-            className="nodrag"
-            value=""
-            onChange={(e) => {
-              const chosen = activeAssets.find((a) => a.path === e.target.value)
-              if (chosen) {
-                data.onChange?.(id, { path: chosen.path, label: chosen.name })
-              }
-            }}
-          >
-            <option value="">从素材库选…</option>
-            {activeAssets.map((a) => (
-              <option key={a.id} value={a.path}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {data.path ? (
-        <div className="asset-node-preview">
-          {imageCache[data.path] && (
-            <img src={imageCache[data.path]} alt={data.label} className="thumb" />
-          )}
-          <div className="mono muted">{data.label || data.path}</div>
-        </div>
-      ) : (
-        <div className="muted">尚未选择参考图</div>
-      )}
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="image"
-        className="handle-image"
+        className="xm-handle"
       />
     </div>
   )
@@ -217,31 +459,31 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
   }
 
   return (
-    <div className="flow-card chat-card">
+    <div className="xm-node chat-node-card">
       <Handle
         type="target"
         position={Position.Left}
         id="image"
-        style={{ top: '22%' }}
-        className="handle-image"
+        style={{ top: '42%' }}
+        className="xm-handle"
       />
       <Handle
         type="target"
         position={Position.Left}
         id="prompt"
-        style={{ top: '52%' }}
-        className="handle-prompt"
+        style={{ top: '65%' }}
+        className="xm-handle"
       />
 
-      <div className="flow-card-head">
+      <div className="xm-node-header">
         <div className="row">
-          <strong>🤖 智能对话</strong>
+          <span>🤖 {data.title || '智能对话'}</span>
         </div>
         <div className="row">
-          <span className="pill-subtle">从画布选择</span>
+          <span className="pill-outline">从画布选择</span>
           <button
             type="button"
-            className="btn small danger nodrag"
+            className="node-close nodrag"
             onClick={() => data.onDelete?.(id)}
           >
             ×
@@ -263,12 +505,13 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         </div>
       )}
 
-      <div className="chat-skill-bar nodrag">
+      <div className="chat-tool-pills nodrag">
         <button
           type="button"
-          className="btn small"
+          className="tool-pill-btn"
           onClick={() => {
-            const polish = skills.find((s) => s.id === 'skill-prompt-polish') ?? skills[0]
+            const polish =
+              skills.find((s) => s.id === 'skill-prompt-polish') ?? skills[0]
             if (polish) {
               data.onChange?.(id, { systemPrompt: polish.systemPrompt })
             }
@@ -278,7 +521,7 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         </button>
 
         <select
-          className="skill-select"
+          className="tool-pill-select"
           value=""
           onChange={(e) => {
             const chosen = skills.find((s) => s.id === e.target.value)
@@ -287,7 +530,7 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
             }
           }}
         >
-          <option value="">📦 Skill 库 ({skills.length})</option>
+          <option value="">📦 Skill 库</option>
           {skills.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -295,15 +538,15 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
           ))}
         </select>
 
-        <button type="button" className="btn small" onClick={handleSaveSkill}>
-          ＋ 安装 Skill
+        <button type="button" className="tool-pill-btn" onClick={handleSaveSkill}>
+          📥 安装 Skill
         </button>
       </div>
 
-      <label className="field">
-        <span>系统提示词</span>
+      <label className="xm-field">
+        <span>元提示词</span>
         <textarea
-          className="nodrag"
+          className="nodrag gray-box"
           rows={2}
           value={data.systemPrompt ?? ''}
           onChange={(e) => data.onChange?.(id, { systemPrompt: e.target.value })}
@@ -311,36 +554,38 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         />
       </label>
 
-      <label className="field">
+      <label className="xm-field">
         <span>用户要求</span>
         <textarea
-          className="nodrag"
+          className="nodrag gray-box"
           rows={2}
           value={data.userPrompt ?? ''}
           onChange={(e) => data.onChange?.(id, { userPrompt: e.target.value })}
-          placeholder="例如：把图1的相框换成图2的相框，其他不变"
+          placeholder="输入要求，或连接文件 / 提示词 / 智能对话节点"
         />
       </label>
 
-      <label className="field">
+      <label className="xm-field">
         <span>输出内容</span>
         <textarea
-          className="nodrag chat-output-box"
+          className="nodrag white-box"
           rows={6}
           value={data.outputText ?? ''}
           onChange={(e) => data.onChange?.(id, { outputText: e.target.value })}
-          placeholder="运行后在此显示模型对比分析方案与修改后的提示词…"
+          placeholder="运行后输出到这里"
         />
       </label>
 
-      <div className="row between">
+      <div className="row between" style={{ marginTop: 2 }}>
         <div className="row">
           <span className="muted">下游输出</span>
-          <div className="segmented nodrag">
+          <div className="mode-toggle nodrag">
             <button
               type="button"
               className={mode === 'text_and_image' ? 'active' : ''}
-              onClick={() => data.onChange?.(id, { downstreamMode: 'text_and_image' })}
+              onClick={() =>
+                data.onChange?.(id, { downstreamMode: 'text_and_image' })
+              }
             >
               文本 + 图片
             </button>
@@ -349,14 +594,18 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
               className={mode === 'text_only' ? 'active' : ''}
               onClick={() => data.onChange?.(id, { downstreamMode: 'text_only' })}
             >
-              仅文本
+              T 仅文本
             </button>
           </div>
         </div>
-        <span className="muted">参考图 {linkedImages.length} 张图片</span>
+        <span className="muted">
+          {linkedImages.length > 0
+            ? `参考图 ${linkedImages.length} 张图片`
+            : '当前无可传图片'}
+        </span>
       </div>
 
-      <div className="two-col nodrag">
+      <div className="chat-bottom-bar nodrag">
         <select
           value={activeProvider?.id ?? ''}
           onChange={(e) => {
@@ -367,7 +616,7 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
             })
           }}
         >
-          {providers.length === 0 && <option value="">未配置平台</option>}
+          {providers.length === 0 && <option value="">选择平台…</option>}
           {providers.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -390,218 +639,331 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
           <input
             value={data.model ?? ''}
             onChange={(e) => data.onChange?.(id, { model: e.target.value })}
-            placeholder="输入对话模型名"
+            placeholder="模型名称"
           />
         )}
-      </div>
 
-      <button
-        type="button"
-        className="btn dark-run nodrag"
-        disabled={data.running}
-        onClick={() => data.onRunChat?.(id)}
-      >
-        {data.running ? '正在分析…' : '▷ 运行'}
-      </button>
+        <button
+          type="button"
+          className="btn dark-run"
+          disabled={data.running}
+          onClick={() => data.onRunChat?.(id)}
+        >
+          {data.running ? '运行中…' : '▷ 运行'}
+        </button>
+      </div>
 
       <Handle
         type="source"
         position={Position.Right}
         id="prompt"
         style={{ top: '42%' }}
-        className="handle-prompt"
+        className="xm-handle"
       />
       <Handle
         type="source"
         position={Position.Right}
         id="image"
-        style={{ top: '72%' }}
-        className="handle-image"
+        style={{ top: '68%' }}
+        className="xm-handle"
       />
     </div>
   )
 }
 
-function GeneratorNodeCard({ id, data }: NodeProps<Node<GeneratorNodeData>>) {
-  const { providers, tasks, imageCache } = useWorkbench()
+function PaintNodeCard({ id, data, selected }: NodeProps<Node<PaintNodeData>>) {
+  const { providers, tasks, prompts, imageCache } = useWorkbench()
   const activeProvider =
     providers.find((p) => p.id === data.providerId) ?? providers[0]
   const models = activeProvider?.models ?? []
   const linkedTask = tasks.find((t) => t.id === data.lastTaskId)
+  const firstResult = linkedTask?.resultPaths[0]
 
   return (
-    <div className="flow-card generator-card">
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="prompt"
-        style={{ top: '34%' }}
-        className="handle-prompt"
-      />
+    <div className="paint-node-wrapper">
+      <div className={`xm-node paint-node-card ${selected ? 'selected-ring' : ''}`}>
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="prompt"
+          style={{ top: '38%' }}
+          className="xm-handle"
+        />
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="image"
+          style={{ top: '66%' }}
+          className="xm-handle"
+        />
+
+        <div className="xm-node-header">
+          <span>{data.title || '绘画'}</span>
+          <button
+            type="button"
+            className="node-close nodrag"
+            onClick={() => data.onDelete?.(id)}
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="paint-stage-box">
+          {firstResult && imageCache[firstResult] ? (
+            <img
+              src={imageCache[firstResult]}
+              alt="绘画结果"
+              className="paint-result-img"
+            />
+          ) : (
+            <>
+              <div className="paint-circle-icon">🎨</div>
+              <strong>{data.title || '绘画'}</strong>
+              <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
+            </>
+          )}
+        </div>
+
+        <div className="xm-node-foot row between">
+          <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
+          {linkedTask && (
+            <span className={`badge status-${linkedTask.status}`}>
+              {STATUS_LABEL[linkedTask.status]}
+            </span>
+          )}
+        </div>
+
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="image"
+          className="xm-handle"
+        />
+      </div>
+
+      {/* 图2 右下角同款：关联在绘画节点下方的悬浮提示词与参数输入舱 */}
+      <div className="paint-composer nodrag">
+        <div className="composer-top-row">
+          <span className="muted">
+            {linkedTask?.error ? (
+              <span className="error-line">{linkedTask.error}</span>
+            ) : (
+              ''
+            )}
+          </span>
+          <span className="pill-outline">从画布选择</span>
+        </div>
+
+        <div className="composer-textarea-wrap">
+          <textarea
+            rows={3}
+            value={data.extraPrompt ?? ''}
+            onChange={(e) => data.onChange?.(id, { extraPrompt: e.target.value })}
+            placeholder="描述你想生成或编辑的图片..."
+          />
+          {prompts.length > 0 && (
+            <select
+              className="composer-tpl-btn"
+              title="从收藏提示词库选择"
+              value=""
+              onChange={(e) => {
+                const chosen = prompts.find((p) => p.id === e.target.value)
+                if (chosen) data.onChange?.(id, { extraPrompt: chosen.body })
+              }}
+            >
+              <option value="">📚</option>
+              {prompts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="composer-bottom-bar">
+          <div className="row">
+            <select
+              className="composer-pill-select"
+              value={activeProvider?.id ?? ''}
+              onChange={(e) => {
+                const p = providers.find((item) => item.id === e.target.value)
+                data.onChange?.(id, {
+                  providerId: e.target.value,
+                  model: p?.models[0] ?? '',
+                })
+              }}
+            >
+              {providers.length === 0 && <option value="">未设平台</option>}
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+
+            {models.length > 0 ? (
+              <select
+                className="composer-pill-select"
+                value={data.model || models[0]}
+                onChange={(e) => data.onChange?.(id, { model: e.target.value })}
+              >
+                {models.map((m) => (
+                  <option key={m} value={m}>
+                    ✨ {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="composer-pill-input"
+                value={data.model ?? ''}
+                onChange={(e) => data.onChange?.(id, { model: e.target.value })}
+                placeholder="✨ 输入模型名"
+              />
+            )}
+
+            <select
+              className="composer-pill-select"
+              value={data.size || '1024x1024'}
+              onChange={(e) => data.onChange?.(id, { size: e.target.value })}
+            >
+              {SIZE_PRESETS.map((preset) => (
+                <option key={preset.size} value={preset.size}>
+                  ⚙️ 参数 {preset.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="composer-pill-select"
+              value={data.n ?? 1}
+              onChange={(e) =>
+                data.onChange?.(id, { n: Number(e.target.value) || 1 })
+              }
+            >
+              {[1, 2, 3, 4].map((count) => (
+                <option key={count} value={count}>
+                  ❐ {count}张
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="row">
+            <button
+              type="button"
+              className="composer-go-btn"
+              title="立即生成"
+              onClick={() => data.onRun?.(id)}
+            >
+              ✨
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SpecialistNodeCard({ id, data }: NodeProps<Node<SpecialistNodeData>>) {
+  const { imageCache } = useWorkbench()
+  const linked = data.linkedImagePaths ?? []
+
+  return (
+    <div className="xm-node specialist-node-card">
       <Handle
         type="target"
         position={Position.Left}
         id="image"
-        style={{ top: '68%' }}
-        className="handle-image"
+        style={{ top: '40%' }}
+        className="xm-handle"
+      />
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="prompt"
+        style={{ top: '70%' }}
+        className="xm-handle"
       />
 
-      <div className="flow-card-head">
-        <strong>生图执行节点</strong>
+      <div className="xm-node-header">
+        <span>
+          {data.icon} {data.title}
+        </span>
         <button
           type="button"
-          className="btn small danger nodrag"
+          className="node-close nodrag"
           onClick={() => data.onDelete?.(id)}
         >
           ×
         </button>
       </div>
 
-      <label className="field">
-        <span>平台</span>
-        <select
-          className="nodrag"
-          value={activeProvider?.id ?? ''}
-          onChange={(e) => {
-            const p = providers.find((item) => item.id === e.target.value)
-            data.onChange?.(id, {
-              providerId: e.target.value,
-              model: p?.models[0] ?? '',
-            })
-          }}
-        >
-          {providers.length === 0 && <option value="">请先在设置页添加平台</option>}
-          {providers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="muted">{data.subtitle}</div>
 
-      <label className="field">
-        <span>模型</span>
-        {models.length > 0 ? (
-          <select
-            className="nodrag"
-            value={data.model || models[0]}
-            onChange={(e) => data.onChange?.(id, { model: e.target.value })}
-          >
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        ) : (
+      {data.kind === 'compare_slider' && linked.length >= 2 ? (
+        <div className="nodrag stack">
+          <div className="thumb-row">
+            {linked.slice(0, 2).map((p, idx) =>
+              imageCache[p] ? (
+                <img key={p} src={imageCache[p]} alt={`对比${idx + 1}`} className="thumb" />
+              ) : null,
+            )}
+          </div>
           <input
-            className="nodrag"
-            value={data.model ?? ''}
-            onChange={(e) => data.onChange?.(id, { model: e.target.value })}
-            placeholder="输入模型名"
-          />
-        )}
-      </label>
-
-      <div className="two-col">
-        <label className="field">
-          <span>尺寸</span>
-          <select
-            className="nodrag"
-            value={data.size || '1024x1024'}
-            onChange={(e) => data.onChange?.(id, { size: e.target.value })}
-          >
-            {SIZE_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>张数</span>
-          <input
-            className="nodrag"
-            type="number"
-            min={1}
-            max={4}
-            value={data.n ?? 1}
+            type="range"
+            min={0}
+            max={100}
+            value={data.compareValue ?? 50}
             onChange={(e) =>
-              data.onChange?.(id, {
-                n: Math.max(1, Math.min(4, Number(e.target.value) || 1)),
-              })
+              data.onChange?.(id, { compareValue: Number(e.target.value) })
             }
           />
-        </label>
-      </div>
-
-      <label className="field">
-        <span>补充提示词（自动与上游合并）</span>
-        <input
-          className="nodrag"
-          value={data.extraPrompt ?? ''}
-          onChange={(e) => data.onChange?.(id, { extraPrompt: e.target.value })}
-          placeholder="可选补充细节…"
-        />
-      </label>
-
-      <button
-        type="button"
-        className="btn primary nodrag"
-        onClick={() => data.onRun?.(id)}
-      >
-        运行生图节点
-      </button>
-
-      {linkedTask && (
-        <div className="node-result">
-          <div className="row between">
-            <span className={`badge status-${linkedTask.status}`}>
-              {STATUS_LABEL[linkedTask.status]}
-            </span>
-            <span className="muted mono">{linkedTask.model}</span>
-          </div>
-          {linkedTask.error && <p className="error-line">{linkedTask.error}</p>}
-          {linkedTask.resultPaths.length > 0 && (
-            <div className="thumb-row">
-              {linkedTask.resultPaths.map((p) =>
-                imageCache[p] ? (
-                  <img key={p} src={imageCache[p]} alt="生成结果" className="thumb" />
-                ) : (
-                  <span key={p} className="mono muted">
-                    {p}
-                  </span>
-                ),
-              )}
-            </div>
-          )}
         </div>
+      ) : (
+        <textarea
+          className="nodrag gray-box"
+          rows={3}
+          value={data.note ?? ''}
+          onChange={(e) => data.onChange?.(id, { note: e.target.value })}
+          placeholder={`配置「${data.title}」节点的参数、镜头或表格数据，将自动传递到下游绘画节点…`}
+        />
       )}
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="prompt"
+        style={{ top: '45%' }}
+        className="xm-handle"
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="image"
+        style={{ top: '75%' }}
+        className="xm-handle"
+      />
     </div>
   )
 }
 
 const DEFAULT_NODES: Node[] = [
   {
-    id: 'asset-1',
-    type: 'assetNode',
-    position: { x: 60, y: 60 },
-    data: { path: '', label: '参考图 1' },
-  },
-  {
-    id: 'asset-2',
-    type: 'assetNode',
-    position: { x: 60, y: 310 },
-    data: { path: '', label: '参考图 2' },
+    id: 'upload-1',
+    type: 'uploadNode',
+    position: { x: 40, y: 70 },
+    data: { path: '', label: '' },
   },
   {
     id: 'chat-1',
     type: 'chatNode',
-    position: { x: 400, y: 60 },
+    position: { x: 380, y: 60 },
     data: {
-      systemPrompt:
-        '你是资深商业视觉修图总监。请对比输入的多张参考图，分为「一、画面修改方案解析」和「二、可直接用于生图的完整提示词」两部分输出。',
-      userPrompt: '把图1的相框换成图2的相框，其他不变',
+      title: '智能对话',
+      systemPrompt: '设定身份、规则和输出格式',
+      userPrompt: '',
       outputText: '',
       downstreamMode: 'text_and_image',
       providerId: '',
@@ -609,10 +971,12 @@ const DEFAULT_NODES: Node[] = [
     },
   },
   {
-    id: 'gen-1',
-    type: 'generatorNode',
-    position: { x: 820, y: 120 },
+    id: 'paint-1',
+    type: 'paintNode',
+    position: { x: 860, y: 120 },
     data: {
+      title: '绘画',
+      subtitle: '使用模型生成或编辑图片',
       providerId: '',
       model: '',
       size: '1024x1024',
@@ -624,42 +988,28 @@ const DEFAULT_NODES: Node[] = [
 
 const DEFAULT_EDGES: Edge[] = [
   {
-    id: 'e-a1-chat',
-    source: 'asset-1',
+    id: 'e-upload-chat',
+    type: 'removable',
+    source: 'upload-1',
     sourceHandle: 'image',
     target: 'chat-1',
     targetHandle: 'image',
-    animated: true,
   },
   {
-    id: 'e-a2-chat',
-    source: 'asset-2',
-    sourceHandle: 'image',
-    target: 'chat-1',
-    targetHandle: 'image',
-    animated: true,
-  },
-  {
-    id: 'e-chat-gen-prompt',
+    id: 'e-chat-paint',
+    type: 'removable',
     source: 'chat-1',
     sourceHandle: 'prompt',
-    target: 'gen-1',
+    target: 'paint-1',
     targetHandle: 'prompt',
-    animated: true,
-  },
-  {
-    id: 'e-chat-gen-img',
-    source: 'chat-1',
-    sourceHandle: 'image',
-    target: 'gen-1',
-    targetHandle: 'image',
-    animated: true,
   },
 ]
 
-export function CanvasView() {
+function CanvasStageInner() {
   const {
     providers,
+    tasks,
+    prompts,
     canvases,
     refreshTasks,
     refreshCanvases,
@@ -669,19 +1019,36 @@ export function CanvasView() {
     runMultimodalChat,
   } = useWorkbench()
 
+  const reactFlow = useReactFlow()
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(DEFAULT_NODES)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(DEFAULT_EDGES)
+
   const [showListModal, setShowListModal] = useState(false)
+  const [showPickerModal, setShowPickerModal] = useState(false)
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false)
+  const [showLogsModal, setShowLogsModal] = useState(false)
+  const [showFavoritesModal, setShowFavoritesModal] = useState(false)
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState('')
+  const [zoomPercent, setZoomPercent] = useState(100)
   const loadedRef = useRef(false)
 
   const nodeTypes = useMemo(
     () => ({
+      uploadNode: UploadNodeCard,
+      assetNode: UploadNodeCard,
       promptNode: PromptNodeCard,
-      assetNode: AssetNodeCard,
       chatNode: ChatNodeCard,
-      generatorNode: GeneratorNodeCard,
+      paintNode: PaintNodeCard,
+      generatorNode: PaintNodeCard,
+      specialistNode: SpecialistNodeCard,
+    }),
+    [],
+  )
+
+  const edgeTypes = useMemo(
+    () => ({
+      removable: RemovableEdge,
     }),
     [],
   )
@@ -707,6 +1074,13 @@ export function CanvasView() {
     [setNodes, setEdges],
   )
 
+  const removeEdgeById = useCallback(
+    (edgeId: string) => {
+      setEdges((curr) => curr.filter((e) => e.id !== edgeId))
+    },
+    [setEdges],
+  )
+
   const collectUpstreamForNode = useCallback(
     (targetId: string) => {
       const incoming = edges.filter((e) => e.target === targetId)
@@ -719,9 +1093,12 @@ export function CanvasView() {
         if (src.type === 'promptNode') {
           const t = String((src.data as PromptNodeData).text ?? '').trim()
           if (t) promptParts.push(t)
-        } else if (src.type === 'assetNode') {
-          const p = String((src.data as AssetNodeData).path ?? '').trim()
+        } else if (src.type === 'uploadNode' || src.type === 'assetNode') {
+          const p = String((src.data as UploadNodeData).path ?? '').trim()
           if (p && !imagePaths.includes(p)) imagePaths.push(p)
+        } else if (src.type === 'specialistNode') {
+          const note = String((src.data as SpecialistNodeData).note ?? '').trim()
+          if (note) promptParts.push(note)
         } else if (src.type === 'chatNode') {
           const cData = src.data as ChatNodeData
           const out = String(cData.outputText || cData.userPrompt || '').trim()
@@ -730,8 +1107,8 @@ export function CanvasView() {
             const chatIncoming = edges.filter((e) => e.target === src.id)
             for (const ce of chatIncoming) {
               const cSrc = nodes.find((n) => n.id === ce.source)
-              if (cSrc?.type === 'assetNode') {
-                const p = String((cSrc.data as AssetNodeData).path ?? '').trim()
+              if (cSrc?.type === 'uploadNode' || cSrc?.type === 'assetNode') {
+                const p = String((cSrc.data as UploadNodeData).path ?? '').trim()
                 if (p && !imagePaths.includes(p)) imagePaths.push(p)
               }
             }
@@ -774,12 +1151,12 @@ export function CanvasView() {
     [nodes, providers, collectUpstreamForNode, patchNodeData, runMultimodalChat],
   )
 
-  const runGeneratorNode = useCallback(
-    async (genId: string) => {
-      const target = nodes.find((n) => n.id === genId)
+  const runPaintNode = useCallback(
+    async (paintId: string) => {
+      const target = nodes.find((n) => n.id === paintId)
       if (!target) return
-      const { promptParts, imagePaths } = collectUpstreamForNode(genId)
-      const gData = target.data as GeneratorNodeData
+      const { promptParts, imagePaths } = collectUpstreamForNode(paintId)
+      const gData = target.data as PaintNodeData
       if (gData.extraPrompt?.trim()) {
         promptParts.push(gData.extraPrompt.trim())
       }
@@ -798,7 +1175,7 @@ export function CanvasView() {
           params: { size: gData.size || '1024x1024', n: gData.n || 1 },
           referencePaths: imagePaths,
         })
-        patchNodeData(genId, { lastTaskId: created.id })
+        patchNodeData(paintId, { lastTaskId: created.id })
         await refreshTasks()
       } catch (err) {
         useWorkbench.setState({
@@ -823,7 +1200,7 @@ export function CanvasView() {
           }
         }
       } catch {
-        // ignore broken graph cache
+        // ignore broken cache
       } finally {
         loadedRef.current = true
       }
@@ -843,7 +1220,14 @@ export function CanvasView() {
         delete rest.running
         return { ...n, data: rest }
       })
-      const json = JSON.stringify({ nodes: serializableNodes, edges })
+      const serializableEdges = edges.map((e) => {
+        const { data: _d, ...rest } = e
+        return rest
+      })
+      const json = JSON.stringify({
+        nodes: serializableNodes,
+        edges: serializableEdges,
+      })
       void api.saveCanvasGraph(json)
       if (activeCanvasId) {
         void api.updateCanvasGraph(activeCanvasId, json)
@@ -855,81 +1239,126 @@ export function CanvasView() {
   const decoratedNodes = useMemo(
     () =>
       nodes.map((n) => {
-        const linkedImagePaths =
-          n.type === 'chatNode'
-            ? edges
-                .filter((e) => e.target === n.id)
-                .map((e) => nodes.find((src) => src.id === e.source))
-                .filter((src): src is Node => src?.type === 'assetNode')
-                .map((src) => String((src.data as AssetNodeData).path ?? '').trim())
-                .filter(Boolean)
-            : undefined
+        const linkedImagePaths = edges
+          .filter((e) => e.target === n.id)
+          .map((e) => nodes.find((src) => src.id === e.source))
+          .filter(
+            (src): src is Node =>
+              src?.type === 'uploadNode' || src?.type === 'assetNode',
+          )
+          .map((src) => String((src.data as UploadNodeData).path ?? '').trim())
+          .filter(Boolean)
+
         return {
           ...n,
           data: {
             ...n.data,
             linkedImagePaths,
             onChange: patchNodeData,
-            onRun: runGeneratorNode,
+            onRun: runPaintNode,
             onRunChat: runChatNode,
             onDelete: deleteNode,
           },
         }
       }),
-    [nodes, edges, patchNodeData, runGeneratorNode, runChatNode, deleteNode],
+    [nodes, edges, patchNodeData, runPaintNode, runChatNode, deleteNode],
+  )
+
+  const decoratedEdges = useMemo(
+    () =>
+      edges.map((e) => ({
+        ...e,
+        type: 'removable',
+        data: { onRemove: removeEdgeById },
+      })),
+    [edges, removeEdgeById],
   )
 
   const onConnect = useCallback(
     (connection: Connection) =>
-      setEdges((eds) => addEdge({ ...connection, animated: true }, eds)),
+      setEdges((eds) =>
+        addEdge({ ...connection, type: 'removable' }, eds),
+      ),
     [setEdges],
   )
 
-  function addNode(kind: 'promptNode' | 'assetNode' | 'chatNode' | 'generatorNode') {
-    const id = `${kind}-${Date.now().toString(36)}`
-    const offset = (nodes.length % 5) * 32
-    const base: Node =
-      kind === 'promptNode'
-        ? {
-            id,
-            type: 'promptNode',
-            position: { x: 80 + offset, y: 90 + offset },
-            data: { text: '' },
-          }
-        : kind === 'assetNode'
-          ? {
-              id,
-              type: 'assetNode',
-              position: { x: 80 + offset, y: 320 + offset },
-              data: { path: '', label: '' },
-            }
-          : kind === 'chatNode'
-            ? {
-                id,
-                type: 'chatNode',
-                position: { x: 380 + offset, y: 80 + offset },
-                data: {
-                  systemPrompt: '设定身份、规则和输出格式',
-                  userPrompt: '',
-                  outputText: '',
-                  downstreamMode: 'text_and_image',
-                  providerId: providers[0]?.id ?? '',
-                  model: providers[0]?.models[0] ?? '',
-                },
-              }
-            : {
-                id,
-                type: 'generatorNode',
-                position: { x: 780 + offset, y: 150 + offset },
-                data: {
-                  providerId: providers[0]?.id ?? '',
-                  model: providers[0]?.models[0] ?? '',
-                  size: '1024x1024',
-                  n: 1,
-                  extraPrompt: '',
-                },
-              }
-    setNodes((curr) => [...curr, base])
+  function spawnFromCatalog(entry: NodeCatalogEntry) {
+    const id = `${entry.kind}-${Date.now().toString(36)}`
+    const offset = (nodes.length % 6) * 34
+    let node: Node
+    if (entry.engineType === 'uploadNode') {
+      node = {
+        id,
+        type: 'uploadNode',
+        position: { x: 60 + offset, y: 80 + offset },
+        data: { path: '', label: '' },
+      }
+    } else if (entry.engineType === 'promptNode') {
+      node = {
+        id,
+        type: 'promptNode',
+        position: { x: 120 + offset, y: 120 + offset },
+        data: { text: '' },
+      }
+    } else if (entry.engineType === 'chatNode') {
+      node = {
+        id,
+        type: 'chatNode',
+        position: { x: 380 + offset, y: 70 + offset },
+        data: {
+          title: entry.title,
+          systemPrompt: '设定身份、规则和输出格式',
+          userPrompt: '',
+          outputText: '',
+          downstreamMode: 'text_and_image',
+          providerId: providers[0]?.id ?? '',
+          model: providers[0]?.models[0] ?? '',
+        },
+      }
+    } else if (entry.engineType === 'paintNode') {
+      node = {
+        id,
+        type: 'paintNode',
+        position: { x: 820 + offset, y: 110 + offset },
+        data: {
+          title: entry.title,
+          subtitle: entry.subtitle,
+          providerId: providers[0]?.id ?? '',
+          model: providers[0]?.models[0] ?? '',
+          size: '1024x1024',
+          n: 1,
+          extraPrompt: '',
+        },
+      }
+    } else {
+      node = {
+        id,
+        type: 'specialistNode',
+        position: { x: 340 + offset, y: 200 + offset },
+        data: {
+          kind: entry.kind,
+          title: entry.title,
+          subtitle: entry.subtitle,
+          icon: entry.icon,
+          note: '',
+        },
+      }
+    }
+    setNodes((curr) => [...curr, node])
+    setShowPickerModal(false)
+  }
+
+  function tidyNodes() {
+    setNodes((curr) =>
+      curr.map((n, idx) => ({
+        ...n,
+        position: {
+          x: 60 + (idx % 3) * 410,
+          y: 70 + Math.floor(idx / 3) * 380,
+        },
+      })),
+    )
+    window.setTimeout(() => void reactFlow.fitView({ duration: 250 }), 50)
   }
 
   function loadCanvasProject(graphJson: string, id: string) {
@@ -961,16 +1390,14 @@ export function CanvasView() {
     }
   }
 
-  const activeCanvasTitle =
-    canvases.find((c) => c.id === activeCanvasId)?.title ?? '默认工作画布'
-
   return (
-    <div className="canvas-wrap">
-      <div className="canvas-toolbar">
+    <div className="canvas-fullscreen">
+      {/* 顶部悬浮工具栏：左侧「← 返回画布列表」，右侧「工作流 / 快捷键 / 日志 / 收藏库」 */}
+      <div className="canvas-floating-top">
         <div className="row">
           <button
             type="button"
-            className="btn back-list-btn"
+            className="top-pill-btn"
             onClick={() => {
               void refreshCanvases()
               setShowListModal(true)
@@ -978,57 +1405,193 @@ export function CanvasView() {
           >
             ← 返回画布列表
           </button>
-          <strong style={{ fontSize: 14 }}>{activeCanvasTitle}</strong>
+          <button
+            type="button"
+            className="top-pill-btn primary-tint"
+            onClick={() => setShowPickerModal(true)}
+          >
+            ＋ 添加节点（20 种）
+          </button>
         </div>
 
         <div className="row">
           <button
             type="button"
-            className="btn small"
-            onClick={() => addNode('assetNode')}
+            className="top-pill-btn"
+            onClick={() => {
+              void refreshCanvases()
+              setShowListModal(true)
+            }}
           >
-            + 参考图节点
+            📦 工作流
           </button>
           <button
             type="button"
-            className="btn small"
-            onClick={() => addNode('promptNode')}
+            className="top-pill-btn"
+            onClick={() => setShowShortcutsModal(true)}
           >
-            + 提示词节点
+            ⌨️ 快捷键
           </button>
           <button
             type="button"
-            className="btn small primary"
-            onClick={() => addNode('chatNode')}
+            className="top-pill-btn"
+            onClick={() => setShowLogsModal(true)}
           >
-            + 智能对话节点
+            ☷ 日志
           </button>
           <button
             type="button"
-            className="btn small"
-            onClick={() => addNode('generatorNode')}
+            className="top-pill-btn"
+            onClick={() => setShowFavoritesModal(true)}
           >
-            + 生图节点
+            📚 收藏库
           </button>
         </div>
       </div>
 
-      <div className="canvas-stage">
+      {/* 主画布舞台（双击空白处直接弹出图1 的 20 种节点选择器） */}
+      <div
+        className="canvas-stage-full"
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).classList.contains('react-flow__pane')) {
+            setShowPickerModal(true)
+          }
+        }}
+      >
         <ReactFlow
           nodes={decoratedNodes}
-          edges={edges}
+          edges={decoratedEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          zoomOnDoubleClick={false}
+          onMove={(_, viewport) => setZoomPercent(Math.round(viewport.zoom * 100))}
           fitView
         >
-          <Background gap={20} size={1} />
-          <Controls />
-          <MiniMap zoomable pannable position="bottom-left" />
+          <Background gap={22} size={1.2} color="#d8dee4" />
+          <MiniMap
+            zoomable
+            pannable
+            position="bottom-left"
+            style={{
+              marginBottom: 58,
+              marginLeft: 18,
+              borderRadius: 14,
+              border: '1px solid #dfe4e8',
+            }}
+          />
         </ReactFlow>
+
+        {/* 左下角：整理选中 + 缩放控制条 */}
+        <div className="minimap-dock">
+          <button type="button" className="tidy-btn" onClick={tidyNodes}>
+            ⊞ 整理选中
+          </button>
+          <div className="dock-bar">
+            <button
+              type="button"
+              title="重置默认三节点工作流"
+              onClick={() => {
+                setNodes(DEFAULT_NODES)
+                setEdges(DEFAULT_EDGES)
+              }}
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              title="打开节点库"
+              onClick={() => setShowPickerModal(true)}
+            >
+              ☰
+            </button>
+            <button
+              type="button"
+              title="自动排列"
+              onClick={tidyNodes}
+            >
+              🔗
+            </button>
+            <button
+              type="button"
+              title="适配屏幕"
+              onClick={() => void reactFlow.fitView({ duration: 250 })}
+            >
+              ⛶
+            </button>
+            <button
+              type="button"
+              onClick={() => void reactFlow.zoomOut({ duration: 150 })}
+            >
+              −
+            </button>
+            <input
+              type="range"
+              min={25}
+              max={200}
+              value={zoomPercent}
+              onChange={(e) => {
+                const z = Number(e.target.value)
+                setZoomPercent(z)
+                void reactFlow.zoomTo(z / 100, { duration: 100 })
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => void reactFlow.zoomIn({ duration: 150 })}
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {/* 右下角：图2 同款绿色小美精灵悬浮球 */}
+        <button
+          type="button"
+          className="xiaomei-mascot-orb"
+          title="点击添加画布节点"
+          onClick={() => setShowPickerModal(true)}
+        >
+          <span className="orb-eyes">
+            <i />
+            <i />
+          </span>
+        </button>
       </div>
 
+      {/* 图1 同款：3×7 节点九宫格面板 */}
+      {showPickerModal && (
+        <div className="lightbox" onClick={() => setShowPickerModal(false)}>
+          <div
+            className="node-picker-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="node-picker-grid">
+              {NODE_CATALOG.map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  className="catalog-card"
+                  onClick={() => spawnFromCatalog(item)}
+                >
+                  <div
+                    className="catalog-icon"
+                    style={{ color: item.accent }}
+                  >
+                    {item.icon}
+                  </div>
+                  <strong>{item.title}</strong>
+                  <span>{item.subtitle}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 画布列表 / 工作流弹窗 */}
       {showListModal && (
         <div className="lightbox" onClick={() => setShowListModal(false)}>
           <div
@@ -1036,7 +1599,7 @@ export function CanvasView() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="row between">
-              <h2>画布项目列表（{canvases.length}）</h2>
+              <h2>画布与工作流列表（{canvases.length}）</h2>
               <button
                 type="button"
                 className="btn small"
@@ -1051,16 +1614,16 @@ export function CanvasView() {
                 style={{ flex: 1 }}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="输入新画布名称，例如：礼盒套版视觉主图…"
+                placeholder="输入新画布或工作流名称…"
                 required
               />
               <button type="submit" className="btn primary">
-                新建画布
+                保存当前为新画布
               </button>
             </form>
 
             {canvases.length === 0 ? (
-              <p className="muted">还没有保存的多画布项目，在上方输入名称即可创建。</p>
+              <p className="muted">暂无已存画布，在上方输入名称即可保存。</p>
             ) : (
               <ul className="task-list">
                 {canvases.map((c) => (
@@ -1078,7 +1641,7 @@ export function CanvasView() {
                           className="btn small primary"
                           onClick={() => loadCanvasProject(c.graphJson, c.id)}
                         >
-                          打开画布
+                          载入
                         </button>
                         <button
                           type="button"
@@ -1108,6 +1671,149 @@ export function CanvasView() {
           </div>
         </div>
       )}
+
+      {/* 快捷键弹窗 */}
+      {showShortcutsModal && (
+        <div className="lightbox" onClick={() => setShowShortcutsModal(false)}>
+          <div
+            className="lightbox-inner"
+            style={{ width: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row between">
+              <h2>⌨️ 画布快捷键</h2>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setShowShortcutsModal(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <ul className="task-list">
+              <li className="task-item row between">
+                <span>双击画布空白区域</span>
+                <span className="chip">打开 20 种节点面板</span>
+              </li>
+              <li className="task-item row between">
+                <span>鼠标滚轮 / 触控板捏合</span>
+                <span className="chip">自由缩放画布</span>
+              </li>
+              <li className="task-item row between">
+                <span>按住左键拖拽空白处</span>
+                <span className="chip">平移画布</span>
+              </li>
+              <li className="task-item row between">
+                <span>点击连线中央的 ×</span>
+                <span className="chip">一键断开节点连线</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* 日志弹窗 */}
+      {showLogsModal && (
+        <div className="lightbox" onClick={() => setShowLogsModal(false)}>
+          <div
+            className="lightbox-inner canvas-list-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row between">
+              <h2>☷ 画布执行日志（最近 {tasks.length} 条任务）</h2>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setShowLogsModal(false)}
+              >
+                关闭
+              </button>
+            </div>
+            {tasks.length === 0 ? (
+              <p className="muted">暂无执行日志。</p>
+            ) : (
+              <ul className="task-list">
+                {tasks.slice(0, 12).map((t) => (
+                  <li key={t.id} className="task-item">
+                    <div className="row between">
+                      <span className={`badge status-${t.status}`}>
+                        {STATUS_LABEL[t.status]}
+                      </span>
+                      <span className="mono muted">
+                        {t.model} · {new Date(t.createdAt * 1000).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <div className="prompt-line">{t.prompt}</div>
+                    {t.error && <div className="error-line">{t.error}</div>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 收藏库弹窗 */}
+      {showFavoritesModal && (
+        <div className="lightbox" onClick={() => setShowFavoritesModal(false)}>
+          <div
+            className="lightbox-inner canvas-list-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row between">
+              <h2>📚 收藏库（提示词模板 {prompts.length} 项）</h2>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setShowFavoritesModal(false)}
+              >
+                关闭
+              </button>
+            </div>
+            {prompts.length === 0 ? (
+              <p className="muted">还没有收藏的提示词模板，可在「资产管理 → 提示词库」中添加。</p>
+            ) : (
+              <ul className="task-list">
+                {prompts.map((p) => (
+                  <li key={p.id} className="task-item">
+                    <div className="row between">
+                      <strong>{p.title}</strong>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        onClick={() => {
+                          const id = `prompt-${Date.now().toString(36)}`
+                          setNodes((curr) => [
+                            ...curr,
+                            {
+                              id,
+                              type: 'promptNode',
+                              position: { x: 140, y: 140 },
+                              data: { text: p.body },
+                            },
+                          ])
+                          setShowFavoritesModal(false)
+                        }}
+                      >
+                        插入到画布
+                      </button>
+                    </div>
+                    <div className="prompt-line">{p.body}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
     </div>
+  )
+}
+
+export function CanvasView() {
+  return (
+    <ReactFlowProvider>
+      <CanvasStageInner />
+    </ReactFlowProvider>
   )
 }
