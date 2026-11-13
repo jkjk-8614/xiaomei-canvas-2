@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE providers (
@@ -64,6 +64,7 @@ pub fn open(path: &Path) -> AppResult<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     migrate(&conn)?;
+    crate::providers::ensure_default_providers(&conn)?;
     Ok(conn)
 }
 
@@ -76,6 +77,8 @@ pub fn open_in_memory() -> AppResult<Connection> {
 }
 
 fn migrate(conn: &Connection) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    let conn = &tx;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
@@ -108,7 +111,41 @@ fn migrate(conn: &Connection) -> AppResult<()> {
             );",
         )?;
     }
+    if version < 4 {
+        conn.execute_batch(
+            "CREATE TABLE canvas_folders (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                deleted_at INTEGER
+            );
+            INSERT INTO canvas_folders (id, title, created_at) VALUES ('default', '默认项目', 0);
+            ALTER TABLE canvases ADD COLUMN folder_id TEXT REFERENCES canvas_folders(id);
+            ALTER TABLE canvases ADD COLUMN deleted_at INTEGER;
+            UPDATE canvases SET folder_id = 'default';
+            CREATE INDEX canvases_folder ON canvases(folder_id);
+            CREATE TABLE canvas_workflows (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                graph_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            INSERT INTO canvases (id, title, graph_json, created_at, updated_at, folder_id)
+            SELECT 'recovered-draft', '画布草稿', value, updated_at, updated_at, 'default'
+            FROM kv_store
+            WHERE key = 'canvas_graph'
+              AND NOT EXISTS (SELECT 1 FROM canvases WHERE graph_json = kv_store.value);",
+        )?;
+    }
+    if version < 5 {
+        conn.execute_batch(
+            "ALTER TABLE providers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http';
+             CREATE UNIQUE INDEX providers_cli ON providers(transport) WHERE transport <> 'http';
+             ALTER TABLE tasks ADD COLUMN remote_id TEXT;",
+        )?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
     Ok(())
 }
 

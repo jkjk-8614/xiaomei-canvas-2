@@ -119,6 +119,7 @@ pub fn spawn_worker(state: AppState) {
 #[tauri::command]
 pub fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     let conn = lock(&state)?;
+    providers::ensure_default_providers(&conn)?;
     providers::list(&conn)
 }
 
