@@ -223,6 +223,7 @@ mod tests {
             result_paths: vec![],
             error: None,
             attempts: 1,
+            remote_id: None,
             created_at: 0,
             updated_at: 0,
         }

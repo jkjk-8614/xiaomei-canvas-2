@@ -463,7 +463,7 @@ pub fn save_canvas_graph(state: State<'_, AppState>, graph_json: String) -> AppR
 #[tauri::command]
 pub fn list_canvases(state: State<'_, AppState>) -> AppResult<Vec<CanvasProject>> {
     let conn = lock(&state)?;
-    canvases::list(&conn, false)
+    canvases::list(&conn)
 }
 
 #[tauri::command]

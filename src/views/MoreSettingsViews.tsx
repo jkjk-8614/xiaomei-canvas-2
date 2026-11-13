@@ -12,7 +12,8 @@ const DEFAULT_PREFS: AppPreferences = {
   comfyTimeoutSecs: 180,
   themeMode: 'light',
   uiFont: 'system',
-  uiScale: 100,
+  uiScale: 16,
+  interfaceScale: 100,
   accentColor: 'teal',
   canvasGridStyle: 'dots',
 }

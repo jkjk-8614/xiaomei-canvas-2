@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { api } from './api'
+import { supportsImageTasks } from './providerCapabilities'
 import type {
-  AppPreferences,
+  AppearancePreferences,
   Asset,
   AssetImportInput,
   AssetUpdateInput,
@@ -23,7 +24,6 @@ export type NavTab =
   | 'deepseek'
   | 'canvas'
   | 'commerce'
-  | 'soft3d'
   | 'assets'
   | 'prompts'
   | 'history'
@@ -34,7 +34,6 @@ export type NavTab =
   | 'settings'
   | 'asset_settings'
   | 'comfy_settings'
-  | 'appearance_settings'
 
 export interface DraftTask {
   kind: TaskKind
@@ -54,6 +53,10 @@ export interface Toast {
 }
 
 interface WorkbenchStore {
+  canvasGridStyle: AppearancePreferences['canvasGridStyle']
+  historyOpen: boolean
+  closeHistory: () => void
+  requestedCanvas?: import('./types').CanvasProject
   tab: NavTab
   providers: Provider[]
   tasks: Task[]
@@ -117,13 +120,39 @@ function formatErr(err: unknown): string {
   return String(err)
 }
 
-export function applyPreferencesToDom(prefs: AppPreferences) {
-  document.documentElement.dataset.theme = prefs.themeMode
-  document.documentElement.style.fontSize = `${(prefs.uiScale / 100) * 16}px`
+export function applyPreferencesToDom(prefs: AppearancePreferences) {
+  const root = document.documentElement
+  root.dataset.theme = prefs.themeMode
+  root.dataset.uiFont = prefs.uiFont
+  root.dataset.accent = prefs.accentColor
+  root.dataset.canvasGrid = prefs.canvasGridStyle
+  // 字体大小：4 档固定基准字号（小 14 / 标准 16 / 大 18 / 特大 20），与旧版一致
+  root.style.fontSize = `${resolveFontBase(prefs.uiScale)}px`
+  useWorkbench.setState({ canvasGridStyle: prefs.canvasGridStyle })
+}
+
+const FONT_BASES = [14, 16, 18, 20]
+
+export function resolveFontBase(value: number): number {
+  if (FONT_BASES.includes(value)) return value
+  // 兼容旧的百分比写法（90/100/110）
+  if (value > 0 && value < 12) {
+    const px = (value / 100) * 16
+    return FONT_BASES.reduce((best, cur) =>
+      Math.abs(cur - px) < Math.abs(best - px) ? cur : best,
+    )
+  }
+  if (value <= 14) return 14
+  if (value <= 16) return 16
+  if (value <= 18) return 18
+  return 20
 }
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => ({
+  canvasGridStyle: 'dots',
   tab: 'canvas',
+  historyOpen: false,
+  closeHistory: () => set({ historyOpen: false }),
   providers: [],
   tasks: [],
   prompts: [],
@@ -153,7 +182,9 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     referencePaths: [],
   },
 
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => set((state) => tab === 'history'
+    ? { historyOpen: !state.historyOpen }
+    : { tab, historyOpen: false }),
   clearError: () => set({ bannerError: null }),
 
   patchDraft: (patch) =>
@@ -164,6 +195,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   reuseTaskToDraft: (task) =>
     set({
       tab: 'generate',
+      historyOpen: false,
       draft: {
         kind: task.kind,
         providerId: task.providerId,
@@ -200,7 +232,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     try {
       const providers = await api.listProviders()
       set((state) => {
-        const current = providers.find((p) => p.id === state.draft.providerId) ?? providers[0]
+        const imageProviders = providers.filter(supportsImageTasks)
+        const current = imageProviders.find((p) => p.id === state.draft.providerId) ?? imageProviders[0]
         const nextProviderId = current?.id ?? ''
         const nextModel =
           current && current.models.includes(state.draft.model)

@@ -90,6 +90,7 @@ pub struct Task {
     pub result_paths: Vec<String>,
     pub error: Option<String>,
     pub attempts: i64,
+    pub remote_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -142,6 +143,7 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
         attempts: row.get("attempts")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        remote_id: row.get("remote_id").ok(),
     })
 }
 
@@ -216,6 +218,14 @@ pub fn list(conn: &Connection, status: Option<TaskStatus>) -> AppResult<Vec<Task
         }
     };
     Ok(rows)
+}
+
+pub fn remember_remote_id(conn: &Connection, id: &str, remote_id: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE tasks SET remote_id = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, remote_id, now()],
+    )?;
+    Ok(())
 }
 
 pub fn next_queued(conn: &Connection) -> AppResult<Option<Task>> {

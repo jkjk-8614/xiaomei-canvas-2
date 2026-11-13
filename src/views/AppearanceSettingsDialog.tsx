@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { api } from '../api'
+import { IconCheck, IconX } from '../components/NavIcons'
+import { applyPreferencesToDom, resolveFontBase, useWorkbench } from '../store'
+import type { AppearancePreferences } from '../types'
+import './AppearanceSettingsDialog.css'
+
+const SKINS = [
+  { value: 'dark', label: '暗色背景' },
+  { value: 'soft', label: '柔和护眼' },
+  { value: 'paper', label: '暖纸复古' },
+  { value: 'light', label: '亮色背景' },
+] as const
+
+const ACCENTS = [
+  { value: 'ink', label: '墨黑' },
+  { value: 'teal', label: '蓝绿' },
+  { value: 'green', label: '松绿' },
+  { value: 'purple', label: '紫色' },
+  { value: 'orange', label: '橙色' },
+] as const
+
+const INTERFACE_SCALES = [90, 100, 110]
+
+const CANVAS_BACKGROUNDS = [
+  { value: 'dots', label: '点阵网格' },
+  { value: 'lines', label: '十字方格' },
+  { value: 'solid', label: '纯色背景' },
+] as const
+
+function setInterfaceScale(scale: number) {
+  return getCurrentWebview().setZoom(scale / 100)
+}
+
+export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement | null> }) {
+  const [prefs, setPrefs] = useState<AppearancePreferences | null>(null)
+  const [error, setError] = useState('')
+  const persisted = useRef<AppearancePreferences | null>(null)
+  const pending = useRef(Promise.resolve())
+  const latestUpdate = useRef(0)
+  const pointerOnBackdrop = useRef(false)
+
+  useEffect(() => {
+    let cancelled = false
+    void api.getAppPreferences().then((loaded) => {
+      if (cancelled) return
+      persisted.current = loaded
+      setPrefs(loaded)
+      applyPreferencesToDom(loaded)
+      pending.current = setInterfaceScale(loaded.interfaceScale).catch(() => {
+        if (!cancelled) setError('无法应用界面缩放，请重新选择缩放比例。')
+      })
+    }).catch(() => {
+      if (!cancelled) setError('无法读取外观设置，请重新打开应用后重试。')
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  function update(patch: Partial<AppearancePreferences>) {
+    if (!prefs) return
+    const updateId = ++latestUpdate.current
+    const next = { ...prefs, ...patch }
+    setError('')
+    setPrefs(next)
+    applyPreferencesToDom(next)
+    pending.current = pending.current.then(async () => {
+      try {
+        if (patch.interfaceScale !== undefined) await setInterfaceScale(patch.interfaceScale)
+        persisted.current = await api.saveAppPreferences(patch)
+      } catch (err) {
+        let detail = err instanceof Error ? err.message : String(err)
+        if (patch.interfaceScale !== undefined && persisted.current) {
+          try {
+            await setInterfaceScale(persisted.current.interfaceScale)
+          } catch (restoreError) {
+            detail += ` ${String(restoreError)}`
+          }
+        }
+        const message = `外观设置更新失败。请重新选择后重试。 ${detail}`
+        setError(message)
+        if (!dialogRef.current?.open) useWorkbench.setState({ bannerError: message })
+      }
+      if (updateId === latestUpdate.current && persisted.current) {
+        setPrefs(persisted.current)
+        applyPreferencesToDom(persisted.current)
+      }
+    })
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="appearance-dialog"
+      aria-labelledby="appearance-title"
+      onPointerDown={(event) => { pointerOnBackdrop.current = event.target === event.currentTarget }}
+      onClick={(event) => {
+        if (pointerOnBackdrop.current && event.target === event.currentTarget) event.currentTarget.close()
+      }}
+    >
+      <header className="appearance-header">
+        <div>
+          <span>个性化</span>
+          <h2 id="appearance-title">外观设置</h2>
+        </div>
+        <button type="button" className="appearance-close" aria-label="关闭外观设置" onClick={() => dialogRef.current?.close()}>
+          <IconX size={16} />
+        </button>
+      </header>
+      <div className="appearance-body">
+        {error && <p className="appearance-error" role="alert">{error}</p>}
+        {!prefs && !error && <p role="status">正在读取外观设置…</p>}
+        {prefs && <>
+          <fieldset>
+            <legend>皮肤设置</legend>
+            <div className="appearance-skins">
+              {SKINS.map(({ value, label }) => (
+                <button key={value} type="button" className="appearance-skin"
+                  data-skin={value} aria-pressed={prefs.themeMode === value}
+                  onClick={() => update({ themeMode: value })}>
+                  <span className="appearance-preview" aria-hidden="true"><i /></span>
+                  <span className="appearance-skin-label">
+                    {label}
+                    {prefs.themeMode === value && <IconCheck size={16} />}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <label className="appearance-field">
+            <span>界面字体</span>
+            <select value={prefs.uiFont} onChange={(event) => update({ uiFont: event.target.value as AppearancePreferences['uiFont'] })}>
+              <option value="system">系统默认</option>
+              <option value="sans">无衬线（微软雅黑）</option>
+              <option value="rounded">圆体（Arial Rounded）</option>
+              <option value="serif">衬线（宋体）</option>
+            </select>
+          </label>
+          <label className="appearance-field">
+            <span>字体大小</span>
+            <select value={resolveFontBase(prefs.uiScale)} onChange={(event) => update({ uiScale: Number(event.target.value) })}>
+              <option value={14}>小 · 14px</option>
+              <option value={16}>标准 · 16px</option>
+              <option value={18}>大 · 18px</option>
+              <option value={20}>特大 · 20px</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>界面主色</legend>
+            <div className="appearance-accents">
+              {ACCENTS.map(({ value, label }) => (
+                <button key={value} type="button" data-accent={value} className="appearance-swatch"
+                  aria-label={label} title={label} aria-pressed={prefs.accentColor === value}
+                  onClick={() => update({ accentColor: value })} />
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>界面缩放比例（当前 {prefs.interfaceScale}%）</legend>
+            <div className="segmented appearance-options">
+              {INTERFACE_SCALES.map((scale) => (
+                <button key={scale} type="button" aria-pressed={prefs.interfaceScale === scale}
+                  onClick={() => update({ interfaceScale: scale })}>
+                  {scale}%
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>画布背景样式</legend>
+            <div className="segmented appearance-options">
+              {CANVAS_BACKGROUNDS.map(({ value, label }) => (
+                <button key={value} type="button" aria-pressed={prefs.canvasGridStyle === value}
+                  onClick={() => update({ canvasGridStyle: value })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        </>}
+      </div>
+    </dialog>
+  )
+}

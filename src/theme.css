@@ -166,6 +166,11 @@ html[data-ui-font='sans'] {
     'Noto Sans SC', system-ui, sans-serif;
 }
 
+html[data-ui-font='rounded'] {
+  font-family: 'Arial Rounded MT Bold', 'Microsoft YaHei UI', 'PingFang SC',
+    'Microsoft YaHei', sans-serif;
+}
+
 html[data-ui-font='serif'] {
   font-family: 'Songti SC', SimSun, 'Noto Serif SC', Georgia, serif;
 }

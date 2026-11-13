@@ -23,6 +23,7 @@ export interface Provider {
   baseUrl: string
   transport: ProviderTransport
   models: string[]
+  modelKinds: Record<string, DiscoveredModel['kind']>
   hasKey: boolean
   createdAt: number
   updatedAt: number
@@ -32,6 +33,12 @@ export interface ProviderInput {
   name: string
   baseUrl: string
   models: string[]
+  modelKinds?: Record<string, DiscoveredModel['kind']>
+}
+
+export interface DiscoveredModel {
+  id: string
+  kind: 'image' | 'chat' | 'video' | 'other'
 }
 
 export interface TaskParams {
@@ -173,15 +180,21 @@ export interface ChatResponse {
   imageCount: number
 }
 
-export interface AppPreferences {
+export interface AppearancePreferences {
+  themeMode: 'dark' | 'soft' | 'paper' | 'light'
+  uiFont: 'system' | 'sans' | 'rounded' | 'serif'
+  uiScale: number
+  interfaceScale: number
+  accentColor: 'ink' | 'teal' | 'green' | 'purple' | 'orange'
+  canvasGridStyle: 'dots' | 'lines' | 'solid'
+}
+
+export interface AppPreferences extends AppearancePreferences {
   outputDir: string
   autoIndexOutputs: boolean
   comfyServerUrl: string
   comfyInstallDir: string
   comfyTimeoutSecs: number
-  themeMode: 'light' | 'dark'
-  uiScale: number
-  canvasGridStyle: 'dots' | 'lines' | 'solid'
 }
 
 export interface ComfyProbe {
