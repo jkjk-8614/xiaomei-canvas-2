@@ -85,3 +85,45 @@ export interface AssetUpdateInput {
   name: string
   folder: string
 }
+
+export interface CanvasProject {
+  id: string
+  title: string
+  graphJson: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CanvasCreateInput {
+  title: string
+  graphJson?: string
+}
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  systemPrompt: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SkillInput {
+  name: string
+  description?: string
+  systemPrompt: string
+}
+
+export interface ChatRequest {
+  providerId: string
+  model: string
+  systemPrompt?: string
+  userPrompt: string
+  imagePaths?: string[]
+}
+
+export interface ChatResponse {
+  reply: string
+  model: string
+  imageCount: number
+}

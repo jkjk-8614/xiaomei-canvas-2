@@ -6,11 +6,14 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::assets::{self, Asset, AssetImportInput, AssetUpdateInput};
+use crate::canvases::{self, CanvasCreateInput, CanvasProject};
+use crate::chat_client::{self, ChatRequest, ChatResponse};
 use crate::error::{AppError, AppResult};
 use crate::image_client;
 use crate::prompts::{self, PromptTemplate, PromptTemplateInput};
 use crate::providers::{self, Provider, ProviderInput};
 use crate::secrets;
+use crate::skills::{self, Skill, SkillInput};
 use crate::tasks::{self, Task, TaskInput, TaskStatus};
 
 pub struct SharedState {
@@ -332,4 +335,85 @@ pub fn save_canvas_graph(state: State<'_, AppState>, graph_json: String) -> AppR
         rusqlite::params![graph_json, crate::db::now()],
     )?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn list_canvases(state: State<'_, AppState>) -> AppResult<Vec<CanvasProject>> {
+    let conn = lock(&state)?;
+    canvases::list(&conn)
+}
+
+#[tauri::command]
+pub fn create_canvas(
+    state: State<'_, AppState>,
+    input: CanvasCreateInput,
+) -> AppResult<CanvasProject> {
+    let conn = lock(&state)?;
+    canvases::create(&conn, &new_id(), input)
+}
+
+#[tauri::command]
+pub fn rename_canvas(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+) -> AppResult<CanvasProject> {
+    let conn = lock(&state)?;
+    canvases::rename(&conn, &id, &title)
+}
+
+#[tauri::command]
+pub fn update_canvas_graph(
+    state: State<'_, AppState>,
+    id: String,
+    graph_json: String,
+) -> AppResult<CanvasProject> {
+    let conn = lock(&state)?;
+    canvases::save_graph(&conn, &id, &graph_json)
+}
+
+#[tauri::command]
+pub fn delete_canvas(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    canvases::delete(&conn, &id)
+}
+
+#[tauri::command]
+pub fn list_skills(state: State<'_, AppState>) -> AppResult<Vec<Skill>> {
+    let conn = lock(&state)?;
+    skills::list(&conn)
+}
+
+#[tauri::command]
+pub fn create_skill(state: State<'_, AppState>, input: SkillInput) -> AppResult<Skill> {
+    let conn = lock(&state)?;
+    skills::create(&conn, &new_id(), input)
+}
+
+#[tauri::command]
+pub fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    skills::delete(&conn, &id)
+}
+
+#[tauri::command]
+pub fn run_multimodal_chat(
+    state: State<'_, AppState>,
+    input: ChatRequest,
+) -> AppResult<ChatResponse> {
+    let base_url = {
+        let conn = lock(&state)?;
+        providers::get(&conn, &input.provider_id)?.base_url
+    };
+    let api_key = secrets::read_key(&input.provider_id)
+        .map_err(|_| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
+    chat_client::complete(
+        &base_url,
+        &api_key,
+        &input.model,
+        &input.system_prompt,
+        &input.user_prompt,
+        &input.image_paths,
+    )
+    .map_err(AppError::Invalid)
 }

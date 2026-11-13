@@ -4,16 +4,33 @@ import type {
   Asset,
   AssetImportInput,
   AssetUpdateInput,
+  CanvasProject,
+  ChatRequest,
+  ChatResponse,
   PromptTemplate,
   PromptTemplateInput,
   Provider,
   ProviderInput,
+  Skill,
+  SkillInput,
   Task,
   TaskInput,
   TaskKind,
 } from './types'
 
-export type NavTab = 'canvas' | 'generate' | 'assets' | 'prompts' | 'history' | 'settings'
+export type NavTab =
+  | 'comfyui'
+  | 'deepseek'
+  | 'canvas'
+  | 'commerce'
+  | 'assets'
+  | 'prompts'
+  | 'history'
+  | 'inspiration'
+  | 'brain'
+  | 'ps'
+  | 'generate'
+  | 'settings'
 
 export interface DraftTask {
   kind: TaskKind
@@ -31,6 +48,8 @@ interface WorkbenchStore {
   tasks: Task[]
   prompts: PromptTemplate[]
   assets: Asset[]
+  canvases: CanvasProject[]
+  skills: Skill[]
   bannerError: string | null
   draft: DraftTask
   imageCache: Record<string, string>
@@ -46,6 +65,16 @@ interface WorkbenchStore {
   refreshTasks: () => Promise<void>
   refreshPrompts: () => Promise<void>
   refreshAssets: () => Promise<void>
+  refreshCanvases: () => Promise<void>
+  refreshSkills: () => Promise<void>
+
+  createCanvas: (title: string, graphJson?: string) => Promise<CanvasProject | null>
+  renameCanvas: (id: string, title: string) => Promise<CanvasProject | null>
+  deleteCanvas: (id: string) => Promise<void>
+
+  createSkill: (input: SkillInput) => Promise<Skill | null>
+  deleteSkill: (id: string) => Promise<void>
+  runMultimodalChat: (input: ChatRequest) => Promise<ChatResponse | null>
 
   createProvider: (input: ProviderInput) => Promise<Provider | null>
   updateProvider: (id: string, input: ProviderInput) => Promise<Provider | null>
@@ -85,6 +114,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   tasks: [],
   prompts: [],
   assets: [],
+  canvases: [],
+  skills: [],
   bannerError: null,
   imageCache: {},
   draft: {
@@ -198,6 +229,89 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
       }
     } catch (err) {
       set({ bannerError: formatErr(err) })
+    }
+  },
+
+  refreshCanvases: async () => {
+    try {
+      const canvases = await api.listCanvases()
+      set({ canvases })
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  refreshSkills: async () => {
+    try {
+      const skills = await api.listSkills()
+      set({ skills })
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  createCanvas: async (title, graphJson) => {
+    try {
+      const created = await api.createCanvas({ title, graphJson })
+      await get().refreshCanvases()
+      set({ bannerError: null })
+      return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  renameCanvas: async (id, title) => {
+    try {
+      const updated = await api.renameCanvas(id, title)
+      await get().refreshCanvases()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  deleteCanvas: async (id) => {
+    try {
+      await api.deleteCanvas(id)
+      await get().refreshCanvases()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  createSkill: async (input) => {
+    try {
+      const created = await api.createSkill(input)
+      await get().refreshSkills()
+      set({ bannerError: null })
+      return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  deleteSkill: async (id) => {
+    try {
+      await api.deleteSkill(id)
+      await get().refreshSkills()
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+    }
+  },
+
+  runMultimodalChat: async (input) => {
+    try {
+      const res = await api.runMultimodalChat(input)
+      set({ bannerError: null })
+      return res
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
     }
   },
 

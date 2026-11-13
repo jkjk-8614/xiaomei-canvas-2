@@ -1,4 +1,6 @@
 mod assets;
+mod canvases;
+mod chat_client;
 mod commands;
 mod db;
 mod error;
@@ -6,6 +8,7 @@ mod image_client;
 mod prompts;
 mod providers;
 mod secrets;
+mod skills;
 mod tasks;
 
 use tauri::Manager;
@@ -55,6 +58,15 @@ pub fn run() {
       commands::pick_image_files,
       commands::load_canvas_graph,
       commands::save_canvas_graph,
+      commands::list_canvases,
+      commands::create_canvas,
+      commands::rename_canvas,
+      commands::update_canvas_graph,
+      commands::delete_canvas,
+      commands::list_skills,
+      commands::create_skill,
+      commands::delete_skill,
+      commands::run_multimodal_chat,
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");

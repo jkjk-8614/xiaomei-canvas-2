@@ -3,10 +3,16 @@ import type {
   Asset,
   AssetImportInput,
   AssetUpdateInput,
+  CanvasCreateInput,
+  CanvasProject,
+  ChatRequest,
+  ChatResponse,
   PromptTemplate,
   PromptTemplateInput,
   Provider,
   ProviderInput,
+  Skill,
+  SkillInput,
   Task,
   TaskInput,
   TaskStatus,
@@ -62,4 +68,20 @@ export const api = {
   loadCanvasGraph: () => call<string | null>('load_canvas_graph'),
   saveCanvasGraph: (graphJson: string) =>
     call<void>('save_canvas_graph', { graphJson }),
+
+  listCanvases: () => call<CanvasProject[]>('list_canvases'),
+  createCanvas: (input: CanvasCreateInput) =>
+    call<CanvasProject>('create_canvas', { input }),
+  renameCanvas: (id: string, title: string) =>
+    call<CanvasProject>('rename_canvas', { id, title }),
+  updateCanvasGraph: (id: string, graphJson: string) =>
+    call<CanvasProject>('update_canvas_graph', { id, graphJson }),
+  deleteCanvas: (id: string) => call<void>('delete_canvas', { id }),
+
+  listSkills: () => call<Skill[]>('list_skills'),
+  createSkill: (input: SkillInput) => call<Skill>('create_skill', { input }),
+  deleteSkill: (id: string) => call<void>('delete_skill', { id }),
+
+  runMultimodalChat: (input: ChatRequest) =>
+    call<ChatResponse>('run_multimodal_chat', { input }),
 }
