@@ -5,6 +5,7 @@ mod commands;
 mod db;
 mod error;
 mod image_client;
+mod local_cli;
 mod prompts;
 mod providers;
 mod secrets;
@@ -44,6 +45,13 @@ pub fn run() {
       commands::retry_task,
       commands::delete_task,
       commands::fetch_provider_models,
+      commands::enable_cli_provider,
+      commands::detect_cli,
+      commands::open_cli_login,
+      commands::web_search_key_status,
+      commands::save_web_search_key,
+      commands::clear_web_search_key,
+      commands::search_web,
       commands::read_image_data_url,
       commands::list_prompt_templates,
       commands::create_prompt_template,
@@ -63,6 +71,12 @@ pub fn run() {
       commands::rename_canvas,
       commands::update_canvas_graph,
       commands::delete_canvas,
+      commands::get_canvas_workspace,
+      commands::manage_canvas,
+      commands::manage_canvas_folder,
+      commands::list_canvas_workflows,
+      commands::save_canvas_workflow,
+      commands::delete_canvas_workflow,
       commands::list_skills,
       commands::create_skill,
       commands::delete_skill,
@@ -71,6 +85,9 @@ pub fn run() {
       commands::save_app_preferences,
       commands::pick_folder,
       commands::hide_to_tray,
+      commands::probe_comfy,
+      commands::detect_comfy_installs,
+      commands::launch_comfy,
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");

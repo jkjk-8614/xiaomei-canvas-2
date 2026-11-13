@@ -1,11 +1,20 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type {
   AppPreferences,
+  CliStatus,
+  CliTransport,
+  ComfyInstall,
+  ComfyProbe,
+  WebSearchResult,
   Asset,
   AssetImportInput,
   AssetUpdateInput,
   CanvasCreateInput,
+  CanvasAction,
+  CanvasFolderAction,
   CanvasProject,
+  CanvasWorkflow,
+  CanvasWorkspace,
   ChatRequest,
   ChatResponse,
   PromptTemplate,
@@ -36,6 +45,13 @@ export const api = {
     call<Provider>('set_provider_key', { id, key }),
   clearProviderKey: (id: string) => call<Provider>('clear_provider_key', { id }),
   fetchProviderModels: (id: string) => call<Provider>('fetch_provider_models', { id }),
+  enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
+  detectCli: (transport: CliTransport) => call<CliStatus>('detect_cli', { transport }),
+  openCliLogin: (transport: CliTransport) => call<void>('open_cli_login', { transport }),
+  webSearchKeyStatus: () => call<boolean>('web_search_key_status'),
+  saveWebSearchKey: (key: string) => call<void>('save_web_search_key', { key }),
+  clearWebSearchKey: () => call<void>('clear_web_search_key'),
+  searchWeb: (query: string, key?: string) => call<WebSearchResult[]>('search_web', { query, key }),
 
   listTasks: (status?: TaskStatus) =>
     call<Task[]>('list_tasks', status ? { status } : {}),
@@ -66,18 +82,21 @@ export const api = {
 
   pickImageFiles: (multiple: boolean) =>
     call<string[]>('pick_image_files', { multiple }),
-  loadCanvasGraph: () => call<string | null>('load_canvas_graph'),
-  saveCanvasGraph: (graphJson: string) =>
-    call<void>('save_canvas_graph', { graphJson }),
-
-  listCanvases: () => call<CanvasProject[]>('list_canvases'),
   createCanvas: (input: CanvasCreateInput) =>
     call<CanvasProject>('create_canvas', { input }),
   renameCanvas: (id: string, title: string) =>
     call<CanvasProject>('rename_canvas', { id, title }),
   updateCanvasGraph: (id: string, graphJson: string) =>
     call<CanvasProject>('update_canvas_graph', { id, graphJson }),
-  deleteCanvas: (id: string) => call<void>('delete_canvas', { id }),
+  getCanvasWorkspace: () => call<CanvasWorkspace>('get_canvas_workspace'),
+  manageCanvas: (id: string, action: CanvasAction) =>
+    call<void>('manage_canvas', { id, action }),
+  manageCanvasFolder: (action: CanvasFolderAction) =>
+    call<string | null>('manage_canvas_folder', { action }),
+  listCanvasWorkflows: () => call<CanvasWorkflow[]>('list_canvas_workflows'),
+  saveCanvasWorkflow: (title: string, graphJson: string) =>
+    call<void>('save_canvas_workflow', { title, graphJson }),
+  deleteCanvasWorkflow: (id: string) => call<void>('delete_canvas_workflow', { id }),
 
   listSkills: () => call<Skill[]>('list_skills'),
   createSkill: (input: SkillInput) => call<Skill>('create_skill', { input }),
@@ -91,4 +110,8 @@ export const api = {
     call<AppPreferences>('save_app_preferences', { prefs }),
   pickFolder: () => call<string | null>('pick_folder'),
   hideToTray: () => call<void>('hide_to_tray'),
+
+  probeComfy: (url: string) => call<ComfyProbe>('probe_comfy', { url }),
+  detectComfyInstalls: () => call<ComfyInstall[]>('detect_comfy_installs'),
+  launchComfy: (dir: string) => call<string>('launch_comfy', { dir }),
 }

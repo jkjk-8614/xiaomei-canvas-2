@@ -2,10 +2,26 @@ export type TaskKind = 'text2image' | 'image2image'
 
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
+export type CliTransport = 'dreamina' | 'codex' | 'antigravity'
+export type ProviderTransport = 'http' | CliTransport
+
+export interface CliStatus {
+  version: string
+  environment: string
+  loggedIn: boolean | null
+}
+
+export interface WebSearchResult {
+  title: string
+  url: string
+  content: string
+}
+
 export interface Provider {
   id: string
   name: string
   baseUrl: string
+  transport: ProviderTransport
   models: string[]
   hasKey: boolean
   createdAt: number
@@ -89,6 +105,8 @@ export interface AssetUpdateInput {
 export interface CanvasProject {
   id: string
   title: string
+  folderId: string
+  deletedAt: number | null
   graphJson: string
   createdAt: number
   updatedAt: number
@@ -96,7 +114,34 @@ export interface CanvasProject {
 
 export interface CanvasCreateInput {
   title: string
+  folderId?: string
   graphJson?: string
+}
+
+export interface CanvasFolder {
+  id: string
+  title: string
+  deletedAt: number | null
+}
+
+export interface CanvasWorkspace {
+  folders: CanvasFolder[]
+  canvases: CanvasProject[]
+}
+
+export type CanvasAction =
+  | { kind: 'trash' | 'restore' | 'purge' }
+  | { kind: 'move'; folderId: string }
+
+export type CanvasFolderAction =
+  | { kind: 'create'; title: string }
+  | { kind: 'rename'; id: string; title: string }
+  | { kind: 'trash' | 'restore' | 'purge'; id: string }
+
+export interface CanvasWorkflow {
+  id: string
+  title: string
+  graphJson: string
 }
 
 export interface Skill {
@@ -137,4 +182,16 @@ export interface AppPreferences {
   themeMode: 'light' | 'dark'
   uiScale: number
   canvasGridStyle: 'dots' | 'lines' | 'solid'
+}
+
+export interface ComfyProbe {
+  ok: boolean
+  detail: string
+  system: Record<string, unknown> | null
+}
+
+export interface ComfyInstall {
+  path: string
+  hasLauncher: boolean
+  hint: string
 }

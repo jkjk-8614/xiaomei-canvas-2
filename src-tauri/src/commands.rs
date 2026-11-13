@@ -6,12 +6,13 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::assets::{self, Asset, AssetImportInput, AssetUpdateInput};
-use crate::canvases::{self, CanvasCreateInput, CanvasProject};
+use crate::canvases::{self, CanvasAction, CanvasCreateInput, CanvasProject, CanvasWorkflow, CanvasWorkspace, FolderAction};
 use crate::chat_client::{self, ChatRequest, ChatResponse};
 use crate::error::{AppError, AppResult};
 use crate::image_client;
+use crate::local_cli;
 use crate::prompts::{self, PromptTemplate, PromptTemplateInput};
-use crate::providers::{self, Provider, ProviderInput};
+use crate::providers::{self, Provider, ProviderInput, Transport};
 use crate::secrets;
 use crate::skills::{self, Skill, SkillInput};
 use crate::tasks::{self, Task, TaskInput, TaskStatus};
@@ -47,7 +48,7 @@ impl AppState {
     }
 }
 
-fn lock<'a>(state: &'a State<'_, AppState>) -> AppResult<MutexGuard<'a, Connection>> {
+fn lock(state: &AppState) -> AppResult<MutexGuard<'_, Connection>> {
     state
         .0
         .db
@@ -67,8 +68,8 @@ pub fn spawn_worker(state: AppState) {
             };
             match tasks::claim_next(&guard) {
                 Ok(Some(task)) => {
-                    let base = providers::get(&guard, &task.provider_id).map(|p| p.base_url);
-                    Some((task, base))
+                    let provider = providers::get(&guard, &task.provider_id);
+                    Some((task, provider))
                 }
                 Ok(None) => {
                     let _ = state.0.wake.wait_timeout(guard, Duration::from_secs(2));
@@ -82,15 +83,27 @@ pub fn spawn_worker(state: AppState) {
             }
         };
 
-        let Some((task, base_result)) = claimed else {
+        let Some((task, provider)) = claimed else {
             continue;
         };
 
         let out_dir = state.current_output_dir();
-        let outcome = match (base_result, secrets::read_key(&task.provider_id)) {
-            (Err(e), _) => Err(e.to_string()),
-            (_, Err(_)) => Err("未配置该平台的密钥".into()),
-            (Ok(base_url), Ok(key)) => image_client::execute(&base_url, &key, &task, &out_dir),
+        let outcome = match provider {
+            Err(err) => Err(err.to_string()),
+            Ok(provider) if provider.transport == Transport::Dreamina => local_cli::dreamina(
+                &task, &out_dir,
+                |remote_id| {
+                    let conn = lock(&state).map_err(|err| err.to_string())?;
+                    tasks::remember_remote_id(&conn, &task.id, remote_id).map_err(|err| err.to_string())
+                },
+                || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
+                    .map_or(true, |current| current.status != TaskStatus::Running),
+            ),
+            Ok(provider) if provider.transport == Transport::Http => match secrets::read_key(&task.provider_id) {
+                Ok(key) => image_client::execute(&provider.base_url, &key, &task, &out_dir),
+                Err(_) => Err("未配置该平台的密钥".into()),
+            },
+            Ok(_) => Err("此平台不支持生图".into()),
         };
 
         if let Ok(guard) = state.0.db.lock()
@@ -136,7 +149,9 @@ pub fn set_provider_key(state: State<'_, AppState>, id: String, key: String) -> 
         return Err(AppError::Invalid("密钥不能为空".into()));
     }
     let conn = lock(&state)?;
-    providers::get(&conn, &id)?;
+    if providers::get(&conn, &id)?.transport != Transport::Http {
+        return Err(AppError::Invalid("CLI 使用本机登录状态".into()));
+    }
     secrets::save_key(&id, key.trim())?;
     providers::set_has_key(&conn, &id, true)
 }
@@ -188,29 +203,127 @@ pub fn delete_task(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn fetch_provider_models(state: State<'_, AppState>, id: String) -> AppResult<Provider> {
+pub async fn fetch_provider_models(state: State<'_, AppState>, id: String) -> AppResult<Provider> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || fetch_models(&state, &id))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+fn fetch_models(state: &AppState, id: &str) -> AppResult<Provider> {
     let current = {
-        let conn = lock(&state)?;
-        providers::get(&conn, &id)?
+        let conn = lock(state)?;
+        providers::get(&conn, id)?
     };
-    let key = secrets::read_key(&id).map_err(|_| AppError::Invalid("请先保存该平台的密钥".into()))?;
-    let fetched = image_client::fetch_models(&current.base_url, &key).map_err(AppError::Invalid)?;
-    let mut merged = current.models.clone();
+    let fetched = if current.transport == Transport::Http {
+        let key = secrets::read_key(id).map_err(|_| AppError::Invalid("请先保存该平台的密钥".into()))?;
+        image_client::fetch_models(&current.base_url, &key)
+    } else {
+        local_cli::models(current.transport)
+    }.map_err(AppError::Invalid)?;
+    let conn = lock(state)?;
+    let latest = providers::get(&conn, id)?;
+    if latest.base_url != current.base_url {
+        return Err(AppError::State("平台地址已改变，请重新拉取模型".into()));
+    }
+    let mut merged = latest.models;
     for m in fetched {
         if !merged.contains(&m) {
             merged.push(m);
         }
     }
-    let conn = lock(&state)?;
     providers::update(
         &conn,
-        &id,
+        id,
         ProviderInput {
-            name: current.name,
-            base_url: current.base_url,
+            name: latest.name,
+            base_url: latest.base_url,
             models: merged,
         },
     )
+}
+
+#[tauri::command]
+pub fn enable_cli_provider(state: State<'_, AppState>, transport: Transport) -> AppResult<Provider> {
+    let conn = lock(&state)?;
+    let (name, models) = local_cli::profile(transport);
+    providers::enable_cli(&conn, transport, name, models)
+}
+
+#[tauri::command]
+pub async fn detect_cli(transport: Transport) -> AppResult<local_cli::CliStatus> {
+    if transport == Transport::Http {
+        return Err(AppError::Invalid("请选择 CLI 平台".into()));
+    }
+    tauri::async_runtime::spawn_blocking(move || local_cli::status(transport).map_err(AppError::Invalid))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn open_cli_login(transport: Transport) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || local_cli::open_login(transport).map_err(AppError::Invalid))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+const SEARCH_CREDENTIAL: &str = "search:tavily";
+
+#[tauri::command]
+pub fn web_search_key_status() -> AppResult<bool> {
+    match secrets::read_key(SEARCH_CREDENTIAL) {
+        Ok(_) => Ok(true),
+        Err(AppError::Keyring(keyring::Error::NoEntry)) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+#[tauri::command]
+pub fn save_web_search_key(key: String) -> AppResult<()> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(AppError::Invalid("请输入 Tavily API Key".into()));
+    }
+    secrets::save_key(SEARCH_CREDENTIAL, key)
+}
+
+#[tauri::command]
+pub fn clear_web_search_key() -> AppResult<()> {
+    secrets::delete_key(SEARCH_CREDENTIAL)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct WebSearchResult {
+    title: String,
+    url: String,
+    content: String,
+}
+
+#[tauri::command]
+pub async fn search_web(query: String, key: Option<String>) -> AppResult<Vec<WebSearchResult>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 400 {
+            return Err(AppError::Invalid("请输入 1 至 400 字的搜索内容".into()));
+        }
+        let key = match key.filter(|key| !key.trim().is_empty()) {
+            Some(key) => key,
+            None => secrets::read_key(SEARCH_CREDENTIAL)
+                .map_err(|_| AppError::Invalid("请先在 API 设置的「联网搜索」中保存 Tavily Key".into()))?,
+        };
+        let response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none()).build()
+            .map_err(|_| AppError::State("无法初始化搜索连接".into()))?
+            .post("https://api.tavily.com/search").bearer_auth(key.trim())
+            .json(&serde_json::json!({"query": query, "max_results": 5, "search_depth": "basic"}))
+            .send().map_err(|_| AppError::State("连接 Tavily 失败，请检查网络后重试".into()))?;
+        if !response.status().is_success() {
+            return Err(AppError::Invalid(format!("Tavily 返回 HTTP {}，请检查密钥和账户额度", response.status().as_u16())));
+        }
+        #[derive(serde::Deserialize)]
+        struct SearchResponse { results: Vec<WebSearchResult> }
+        let mut response: SearchResponse = response.json()
+            .map_err(|_| AppError::Invalid("无法读取 Tavily 搜索结果".into()))?;
+        response.results.truncate(5);
+        Ok(response.results)
+    }).await.map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -347,7 +460,7 @@ pub fn save_canvas_graph(state: State<'_, AppState>, graph_json: String) -> AppR
 #[tauri::command]
 pub fn list_canvases(state: State<'_, AppState>) -> AppResult<Vec<CanvasProject>> {
     let conn = lock(&state)?;
-    canvases::list(&conn)
+    canvases::list(&conn, false)
 }
 
 #[tauri::command]
@@ -386,6 +499,42 @@ pub fn delete_canvas(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn get_canvas_workspace(state: State<'_, AppState>) -> AppResult<CanvasWorkspace> {
+    let conn = lock(&state)?;
+    canvases::workspace(&conn)
+}
+
+#[tauri::command]
+pub fn manage_canvas(state: State<'_, AppState>, id: String, action: CanvasAction) -> AppResult<()> {
+    let conn = lock(&state)?;
+    canvases::canvas_action(&conn, &id, action)
+}
+
+#[tauri::command]
+pub fn manage_canvas_folder(state: State<'_, AppState>, action: FolderAction) -> AppResult<Option<String>> {
+    let conn = lock(&state)?;
+    canvases::folder_action(&conn, action)
+}
+
+#[tauri::command]
+pub fn list_canvas_workflows(state: State<'_, AppState>) -> AppResult<Vec<CanvasWorkflow>> {
+    let conn = lock(&state)?;
+    canvases::list_workflows(&conn)
+}
+
+#[tauri::command]
+pub fn save_canvas_workflow(state: State<'_, AppState>, title: String, graph_json: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    canvases::save_workflow(&conn, &new_id(), &title, &graph_json)
+}
+
+#[tauri::command]
+pub fn delete_canvas_workflow(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    canvases::delete_workflow(&conn, &id)
+}
+
+#[tauri::command]
 pub fn list_skills(state: State<'_, AppState>) -> AppResult<Vec<Skill>> {
     let conn = lock(&state)?;
     skills::list(&conn)
@@ -404,18 +553,26 @@ pub fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn run_multimodal_chat(
+pub async fn run_multimodal_chat(
     state: State<'_, AppState>,
     input: ChatRequest,
 ) -> AppResult<ChatResponse> {
-    let base_url = {
+    let provider = {
         let conn = lock(&state)?;
-        providers::get(&conn, &input.provider_id)?.base_url
+        providers::get(&conn, &input.provider_id)?
     };
+    tauri::async_runtime::spawn_blocking(move || complete_chat(provider, input))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+fn complete_chat(provider: Provider, input: ChatRequest) -> AppResult<ChatResponse> {
+    if provider.transport != Transport::Http {
+        return local_cli::chat(provider.transport, &input).map_err(AppError::Invalid);
+    }
     let api_key = secrets::read_key(&input.provider_id)
         .map_err(|_| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
     chat_client::complete(
-        &base_url,
+        &provider.base_url,
         &api_key,
         &input.model,
         &input.system_prompt,
@@ -511,4 +668,148 @@ pub fn pick_folder() -> AppResult<Option<String>> {
 pub fn hide_to_tray(window: tauri::Window) -> AppResult<()> {
     let _ = window.minimize();
     Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyProbe {
+    pub ok: bool,
+    pub detail: String,
+    pub system: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyInstall {
+    pub path: String,
+    pub has_launcher: bool,
+    pub hint: String,
+}
+
+fn probe_comfy_blocking(url: &str) -> ComfyProbe {
+    let base = url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return ComfyProbe {
+            ok: false,
+            detail: "请填写 ComfyUI 服务地址".into(),
+            system: None,
+        };
+    }
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ComfyProbe {
+                ok: false,
+                detail: format!("初始化网络客户端失败：{e}"),
+                system: None,
+            }
+        }
+    };
+    match client.get(format!("{base}/system_stats")).send() {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.text().unwrap_or_default();
+            if !status.is_success() {
+                return ComfyProbe {
+                    ok: false,
+                    detail: format!("服务返回 HTTP {}", status.as_u16()),
+                    system: None,
+                };
+            }
+            let system = serde_json::from_str::<serde_json::Value>(&text).ok();
+            ComfyProbe {
+                ok: true,
+                detail: "已连接 ComfyUI".into(),
+                system,
+            }
+        }
+        Err(e) => ComfyProbe {
+            ok: false,
+            detail: if e.is_connect() {
+                "连接被拒绝，ComfyUI 可能尚未启动".into()
+            } else if e.is_timeout() {
+                "连接超时，请检查地址或防火墙".into()
+            } else {
+                format!("无法连接：{e}")
+            },
+            system: None,
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn probe_comfy(url: String) -> AppResult<ComfyProbe> {
+    tauri::async_runtime::spawn_blocking(move || probe_comfy_blocking(&url))
+        .await
+        .map_err(|e| AppError::State(format!("检测任务失败：{e}")))
+}
+
+#[tauri::command]
+pub fn detect_comfy_installs() -> AppResult<Vec<ComfyInstall>> {
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        for name in ["ComfyUI", "ComfyUI_windows_portable", "Documents/ComfyUI"] {
+            roots.push(std::path::PathBuf::from(&home).join(name));
+        }
+    }
+    for drive in ["C", "D", "E", "F"] {
+        for name in ["ComfyUI", "ComfyUI_windows_portable", "ComfyUI_windows_portable_nvidia"] {
+            roots.push(std::path::PathBuf::from(format!("{drive}:\\")).join(name));
+        }
+    }
+
+    let mut out: Vec<ComfyInstall> = Vec::new();
+    for root in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let launcher = ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"]
+            .iter()
+            .map(|n| root.join(n))
+            .find(|p| p.is_file());
+        let has_entry = root.join("main.py").is_file()
+            || root.join("ComfyUI").join("main.py").is_file()
+            || root.join("core").join("main.py").is_file();
+        if launcher.is_none() && !has_entry {
+            continue;
+        }
+        let hint = match &launcher {
+            Some(p) => format!("找到启动脚本：{}", p.display()),
+            None => "找到 ComfyUI 源码目录（需自行用 python main.py --port 8188 启动）".into(),
+        };
+        out.push(ComfyInstall {
+            path: root.to_string_lossy().into_owned(),
+            has_launcher: launcher.is_some(),
+            hint,
+        });
+        if out.len() >= 5 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn launch_comfy(dir: String) -> AppResult<String> {
+    let root = PathBuf::from(dir.trim());
+    if !root.is_dir() {
+        return Err(AppError::Invalid("该目录不存在".into()));
+    }
+    for name in ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"] {
+        let candidate = root.join(name);
+        if candidate.is_file() {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", &candidate.to_string_lossy()])
+                .current_dir(&root)
+                .spawn()
+                .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
+            return Ok(format!("已启动 {name}，首次加载模型可能需要一到两分钟"));
+        }
+    }
+    Err(AppError::Invalid(
+        "该目录没有找到 run_nvidia_gpu.bat / run_cpu.bat，请手动启动 ComfyUI 后点击重试".into(),
+    ))
 }
