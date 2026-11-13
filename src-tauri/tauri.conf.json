@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "小美画布",
   "version": "0.1.0",
-  "identifier": "com.tauri.dev",
+  "identifier": "com.xiaomei.canvas",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -26,6 +26,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": [
+      "../LICENSE",
+      "../THIRD-PARTY-NOTICES.md"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

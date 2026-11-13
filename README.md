@@ -1,32 +1,27 @@
-# React + TypeScript + Vite
+# 小美画布 (Xiaomei Canvas Next)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+基于 **React 19 + TypeScript + React Flow (`@xyflow/react`) + Rust + Tauri 2** 从零构建的独立桌面端视觉工作台。
 
-Currently, two official plugins are available:
+## 核心模块
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **节点画布 (`src/views/CanvasView.tsx`)**：可视化串联「提示词节点」、「参考图节点」与「生图执行节点」，画布布局自动持久化到 SQLite。
+- **生图工作台 (`src/views/GenerateView.tsx`)**：支持文生图与图生图，后台 FIFO 任务队列执行、取消与失败重试。
+- **素材库 (`src/views/AssetsView.tsx`)**：本地图片文件选择器导入、尺寸嗅探、分类筛选与回收站。
+- **提示词库 (`src/views/PromptsView.tsx`)**：提示词模板管理、标签过滤与一键套用。
+- **历史记录 (`src/views/HistoryView.tsx`)**：按状态筛选、大图灯箱预览与参数一键复用。
+- **API 平台设置 (`src/views/SettingsView.tsx`)**：OpenAI 兼容接口管理、`/v1/models` 模型自动拉取，API 密钥存储于操作系统凭据库。
 
-## React Compiler
+## 开发与启动
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+双击根目录下的 **`启动小美画布-开发模式.cmd`**，或在终端执行：
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
+npm.cmd run tauri dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## 版权与许可
+
+- 本项目业务代码为专有软件，详见 [`LICENSE`](./LICENSE)。
+- 第三方开源依赖声明详见 [`THIRD-PARTY-NOTICES.md`](./THIRD-PARTY-NOTICES.md)。
+- 干净室（Clean-room）开发规范详见 [`docs/clean-room.md`](./docs/clean-room.md)。

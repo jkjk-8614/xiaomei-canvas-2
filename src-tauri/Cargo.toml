@@ -1,9 +1,9 @@
 [package]
 name = "app"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
+description = "小美画布 (Xiaomei Canvas Next)"
+authors = ["Xiaomei Studio"]
+license = "LicenseRef-Proprietary"
 repository = ""
 edition = "2024"
 rust-version = "1.90"
