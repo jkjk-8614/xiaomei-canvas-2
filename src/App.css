@@ -104,12 +104,18 @@ html,
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+
+.more-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .footer-action {
-  padding: 8px 10px;
-  border-radius: 999px;
+  padding: 7px 10px;
+  border-radius: 9px;
   border: 1px solid #dce1e5;
   background: #ffffff;
   color: #344054;
@@ -1161,6 +1167,164 @@ textarea:focus {
   border-radius: 99px;
   background: #064e3b;
   display: block;
+}
+
+/* ===== 第一张截图同款：电商分屏策划组大卡片 (Storyboard Group) ===== */
+.storyboard-card {
+  width: 500px;
+  padding: 14px;
+}
+
+.storyboard-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eef1f4;
+}
+
+.sb-tool-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid #e2e7ec;
+  background: #ffffff;
+  color: #344054;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.sb-tool-btn:hover {
+  background: #f2f4f7;
+}
+
+.sb-tool-btn.danger {
+  color: #d92d20;
+  border-color: #fecdca;
+}
+
+.storyboard-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.sb-screen-card {
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 10px;
+  background: #fbfcfd;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-screen-preview {
+  position: relative;
+  height: 150px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #f3ede2, #e6dccb);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  text-align: center;
+}
+
+.sb-screen-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sb-code-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.sb-state-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(15, 23, 42, 0.65);
+  color: #a7f3d0;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.sb-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #3f3222;
+}
+
+.sb-placeholder strong {
+  font-size: 12.5px;
+}
+
+.sb-placeholder small {
+  font-size: 11px;
+  color: #6b5740;
+}
+
+.sb-screen-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.sb-screen-meta strong {
+  font-size: 12px;
+  color: #1f2937;
+}
+
+.sb-done-dot {
+  color: #16a34a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sb-screen-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  background: #0f1419;
+  color: #e5e7eb;
+}
+
+html[data-theme='dark'] .sidebar-light,
+html[data-theme='dark'] .canvas-fullscreen {
+  background: #141a21;
+  border-color: #26303c;
+}
+
+html[data-theme='dark'] .card,
+html[data-theme='dark'] .xm-node,
+html[data-theme='dark'] .paint-composer,
+html[data-theme='dark'] .footer-action,
+html[data-theme='dark'] .top-pill-btn {
+  background: #1c242d;
+  border-color: #2e3a48;
+  color: #e5e7eb;
+}
+
+html[data-theme='dark'] .side-item {
+  color: #cbd5e1;
 }
 
 .flow-card-head {

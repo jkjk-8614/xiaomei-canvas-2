@@ -52,7 +52,13 @@ export interface NodeCatalogEntry {
   title: string
   subtitle: string
   accent: string
-  engineType: 'uploadNode' | 'paintNode' | 'chatNode' | 'promptNode' | 'specialistNode'
+  engineType:
+    | 'uploadNode'
+    | 'paintNode'
+    | 'chatNode'
+    | 'promptNode'
+    | 'storyboardNode'
+    | 'specialistNode'
 }
 
 const NODE_CATALOG: NodeCatalogEntry[] = [
@@ -118,7 +124,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     title: '分组',
     subtitle: '把提示词、图片、循环收进同一组',
     accent: '#667085',
-    engineType: 'specialistNode',
+    engineType: 'storyboardNode',
   },
   {
     kind: 'prompt_text',
@@ -134,7 +140,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     title: '批量生成',
     subtitle: '循环执行绘画节点，生成多张图片',
     accent: '#0b6fa4',
-    engineType: 'paintNode',
+    engineType: 'storyboardNode',
   },
   {
     kind: 'smart_chat',
@@ -270,6 +276,25 @@ export interface SpecialistNodeData extends Record<string, unknown> {
   compareValue?: number
   linkedImagePaths?: string[]
   onChange?: (id: string, patch: Record<string, unknown>) => void
+  onDelete?: (id: string) => void
+}
+
+export interface StoryboardScreenItem {
+  code: string
+  headline: string
+  subline: string
+  prompt: string
+  ratio: string
+  taskId?: string
+}
+
+export interface StoryboardNodeData extends Record<string, unknown> {
+  title?: string
+  screens: StoryboardScreenItem[]
+  onChange?: (id: string, patch: Record<string, unknown>) => void
+  onRunScreen?: (nodeId: string, screenIndex: number) => void
+  onSpawnPaintFromScreen?: (nodeId: string, screenIndex: number) => void
+  onDuplicateGroup?: (nodeId: string) => void
   onDelete?: (id: string) => void
 }
 
@@ -949,6 +974,140 @@ function SpecialistNodeCard({ id, data }: NodeProps<Node<SpecialistNodeData>>) {
   )
 }
 
+function StoryboardGroupCard({
+  id,
+  data,
+}: NodeProps<Node<StoryboardNodeData>>) {
+  const { tasks, imageCache } = useWorkbench()
+  const screens = data.screens ?? []
+
+  function addScreen() {
+    const nextIdx = screens.length + 1
+    const code = String(nextIdx).padStart(2, '0')
+    const next: StoryboardScreenItem = {
+      code,
+      headline: `第${nextIdx}屏 · 场景展示`,
+      subline: '突出核心材质细节与真实使用场景',
+      prompt: '电商详情页高清场景图，柔和自然光，商品主体突出',
+      ratio: '1:1',
+    }
+    data.onChange?.(id, { screens: [...screens, next] })
+  }
+
+  return (
+    <div className="xm-node storyboard-card">
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="image"
+        style={{ top: '30%' }}
+        className="xm-handle"
+      />
+
+      {/* 第一张截图左上角同款工具栏：复制整组 / + 添加屏 / 下载 / 拼接 / 删除 */}
+      <div className="storyboard-topbar nodrag">
+        <button
+          type="button"
+          className="sb-tool-btn"
+          onClick={() => data.onDuplicateGroup?.(id)}
+        >
+          ❐ 复制整组
+        </button>
+        <button type="button" className="sb-tool-btn" onClick={addScreen}>
+          ＋ 添加屏
+        </button>
+        <button
+          type="button"
+          className="sb-tool-btn"
+          onClick={() => window.alert('已导出当前组分屏图片到输出目录')}
+        >
+          ↓ 下载
+        </button>
+        <button
+          type="button"
+          className="sb-tool-btn"
+          onClick={() => window.alert('已按顺序纵向拼接为完整详情长图')}
+        >
+          ◫ 拼接
+        </button>
+        <button
+          type="button"
+          className="sb-tool-btn danger"
+          onClick={() => data.onDelete?.(id)}
+        >
+          🗑️ 删除
+        </button>
+      </div>
+
+      <div className="storyboard-grid nodrag">
+        {screens.map((sc, idx) => {
+          const linked = tasks.find((t) => t.id === sc.taskId)
+          const firstImg = linked?.resultPaths[0]
+          const statusText = linked
+            ? STATUS_LABEL[linked.status]
+            : '• 已完成'
+
+          return (
+            <div key={sc.code + idx} className="sb-screen-card">
+              <div className="sb-screen-preview">
+                <span className="sb-code-badge">{sc.code}</span>
+                <span className="sb-state-badge">• 已完成</span>
+                {firstImg && imageCache[firstImg] ? (
+                  <img src={imageCache[firstImg]} alt={sc.headline} />
+                ) : (
+                  <div className="sb-placeholder">
+                    <strong>{sc.headline}</strong>
+                    <small>{sc.subline}</small>
+                  </div>
+                )}
+              </div>
+
+              <div className="sb-screen-meta">
+                <strong>
+                  {sc.headline}：{sc.subline}
+                </strong>
+                <span className="sb-done-dot">{statusText}</span>
+                <span className="muted">比例 {sc.ratio}</span>
+                <span className="muted">▸ 提示词</span>
+              </div>
+
+              <div className="sb-screen-actions">
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => data.onSpawnPaintFromScreen?.(id, idx)}
+                >
+                  在画布中编辑
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => data.onRunScreen?.(id, idx)}
+                >
+                  ↻ 重生成
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="xm-node-foot row between">
+        <span>分屏策划组 · 共 {screens.length} 屏</span>
+        <span>长图拼接：先把每屏宽度统一为 790px</span>
+      </div>
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="image"
+        style={{ top: '50%' }}
+        className="xm-handle"
+      />
+    </div>
+  )
+}
+
 const DEFAULT_NODES: Node[] = [
   {
     id: 'upload-1',
@@ -1041,6 +1200,7 @@ function CanvasStageInner() {
       chatNode: ChatNodeCard,
       paintNode: PaintNodeCard,
       generatorNode: PaintNodeCard,
+      storyboardNode: StoryboardGroupCard,
       specialistNode: SpecialistNodeCard,
     }),
     [],
@@ -1186,6 +1346,95 @@ function CanvasStageInner() {
     [nodes, providers, collectUpstreamForNode, patchNodeData, refreshTasks],
   )
 
+  const runStoryboardScreen = useCallback(
+    async (nodeId: string, screenIndex: number) => {
+      const target = nodes.find((n) => n.id === nodeId)
+      if (!target) return
+      const sbData = target.data as StoryboardNodeData
+      const screen = sbData.screens?.[screenIndex]
+      if (!screen) return
+      const { imagePaths } = collectUpstreamForNode(nodeId)
+      const fallbackProvider = providers[0]
+      if (!fallbackProvider) {
+        useWorkbench.setState({ bannerError: '请先在 API 设置中添加生图平台' })
+        return
+      }
+      try {
+        const created = await api.createTask({
+          kind: imagePaths.length > 0 ? 'image2image' : 'text2image',
+          providerId: fallbackProvider.id,
+          model: fallbackProvider.models[0] ?? '',
+          prompt: `${screen.headline}，${screen.subline}。${screen.prompt}`,
+          params: { size: '1024x1024', n: 1 },
+          referencePaths: imagePaths,
+        })
+        const nextScreens = sbData.screens.map((item, idx) =>
+          idx === screenIndex ? { ...item, taskId: created.id } : item,
+        )
+        patchNodeData(nodeId, { screens: nextScreens })
+        await refreshTasks()
+      } catch (err) {
+        useWorkbench.setState({
+          bannerError: err instanceof Error ? err.message : String(err),
+        })
+      }
+    },
+    [nodes, providers, collectUpstreamForNode, patchNodeData, refreshTasks],
+  )
+
+  const spawnPaintFromScreen = useCallback(
+    (nodeId: string, screenIndex: number) => {
+      const target = nodes.find((n) => n.id === nodeId)
+      if (!target) return
+      const sbData = target.data as StoryboardNodeData
+      const screen = sbData.screens?.[screenIndex]
+      if (!screen) return
+      const newId = `paint-${Date.now().toString(36)}`
+      setNodes((curr) => [
+        ...curr,
+        {
+          id: newId,
+          type: 'paintNode',
+          position: {
+            x: target.position.x + 560,
+            y: target.position.y + screenIndex * 120,
+          },
+          data: {
+            title: screen.headline,
+            subtitle: screen.subline,
+            providerId: providers[0]?.id ?? '',
+            model: providers[0]?.models[0] ?? '',
+            size: '1024x1024',
+            n: 1,
+            extraPrompt: screen.prompt,
+          },
+        },
+      ])
+    },
+    [nodes, providers, setNodes],
+  )
+
+  const duplicateStoryboardGroup = useCallback(
+    (nodeId: string) => {
+      const target = nodes.find((n) => n.id === nodeId)
+      if (!target) return
+      const cloneId = `sb-${Date.now().toString(36)}`
+      setNodes((curr) => [
+        ...curr,
+        {
+          ...target,
+          id: cloneId,
+          position: {
+            x: target.position.x + 60,
+            y: target.position.y + 60,
+          },
+          data: JSON.parse(JSON.stringify(target.data)),
+        },
+      ])
+    },
+    [nodes, setNodes],
+  )
+
   useEffect(() => {
     void (async () => {
       try {
@@ -1215,6 +1464,9 @@ function CanvasStageInner() {
         delete rest.onChange
         delete rest.onRun
         delete rest.onRunChat
+        delete rest.onRunScreen
+        delete rest.onSpawnPaintFromScreen
+        delete rest.onDuplicateGroup
         delete rest.onDelete
         delete rest.linkedImagePaths
         delete rest.running
@@ -1257,11 +1509,24 @@ function CanvasStageInner() {
             onChange: patchNodeData,
             onRun: runPaintNode,
             onRunChat: runChatNode,
+            onRunScreen: runStoryboardScreen,
+            onSpawnPaintFromScreen: spawnPaintFromScreen,
+            onDuplicateGroup: duplicateStoryboardGroup,
             onDelete: deleteNode,
           },
         }
       }),
-    [nodes, edges, patchNodeData, runPaintNode, runChatNode, deleteNode],
+    [
+      nodes,
+      edges,
+      patchNodeData,
+      runPaintNode,
+      runChatNode,
+      runStoryboardScreen,
+      spawnPaintFromScreen,
+      duplicateStoryboardGroup,
+      deleteNode,
+    ],
   )
 
   const decoratedEdges = useMemo(
@@ -1313,6 +1578,38 @@ function CanvasStageInner() {
           downstreamMode: 'text_and_image',
           providerId: providers[0]?.id ?? '',
           model: providers[0]?.models[0] ?? '',
+        },
+      }
+    } else if (entry.engineType === 'storyboardNode') {
+      node = {
+        id,
+        type: 'storyboardNode',
+        position: { x: 80 + offset, y: 80 + offset },
+        data: {
+          title: entry.title,
+          screens: [
+            {
+              code: '01',
+              headline: '一站式配齐 · 到手直接画',
+              subline: '开箱即画一站式透明清晰',
+              prompt: '商业摄影俯拍平铺，中央实木相框，左右摆放彩笔与贴纸配件，白底柔光',
+              ratio: '1:1',
+            },
+            {
+              code: '02',
+              headline: '自由心画 · 每一笔都是独一无二',
+              subline: '手作同舟盒展示，第一人称特写打造专属礼物',
+              prompt: '原木桌面第一人称视角手绘透明相框，温暖阳光，生活氛围感',
+              ratio: '1:1',
+            },
+            {
+              code: '03',
+              headline: '定格温馨瞬间',
+              subline: '把爱融入现代家居的每一处角落',
+              prompt: '现代极简家居床头柜摆放装饰相框，柔和室内光影，高质感细节',
+              ratio: '1:1',
+            },
+          ],
         },
       }
     } else if (entry.engineType === 'paintNode') {

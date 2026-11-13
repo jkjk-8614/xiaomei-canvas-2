@@ -67,6 +67,10 @@ pub fn run() {
       commands::create_skill,
       commands::delete_skill,
       commands::run_multimodal_chat,
+      commands::get_app_preferences,
+      commands::save_app_preferences,
+      commands::pick_folder,
+      commands::hide_to_tray,
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");

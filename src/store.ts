@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api } from './api'
 import type {
+  AppPreferences,
   Asset,
   AssetImportInput,
   AssetUpdateInput,
@@ -23,6 +24,7 @@ export type NavTab =
   | 'deepseek'
   | 'canvas'
   | 'commerce'
+  | 'soft3d'
   | 'assets'
   | 'prompts'
   | 'history'
@@ -31,6 +33,9 @@ export type NavTab =
   | 'ps'
   | 'generate'
   | 'settings'
+  | 'asset_settings'
+  | 'comfy_settings'
+  | 'appearance_settings'
 
 export interface DraftTask {
   kind: TaskKind
@@ -106,6 +111,11 @@ function formatErr(err: unknown): string {
   if (typeof err === 'string') return err
   if (err instanceof Error) return err.message
   return String(err)
+}
+
+export function applyPreferencesToDom(prefs: AppPreferences) {
+  document.documentElement.dataset.theme = prefs.themeMode
+  document.documentElement.style.fontSize = `${(prefs.uiScale / 100) * 16}px`
 }
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => ({

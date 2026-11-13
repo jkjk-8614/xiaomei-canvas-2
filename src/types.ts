@@ -127,3 +127,14 @@ export interface ChatResponse {
   model: string
   imageCount: number
 }
+
+export interface AppPreferences {
+  outputDir: string
+  autoIndexOutputs: boolean
+  comfyServerUrl: string
+  comfyInstallDir: string
+  comfyTimeoutSecs: number
+  themeMode: 'light' | 'dark'
+  uiScale: number
+  canvasGridStyle: 'dots' | 'lines' | 'solid'
+}

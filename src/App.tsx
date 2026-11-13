@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import './App.css'
-import { useWorkbench, type NavTab } from './store'
+import { api } from './api'
+import { applyPreferencesToDom, useWorkbench, type NavTab } from './store'
 import { AssetsView } from './views/AssetsView'
 import { CanvasView } from './views/CanvasView'
 import {
@@ -12,35 +13,51 @@ import {
 import { DeepSeekView } from './views/DeepSeekView'
 import { GenerateView } from './views/GenerateView'
 import { HistoryView } from './views/HistoryView'
+import {
+  AppearanceSettingsView,
+  AssetSettingsView,
+  ComfySettingsView,
+} from './views/MoreSettingsViews'
 import { PromptsView } from './views/PromptsView'
 import { SettingsView } from './views/SettingsView'
 
-const TOP_GROUP: Array<{ key: NavTab; icon: string; label: string }> = [
+const NAV_ITEMS: Array<{ key: NavTab; icon: string; label: string }> = [
   { key: 'comfyui', icon: '🌐', label: 'ComfyUI' },
   { key: 'deepseek', icon: '💬', label: 'DeepSeek' },
   { key: 'canvas', icon: '⊞', label: '小美画布' },
   { key: 'commerce', icon: '📈', label: '商品分析' },
-]
-
-const ASSET_GROUP: Array<{ key: NavTab; icon: string; label: string }> = [
+  { key: 'soft3d', icon: '🧊', label: '3D 软装' },
   { key: 'assets', icon: '🗂️', label: '资产管理' },
   { key: 'history', icon: '🕒', label: '历史记录' },
   { key: 'inspiration', icon: '💡', label: '灵感案例' },
-  { key: 'brain', icon: '🧠', label: '设计大脑' },
-  { key: 'ps', icon: 'Layers', label: 'PS 修图' },
+  { key: 'brain', icon: '⚓', label: '设计大脑' },
+  { key: 'ps', icon: '❖', label: 'PS 修图' },
 ]
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
+function formatLunarDay(date: Date): string {
+  try {
+    const fmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+      month: 'short',
+      day: 'numeric',
+    })
+    const raw = fmt.format(date)
+    return raw.replace(/\d+/, '') || '十月初五'
+  } catch {
+    return '十月初五'
+  }
+}
+
 function SidebarClock() {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 15000)
+    const t = window.setInterval(() => setNow(new Date()), 10000)
     return () => window.clearInterval(t)
   }, [])
   const hh = String(now.getHours()).padStart(2, '0')
   const mm = String(now.getMinutes()).padStart(2, '0')
-  const dateLine = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}`
+  const dateLine = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}·${formatLunarDay(now)}`
   return (
     <div className="clock-card">
       <div className="clock-time">
@@ -67,6 +84,7 @@ export function App() {
   } = useWorkbench()
 
   const [assetSubTab, setAssetSubTab] = useState<'assets' | 'prompts'>('assets')
+  const [moreOpen, setMoreOpen] = useState(true)
 
   useEffect(() => {
     void refreshProviders()
@@ -75,6 +93,14 @@ export function App() {
     void refreshAssets()
     void refreshCanvases()
     void refreshSkills()
+    void (async () => {
+      try {
+        const prefs = await api.getAppPreferences()
+        applyPreferencesToDom(prefs)
+      } catch {
+        // ignore outside Tauri
+      }
+    })()
   }, [
     refreshProviders,
     refreshTasks,
@@ -110,7 +136,7 @@ export function App() {
         </div>
 
         <nav className="nav-section">
-          {TOP_GROUP.map((item) => (
+          {NAV_ITEMS.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -118,24 +144,6 @@ export function App() {
               onClick={() => setTab(item.key)}
             >
               <span className="side-icon">{item.icon}</span>
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="side-divider" />
-
-        <nav className="nav-section">
-          {ASSET_GROUP.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`side-item ${tab === item.key ? 'active' : ''}`}
-              onClick={() => setTab(item.key)}
-            >
-              <span className="side-icon">
-                {item.icon === 'Layers' ? '❖' : item.icon}
-              </span>
               <span>{item.label}</span>
               {item.key === 'history' && runningCount > 0 && (
                 <span className="pill">{runningCount}</span>
@@ -154,6 +162,7 @@ export function App() {
           >
             🔄 检查更新
           </button>
+
           <button
             type="button"
             className={`footer-action ${tab === 'settings' ? 'active' : ''}`}
@@ -161,13 +170,48 @@ export function App() {
           >
             🔗 API 设置
           </button>
+
           <button
             type="button"
-            className={`footer-action ${tab === 'generate' ? 'active' : ''}`}
-            onClick={() => setTab('generate')}
+            className="footer-action"
+            onClick={() => setMoreOpen((v) => !v)}
           >
-            ⚙️ 更多设置 ⌄
+            ⚙️ 更多设置 {moreOpen ? '⌃' : '⌄'}
           </button>
+
+          {moreOpen && (
+            <div className="more-settings-stack">
+              <button
+                type="button"
+                className={`footer-action ${tab === 'asset_settings' ? 'active' : ''}`}
+                onClick={() => setTab('asset_settings')}
+              >
+                🔆 资产管理设置
+              </button>
+              <button
+                type="button"
+                className={`footer-action ${tab === 'comfy_settings' ? 'active' : ''}`}
+                onClick={() => setTab('comfy_settings')}
+              >
+                📄 ComfyUI 设置
+              </button>
+              <button
+                type="button"
+                className={`footer-action ${tab === 'appearance_settings' ? 'active' : ''}`}
+                onClick={() => setTab('appearance_settings')}
+              >
+                🎨 外观设置
+              </button>
+              <button
+                type="button"
+                className="footer-action"
+                onClick={() => void api.hideToTray()}
+              >
+                🖥️ 隐藏到托盘
+              </button>
+            </div>
+          )}
+
           <SidebarClock />
         </div>
       </aside>
@@ -185,6 +229,7 @@ export function App() {
         {tab === 'canvas' && <CanvasView />}
         {tab === 'deepseek' && <DeepSeekView />}
         {tab === 'commerce' && <CommerceAnalysisView />}
+        {tab === 'soft3d' && <ExternalBridgeView mode="soft3d" />}
         {tab === 'assets' && (
           <div className="stack">
             <div className="segmented" style={{ alignSelf: 'flex-start' }}>
@@ -214,6 +259,9 @@ export function App() {
         {tab === 'ps' && <ExternalBridgeView mode="ps" />}
         {tab === 'generate' && <GenerateView />}
         {tab === 'settings' && <SettingsView />}
+        {tab === 'asset_settings' && <AssetSettingsView />}
+        {tab === 'comfy_settings' && <ComfySettingsView />}
+        {tab === 'appearance_settings' && <AppearanceSettingsView />}
       </main>
     </div>
   )

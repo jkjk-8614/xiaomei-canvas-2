@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type {
+  AppPreferences,
   Asset,
   AssetImportInput,
   AssetUpdateInput,
@@ -84,4 +85,10 @@ export const api = {
 
   runMultimodalChat: (input: ChatRequest) =>
     call<ChatResponse>('run_multimodal_chat', { input }),
+
+  getAppPreferences: () => call<AppPreferences>('get_app_preferences'),
+  saveAppPreferences: (prefs: AppPreferences) =>
+    call<AppPreferences>('save_app_preferences', { prefs }),
+  pickFolder: () => call<string | null>('pick_folder'),
+  hideToTray: () => call<void>('hide_to_tray'),
 }

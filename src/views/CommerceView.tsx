@@ -249,9 +249,24 @@ export function DesignBrainView() {
   )
 }
 
-export function ExternalBridgeView({ mode }: { mode: 'comfyui' | 'ps' }) {
+export function ExternalBridgeView({
+  mode,
+}: {
+  mode: 'comfyui' | 'ps' | 'soft3d'
+}) {
   const [comfyUrl, setComfyUrl] = useState('http://127.0.0.1:8188')
   const [psPort, setPsPort] = useState('17890')
+
+  if (mode === 'soft3d') {
+    return (
+      <section className="card">
+        <h2>🧊 3D 软装与相机视角工作台</h2>
+        <p className="muted">
+          调整商品 3D 摆放角度、焦距与环境光，可在小美画布中添加「视角控制」或「AI 渲染」节点联动生图。
+        </p>
+      </section>
+    )
+  }
 
   if (mode === 'comfyui') {
     return (

@@ -19,7 +19,7 @@ use crate::tasks::{self, Task, TaskInput, TaskStatus};
 pub struct SharedState {
     pub db: Mutex<Connection>,
     pub wake: Condvar,
-    pub output_dir: PathBuf,
+    pub output_dir: Mutex<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -30,12 +30,20 @@ impl AppState {
         Self(Arc::new(SharedState {
             db: Mutex::new(conn),
             wake: Condvar::new(),
-            output_dir,
+            output_dir: Mutex::new(output_dir),
         }))
     }
 
     pub fn notify(&self) {
         self.0.wake.notify_one();
+    }
+
+    pub fn current_output_dir(&self) -> PathBuf {
+        self.0
+            .output_dir
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| std::env::temp_dir())
     }
 }
 
@@ -78,12 +86,11 @@ pub fn spawn_worker(state: AppState) {
             continue;
         };
 
+        let out_dir = state.current_output_dir();
         let outcome = match (base_result, secrets::read_key(&task.provider_id)) {
             (Err(e), _) => Err(e.to_string()),
             (_, Err(_)) => Err("未配置该平台的密钥".into()),
-            (Ok(base_url), Ok(key)) => {
-                image_client::execute(&base_url, &key, &task, &state.0.output_dir)
-            }
+            (Ok(base_url), Ok(key)) => image_client::execute(&base_url, &key, &task, &out_dir),
         };
 
         if let Ok(guard) = state.0.db.lock()
@@ -416,4 +423,92 @@ pub fn run_multimodal_chat(
         &input.image_paths,
     )
     .map_err(AppError::Invalid)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPreferences {
+    pub output_dir: String,
+    pub auto_index_outputs: bool,
+    pub comfy_server_url: String,
+    pub comfy_install_dir: String,
+    pub comfy_timeout_secs: u64,
+    pub theme_mode: String,
+    pub ui_scale: u32,
+    pub canvas_grid_style: String,
+}
+
+impl AppPreferences {
+    fn default_with_dir(dir: &std::path::Path) -> Self {
+        Self {
+            output_dir: dir.to_string_lossy().into_owned(),
+            auto_index_outputs: true,
+            comfy_server_url: "http://127.0.0.1:8188".into(),
+            comfy_install_dir: String::new(),
+            comfy_timeout_secs: 180,
+            theme_mode: "light".into(),
+            ui_scale: 100,
+            canvas_grid_style: "dots".into(),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_app_preferences(state: State<'_, AppState>) -> AppResult<AppPreferences> {
+    use rusqlite::OptionalExtension;
+    let fallback_dir = state.current_output_dir();
+    let conn = lock(&state)?;
+    let raw = conn
+        .query_row(
+            "SELECT value FROM kv_store WHERE key = 'app_preferences'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(json) = raw
+        && let Ok(prefs) = serde_json::from_str::<AppPreferences>(&json)
+    {
+        return Ok(prefs);
+    }
+    Ok(AppPreferences::default_with_dir(&fallback_dir))
+}
+
+#[tauri::command]
+pub fn save_app_preferences(
+    state: State<'_, AppState>,
+    prefs: AppPreferences,
+) -> AppResult<AppPreferences> {
+    let trimmed_dir = prefs.output_dir.trim();
+    if trimmed_dir.is_empty() {
+        return Err(AppError::Invalid("资产输出目录不能为空".into()));
+    }
+    let path_buf = PathBuf::from(trimmed_dir);
+    std::fs::create_dir_all(&path_buf)?;
+    if let Ok(mut guard) = state.0.output_dir.lock() {
+        *guard = path_buf;
+    }
+    let serialized =
+        serde_json::to_string(&prefs).map_err(|e| AppError::Invalid(e.to_string()))?;
+    let conn = lock(&state)?;
+    conn.execute(
+        "INSERT INTO kv_store (key, value, updated_at)
+         VALUES ('app_preferences', ?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        rusqlite::params![serialized, crate::db::now()],
+    )?;
+    Ok(prefs)
+}
+
+#[tauri::command]
+pub fn pick_folder() -> AppResult<Option<String>> {
+    let picked = rfd::FileDialog::new()
+        .set_title("选择文件夹目录")
+        .pick_folder();
+    Ok(picked.map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn hide_to_tray(window: tauri::Window) -> AppResult<()> {
+    let _ = window.minimize();
+    Ok(())
 }
