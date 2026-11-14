@@ -38,3 +38,12 @@
 ## 第三方依赖
 
 依赖（React、React Flow、Zustand、Tauri 2、Rust crates 等）按各自许可证保留声明，不做改写。
+
+## 扫描与素材记录
+
+- **8 行连续扫描（2026-11-14）**：对上游 `Infinite-Canvas` 的代码文件（js、ts、tsx、py、css、html、rs、json、md 等，排除 node_modules、vendor、dist、build）建立连续 8 行窗口（去空白、去空行、窗口字符数不少于 200）的索引，再与本仓库已跟踪及未跟踪的同类文件比对。
+  - 上游文件 3166 个，索引窗口 773,676 个；本仓库文件 73 个已跟踪 + 239 个未跟踪。
+  - 命中 159 个窗口，全部位于 `package-lock.json`（npm 依赖版本与哈希记录，不属于源码）。
+  - 源码文件命中数为 0。
+  - 扫描脚本不纳入仓库，仅记录结论。
+- **`src/assets/inspiration-covers.png`**：AI 生成图片，经授权用于本项目，不来源于旧版静态资源。
