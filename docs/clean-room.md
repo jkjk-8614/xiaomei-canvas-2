@@ -58,3 +58,10 @@
   - 产品专有名称：`antigravity`、`python_embeded`、`xm-node`、`appearance-skin`、`comfy-workspace`、`workspace-toolbar`、`studio-panel`、`desktop-empty`、`asset-empty`、`case-grid`。这些名称与上游 CSS 或目录名一致，属于 CSS 选择器层面的重合，准则禁止把旧版 CSS 选择器作为设计依据，建议逐一改名。
   - 提交信息与注释中的"原版 1:1 复刻""与旧版一致""replicate original"：说明实现时参照了旧版界面，建议在规格中以截图或界面描述替代。
 - **结论**：未发现连续照搬代码段。存在 CSS 选择器与专有名称层面的重合，需要改名并补充复核。
+
+## 类名改名与复查（2026-11-14）
+
+- **改名范围**：与上游 CSS 重合的非通用类名统一加前缀 `nx-`，涉及 `comfy-workspace`、`provider-list`、`task-list`、`key-row`、`asset-card`、`chat-card`、`case-grid`、`xm-node`（含 `-header`、`-foot`）、`prompt-node-card`、`asset-empty`、`desktop-empty`、`appearance-field`、`appearance-skin(s)`（含 `-label`）、`workspace-toolbar`（含 `-actions`）、`comfy-node-fields`、`studio-panel`。共 20 个文件，替换 95 处（TSX 与 CSS 同步）。
+- **保留的通用词**：`active`、`primary`、`danger`、`success`、`selected`、`dragging`、`failed`、`is-active`、`status-failed`、`eyebrow`，属于通用界面状态词，不构成照搬依据。
+- **复查结果**：重新比对后，与上游重合的类名只剩上述通用词。`npm run build` 与 `npm run lint` 退出码均为 0。
+- **未纳入的专有名称**：`antigravity`（第三方平台名）与 `python_embeded`（ComfyUI 官方便携版的目录名，实际磁盘路径要求）保持不变，它们是外部名称，不是本项目的设计选择。
