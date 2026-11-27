@@ -38,6 +38,20 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
+function matchesPackagedBinary(built, packaged, platform) {
+  const expected = readFileSync(built)
+  const actual = readFileSync(packaged)
+  if (actual.equals(expected)) return true
+  if (platform !== 'win32') return false
+
+  // Tauri marks the NSIS copy without changing the original executable.
+  const unbundledMarker = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_UNK')
+  const offset = expected.indexOf(unbundledMarker)
+  if (offset < 0 || expected.indexOf(unbundledMarker, offset + 1) >= 0) return false
+  expected.write('__TAURI_BUNDLE_TYPE_VAR_NSS', offset, unbundledMarker.length, 'ascii')
+  return actual.equals(expected)
+}
+
 function single(items, purpose) {
   assert(items.length === 1, 'Expected one ' + purpose + ', found ' + items.length)
   return items[0]
@@ -116,7 +130,7 @@ function collect() {
       'Missing or incorrect package resource: ' + resource)
   }
   const appBinary = single(files.filter((file) => basename(file) === basename(expectedBinary)), 'packaged application executable')
-  assert(sha256(appBinary) === sha256(expectedBinary), 'Installer does not contain the executable just built')
+  assert(matchesPackagedBinary(expectedBinary, appBinary, item.platform), 'Installer does not contain the executable just built')
   writeJson(join(output, item.suffix + '.json'), {
     ...build, fileName: name, size: statSync(asset).size, sha256: sha256(asset),
   })
