@@ -1,0 +1,128 @@
+name: Desktop release packages
+
+on:
+  push:
+    branches: ['release/desktop-v*']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-${REF_NAME#release/desktop-}}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            artifact: Windows-x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            bundle: app
+            artifact: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_BUNDLE: ${{ matrix.bundle }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ needs.metadata.outputs.tag }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: release-source/package-lock.json
+      - name: Audit tracked release inputs
+        run: node scripts/desktop-release.mjs prepare release-source
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup target add "$RELEASE_TARGET" --toolchain stable
+      - name: Install pinned frontend dependencies and lint
+        working-directory: release-source
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+      - name: Check CPU-only ONNX features
+        working-directory: release-source
+        shell: bash
+        run: |
+          cargo +stable tree --locked --manifest-path src-tauri/Cargo.toml -e features -i ort-sys --target "$RELEASE_TARGET" > ort-features.txt
+          cat ort-features.txt
+          if grep -Ei 'feature "(cuda|cudnn|tensorrt|directml|rocm|migraphx|webgpu)"' ort-features.txt; then
+            exit 1
+          fi
+      - name: Build tagged source
+        working-directory: release-source
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: npm run tauri build -- --target "$RELEASE_TARGET" --bundles "$RELEASE_BUNDLE" --config src-tauri/release.bundle.json --ci -- --locked
+      - name: Verify installer contents
+        run: node scripts/desktop-release.mjs collect release-source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.artifact }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  verify:
+    needs: [metadata, build]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify platform builds and generate update.json
+        run: node scripts/desktop-release.mjs manifest release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release-assets
+          path: |
+            release-assets/*.exe
+            release-assets/*.zip
+            release-assets/update.json
+          if-no-files-found: error
