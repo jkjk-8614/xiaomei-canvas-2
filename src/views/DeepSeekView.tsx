@@ -1,9 +1,19 @@
 import { useState } from 'react'
+import { supportsChat } from '../providerCapabilities'
 import { useWorkbench } from '../store'
+import { DeepSeekWorkbench } from './deepseek/DeepSeekWorkbench'
 
 export function DeepSeekView() {
+  const [mode, setMode] = useState<'workbench' | 'standard'>('workbench')
+  if (mode === 'workbench') {
+    return <DeepSeekWorkbench onStandardMode={() => setMode('standard')} />
+  }
+  return <StandardChatPanel onWorkbench={() => setMode('workbench')} />
+}
+
+function StandardChatPanel({ onWorkbench }: { onWorkbench: () => void }) {
   const {
-    providers,
+    providers: allProviders,
     skills,
     imageCache,
     pickImageFiles,
@@ -13,6 +23,7 @@ export function DeepSeekView() {
     runMultimodalChat,
   } = useWorkbench()
 
+  const providers = allProviders.filter(supportsChat)
   const activeProvider = providers[0]
   const [providerId, setProviderId] = useState(activeProvider?.id ?? '')
   const [model, setModel] = useState(activeProvider?.models[0] ?? '')
@@ -23,6 +34,7 @@ export function DeepSeekView() {
   const [imagePaths, setImagePaths] = useState<string[]>([])
   const [reply, setReply] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showSkills, setShowSkills] = useState(false)
 
   const [skillName, setSkillName] = useState('')
   const [skillDesc, setSkillDesc] = useState('')
@@ -38,7 +50,7 @@ export function DeepSeekView() {
     setBusy(true)
     const res = await runMultimodalChat({
       providerId: selectedProvider.id,
-      model: model || availableModels[0] || '',
+      model: (providerId === selectedProvider.id && model) || availableModels[0] || '',
       systemPrompt,
       userPrompt,
       imagePaths,
@@ -64,12 +76,17 @@ export function DeepSeekView() {
   }
 
   return (
-    <div className="split-grid">
+    <div className="desktop-chat">
+      <header className="desktop-page-heading">
+        <div><h1>DeepSeek</h1><p className="muted">智能对话 · 标准模式</p></div>
+        <div className="row">
+          <button type="button" className="btn" onClick={onWorkbench}>返回工作台</button>
+          <button type="button" className="btn" aria-expanded={showSkills} onClick={() => setShowSkills((open) => !open)}>Skill 技能包库</button>
+        </div>
+      </header>
+      <div className={`split-grid desktop-chat-panels ${showSkills ? 'show-skills' : ''}`}>
       <section className="card">
-        <h2>DeepSeek / 多模态智能对话</h2>
-        <p className="muted">
-          支持挂载多张本地参考图（图1、图2…）与 Skill 系统指令，输出画面修改方案与生图提示词。
-        </p>
+        <h2>智能对话</h2>
 
         <form onSubmit={handleSend} className="stack">
           <div className="two-col">
@@ -194,7 +211,7 @@ export function DeepSeekView() {
             />
           </label>
 
-          <button type="submit" className="btn dark-run" disabled={busy}>
+          <button type="submit" className="btn dark-run" disabled={busy || !selectedProvider || !userPrompt.trim()}>
             {busy ? '正在运行分析…' : '▷ 运行对话'}
           </button>
         </form>
@@ -211,7 +228,7 @@ export function DeepSeekView() {
         )}
       </section>
 
-      <section className="card">
+      {showSkills && <section className="card">
         <h2>Skill 技能包库（{skills.length}）</h2>
         <form onSubmit={handleCreateSkill} className="stack">
           <div className="two-col">
@@ -248,7 +265,7 @@ export function DeepSeekView() {
           </button>
         </form>
 
-        <ul className="task-list">
+        <ul className="nx-task-list">
           {skills.map((s) => (
             <li key={s.id} className="task-item">
               <div className="row between">
@@ -275,7 +292,8 @@ export function DeepSeekView() {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
+      </div>
     </div>
   )
 }

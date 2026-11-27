@@ -1,9 +1,23 @@
 mod assets;
+mod canvas_background;
+mod canvas_documents;
+mod canvas_layer_psd;
+mod canvas_layers;
+mod canvas_long_slices;
+mod canvas_nodes;
+mod canvas_perspective;
+mod canvas_poisson;
+mod canvas_vector;
 mod canvases;
 mod chat_client;
+mod chat_sessions;
+mod chat_stream;
 mod comfy_manager;
+mod comfy_workflows;
 mod commands;
+mod commerce_browser;
 mod db;
+mod ecommerce;
 mod error;
 mod image_client;
 mod local_cli;
@@ -12,8 +26,21 @@ mod providers;
 mod secrets;
 mod skills;
 mod tasks;
+mod video_workbench;
 
 use tauri::Manager;
+
+fn main_webview_only(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview().label() != "main" {
+            invoke.resolver.reject("此网页无权调用应用命令");
+            return true;
+        }
+        handler(invoke)
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -28,24 +55,30 @@ pub fn run() {
       }
       let data_dir = app.path().app_data_dir()?;
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
-      let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone());
+      canvas_layers::recover(&conn)?;
+      let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone())?;
       commands::spawn_worker(state.clone());
       app.manage(state);
+      app.manage(canvas_nodes::CanvasFusionJobs::default());
       Ok(())
     })
-    .invoke_handler(tauri::generate_handler![
+    .invoke_handler(main_webview_only(tauri::generate_handler![
       commands::list_providers,
       commands::create_provider,
       commands::update_provider,
       commands::delete_provider,
       commands::set_provider_key,
+      commands::add_provider_key,
+      commands::activate_provider_key,
+      commands::delete_provider_key,
       commands::clear_provider_key,
       commands::list_tasks,
       commands::create_task,
       commands::cancel_task,
       commands::retry_task,
       commands::delete_task,
-      commands::fetch_provider_models,
+      commands::remove_canvas_log,
+      commands::discover_provider_models,
       commands::enable_cli_provider,
       commands::detect_cli,
       commands::open_cli_login,
@@ -54,11 +87,45 @@ pub fn run() {
       commands::clear_web_search_key,
       commands::search_web,
       commands::read_image_data_url,
+      commands::read_canvas_image_preview,
+      commands::read_canvas_video_poster,
+      commands::save_canvas_clipboard_image,
+      canvas_nodes::pick_canvas_files,
+      canvas_nodes::save_canvas_files,
+      canvas_nodes::open_canvas_file,
+      canvas_nodes::read_canvas_media,
+      canvas_nodes::read_canvas_table_file,
+      canvas_documents::inspect_canvas_document,
+      canvas_nodes::edit_canvas_image,
+      canvas_nodes::erase_canvas_region,
+      canvas_nodes::prepare_canvas_perspective,
+      canvas_nodes::split_canvas_grid,
+      canvas_long_slices::download_canvas_long_slices,
+      canvas_long_slices::split_canvas_long_image,
+      canvas_vector::vectorize_canvas_image,
+      canvas_nodes::prepare_canvas_fusion,
+      canvas_nodes::cancel_canvas_fusion,
+      canvas_background::prepare_canvas_background,
+      canvas_background::remove_canvas_background,
+      canvas_layers::get_canvas_layer_jobs,
+      canvas_layers::start_canvas_layer_job,
+      canvas_layers::retry_canvas_layer,
+      canvas_layers::export_canvas_layer_psd,
+      canvas_layers::open_canvas_layer_photoshop,
+      canvas_nodes::canvas_image_size,
+      canvas_nodes::export_canvas_timeline,
+      canvas_nodes::start_canvas_video,
+      canvas_nodes::canvas_video_status,
       commands::list_prompt_templates,
       commands::create_prompt_template,
       commands::update_prompt_template,
       commands::delete_prompt_template,
       commands::list_assets,
+      commands::list_asset_folders,
+      commands::save_asset_folder,
+      commands::save_canvas_asset,
+      commands::scan_asset_directory,
+      commands::read_asset_preview,
       commands::import_asset,
       commands::update_asset,
       commands::trash_asset,
@@ -80,11 +147,23 @@ pub fn run() {
       commands::delete_canvas_workflow,
       commands::list_skills,
       commands::create_skill,
+      commands::update_skill,
       commands::delete_skill,
       commands::run_multimodal_chat,
+      commands::list_chat_sessions,
+      commands::create_chat_session,
+      commands::rename_chat_session,
+      commands::delete_chat_session,
+      commands::update_chat_session,
+      commands::list_chat_messages,
+      commands::chat_session_usage,
+      commands::send_chat_message,
+      commands::retry_chat_message,
+      commands::cancel_chat_message,
       commands::get_app_preferences,
       commands::save_app_preferences,
       commands::pick_folder,
+      commands::open_folder,
       commands::hide_to_tray,
       commands::probe_comfy,
       commands::detect_comfy_installs,
@@ -95,7 +174,33 @@ pub fn run() {
       commands::stop_comfy,
       commands::read_comfy_log,
       commands::open_comfy_folder,
-    ])
+      commands::list_comfy_workflows,
+      commands::import_comfy_workflow,
+      commands::update_comfy_workflow_form,
+      commands::delete_comfy_workflow,
+      commands::queue_comfy_workflow,
+      commands::comfy_workflow_status,
+      commands::save_comfy_output,
+      commands::save_retouch_to_canvas,
+      commerce_browser::commerce_browser_open,
+      commerce_browser::commerce_browser_bounds,
+      commerce_browser::commerce_browser_navigate,
+      commands::send_commerce_to_canvas,
+      commands::list_ecommerce_presets,
+      commands::save_ecommerce_preset,
+      commands::delete_ecommerce_preset,
+      commands::list_video_groups,
+      commands::create_video_group,
+      commands::update_video_group,
+      commands::delete_video_group,
+      commands::scan_video_groups,
+      commands::list_video_jobs,
+      commands::submit_video_workbench_job,
+      commands::poll_video_workbench_job,
+      commands::cancel_video_workbench_job,
+      commands::delete_video_workbench_job,
+      commands::clear_finished_video_jobs,
+    ]))
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
 }

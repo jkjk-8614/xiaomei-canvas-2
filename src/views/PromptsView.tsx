@@ -1,6 +1,18 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import {
+  IconDownload,
+  IconEdit,
+  IconPlus,
+  IconSearch,
+  IconStar,
+  IconTasks,
+  IconTrash,
+  IconX,
+} from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import type { PromptTemplate } from '../types'
+import './AssetHubPanels.css'
 
 function parseTags(raw: string): string[] {
   return raw
@@ -16,48 +28,92 @@ export function PromptsView() {
     updatePromptTemplate,
     deletePromptTemplate,
     applyPromptTemplate,
+    pushToast,
   } = useWorkbench()
 
+  const [query, setQuery] = useState('')
+  const [activeFilter, setActiveFilter] = useState<string>('all')
+  const [selectedId, setSelectedId] = useState<string>('')
+  const [manageMode, setManageMode] = useState(false)
+  const [checkedIds, setCheckedIds] = useState<string[]>([])
+
+  // 新增 / 编辑弹窗状态
+  const [editorOpen, setEditorOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState('')
+  const [category, setCategory] = useState('')
   const [body, setBody] = useState('')
+  const [negativeBody, setNegativeBody] = useState('')
   const [tagsText, setTagsText] = useState('')
-  const [query, setQuery] = useState('')
-  const [activeTag, setActiveTag] = useState<string>('all')
+  const editorRef = useRef<HTMLDialogElement>(null)
+  const lightDismiss = useDialogLightDismiss()
 
-  const allTags = useMemo(() => {
-    const set = new Set<string>()
+  useEffect(() => {
+    const el = editorRef.current
+    if (!el) return
+    if (editorOpen && !el.open) el.showModal()
+    if (!editorOpen && el.open) el.close()
+  }, [editorOpen])
+
+  const categoriesAndTags = useMemo(() => {
+    const counts = new Map<string, number>()
     for (const p of prompts) {
-      for (const t of p.tags) set.add(t)
+      const keys = new Set<string>([...p.tags, ...(p.category ? [p.category] : [])])
+      for (const k of keys) {
+        counts.set(k, (counts.get(k) ?? 0) + 1)
+      }
     }
-    return [...set]
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
   }, [prompts])
+
+  const favCount = useMemo(() => prompts.filter((p) => p.favorite).length, [prompts])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return prompts.filter((p) => {
-      if (activeTag !== 'all' && !p.tags.includes(activeTag)) return false
+      if (activeFilter === 'favorites' && !p.favorite) return false
+      if (
+        activeFilter !== 'all' &&
+        activeFilter !== 'favorites' &&
+        p.category !== activeFilter &&
+        !p.tags.includes(activeFilter)
+      ) {
+        return false
+      }
       if (!q) return true
       return (
         p.title.toLowerCase().includes(q) ||
         p.body.toLowerCase().includes(q) ||
+        (p.negativeBody ?? '').toLowerCase().includes(q) ||
+        (p.category ?? '').toLowerCase().includes(q) ||
         p.tags.some((t) => t.toLowerCase().includes(q))
       )
     })
-  }, [prompts, query, activeTag])
+  }, [prompts, query, activeFilter])
 
-  function beginEdit(tpl: PromptTemplate) {
-    setEditingId(tpl.id)
-    setTitle(tpl.title)
-    setBody(tpl.body)
-    setTagsText(tpl.tags.join(', '))
-  }
+  const selected = useMemo(
+    () => filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null,
+    [filtered, selectedId],
+  )
 
-  function resetForm() {
+  function openCreate() {
     setEditingId(null)
     setTitle('')
+    setCategory(activeFilter !== 'all' && activeFilter !== 'favorites' ? activeFilter : '')
     setBody('')
+    setNegativeBody('')
     setTagsText('')
+    setEditorOpen(true)
+  }
+
+  function openEdit(tpl: PromptTemplate) {
+    setEditingId(tpl.id)
+    setTitle(tpl.title)
+    setCategory(tpl.category ?? '')
+    setBody(tpl.body)
+    setNegativeBody(tpl.negativeBody ?? '')
+    setTagsText(tpl.tags.join(', '))
+    setEditorOpen(true)
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -65,36 +121,378 @@ export function PromptsView() {
     const payload = {
       title,
       body,
+      negativeBody,
+      category,
       tags: parseTags(tagsText),
     }
-    const ok = editingId
+    const saved = editingId
       ? await updatePromptTemplate(editingId, payload)
       : await createPromptTemplate(payload)
-    if (ok) resetForm()
+    if (saved) {
+      setSelectedId(saved.id)
+      setEditorOpen(false)
+    }
+  }
+
+  async function toggleFavorite(tpl: PromptTemplate) {
+    await updatePromptTemplate(tpl.id, {
+      title: tpl.title,
+      body: tpl.body,
+      negativeBody: tpl.negativeBody ?? '',
+      category: tpl.category ?? '',
+      favorite: !tpl.favorite,
+      tags: tpl.tags,
+    })
+  }
+
+  function exportPrompt(tpl: PromptTemplate) {
+    const content = JSON.stringify(
+      {
+        title: tpl.title,
+        category: tpl.category ?? '',
+        tags: tpl.tags,
+        positive: tpl.body,
+        negative: tpl.negativeBody ?? '',
+      },
+      null,
+      2,
+    )
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${tpl.title.replace(/[\\/:*?"<>|]/g, '_') || 'prompt'}.json`
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    pushToast({ title: '已导出提示词', body: tpl.title, tone: 'success' })
+  }
+
+  async function handleBulkDelete() {
+    if (checkedIds.length === 0) return
+    if (!window.confirm(`确认删除选中的 ${checkedIds.length} 条提示词模板？`)) return
+    for (const id of checkedIds) {
+      await deletePromptTemplate(id)
+    }
+    setCheckedIds([])
+    setManageMode(false)
   }
 
   return (
-    <div className="split-grid">
-      <section className="card">
-        <h2>{editingId ? '编辑提示词模板' : '新建提示词模板'}</h2>
-        <form onSubmit={handleSubmit} className="stack">
+    <div className="am-three-col">
+      {/* 左栏：提示词模板库分类树 */}
+      <aside className="card am-sidebar" aria-label="提示词分类">
+        <div className="am-sidebar-top">
+          <div>
+            <h2>提示词模板库</h2>
+            <small>可创建多个提示词模板库</small>
+          </div>
+          <button type="button" className="am-icon-sq-btn" aria-label="新增提示词模板" title="新增提示词模板" onClick={openCreate}>
+            <IconPlus size={14} />
+          </button>
+        </div>
+
+        <div className="am-sidebar-scroll">
+          <div className="am-tree-section">
+            <div className="am-tree-section-title-row">
+              <strong>系统提示词库</strong>
+              <span className="am-tree-badge">{prompts.length}</span>
+            </div>
+
+            <button
+              type="button"
+              className={`am-tree-root-card ${activeFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setActiveFilter('all')}
+            >
+              <span className="am-tree-row-left">
+                <span>全部提示词</span>
+              </span>
+              <span className={`am-tree-badge ${activeFilter === 'all' ? 'is-active' : ''}`}>{prompts.length}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`am-tree-sub-row ${activeFilter === 'favorites' ? 'is-active' : ''}`}
+              onClick={() => setActiveFilter('favorites')}
+            >
+              <span className="am-tree-row-left">
+                <span className="am-tree-dash" aria-hidden="true">—</span>
+                <IconStar size={12} filled={activeFilter === 'favorites'} />
+                <span>我的收藏</span>
+              </span>
+              <span className={`am-tree-badge ${activeFilter === 'favorites' ? 'is-active' : ''}`}>{favCount}</span>
+            </button>
+
+            {categoriesAndTags.map(([label, count]) => (
+              <button
+                key={label}
+                type="button"
+                className={`am-tree-sub-row ${activeFilter === label ? 'is-active' : ''}`}
+                onClick={() => setActiveFilter(label)}
+              >
+                <span className="am-tree-row-left">
+                  <span className="am-tree-dash" aria-hidden="true">—</span>
+                  <span className="am-tree-label">{label}</span>
+                </span>
+                <span className={`am-tree-badge ${activeFilter === label ? 'is-active' : ''}`}>{count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      {/* 中栏：提示词卡片列表 */}
+      <section className="card am-main-pane" aria-label="提示词列表">
+        <header className="am-main-header">
+          <div className="am-main-title-block">
+            <h2>
+              {activeFilter === 'all'
+                ? '系统提示词库'
+                : activeFilter === 'favorites'
+                  ? '我的收藏'
+                  : activeFilter}
+            </h2>
+            <small>共 {filtered.length} 条提示词</small>
+          </div>
+          <div className="am-main-controls">
+            <label className="am-search-input-wrap">
+              <IconSearch size={14} />
+              <input
+                type="search"
+                aria-label="搜索提示词模板"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索名称、说明或正文"
+              />
+            </label>
+            <button type="button" className="btn small dark-run" onClick={openCreate}>
+              <IconPlus size={13} /> 新增
+            </button>
+            <button
+              type="button"
+              className={`btn small ${manageMode ? 'dark-run' : ''}`}
+              onClick={() => {
+                setManageMode((v) => !v)
+                setCheckedIds([])
+              }}
+            >
+              <IconTasks size={13} /> {manageMode ? '完成管理' : '批量管理'}
+            </button>
+            {manageMode && checkedIds.length > 0 && (
+              <button type="button" className="btn small danger" onClick={() => void handleBulkDelete()}>
+                删除 ({checkedIds.length})
+              </button>
+            )}
+          </div>
+        </header>
+
+        <div className="am-main-scroll">
+          <div className="prompt-card-stack">
+            {filtered.length === 0 ? (
+              <div className="nx-desktop-empty">
+                <span>暂无匹配的提示词模板</span>
+                <button type="button" className="btn small primary" onClick={openCreate}>
+                  新增第一条提示词
+                </button>
+              </div>
+            ) : (
+              filtered.map((tpl) => {
+                const isSelected = selected?.id === tpl.id
+                return (
+                  <article
+                    key={tpl.id}
+                    className={`prompt-card-item ${isSelected ? 'selected' : ''}`}
+                    onClick={() => setSelectedId(tpl.id)}
+                  >
+                    <div className="row between">
+                      <div className="row" style={{ gap: '0.45rem', minWidth: 0 }}>
+                        {manageMode && (
+                          <input
+                            type="checkbox"
+                            checked={checkedIds.includes(tpl.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() =>
+                              setCheckedIds((curr) =>
+                                curr.includes(tpl.id)
+                                  ? curr.filter((x) => x !== tpl.id)
+                                  : [...curr, tpl.id],
+                              )
+                            }
+                          />
+                        )}
+                        <strong>{tpl.title}</strong>
+                        {(tpl.category || tpl.tags[0]) && (
+                          <span className="chip">{tpl.category || tpl.tags[0]}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className={`star-btn ${tpl.favorite ? 'active' : ''}`}
+                        aria-label={tpl.favorite ? '取消收藏' : '收藏提示词'}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void toggleFavorite(tpl)
+                        }}
+                      >
+                        <IconStar size={14} filled={Boolean(tpl.favorite)} />
+                      </button>
+                    </div>
+                    <p className="prompt-card-snippet">{tpl.body}</p>
+                  </article>
+                )
+              })
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 右栏：提示词预览（正向 + 负向独立展示） */}
+      <aside className="card am-detail-pane" aria-label="提示词预览">
+        <header className="am-detail-header">
+          <div>
+            <h2>提示词预览</h2>
+            <small>{selected ? (selected.category || selected.tags[0] || '提示词模板') : '未选择'}</small>
+          </div>
+          {selected && (
+            <div className="am-detail-top-actions">
+              <button
+                type="button"
+                className={`am-icon-sq-btn ${selected.favorite ? 'is-star-active' : ''}`}
+                title={selected.favorite ? '取消收藏' : '收藏'}
+                aria-label={selected.favorite ? '取消收藏' : '收藏'}
+                onClick={() => void toggleFavorite(selected)}
+              >
+                <IconStar size={13} filled={Boolean(selected.favorite)} />
+              </button>
+              <button type="button" className="btn small" onClick={() => exportPrompt(selected)}>
+                <IconDownload size={12} /> 导出
+              </button>
+              <button type="button" className="btn small" onClick={() => openEdit(selected)}>
+                <IconEdit size={12} /> 编辑
+              </button>
+              <button
+                type="button"
+                className="am-icon-sq-btn is-danger"
+                title="删除提示词"
+                aria-label="删除提示词"
+                onClick={() => {
+                  if (window.confirm(`确认删除「${selected.title}」？`)) {
+                    void deletePromptTemplate(selected.id)
+                  }
+                }}
+              >
+                <IconTrash size={13} />
+              </button>
+            </div>
+          )}
+        </header>
+
+        {selected ? (
+          <div className="am-detail-scroll">
+            <h3 className="prompt-detail-title">{selected.title}</h3>
+            {selected.tags.length > 0 && (
+              <div className="am-tag-chips">
+                {selected.tags.map((tag) => (
+                  <span key={tag} className="chip">{tag}</span>
+                ))}
+              </div>
+            )}
+            <div className="prompt-preview-box">
+              <div className="row between">
+                <strong style={{ fontSize: 'var(--c-font-caption)' }}>正向提示词</strong>
+                <small className="muted">{selected.body.length} 字符</small>
+              </div>
+              <pre>{selected.body}</pre>
+            </div>
+            <div className="prompt-preview-box">
+              <div className="row between">
+                <strong style={{ fontSize: 'var(--c-font-caption)' }}>负向提示词</strong>
+                <small className="muted">{(selected.negativeBody ?? '').length} 字符</small>
+              </div>
+              <pre className={selected.negativeBody ? '' : 'muted'}>
+                {selected.negativeBody?.trim() || '未填写'}
+              </pre>
+            </div>
+            <div className="row" style={{ gap: '0.45rem' }}>
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={() => applyPromptTemplate(selected)}
+              >
+                填入生图工作台
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  void navigator.clipboard.writeText(selected.body).then(() => {
+                    pushToast({ title: '已复制正向提示词', body: selected.title, tone: 'success' })
+                  })
+                }}
+              >
+                复制正文
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="asset-detail-empty">
+            <small>选择一条提示词模板查看正负向内容</small>
+          </div>
+        )}
+      </aside>
+
+      {/* 新增 / 编辑提示词弹窗 */}
+      <dialog
+        ref={editorRef}
+        className="ec-modal-dialog"
+        aria-labelledby="prompt-editor-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onClose={() => setEditorOpen(false)}
+        onPointerDown={lightDismiss.onPointerDown}
+        onPointerUp={lightDismiss.onPointerUp}
+      >
+        <header className="ec-picker-head">
+          <h2 id="prompt-editor-title">{editingId ? '编辑提示词模板' : '新建提示词模板'}</h2>
+          <button type="button" className="btn small" onClick={() => setEditorOpen(false)}>
+            <IconX size={15} />
+          </button>
+        </header>
+        <form onSubmit={handleSubmit} className="ec-modal-body">
+          <div className="two-col">
+            <label className="field">
+              <span>模板标题</span>
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="例如：护肤品柔光棚拍主图"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>所属分类</span>
+              <input
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="例如：电商视觉 / 光影 / 分镜"
+              />
+            </label>
+          </div>
           <label className="field">
-            <span>模板标题</span>
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="例如：护肤品柔光棚拍主图"
-              required
-            />
-          </label>
-          <label className="field">
-            <span>提示词正文</span>
+            <span>正向提示词</span>
             <textarea
               rows={6}
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              placeholder="填写完整提示词…"
+              placeholder="填写完整正向生图提示词…"
               required
+            />
+          </label>
+          <label className="field">
+            <span>负向提示词（可选）</span>
+            <textarea
+              rows={3}
+              value={negativeBody}
+              onChange={(e) => setNegativeBody(e.target.value)}
+              placeholder="例如：低画质、多余文字水印、手指畸变、画面杂乱"
             />
           </label>
           <label className="field">
@@ -105,98 +503,16 @@ export function PromptsView() {
               placeholder="电商, 护肤, 白底"
             />
           </label>
-          <div className="row">
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn" onClick={() => setEditorOpen(false)}>
+              取消
+            </button>
             <button type="submit" className="btn primary">
               {editingId ? '保存修改' : '保存模板'}
             </button>
-            {editingId && (
-              <button type="button" className="btn" onClick={resetForm}>
-                取消编辑
-              </button>
-            )}
           </div>
         </form>
-      </section>
-
-      <section className="card">
-        <div className="row between">
-          <h2>提示词库（{filtered.length}）</h2>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索标题、正文或标签…"
-          />
-        </div>
-
-        {allTags.length > 0 && (
-          <div className="chips">
-            <button
-              type="button"
-              className={`btn small ${activeTag === 'all' ? 'primary' : ''}`}
-              onClick={() => setActiveTag('all')}
-            >
-              全部
-            </button>
-            {allTags.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`btn small ${activeTag === t ? 'primary' : ''}`}
-                onClick={() => setActiveTag(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {filtered.length === 0 ? (
-          <p className="muted">还没有匹配的提示词模板。</p>
-        ) : (
-          <ul className="task-list">
-            {filtered.map((tpl) => (
-              <li key={tpl.id} className="task-item">
-                <div className="row between">
-                  <strong>{tpl.title}</strong>
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      onClick={() => applyPromptTemplate(tpl)}
-                    >
-                      填入生图页
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => beginEdit(tpl)}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small danger"
-                      onClick={() => deletePromptTemplate(tpl.id)}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-                <p className="prompt-line">{tpl.body}</p>
-                {tpl.tags.length > 0 && (
-                  <div className="chips">
-                    {tpl.tags.map((t) => (
-                      <span key={t} className="chip">
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      </dialog>
     </div>
   )
 }

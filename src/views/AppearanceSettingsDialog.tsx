@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { api } from '../api'
+import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { IconCheck, IconX } from '../components/NavIcons'
 import { applyPreferencesToDom, resolveFontBase, useWorkbench } from '../store'
 import type { AppearancePreferences } from '../types'
@@ -15,8 +17,8 @@ const SKINS = [
 
 const ACCENTS = [
   { value: 'ink', label: '墨黑' },
-  { value: 'teal', label: '蓝绿' },
-  { value: 'green', label: '松绿' },
+  { value: 'teal', label: '青色' },
+  { value: 'green', label: '护眼绿' },
   { value: 'purple', label: '紫色' },
   { value: 'orange', label: '橙色' },
 ] as const
@@ -29,6 +31,27 @@ const CANVAS_BACKGROUNDS = [
   { value: 'solid', label: '纯色背景' },
 ] as const
 
+const DEFAULT_APPEARANCE: AppearancePreferences = {
+  themeMode: 'light',
+  uiFont: 'system',
+  uiScale: 16,
+  interfaceScale: 100,
+  accentColor: 'teal',
+  canvasGridStyle: 'dots',
+}
+
+const PREVIEW_APPEARANCE_KEY = 'xm_preview_appearance'
+
+function readPreviewAppearance(): AppearancePreferences {
+  try {
+    const raw = localStorage.getItem(PREVIEW_APPEARANCE_KEY)
+    if (!raw) return DEFAULT_APPEARANCE
+    return { ...DEFAULT_APPEARANCE, ...(JSON.parse(raw) as Partial<AppearancePreferences>) }
+  } catch {
+    return DEFAULT_APPEARANCE
+  }
+}
+
 function setInterfaceScale(scale: number) {
   return getCurrentWebview().setZoom(scale / 100)
 }
@@ -39,10 +62,20 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
   const persisted = useRef<AppearancePreferences | null>(null)
   const pending = useRef(Promise.resolve())
   const latestUpdate = useRef(0)
-  const pointerOnBackdrop = useRef(false)
+  const lightDismiss = useDialogLightDismiss()
 
   useEffect(() => {
     let cancelled = false
+    if (!isTauri()) {
+      const fallback = readPreviewAppearance()
+      persisted.current = fallback
+      Promise.resolve().then(() => {
+        if (cancelled) return
+        setPrefs(fallback)
+        applyPreferencesToDom(fallback)
+      })
+      return () => { cancelled = true }
+    }
     void api.getAppPreferences().then((loaded) => {
       if (cancelled) return
       persisted.current = loaded
@@ -52,7 +85,11 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
         if (!cancelled) setError('无法应用界面缩放，请重新选择缩放比例。')
       })
     }).catch(() => {
-      if (!cancelled) setError('无法读取外观设置，请重新打开应用后重试。')
+      if (!cancelled) {
+        persisted.current = DEFAULT_APPEARANCE
+        setPrefs(DEFAULT_APPEARANCE)
+        applyPreferencesToDom(DEFAULT_APPEARANCE)
+      }
     })
     return () => { cancelled = true }
   }, [])
@@ -64,6 +101,15 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
     setError('')
     setPrefs(next)
     applyPreferencesToDom(next)
+    if (!isTauri()) {
+      persisted.current = next
+      try {
+        localStorage.setItem(PREVIEW_APPEARANCE_KEY, JSON.stringify(next))
+      } catch {
+        // ignore storage quota
+      }
+      return
+    }
     pending.current = pending.current.then(async () => {
       try {
         if (patch.interfaceScale !== undefined) await setInterfaceScale(patch.interfaceScale)
@@ -93,16 +139,12 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
       ref={dialogRef}
       className="appearance-dialog"
       aria-labelledby="appearance-title"
-      onPointerDown={(event) => { pointerOnBackdrop.current = event.target === event.currentTarget }}
-      onClick={(event) => {
-        if (pointerOnBackdrop.current && event.target === event.currentTarget) event.currentTarget.close()
-      }}
+      {...({ closedby: 'any' } as Record<string, string>)}
+      onPointerDown={lightDismiss.onPointerDown}
+      onPointerUp={lightDismiss.onPointerUp}
     >
       <header className="appearance-header">
-        <div>
-          <span>个性化</span>
-          <h2 id="appearance-title">外观设置</h2>
-        </div>
+        <h2 id="appearance-title">外观设置</h2>
         <button type="button" className="appearance-close" aria-label="关闭外观设置" onClick={() => dialogRef.current?.close()}>
           <IconX size={16} />
         </button>
@@ -113,13 +155,13 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
         {prefs && <>
           <fieldset>
             <legend>皮肤设置</legend>
-            <div className="appearance-skins">
+            <div className="nx-appearance-skins">
               {SKINS.map(({ value, label }) => (
-                <button key={value} type="button" className="appearance-skin"
+                <button key={value} type="button" className="nx-appearance-skin"
                   data-skin={value} aria-pressed={prefs.themeMode === value}
                   onClick={() => update({ themeMode: value })}>
                   <span className="appearance-preview" aria-hidden="true"><i /></span>
-                  <span className="appearance-skin-label">
+                  <span className="nx-appearance-skin-label">
                     {label}
                     {prefs.themeMode === value && <IconCheck size={16} />}
                   </span>
@@ -127,22 +169,22 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
               ))}
             </div>
           </fieldset>
-          <label className="appearance-field">
+          <label className="nx-appearance-field">
             <span>界面字体</span>
             <select value={prefs.uiFont} onChange={(event) => update({ uiFont: event.target.value as AppearancePreferences['uiFont'] })}>
               <option value="system">系统默认</option>
-              <option value="sans">无衬线（微软雅黑）</option>
-              <option value="rounded">圆体（Arial Rounded）</option>
-              <option value="serif">衬线（宋体）</option>
+              <option value="sans">清晰黑体</option>
+              <option value="rounded">柔和圆体</option>
+              <option value="serif">宋体</option>
             </select>
           </label>
-          <label className="appearance-field">
+          <label className="nx-appearance-field">
             <span>字体大小</span>
             <select value={resolveFontBase(prefs.uiScale)} onChange={(event) => update({ uiScale: Number(event.target.value) })}>
-              <option value={14}>小 · 14px</option>
-              <option value={16}>标准 · 16px</option>
-              <option value={18}>大 · 18px</option>
-              <option value={20}>特大 · 20px</option>
+              <option value={14}>较小（14px）</option>
+              <option value={16}>标准（16px）</option>
+              <option value={18}>较大（18px）</option>
+              <option value={20}>超大（20px）</option>
             </select>
           </label>
           <fieldset>

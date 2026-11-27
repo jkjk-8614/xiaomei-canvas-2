@@ -1,22 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import './DesktopLayout.css'
 import { api } from './api'
-import { applyPreferencesToDom, useWorkbench, type NavTab } from './store'
+import { useWorkbench, type NavTab } from './store'
 import {
+  IconBag,
   IconBrain,
-  IconBulb,
   IconCanvas,
-  IconChart,
+  IconTrend,
   IconChat,
-  IconClock,
+  IconChevronDown,
+  IconHistory,
   IconComfy,
-  IconCube,
   IconDoc,
-  IconFolder,
+  IconNotebook,
   IconGear,
   IconLayers,
   IconLink,
   IconPalette,
+  IconPlay,
   IconRefresh,
   IconSun,
   IconTray,
@@ -27,20 +29,22 @@ import {
   AssetManagerHubView,
   CommerceAnalysisView,
   DesignBrainView,
-  ExternalBridgeView,
-  InspirationView,
 } from './views/CommerceView'
 import { ComfyView } from './views/ComfyView'
 import { DeepSeekView } from './views/DeepSeekView'
+import { EcommerceWorkbenchView } from './views/EcommerceWorkbenchView'
 import { GenerateView } from './views/GenerateView'
 import { HistoryView } from './views/HistoryView'
 import {
-  AppearanceSettingsView,
   AssetSettingsView,
   ComfySettingsView,
 } from './views/MoreSettingsViews'
+import { AppearanceSettingsDialog } from './views/AppearanceSettingsDialog'
+import { AssetSettingsDialog } from './views/AssetSettingsDialog'
 import { PromptsView } from './views/PromptsView'
 import { SettingsView } from './views/SettingsView'
+import { RetouchView } from './views/RetouchView'
+import { VideoWorkbenchView } from './views/VideoWorkbenchView'
 
 const NAV_ITEMS: Array<{
   key: NavTab
@@ -50,13 +54,13 @@ const NAV_ITEMS: Array<{
   { key: 'comfyui', icon: <IconComfy />, label: 'ComfyUI' },
   { key: 'deepseek', icon: <IconChat />, label: 'DeepSeek' },
   { key: 'canvas', icon: <IconCanvas />, label: '小美画布' },
-  { key: 'commerce', icon: <IconChart />, label: '商品分析' },
-  { key: 'soft3d', icon: <IconCube />, label: '3D 软装' },
-  { key: 'assets', icon: <IconFolder />, label: '资产管理' },
-  { key: 'history', icon: <IconClock />, label: '历史记录' },
-  { key: 'inspiration', icon: <IconBulb />, label: '灵感案例' },
-  { key: 'brain', icon: <IconBrain />, label: '设计大脑' },
+  { key: 'commerce', icon: <IconTrend />, label: '商品分析' },
+  { key: 'ecommerce', icon: <IconBag />, label: '电商工作台' },
+  { key: 'assets', icon: <IconNotebook />, label: '资产管理' },
+  { key: 'history', icon: <IconHistory />, label: '历史记录' },
   { key: 'ps', icon: <IconLayers />, label: 'PS 修图' },
+  { key: 'video_workbench', icon: <IconPlay />, label: '视频工作台' },
+  { key: 'brain', icon: <IconBrain />, label: '设计大脑' },
 ]
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -101,10 +105,13 @@ function SidebarClock() {
 export function App() {
   const {
     tab,
+    historyOpen,
+    closeHistory,
     tasks,
     bannerError,
     setTab,
     clearError,
+    pushToast,
     refreshProviders,
     refreshTasks,
     refreshPrompts,
@@ -113,6 +120,24 @@ export function App() {
   } = useWorkbench()
 
   const [moreOpen, setMoreOpen] = useState(false)
+  const [compact, setCompactNav] = useState(() => localStorage.getItem('xiaomei-compact-nav') === 'true')
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const historyDrawer = useRef<HTMLElement>(null)
+  const appearanceDialog = useRef<HTMLDialogElement>(null)
+  const assetSettingsDialog = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    localStorage.setItem('xiaomei-compact-nav', String(compact))
+  }, [compact])
+
+  useEffect(() => {
+    if (historyOpen) historyDrawer.current?.focus()
+  }, [historyOpen])
+
+  function dismissHistory() {
+    closeHistory()
+    historyButton.current?.focus()
+  }
 
   useEffect(() => {
     void refreshProviders()
@@ -120,14 +145,6 @@ export function App() {
     void refreshPrompts()
     void refreshAssets()
     void refreshSkills()
-    void (async () => {
-      try {
-        const prefs = await api.getAppPreferences()
-        applyPreferencesToDom(prefs)
-      } catch {
-        // ignore outside Tauri
-      }
-    })()
   }, [
     refreshProviders,
     refreshTasks,
@@ -153,12 +170,13 @@ export function App() {
   ).length
 
   return (
-    <div className="shell">
+    <div className={`shell ${compact ? 'shell-compact' : ''}`}>
       <aside className="sidebar-light">
         <div className="brand-top">
-          <div className="brand-pill" title="小美画布">
+          <button type="button" className="brand-pill" title={compact ? '展开导航' : '收起导航'}
+            aria-label={compact ? '展开导航' : '收起导航'} aria-expanded={!compact} onClick={() => setCompactNav(!compact)}>
             <span className="brand-dot" />
-          </div>
+          </button>
         </div>
 
         <nav className="nav-section">
@@ -166,11 +184,16 @@ export function App() {
             <button
               key={item.key}
               type="button"
-              className={`side-item ${tab === item.key ? 'active' : ''}`}
+              className={`side-item ${tab === item.key ? 'active' : ''} ${item.key === 'history' && historyOpen ? 'drawer-active' : ''}`}
+              aria-label={item.label}
+              aria-current={tab === item.key ? 'page' : undefined}
+              title={item.label}
+              ref={item.key === 'history' ? historyButton : undefined}
+              aria-expanded={item.key === 'history' ? historyOpen : undefined}
               onClick={() => setTab(item.key)}
             >
               <span className="side-icon">{item.icon}</span>
-              <span>{item.label}</span>
+              <span className="side-label">{item.label}</span>
               {item.key === 'history' && runningCount > 0 && (
                 <span className="pill">{runningCount}</span>
               )}
@@ -182,19 +205,27 @@ export function App() {
           <button
             type="button"
             className="footer-action"
+            title="当前版本：Next v0.1.0 · 检查更新"
+            aria-label="检查更新"
             onClick={() =>
-              window.alert('当前已是小美画布 Next 最新版本 (v0.1.0)')
+              pushToast({
+                title: '当前已是小美画布 Next 最新版本',
+                body: '版本号 v0.1.0（干净室架构版），后续接入发布源后支持在线检测升级。',
+                tone: 'success',
+              })
             }
           >
-            <IconRefresh /> 检查更新
+            <IconRefresh /> <span className="side-label">检查更新</span>
           </button>
 
           <button
             type="button"
             className={`footer-action ${tab === 'settings' ? 'active' : ''}`}
+            title="API 设置"
+            aria-label="API 设置"
             onClick={() => setTab('settings')}
           >
-            <IconLink /> API 设置
+            <IconLink /> <span className="side-label">API 设置</span>
           </button>
 
           <button
@@ -202,8 +233,10 @@ export function App() {
             className="footer-action"
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
+            title={moreOpen ? '收起更多设置' : '更多设置'}
+            aria-label={moreOpen ? '收起更多设置' : '更多设置'}
           >
-            <IconGear /> 更多设置 {moreOpen ? '⌃' : '⌄'}
+            <IconGear /> <span className="side-label">{moreOpen ? '收起更多设置' : '更多设置'} <span className={`footer-chevron ${moreOpen ? 'open' : ''}`}><IconChevronDown size={14} /></span></span>
           </button>
 
           {moreOpen && (
@@ -211,7 +244,8 @@ export function App() {
               <button
                 type="button"
                 className={`footer-action ${tab === 'asset_settings' ? 'active' : ''}`}
-                onClick={() => setTab('asset_settings')}
+                aria-haspopup="dialog"
+                onClick={() => assetSettingsDialog.current?.showModal()}
               >
                 <IconSun /> 资产管理设置
               </button>
@@ -224,8 +258,9 @@ export function App() {
               </button>
               <button
                 type="button"
-                className={`footer-action ${tab === 'appearance_settings' ? 'active' : ''}`}
-                onClick={() => setTab('appearance_settings')}
+                className="footer-action"
+                aria-haspopup="dialog"
+                onClick={() => appearanceDialog.current?.showModal()}
               >
                 <IconPalette /> 外观设置
               </button>
@@ -244,8 +279,11 @@ export function App() {
       </aside>
 
       <main
-        className={`main ${tab === 'canvas' ? 'main-canvas-bleed' : ''} ${
-          tab === 'comfyui' ? 'main-comfy-bleed' : ''
+        inert={historyOpen}
+        className={`main desktop-page-${tab} ${
+          tab === 'canvas' || tab === 'ecommerce' || tab === 'video_workbench' ? 'main-canvas-bleed' : ''
+        } ${
+          tab === 'comfyui' ? 'main-comfy-bleed' : tab === 'settings' ? 'api-settings-main' : ''
         }`}
       >
         {bannerError && (
@@ -257,23 +295,40 @@ export function App() {
           </div>
         )}
 
-        {tab === 'canvas' && <CanvasView />}
+        {(tab === 'canvas' || tab === 'comfyui') &&
+          <div className="canvas-view-host" hidden={tab !== 'canvas'}><CanvasView /></div>}
         {tab === 'deepseek' && <DeepSeekView />}
-        {tab === 'commerce' && <CommerceAnalysisView />}
-        {tab === 'soft3d' && <ExternalBridgeView mode="soft3d" />}
+        <div hidden={tab !== 'commerce'}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></div>
+        {tab === 'ecommerce' && <EcommerceWorkbenchView />}
         {tab === 'assets' && <AssetManagerHubView />}
         {tab === 'prompts' && <PromptsView />}
-        {tab === 'history' && <HistoryView />}
-        {tab === 'inspiration' && <InspirationView />}
-        {tab === 'brain' && <DesignBrainView />}
+        <div className="brain-view-host" hidden={tab !== 'brain'}><DesignBrainView /></div>
         {tab === 'comfyui' && <ComfyView />}
-        {tab === 'ps' && <ExternalBridgeView mode="ps" />}
+        <div
+          className="ps-view-host"
+          hidden={tab !== 'ps'}
+          style={{ display: tab === 'ps' ? 'flex' : 'none', flex: 1, minHeight: 0, width: '100%' }}
+        >
+          <RetouchView active={tab === 'ps'} />
+        </div>
+        {tab === 'video_workbench' && <VideoWorkbenchView />}
         {tab === 'generate' && <GenerateView />}
         {tab === 'settings' && <SettingsView />}
         {tab === 'asset_settings' && <AssetSettingsView />}
         {tab === 'comfy_settings' && <ComfySettingsView />}
-        {tab === 'appearance_settings' && <AppearanceSettingsView />}
       </main>
+
+      <AppearanceSettingsDialog dialogRef={appearanceDialog} />
+      <AssetSettingsDialog dialogRef={assetSettingsDialog} />
+
+      {historyOpen && <div className="history-overlay" onClick={dismissHistory} onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) dismissHistory()
+      }}>
+        <section ref={historyDrawer} className="history-drawer" role="dialog"
+          aria-label="历史记录" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
+          <HistoryView onClose={dismissHistory} />
+        </section>
+      </div>}
 
       <ToastHost />
     </div>

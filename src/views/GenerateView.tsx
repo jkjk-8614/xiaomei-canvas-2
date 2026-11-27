@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { supportsImageTasks } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
 
@@ -14,12 +15,14 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
 
 export function GenerateView() {
   const {
-    providers,
+    providers: allProviders,
     tasks,
     prompts,
     assets,
     draft,
     imageCache,
+    canvasPreviewCache,
+    ensureCanvasPreview,
     patchDraft,
     submitDraftTask,
     cancelTask,
@@ -28,6 +31,7 @@ export function GenerateView() {
     pickImageFiles,
   } = useWorkbench()
 
+  const providers = allProviders.filter(supportsImageTasks)
   const activeAssets = assets.filter((a) => a.deletedAt === null)
 
   const [refInput, setRefInput] = useState('')
@@ -68,6 +72,12 @@ export function GenerateView() {
 
   const recentTasks = tasks.slice(0, 8)
 
+  useEffect(() => {
+    for (const task of recentTasks) {
+      for (const path of task.resultPaths) void ensureCanvasPreview(path)
+    }
+  }, [recentTasks, ensureCanvasPreview])
+
   return (
     <div className="split-grid">
       <section className="card">
@@ -94,6 +104,9 @@ export function GenerateView() {
         {providers.length === 0 ? (
           <div className="empty-box">
             <p>还没有可用的 API 平台。</p>
+            {draft.kind === 'image2image' && draft.referencePaths.length > 0 && (
+              <p role="status">已加入 {draft.referencePaths.length} 张参考图。添加平台后可继续使用这些参考图。</p>
+            )}
             <button type="button" className="btn primary" onClick={() => setTab('settings')}>
               前往设置添加平台
             </button>
@@ -281,7 +294,7 @@ export function GenerateView() {
         {recentTasks.length === 0 ? (
           <p className="muted">暂无任务，提交后会按 FIFO 顺序在后台执行。</p>
         ) : (
-          <ul className="task-list">
+          <ul className="nx-task-list">
             {recentTasks.map((t) => (
               <li key={t.id} className="task-item">
                 <div className="row between">
@@ -294,15 +307,16 @@ export function GenerateView() {
                 {t.error && <p className="error-line">{t.error}</p>}
                 {t.resultPaths.length > 0 && (
                   <div className="thumb-row">
-                    {t.resultPaths.map((p) =>
-                      imageCache[p] ? (
-                        <img key={p} src={imageCache[p]} alt={t.prompt} className="thumb" />
+                    {t.resultPaths.map((p) => {
+                      const thumbUrl = canvasPreviewCache[p]?.url ?? imageCache[p]
+                      return thumbUrl ? (
+                        <img key={p} src={thumbUrl} alt={t.prompt} className="thumb" decoding="async" />
                       ) : (
                         <span key={p} className="mono muted">
                           {p}
                         </span>
-                      ),
-                    )}
+                      )
+                    })}
                   </div>
                 )}
                 <div className="row">

@@ -10,6 +10,9 @@ pub struct PromptTemplate {
     pub id: String,
     pub title: String,
     pub body: String,
+    pub negative_body: String,
+    pub category: String,
+    pub favorite: bool,
     pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -20,6 +23,12 @@ pub struct PromptTemplate {
 pub struct PromptTemplateInput {
     pub title: String,
     pub body: String,
+    #[serde(default)]
+    pub negative_body: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub favorite: Option<bool>,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -33,6 +42,9 @@ fn row_to_template(row: &Row) -> rusqlite::Result<PromptTemplate> {
         id: row.get("id")?,
         title: row.get("title")?,
         body: row.get("body")?,
+        negative_body: row.get::<_, Option<String>>("negative_body")?.unwrap_or_default(),
+        category: row.get::<_, Option<String>>("category")?.unwrap_or_default(),
+        favorite: row.get::<_, Option<bool>>("favorite")?.unwrap_or(false),
         tags,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -86,12 +98,15 @@ pub fn create(
     let tags = normalize_tags(&input.tags);
     let ts = now();
     conn.execute(
-        "INSERT INTO prompt_templates (id, title, body, tags, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO prompt_templates (id, title, body, negative_body, category, favorite, tags, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
         params![
             id,
             input.title.trim(),
             input.body.trim(),
+            input.negative_body.trim(),
+            input.category.trim(),
+            input.favorite.unwrap_or(false),
             serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()),
             ts
         ],
@@ -108,12 +123,16 @@ pub fn update(
     let tags = normalize_tags(&input.tags);
     let changed = conn.execute(
         "UPDATE prompt_templates
-         SET title = ?2, body = ?3, tags = ?4, updated_at = ?5
+         SET title = ?2, body = ?3, negative_body = ?4, category = ?5,
+             favorite = COALESCE(?6, favorite), tags = ?7, updated_at = ?8
          WHERE id = ?1",
         params![
             id,
             input.title.trim(),
             input.body.trim(),
+            input.negative_body.trim(),
+            input.category.trim(),
+            input.favorite,
             serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()),
             now()
         ],
@@ -146,11 +165,16 @@ mod tests {
             PromptTemplateInput {
                 title: " 电商白底主图 ".into(),
                 body: "纯白背景，柔和棚拍光，高清细节".into(),
+                negative_body: "杂乱水印、畸变".into(),
+                category: "电商视觉".into(),
+                favorite: Some(true),
                 tags: vec!["电商".into(), " 电商 ".into(), "主图".into()],
             },
         )
         .unwrap();
         assert_eq!(created.title, "电商白底主图");
+        assert_eq!(created.negative_body, "杂乱水印、畸变");
+        assert!(created.favorite);
         assert_eq!(created.tags, vec!["电商", "主图"]);
 
         let updated = update(
@@ -159,11 +183,15 @@ mod tests {
             PromptTemplateInput {
                 title: "极简台面场景".into(),
                 body: "水磨石台面，晨光斜射".into(),
+                negative_body: String::new(),
+                category: "光影".into(),
+                favorite: None,
                 tags: vec!["场景".into()],
             },
         )
         .unwrap();
         assert_eq!(updated.title, "极简台面场景");
+        assert!(updated.favorite);
         assert_eq!(list(&conn).unwrap().len(), 1);
 
         delete(&conn, "pt1").unwrap();

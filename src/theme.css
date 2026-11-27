@@ -11,6 +11,12 @@
   --c-shadow-card: 0 3px 10px rgba(20, 24, 29, 0.05);
   --c-shadow-float: 0 18px 38px rgba(20, 24, 29, 0.12);
 
+  --c-font-caption: 0.75rem;
+  --c-font-small: 0.8125rem;
+  --c-font-body: 0.875rem;
+  --c-font-panel-title: 1.125rem;
+  --c-font-page-title: 1.5rem;
+
   /* 默认皮肤：亮色背景 */
   --c-bg: #f5f6f8;
   --c-panel: #ffffff;
@@ -22,6 +28,7 @@
   --c-text: #1b2027;
   --c-muted: #5f6a76;
   --c-faint: #8a94a1;
+  --c-warning-text: #a24525;
   --c-grid: #d9dfe6;
   --c-on-accent: #ffffff;
 
@@ -44,6 +51,7 @@ html[data-theme='dark'] {
   --c-text: #eef1f5;
   --c-muted: #a8b3c0;
   --c-faint: #7d8894;
+  --c-warning-text: #ffb498;
   --c-grid: #2c343d;
   --c-shadow-card: 0 3px 10px rgba(0, 0, 0, 0.28);
   --c-shadow-float: 0 18px 38px rgba(0, 0, 0, 0.45);
@@ -167,8 +175,8 @@ html[data-ui-font='sans'] {
 }
 
 html[data-ui-font='rounded'] {
-  font-family: 'Arial Rounded MT Bold', 'Microsoft YaHei UI', 'PingFang SC',
-    'Microsoft YaHei', sans-serif;
+  font-family: 'YouYuan', 'Hiragino Maru Gothic ProN', 'PingFang SC',
+    'Microsoft YaHei UI', ui-rounded, sans-serif;
 }
 
 html[data-ui-font='serif'] {
@@ -178,11 +186,45 @@ html[data-ui-font='serif'] {
 /* 暗色皮肤下整体底色 */
 html {
   background: var(--c-bg);
+  accent-color: var(--c-accent);
+  scrollbar-color: var(--c-line-strong) transparent;
 }
 
 body {
   background: var(--c-bg);
   color: var(--c-text);
+  caret-color: var(--c-accent);
+}
+
+::selection {
+  background: var(--c-accent-soft);
+  color: var(--c-text);
+}
+
+/* 现代原生模态对话框滚链隔离与通用弹窗质感 */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.settings-dialog {
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 1rem;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  box-shadow: 0 24px 64px rgb(15 23 42 / 24%);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+}
+
+dialog.settings-dialog::backdrop {
+  background: rgb(15 23 42 / 42%);
+  backdrop-filter: blur(8px);
 }
 
 /* 暗色皮肤下浏览器原生控件跟随 */

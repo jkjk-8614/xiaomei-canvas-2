@@ -13,7 +13,14 @@
 
 ## 开发与启动
 
-双击根目录下的 **`启动小美画布-开发模式.cmd`**，或在终端执行：
+日常使用双击 **`启动小美画布.vbs`**，直接打开已构建的程序。首次构建或需要更新程序时，先关闭小美画布，再在项目目录运行以下命令。
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
+npm.cmd run tauri build -- --no-bundle
+```
+
+开发调试时在项目目录运行以下命令。
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH

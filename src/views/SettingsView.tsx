@@ -1,12 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
 import { api } from '../api'
+import { IconTrash } from '../components/NavIcons'
 import { useWorkbench } from '../store'
-import type { CliStatus, CliTransport, Provider, ProviderInput } from '../types'
+import type { CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
 type PresetKey =
   | '6789api'
   | 'comfly'
+  | 'gemini'
   | 'openrouter'
   | 'qianwen'
   | 'soon'
@@ -24,6 +26,7 @@ interface PresetItem {
 const presets: PresetItem[] = [
   { key: '6789api', name: '6789API', address: 'https://www.6789api.top', types: ['图像', '视频', 'LLM'] },
   { key: 'comfly', name: 'comfly', address: 'https://ai.comfly.org', types: ['图像', '视频', 'LLM'] },
+  { key: 'gemini', name: 'Google Gemini', address: 'https://generativelanguage.googleapis.com/v1beta/openai', types: ['图像', '视频', 'LLM'] },
   { key: 'openrouter', name: 'openrouter', address: 'https://openrouter.ai/api/v1', types: ['视频', 'LLM'] },
   { key: 'qianwen', name: '千问', address: 'https://maas.qianwenaiapi.com/compatible-mode/v1', types: ['LLM'] },
   { key: 'soon', name: 'soon', address: 'https://api.soonstudio.ai/v1', types: ['图像'] },
@@ -36,33 +39,21 @@ const cliMeta = {
   dreamina: {
     name: '即梦 CLI',
     shortName: '即梦 CLI',
-    badge: 'DREAMINA',
     type: '文生图与图生图',
-    versionLabel: '最新版本',
-    versionTone: 'ok' as const,
-    version: '1.2.0',
     login: 'dreamina login',
     docs: 'https://dreamina.capcut.com/ai-tool/install',
   },
   codex: {
     name: 'GPT CLI (Codex)',
     shortName: 'GPT CLI',
-    badge: 'CODEX',
     type: '文本对话与参考图分析',
-    versionLabel: '有新版本',
-    versionTone: 'warn' as const,
-    version: '0.167.2',
     login: 'codex login',
     docs: 'https://developers.openai.com/codex/cli/',
   },
   antigravity: {
     name: 'Antigravity CLI',
     shortName: 'Antigravity CLI',
-    badge: 'GEMINI-CLI',
     type: '文本对话',
-    versionLabel: '最新版本',
-    versionTone: 'ok' as const,
-    version: '1.5.8',
     login: 'agy acp --login',
     docs: 'https://antigravity.google/docs/getting-started?tab=cli',
   },
@@ -71,11 +62,7 @@ const cliMeta = {
   {
     name: string
     shortName: string
-    badge: string
     type: string
-    versionLabel: string
-    versionTone: 'ok' | 'warn'
-    version: string
     login: string
     docs: string
   }
@@ -118,6 +105,14 @@ function BrandIcon({ presetKey, isCli }: { presetKey?: PresetKey; isCli?: boolea
             <circle cx="12" cy="12" r="8" fill="#18181b" />
             <circle cx="12" cy="12" r="4.8" stroke="#facc15" strokeWidth="2.4" />
             <circle cx="12" cy="12" r="1.6" fill="#facc15" />
+          </svg>
+        </span>
+      )
+    case 'gemini':
+      return (
+        <span className="api-platform-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3c1.6 4.5 4.5 7.4 9 9-4.5 1.6-7.4 4.5-9 9-1.6-4.5-4.5-7.4-9-9 4.5-1.6 7.4-4.5 9-9Z" fill="#2563eb" />
           </svg>
         </span>
       )
@@ -191,8 +186,23 @@ function normalizedAddress(address: string) {
   return address.trim().toLowerCase().replace(/\/+$/, '').replace(/\/v1$/, '')
 }
 
-function parseModels(text: string) {
-  return [...new Set(text.split(/[\n,]/).map((model) => model.trim()).filter(Boolean))]
+type ModelKind = DiscoveredModel['kind']
+type ModelRow = DiscoveredModel & { key: number }
+type ProviderFormHandle = { hasUnsavedChanges: boolean }
+
+function SettingsIcon({ name }: { name: 'download' | 'list' | 'plus' | 'terminal' | 'search' }) {
+  const paths = {
+    download: 'M7 17a4 4 0 1 1 .7-7.94 5 5 0 0 1 9.55-1.38A4.5 4.5 0 0 1 18 17m-6-5v9m-3-3 3 3 3-3',
+    list: 'm3 6 2 2 4-4m-6 8 2 2 4-4m-6 8 2 2 4-4M13 6h8m-8 6h8m-8 6h8',
+    plus: 'M12 5v14M5 12h14',
+    terminal: 'm4 6 6 6-6 6m9 0h7',
+    search: 'M16.5 16.5 21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  }
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  )
 }
 
 export function SettingsView() {
@@ -201,7 +211,9 @@ export function SettingsView() {
   const [filter, setFilter] = useState<Filter>('all')
   const [searchOpen, setSearchOpen] = useState(false)
   const [enabling, setEnabling] = useState(false)
-  const [message, setMessage] = useState('已保存')
+  const [enableError, setEnableError] = useState('')
+  const detailRef = useRef<HTMLElement>(null)
+  const formRef = useRef<ProviderFormHandle>(null)
 
   const active =
     panel.kind === 'provider'
@@ -233,20 +245,30 @@ export function SettingsView() {
       (filter === 'configured' ? item.configured : !item.configured),
   )
 
-  function select(next: Panel) {
-    setMessage('已保存')
+  function select(next: Panel, providerDeleted = false) {
+    if ((next.kind === 'provider' && panel.kind === 'provider' && next.id === panel.id) ||
+      (next.kind === 'new' && panel.kind === 'new' && next.preset === panel.preset)) return
+    if (!providerDeleted && formRef.current?.hasUnsavedChanges &&
+      !window.confirm('有未保存的更改。放弃更改并离开当前配置？')) return
+    setEnableError('')
     setPanel(next)
+    const detail = detailRef.current
+    const scroller = detail?.closest('main')
+    if (detail && scroller) {
+      const { top, bottom } = scroller.getBoundingClientRect()
+      const detailTop = detail.getBoundingClientRect().top
+      if (detailTop < top || detailTop + 96 > bottom) scroller.scrollTop += detailTop - top - 16
+    }
   }
 
   async function enable(kind: CliTransport) {
     setEnabling(true)
-    setMessage('')
+    setEnableError('')
     try {
       await api.enableCliProvider(kind)
       await refreshProviders()
-      setMessage('已保存')
     } catch (err) {
-      setMessage(String(err))
+      setEnableError(String(err))
     } finally {
       setEnabling(false)
     }
@@ -255,18 +277,18 @@ export function SettingsView() {
   return (
     <div className="api-settings">
       <header className="api-settings-heading">
-        <div>
-          <h1>API 设置</h1>
-          <p>管理平台地址、模型列表和 Key。Key 写入后端 env，页面不会回显完整内容。</p>
-        </div>
-        <span role="status">{message || '已保存'}</span>
+        <h1>API 设置</h1>
       </header>
 
       <div className="api-settings-grid">
-        <aside className="api-settings-sidebar" aria-label="API 和 CLI 导航">
-          <header>
-            <span>平台列表</span>
-            <small>{providers.length}</small>
+        <nav className="api-settings-sidebar" aria-label="API 和 CLI 设置">
+          <header className="api-sidebar-heading">
+            <h2>平台 <small>{providers.length}</small></h2>
+            <button type="button" className="api-button api-add" disabled={enabling}
+              aria-current={panel.kind === 'new' ? 'true' : undefined}
+              onClick={() => select({ kind: 'new' })}>
+              <SettingsIcon name="plus" /> 新增平台
+            </button>
           </header>
 
           <div className="api-provider-list">
@@ -278,8 +300,9 @@ export function SettingsView() {
               const isHttp = item.transport === 'http'
               const cliInfo =
                 item.transport !== 'http' ? cliMeta[item.transport] : undefined
-              const badge = isHttp ? 'OPENAI' : cliInfo?.badge ?? 'CLI'
               const isSelected = active?.id === item.id
+              const name = isHttp ? item.name : cliInfo?.shortName ?? item.name
+              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : '本机 CLI'
 
               return (
                 <button
@@ -290,88 +313,56 @@ export function SettingsView() {
                   disabled={enabling}
                   onClick={() => select({ kind: 'provider', id: item.id })}
                 >
-                  <span className="api-drag-dots" aria-hidden="true">
-                    ⋮⋮
-                  </span>
                   <BrandIcon presetKey={preset?.key} isCli={!isHttp} />
                   <span className="api-provider-name">
-                    <strong>{isHttp ? item.name : cliInfo?.shortName ?? item.name}</strong>
-                    {isHttp ? (
-                      <small>{item.baseUrl.replace(/^https?:\/\//, '')}</small>
-                    ) : (
-                      <span className="api-cli-meta-lines">
-                        <em className="cli-ok">已安装</em>
-                        <em className={cliInfo?.versionTone === 'warn' ? 'cli-warn' : 'cli-ok'}>
-                          {cliInfo?.versionLabel}
-                        </em>
-                        <b>{cliInfo?.version}</b>
-                      </span>
-                    )}
-                  </span>
-                  <span className="api-nav-right">
-                    <span className={`api-protocol ${isSelected ? 'is-active' : ''}`}>
-                      {badge}
-                    </span>
-                    <i className="api-nav-arrow" aria-hidden="true">
-                      ›
-                    </i>
+                    <strong title={name}>{name}</strong>
+                    <small title={detail}>{detail}</small>
                   </span>
                 </button>
               )
             })}
           </div>
 
-          <button
-            type="button"
-            className="api-add"
-            disabled={enabling}
-            onClick={() => select({ kind: 'new' })}
-          >
-            ＋ 新增平台
-          </button>
-
-          <button
-            type="button"
-            className="api-side-action api-recommend-btn"
-            aria-current={panel.kind === 'recommend' ? 'true' : undefined}
-            disabled={enabling}
-            onClick={() => select({ kind: 'recommend' })}
-          >
-            <span>✨ 推荐API</span>
-          </button>
-
-          <button
-            type="button"
-            className="api-side-action"
-            onClick={() => setSearchOpen(true)}
-          >
-            <span className="api-side-left">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="7" />
-                <path d="M20 20l-3.5-3.5" />
-              </svg>
-              <span>联网搜索</span>
-            </span>
-            <span aria-hidden="true">›</span>
-          </button>
-
-          <div className="api-cli-label">CLI 设置</div>
-          {(['dreamina', 'codex', 'antigravity'] as CliTransport[]).map((transport) => (
+          <div className="api-sidebar-links">
             <button
-              key={transport}
-              className="api-side-action"
               type="button"
-              aria-current={cliKind === transport ? 'true' : undefined}
+              className="api-side-action"
+              aria-current={panel.kind === 'recommend' ? 'true' : undefined}
               disabled={enabling}
-              onClick={() => select({ kind: 'cli', transport })}
+              onClick={() => select({ kind: 'recommend' })}
             >
-              <span>›_　{cliMeta[transport].name}</span>
+              <span className="api-side-left"><SettingsIcon name="list" /> 推荐 API</span>
+            </button>
+
+            <button
+              type="button"
+              className="api-side-action"
+              onClick={() => setSearchOpen(true)}
+            >
+              <span className="api-side-left">
+                <SettingsIcon name="search" />
+                <span>联网搜索</span>
+              </span>
               <span aria-hidden="true">›</span>
             </button>
-          ))}
-        </aside>
 
-        <section className="api-settings-panel">
+            <h2 className="api-cli-label">CLI 设置</h2>
+            {(['dreamina', 'codex', 'antigravity'] as CliTransport[]).map((transport) => (
+              <button
+                key={transport}
+                className="api-side-action"
+                type="button"
+                aria-current={panel.kind === 'cli' && cliKind === transport ? 'true' : undefined}
+                disabled={enabling}
+                onClick={() => select({ kind: 'cli', transport })}
+              >
+                <span className="api-side-left"><SettingsIcon name="terminal" /> {cliMeta[transport].name}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+
+        <section ref={detailRef} className={`api-settings-panel${active?.transport === 'http' || panel.kind === 'new' ? ' api-settings-panel-http' : ''}`}>
           {panel.kind === 'recommend' && (
             <>
               <header className="api-panel-heading">
@@ -463,42 +454,38 @@ export function SettingsView() {
 
           {panel.kind === 'new' && (
             <ProviderForm
+              ref={formRef}
               key={panel.preset?.name ?? 'new'}
               preset={panel.preset}
               onCancel={() => select({ kind: 'recommend' })}
               onSave={async (input) => {
                 const saved = await createProvider(input)
-                if (saved) {
-                  setPanel({ kind: 'provider', id: saved.id })
-                  setMessage('已保存')
-                }
+                if (saved) setPanel({ kind: 'provider', id: saved.id })
                 return saved
               }}
             />
           )}
 
           {cliKind && (
-            <CliSettings
-              key={cliKind}
-              kind={cliKind}
-              active={Boolean(active)}
-              enabling={enabling}
-              onEnable={() => void enable(cliKind)}
-            />
+            <>
+              <CliSettings
+                key={cliKind}
+                kind={cliKind}
+                active={Boolean(active)}
+                enabling={enabling}
+                onEnable={() => void enable(cliKind)}
+              />
+              {enableError && <p className="api-cli-error" role="alert">{enableError}</p>}
+            </>
           )}
 
           {active && (
             <ProviderForm
+              ref={formRef}
               key={active.id}
               provider={active}
-              onCancel={() => select({ kind: 'recommend' })}
-              onSave={async (input) => {
-                const saved = await useWorkbench
-                  .getState()
-                  .updateProvider(active.id, input)
-                if (saved) setMessage('已保存')
-                return saved
-              }}
+              onCancel={() => select({ kind: 'recommend' }, true)}
+              onSave={(input) => useWorkbench.getState().updateProvider(active.id, input)}
             />
           )}
         </section>
@@ -510,11 +497,13 @@ export function SettingsView() {
 }
 
 function ProviderForm({
+  ref,
   provider,
   preset,
   onSave,
   onCancel,
 }: {
+  ref: Ref<ProviderFormHandle>
   provider?: Provider
   preset?: PresetItem
   onSave: (input: ProviderInput) => Promise<Provider | null>
@@ -522,20 +511,60 @@ function ProviderForm({
 }) {
   const {
     deleteProvider,
-    setProviderKey,
-    clearProviderKey,
-    fetchProviderModels,
+    addProviderKey,
+    activateProviderKey,
+    deleteProviderKey,
   } = useWorkbench()
   const [name, setName] = useState(provider?.name ?? preset?.name ?? '')
   const [address, setAddress] = useState(
     provider?.baseUrl ?? preset?.address ?? '',
   )
-  const [models, setModels] = useState(provider?.models.join('\n') ?? '')
+  const [modelRows, setModelRows] = useState<ModelRow[]>(() =>
+    (provider?.models ?? []).map((id, key) => ({ key, id, kind: provider?.modelKinds?.[id] ?? 'other' })),
+  )
+  const [modelKind, setModelKind] = useState<ModelKind>(() =>
+    modelGroups.find(([kind]) => modelRows.some((row) => row.kind === kind))?.[0] ?? 'image',
+  )
+  const nextModelKey = useRef(modelRows.length)
+  const focusModelKey = useRef<number | null>(null)
+  const formId = useId()
   const [secret, setSecret] = useState('')
+  const [keyLabel, setKeyLabel] = useState('')
+  const [editingKey, setEditingKey] = useState(false)
+  const [keyMenuOpen, setKeyMenuOpen] = useState(false)
+  const keyMenuRef = useRef<HTMLDivElement>(null)
+  const [keyFeedback, setKeyFeedback] = useState('')
   const [busy, setBusy] = useState(false)
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'error'>('idle')
   const [feedback, setFeedback] = useState('')
+  const [discovering, setDiscovering] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const [modelError, setModelError] = useState('')
+  const [candidates, setCandidates] = useState<DiscoveredModel[]>([])
+  const [pickerOpen, setPickerOpen] = useState(false)
   const isHttp = !provider || provider.transport === 'http'
   const addressChanged = provider && address.trim() !== provider.baseUrl
+  const modelsChanged = modelRows.length !== (provider?.models.length ?? 0) || modelRows.some(({ id, kind }, index) =>
+    id !== provider?.models[index] || kind !== (provider?.modelKinds?.[id] ?? 'other'))
+  const dirty = name !== (provider?.name ?? preset?.name ?? '') ||
+    address !== (provider?.baseUrl ?? preset?.address ?? '') || modelsChanged
+  const hasUnsavedChanges = dirty || (editingKey && (secret.trim() !== '' || keyLabel.trim() !== ''))
+  useImperativeHandle(ref, () => ({ hasUnsavedChanges }), [hasUnsavedChanges])
+  useEffect(() => {
+    if (!keyMenuOpen) return
+    const closeOnOutside = (event: MouseEvent) => {
+      if (!keyMenuRef.current?.contains(event.target as Node)) setKeyMenuOpen(false)
+    }
+    document.addEventListener('mousedown', closeOnOutside)
+    return () => document.removeEventListener('mousedown', closeOnOutside)
+  }, [keyMenuOpen])
+  const saveMessage = saveStatus === 'saving' ? '保存中…'
+    : saveStatus === 'error' ? '保存失败，请重试'
+    : dirty ? '有未保存更改'
+    : provider ? '已保存' : ''
+  const visibleModels = modelRows.filter(({ kind }) => kind === modelKind)
+  const modelLabel = modelGroups.find(([kind]) => kind === modelKind)![1]
+  const activeKey = provider?.keys.find((key) => key.active) ?? provider?.keys[0]
 
   async function perform(operation: () => Promise<void>) {
     setBusy(true)
@@ -549,28 +578,117 @@ function ProviderForm({
 
   function save(event: FormEvent) {
     event.preventDefault()
+    if (busy || pickerOpen) return
+    const modelIds = [...new Set(modelRows.map(({ id }) => id.trim()).filter(Boolean))]
+    const modelKinds = Object.fromEntries(modelRows.filter(({ id }) => id.trim()).map(({ id, kind }) => [id.trim(), kind]))
+    setSaveStatus('saving')
     void perform(async () => {
       const saved = await onSave({
         name,
         baseUrl: address,
-        models: parseModels(models),
+        models: modelIds,
+        modelKinds,
       })
+      setSaveStatus(saved ? 'idle' : 'error')
       if (saved) {
+        if (addressChanged) {
+          resetDiscovery()
+          setKeyFeedback('')
+        }
         setName(saved.name)
         setAddress(saved.baseUrl)
-        setModels(saved.models.join('\n'))
+        setModelRows(saved.models.map((id, key) => ({ key, id, kind: saved.modelKinds[id] ?? 'other' })))
+        nextModelKey.current = saved.models.length
       }
     })
   }
 
+  function resetDiscovery() {
+    setCandidates([])
+    setModelError('')
+  }
+
+  async function discover(id: string, verify = false) {
+    if (verify) setKeyFeedback('')
+    else resetDiscovery()
+    setDiscovering(!verify)
+    setVerifying(verify)
+    try {
+      await perform(async () => {
+        const result = await api.discoverProviderModels(id)
+        if (verify) {
+          setKeyFeedback('请求地址和 API Key 验证通过。')
+          return
+        }
+        setCandidates(result)
+        if (!result.length) setFeedback(isHttp ? '平台未返回可用模型。' : 'CLI 未返回可用模型。')
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (verify) setKeyFeedback(message)
+      else setModelError(message)
+    } finally {
+      setDiscovering(false)
+      setVerifying(false)
+    }
+  }
+
+  function addKey() {
+    if (!provider) return
+    void perform(async () => {
+      if (await addProviderKey(provider.id, secret, keyLabel)) {
+        setSecret('')
+        setKeyLabel('')
+        setEditingKey(false)
+        resetDiscovery()
+        setKeyFeedback('Key 已保存')
+      }
+    })
+  }
+
+  function activateKey(keyId: string, label: string) {
+    if (!provider) return
+    setKeyMenuOpen(false)
+    void perform(async () => {
+      if (await activateProviderKey(provider.id, keyId)) {
+        resetDiscovery()
+        setKeyFeedback(`已切换到 ${label}`)
+      }
+    })
+  }
+
+  function removeKey(keyId: string, label: string) {
+    if (!provider) return
+    if (!window.confirm(`删除 Key「${label}」？`)) return
+    setKeyMenuOpen(false)
+    void perform(async () => {
+      if (await deleteProviderKey(provider.id, keyId)) {
+        resetDiscovery()
+        setKeyFeedback('Key 已删除')
+      }
+    })
+  }
+
+  function addRows(entries: DiscoveredModel[]) {
+    const rows = entries.map((entry) => ({ ...entry, key: nextModelKey.current++ }))
+    setModelRows((current) => [...current, ...rows])
+  }
+
+  function editRow(key: number, changes: Partial<DiscoveredModel>) {
+    setModelRows((current) => current.map((row) => row.key === key ? { ...row, ...changes } : row))
+  }
+
   return (
-    <form onSubmit={save} className="api-provider-form">
+    <form onSubmit={save} className={`api-provider-form${isHttp ? ' api-provider-form-http' : ''}`}>
       <header className="api-panel-heading">
-        <div>
+        <div className="api-provider-title">
           <h2>{provider?.name ?? (preset ? '添加推荐 API' : '新增平台')}</h2>
-          <p>配置平台和可用模型。</p>
+          {isHttp && <small>{provider ? 'OpenAI 兼容' : 'OpenAI 兼容平台'}</small>}
         </div>
-        <div className="row">
+        <div className="api-save-actions row">
+          <small className="api-save-status" data-state={saveStatus} role="status">
+            {saveMessage}
+          </small>
           {provider ? (
             <button
               type="button"
@@ -588,7 +706,7 @@ function ProviderForm({
                 })
               }}
             >
-              删除
+              删除平台
             </button>
           ) : (
             <button
@@ -605,138 +723,321 @@ function ProviderForm({
             className="api-button api-button-primary"
             disabled={busy}
           >
-            {busy ? '处理中…' : '保存'}
+            保存
           </button>
         </div>
       </header>
 
       <div className="api-form-body">
-        <section>
-          <h3>基本信息</h3>
-          <label>
-            平台名称
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              disabled={busy}
-              required
-            />
-          </label>
-          {isHttp && (
-            <label>
-              请求地址
+        <section className="api-basic-card">
+          <header className="api-basic-heading">
+            <h3>基本信息</h3>
+            {provider && isHttp && <p className="api-provider-id">平台 ID <code>{provider.id}</code></p>}
+          </header>
+          <div className="api-provider-fields">
+            <label htmlFor={`${formId}-name`}>
+              平台名称
               <input
-                type="url"
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
+                id={`${formId}-name`}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
                 disabled={busy}
                 required
-                placeholder="https://api.example.com/v1"
               />
             </label>
-          )}
-          {provider && isHttp && (
-            <div>
-              <label>
-                API Key
+            {isHttp && (
+              <label htmlFor={`${formId}-address`}>
+                请求地址
                 <input
-                  type="password"
-                  autoComplete="off"
-                  value={secret}
-                  onChange={(event) => setSecret(event.target.value)}
+                  id={`${formId}-address`}
+                  type="url"
+                  value={address}
+                  onChange={(event) => {
+                    setAddress(event.target.value)
+                    setKeyFeedback('')
+                  }}
                   disabled={busy}
-                  placeholder={
-                    provider.hasKey
-                      ? '已保存，输入新 Key 可替换'
-                      : '输入 API Key'
-                  }
+                  required
+                  placeholder="https://api.example.com/v1"
                 />
               </label>
-              <div className="row">
-                <button
-                  type="button"
-                  className="api-button"
-                  disabled={busy || !secret.trim() || Boolean(addressChanged)}
-                  onClick={() =>
-                    void perform(async () => {
-                      if (await setProviderKey(provider.id, secret)) {
-                        setSecret('')
-                        setFeedback('Key 已保存')
-                      }
-                    })
-                  }
-                >
-                  保存 Key
-                </button>
-                {provider.hasKey && (
-                  <button
-                    type="button"
-                    className="api-button"
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(async () => {
-                        if (await clearProviderKey(provider.id)) {
-                          setSecret('')
-                          setFeedback('Key 已清除')
-                        }
-                      })
-                    }
-                  >
-                    清除 Key
+            )}
+          </div>
+          {provider && isHttp && (
+            <div className="api-credentials">
+              <div className="api-key-row row between">
+                <div className="api-key-summary row">
+                  <h4>API Key</h4>
+                  <span className="api-key-state" data-configured={provider.hasKey}>
+                    {provider.keys.length ? `已配置 ${provider.keys.length} 个` : '未配置'}
+                  </span>
+                </div>
+                <div className="row">
+                  <button type="button" className="api-button"
+                    disabled={busy || Boolean(addressChanged) || !provider.hasKey}
+                    onClick={() => void discover(provider.id, true)}>
+                    {verifying ? '验证中…' : '验证连接'}
                   </button>
-                )}
-                {addressChanged && <small>请先保存新地址。</small>}
+                  <button type="button" className="api-button" aria-expanded={editingKey}
+                    disabled={busy} onClick={() => {
+                      setSecret('')
+                      setKeyLabel('')
+                      setKeyFeedback('')
+                      setKeyMenuOpen(false)
+                      setEditingKey(!editingKey)
+                    }}>
+                    {editingKey ? '取消' : '添加 Key'}
+                  </button>
+                </div>
               </div>
+              {provider.keys.length > 0 && (
+                <div className="api-key-picker" ref={keyMenuRef}>
+                  <button type="button" className="api-key-trigger"
+                    aria-haspopup="menu" aria-expanded={keyMenuOpen}
+                    title="切换 API Key" disabled={busy}
+                    onClick={() => setKeyMenuOpen((open) => !open)}
+                    onKeyDown={(event) => { if (event.key === 'Escape') setKeyMenuOpen(false) }}>
+                    <span className="api-key-dot" aria-hidden="true" />
+                    <span className="api-key-name">{activeKey?.label || '未命名 Key'}</span>
+                    <code>{activeKey?.hint}</code>
+                    <span className="api-key-caret" aria-hidden="true">▾</span>
+                  </button>
+                  {keyMenuOpen && (
+                    <div className="api-key-menu" role="menu" aria-label="切换 API Key">
+                      {provider.keys.map((key) => {
+                        const label = key.label || '未命名 Key'
+                        return (
+                          <div key={key.id} role="none" className="api-key-menu-item" data-active={key.active}>
+                            <button type="button" role="menuitemradio" aria-checked={key.active}
+                              className="api-key-menu-select" disabled={busy || key.active}
+                              onClick={() => activateKey(key.id, label)}>
+                              <span className="api-key-check" aria-hidden="true">{key.active ? '✓' : ''}</span>
+                              <span className="api-key-name">{label}</span>
+                              <code>{key.hint}</code>
+                            </button>
+                            <button type="button" className="api-button api-key-delete"
+                              disabled={busy} aria-label={`删除 ${label}`}
+                              onClick={() => removeKey(key.id, label)}>
+                              <IconTrash />
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              {editingKey && (
+                <div className="api-key-editor">
+                  <input className="api-key-label" value={keyLabel} maxLength={40}
+                    aria-label="Key 名称" placeholder="名称（可选）" autoComplete="off"
+                    onChange={(event) => setKeyLabel(event.target.value)} disabled={busy}
+                    onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} />
+                  <input type="password" aria-label="API Key" autoComplete="off" autoFocus value={secret}
+                    onChange={(event) => setSecret(event.target.value)} disabled={busy} placeholder="粘贴 API Key"
+                    onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} />
+                  <button type="button" className="api-button" disabled={busy || !secret.trim() || Boolean(addressChanged)}
+                    onClick={addKey}>
+                    保存 Key
+                  </button>
+                </div>
+              )}
+              {addressChanged && <small>请先保存新地址。</small>}
+              {!addressChanged && !provider.keys.length && <small>添加 Key 后可验证连接和拉取模型；可保存多个 Key 随时切换。</small>}
+              {keyFeedback && <small className="api-key-feedback" role="status">{keyFeedback}</small>}
             </div>
           )}
         </section>
 
         <section>
-          <div className="row between">
+          <div className="row between api-model-actions">
             <h3>模型列表</h3>
             {provider && (
-              <button
-                type="button"
-                className="api-button"
-                disabled={
-                  busy ||
-                  Boolean(addressChanged) ||
-                  (isHttp && !provider.hasKey)
-                }
-                onClick={() =>
-                  void perform(async () => {
-                    const result = await fetchProviderModels(provider.id)
-                    if (result) {
-                      setModels(
-                        [
-                          ...new Set([
-                            ...parseModels(models),
-                            ...result.models,
-                          ]),
-                        ].join('\n'),
-                      )
-                      setFeedback('模型已拉取')
-                    }
-                  })
-                }
-              >
-                {isHttp ? '验证地址并拉取模型' : '拉取模型'}
-              </button>
+              <div className="row">
+                <button
+                  type="button"
+                  className="api-button"
+                  disabled={busy || Boolean(addressChanged) || (isHttp && !provider.hasKey)}
+                  onClick={() => void discover(provider.id)}
+                >
+                  <SettingsIcon name="download" /> {discovering ? '拉取中…' : '拉取模型'}
+                </button>
+                <button
+                  type="button"
+                  className={`api-button${candidates.length && !addressChanged ? ' api-button-accent' : ''}`}
+                  disabled={busy || Boolean(addressChanged) || candidates.length === 0}
+                  onClick={() => setPickerOpen(true)}
+                >
+                  <SettingsIcon name="list" /> 选择模型
+                </button>
+              </div>
             )}
           </div>
-          <label>
-            模型名称（每行一个）
-            <textarea
-              rows={6}
-              value={models}
-              disabled={busy}
-              onChange={(event) => setModels(event.target.value)}
-            />
-          </label>
-          {feedback && <small role="status">{feedback}</small>}
+          {modelError && <small className="api-model-error" role="alert">{modelError}</small>}
+          {(feedback || (candidates.length > 0 && !addressChanged)) && (
+            <small role="status">{feedback || `已拉取 ${candidates.length} 个模型`}</small>
+          )}
+          <div className="api-model-controls row between">
+            <div className="api-model-kinds" role="group" aria-label="按模型类型查看">
+              {modelGroups.map(([kind, label]) => (
+                <button key={kind} type="button" aria-pressed={modelKind === kind}
+                  onClick={() => setModelKind(kind)}>
+                  {label.replace('模型', '')} <span>{modelRows.filter((row) => row.kind === kind && row.id.trim()).length}</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" className="api-button" disabled={busy} onClick={() => {
+              focusModelKey.current = nextModelKey.current
+              addRows([{ id: '', kind: modelKind }])
+            }}>
+              <SettingsIcon name="plus" /> 添加模型
+            </button>
+          </div>
+          <div className="api-model-list" role="group" aria-label={modelLabel}>
+            {visibleModels.length === 0 && <p className="api-model-empty">暂无{modelLabel}</p>}
+            {visibleModels.map((row, index) => (
+              <div className="api-model-row" key={row.key}>
+                <input aria-label={`${modelLabel} ${index + 1} 的模型 ID`} placeholder="输入模型 ID" value={row.id}
+                  ref={(input) => {
+                    if (input && focusModelKey.current === row.key) {
+                      focusModelKey.current = null
+                      input.focus()
+                    }
+                  }}
+                  disabled={busy} onChange={(event) => editRow(row.key, { id: event.target.value })} />
+                <select aria-label={`${row.id || modelLabel}的模型类型`} value={row.kind} disabled={busy}
+                  onChange={(event) => {
+                    const kind = event.target.value as ModelKind
+                    focusModelKey.current = row.key
+                    editRow(row.key, { kind })
+                    setModelKind(kind)
+                  }}>
+                  {modelGroups.map(([value, text]) => <option key={value} value={value}>{text.replace('模型', '')}</option>)}
+                </select>
+                <button type="button" className="api-button api-icon-button" aria-label={`删除 ${row.id || modelLabel}`} disabled={busy}
+                  onClick={() => setModelRows((current) => current.filter(({ key }) => key !== row.key))}>
+                  <IconTrash />
+                </button>
+              </div>
+            ))}
+          </div>
         </section>
       </div>
+      {pickerOpen && (
+        <ModelPicker
+          candidates={candidates}
+          existing={modelRows.map(({ id }) => id.trim())}
+          onClose={() => setPickerOpen(false)}
+          onAdd={(selected) => {
+            const ids = new Set(selected)
+            const added = candidates.filter(({ id }) => ids.has(id))
+            addRows(added)
+            if (added.length && !added.some(({ kind }) => kind === modelKind)) setModelKind(added[0].kind)
+            setFeedback(added.length === 1
+              ? `已添加 ${added[0].id}，请保存更改。`
+              : `已添加 ${added.length} 个模型，请保存更改。`)
+          }}
+        />
+      )}
     </form>
+  )
+}
+
+const modelGroups = [
+  ['image', '生图模型'],
+  ['chat', '聊天模型'],
+  ['video', '视频模型'],
+  ['other', '其他模型'],
+] as const
+
+function ModelPicker({
+  candidates,
+  existing,
+  onAdd,
+  onClose,
+}: {
+  candidates: DiscoveredModel[]
+  existing: string[]
+  onAdd: (selected: string[]) => void
+  onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState(new Set<string>())
+  const added = new Set(existing)
+  const filtered = candidates.filter((model) => model.id.toLowerCase().includes(query.trim().toLowerCase()))
+
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+
+  function toggle(id: string, checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  return (
+    <dialog ref={dialog} className="api-model-picker" aria-labelledby="api-model-picker-title" onClose={onClose}>
+      <div className="api-model-picker-content">
+        <h3 id="api-model-picker-title">选择模型</h3>
+        <input
+          autoFocus
+          type="search"
+          aria-label="搜索模型"
+          placeholder="搜索模型 ID"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.preventDefault()
+          }}
+        />
+        <div className="api-model-picker-list">
+          {filtered.length === 0 && <p>没有匹配的模型。</p>}
+          {modelGroups.map(([kind, label]) => {
+            const group = filtered.filter((model) => model.kind === kind)
+            if (!group.length) return null
+            return (
+              <fieldset key={kind}>
+                <legend>{label} · {group.length}</legend>
+                {group.map(({ id }) => (
+                  <label key={id} className="api-model-option">
+                    <input
+                      type="checkbox"
+                      checked={added.has(id) || selected.has(id)}
+                      disabled={added.has(id)}
+                      onChange={(event) => toggle(id, event.target.checked)}
+                    />
+                    <span>{id}</span>
+                    {added.has(id) && <small>已添加</small>}
+                  </label>
+                ))}
+              </fieldset>
+            )
+          })}
+        </div>
+        <footer className="row between">
+          <small aria-live="polite">已选 {selected.size} 个</small>
+          <div className="row">
+            <button type="button" className="api-button" onClick={onClose}>取消</button>
+            <button
+              type="button"
+              className="api-button api-button-primary"
+              disabled={selected.size === 0}
+              onClick={() => {
+                onAdd(candidates.filter(({ id }) => selected.has(id)).map(({ id }) => id))
+                onClose()
+              }}
+            >
+              添加所选模型
+            </button>
+          </div>
+        </footer>
+      </div>
+    </dialog>
   )
 }
 

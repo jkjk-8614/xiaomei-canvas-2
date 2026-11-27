@@ -1,0 +1,2 @@
+# PhotoCraft local fonts manifest (optional)
+# family | style | file

@@ -1,8 +1,46 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../api'
+import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconBookmark,
+  IconBrain,
+  IconCalendar,
+  IconCanvas,
+  IconChat,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClock,
+  IconComfy,
+  IconDownload,
+  IconFilm,
+  IconFolder,
+  IconImage,
+  IconImageTool,
+  IconLayers,
+  IconRefresh,
+  IconSearch,
+  IconStar,
+  IconTasks,
+  IconTrash,
+  IconX,
+  IconZoomIn,
+  IconZoomOut,
+} from '../components/NavIcons'
 import { useWorkbench } from '../store'
-import type { TaskStatus } from '../types'
+import type { CanvasWorkspace, ChatSession, Task, TaskStatus, VideoWorkbenchJob } from '../types'
+import {
+  buildCanvasWorkspaceIndex,
+  copyImageDataUrlToClipboard,
+  normalizeFsPath,
+} from './assetWorkspaceIndex'
+import './AssetHubPanels.css'
 
 type SourceCategory = 'all' | 'deepseek' | 'canvas' | 'comfyui' | 'video'
+type MediaTypeFilter = 'all' | 'image' | 'video'
+type QuickFilter = 'all' | 'recent7' | 'failed'
 
 const CATEGORY_TABS: Array<{ key: SourceCategory; label: string }> = [
   { key: 'all', label: '全部' },
@@ -20,231 +58,1481 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消',
 }
 
-export function HistoryView() {
+const RATED_KEY = 'xiaomei-history-rated-ids-v1'
+const BOOKMARKED_KEY = 'xiaomei-history-bookmarked-ids-v1'
+
+type UnifiedHistoryItem =
+  | {
+      kind: 'image_task'
+      source: 'canvas' | 'comfyui'
+      mediaType: 'image'
+      id: string
+      title: string
+      model: string
+      status: TaskStatus
+      createdAt: number
+      thumbPath?: string
+      downloadPaths: string[]
+      task: Task
+    }
+  | {
+      kind: 'video_job'
+      source: 'video'
+      mediaType: 'video'
+      id: string
+      title: string
+      model: string
+      status: VideoWorkbenchJob['status']
+      createdAt: number
+      thumbPath?: string
+      downloadPaths: string[]
+      job: VideoWorkbenchJob
+    }
+  | {
+      kind: 'chat_session'
+      source: 'deepseek'
+      mediaType: 'chat'
+      id: string
+      title: string
+      model: string
+      status: 'succeeded'
+      createdAt: number
+      thumbPath?: undefined
+      downloadPaths: string[]
+      session: ChatSession
+    }
+
+function loadIdSet(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+function saveIdSet(key: string, ids: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(ids))
+  } catch {
+    // ignore
+  }
+}
+
+function formatShortTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+function toDayKey(ts: number): string {
+  const d = new Date(ts * 1000)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatDayHeading(dayKey: string): string {
+  const [, m, d] = dayKey.split('-')
+  return `${Number(m)}月${Number(d)}日`
+}
+
+function sourceLabel(src: UnifiedHistoryItem['source']) {
+  switch (src) {
+    case 'canvas':
+      return '小美画布'
+    case 'comfyui':
+      return 'ComfyUI'
+    case 'video':
+      return '视频'
+    case 'deepseek':
+      return 'DeepSeek'
+  }
+}
+
+interface CalendarMonthData {
+  year: number
+  month: number // 1-12
+  label: string
+  total: number
+  dayKeys: string[]
+  cells: Array<{ day: number; key: string; count: number } | null>
+}
+
+function buildCalendarMonths(items: UnifiedHistoryItem[]): CalendarMonthData[] {
+  const dayCounts = new Map<string, number>()
+  const monthSet = new Set<string>()
+
+  for (const item of items) {
+    const key = toDayKey(item.createdAt)
+    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1)
+    monthSet.add(key.slice(0, 7))
+  }
+
+  // 至少展示最近 3 个月（优先有数据的最近 3 个月，不够用当前月往前补齐）
+  const sortedMonths = [...monthSet].sort((a, b) => b.localeCompare(a))
+  const now = new Date()
+  let yCursor = now.getFullYear()
+  let mCursor = now.getMonth() + 1
+  while (sortedMonths.length < 3) {
+    const ym = `${yCursor}-${String(mCursor).padStart(2, '0')}`
+    if (!sortedMonths.includes(ym)) sortedMonths.push(ym)
+    mCursor -= 1
+    if (mCursor < 1) {
+      mCursor = 12
+      yCursor -= 1
+    }
+  }
+
+  return sortedMonths.slice(0, 3).map((ym) => {
+    const [yStr, mStr] = ym.split('-')
+    const year = Number(yStr)
+    const month = Number(mStr)
+    const firstWeekday = (new Date(year, month - 1, 1).getDay() + 6) % 7 // 周一=0 .. 周日=6
+    const daysInMonth = new Date(year, month, 0).getDate()
+    const cells: Array<{ day: number; key: string; count: number } | null> = []
+    for (let i = 0; i < firstWeekday; i += 1) cells.push(null)
+    let total = 0
+    const dayKeys: string[] = []
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      const count = dayCounts.get(key) ?? 0
+      total += count
+      if (count > 0) dayKeys.push(key)
+      cells.push({ day, key, count })
+    }
+    return {
+      year,
+      month,
+      label: `${year}年${month}月`,
+      total,
+      dayKeys,
+      cells,
+    }
+  })
+}
+
+export function HistoryView({ onClose }: { onClose: () => void }) {
   const {
     tasks,
-    providers,
+    assets,
     imageCache,
+    canvasPreviewCache,
+    ensureImageUrl,
+    ensureCanvasPreview,
     refreshTasks,
     reuseTaskToDraft,
-    cancelTask,
     retryTask,
     deleteTask,
+    trashAsset,
+    importAsset,
+    pushToast,
+    setTab,
   } = useWorkbench()
 
+  // 抽屉状态
   const [category, setCategory] = useState<SourceCategory>('all')
   const [query, setQuery] = useState('')
-  const [manageMode, setManageMode] = useState(false)
+  const [limit, setLimit] = useState(24)
+
+  // 管理大模态窗状态
+  const [manageOpen, setManageOpen] = useState(false)
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'deepseek' | 'canvas' | 'comfyui'>('all')
+  const [projectFilter, setProjectFilter] = useState<'all' | 'comfyui' | 'unassigned' | string>('all')
+  const [mediaFilter, setMediaFilter] = useState<MediaTypeFilter>('all')
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
+  const [dateGroupOpen, setDateGroupOpen] = useState(false)
+  const [selectedDays, setSelectedDays] = useState<string[]>([])
+  const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [previewPath, setPreviewPath] = useState<string | null>(null)
+  const [manageLimit, setManageLimit] = useState(30)
 
-  const providerName = (id: string) =>
-    providers.find((p) => p.id === id)?.name ?? id.slice(0, 8)
+  // 关联数据
+  const [videoJobs, setVideoJobs] = useState<VideoWorkbenchJob[]>([])
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
+  const [workspace, setWorkspace] = useState<CanvasWorkspace | null>(null)
+  const [ratedIds, setRatedIds] = useState<string[]>(() => loadIdSet(RATED_KEY))
+  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => loadIdSet(BOOKMARKED_KEY))
 
-  const visible = useMemo(() => {
+  // 专业全屏预览灯箱状态
+  const [lightboxList, setLightboxList] = useState<Array<{ id: string; path: string; title: string }>>([])
+  const [lightboxIndex, setLightboxIndex] = useState(0)
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+
+  const manageDialogRef = useRef<HTMLDialogElement>(null)
+  const lightboxDialogRef = useRef<HTMLDialogElement>(null)
+  const manageDismiss = useDialogLightDismiss()
+  const lightboxDismiss = useDialogLightDismiss()
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      api.listVideoJobs().catch(() => []),
+      api.listChatSessions().catch(() => []),
+      api.getCanvasWorkspace().catch(() => null),
+    ]).then(([vJobs, sessions, ws]) => {
+      if (!active) return
+      setVideoJobs(vJobs)
+      setChatSessions(sessions)
+      setWorkspace(ws)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // 同步管理大模态窗 <dialog>
+  useEffect(() => {
+    const dlg = manageDialogRef.current
+    if (!dlg) return
+    if (manageOpen && !dlg.open) dlg.showModal()
+    if (!manageOpen && dlg.open) dlg.close()
+  }, [manageOpen])
+
+  // 同步灯箱 <dialog>
+  const activeLightbox = lightboxList[lightboxIndex] ?? null
+  useEffect(() => {
+    const dlg = lightboxDialogRef.current
+    if (!dlg) return
+    if (activeLightbox && !dlg.open) dlg.showModal()
+    if (!activeLightbox && dlg.open) dlg.close()
+  }, [activeLightbox])
+
+  // 加载灯箱原图
+  useEffect(() => {
+    if (activeLightbox?.path) {
+      void ensureImageUrl(activeLightbox.path)
+    }
+  }, [activeLightbox?.path, ensureImageUrl])
+
+  const workspaceIndex = useMemo(() => buildCanvasWorkspaceIndex(workspace), [workspace])
+
+  const unified = useMemo<UnifiedHistoryItem[]>(() => {
+    const items: UnifiedHistoryItem[] = []
+    for (const t of tasks) {
+      const isComfy = t.model.toLowerCase().includes('comfy')
+      items.push({
+        kind: 'image_task',
+        source: isComfy ? 'comfyui' : 'canvas',
+        mediaType: 'image',
+        id: `task:${t.id}`,
+        title: t.prompt || '未命名生图任务',
+        model: t.model,
+        status: t.status,
+        createdAt: t.createdAt,
+        thumbPath: t.resultPaths[0],
+        downloadPaths: t.resultPaths,
+        task: t,
+      })
+    }
+    for (const j of videoJobs) {
+      items.push({
+        kind: 'video_job',
+        source: 'video',
+        mediaType: 'video',
+        id: `video:${j.id}`,
+        title: `${j.groupName} · ${j.prompt}`,
+        model: j.model,
+        status: j.status,
+        createdAt: j.createdAt,
+        thumbPath: j.imagePaths[0],
+        downloadPaths: j.resultPath ? [j.resultPath] : [],
+        job: j,
+      })
+    }
+    for (const s of chatSessions) {
+      items.push({
+        kind: 'chat_session',
+        source: 'deepseek',
+        mediaType: 'chat',
+        id: `chat:${s.id}`,
+        title: s.title || '新会话',
+        model: s.model || 'DeepSeek',
+        status: 'succeeded',
+        createdAt: s.updatedAt,
+        downloadPaths: [],
+        session: s,
+      })
+    }
+    return items.sort((a, b) => b.createdAt - a.createdAt)
+  }, [tasks, videoJobs, chatSessions])
+
+  // 判断某条历史属于哪个项目文件夹
+  const itemProjectIds = useCallback(
+    (item: UnifiedHistoryItem): string[] => {
+      if (item.source === 'comfyui') return ['comfyui']
+      if (!item.thumbPath) return []
+      const links = workspaceIndex.pathToCanvases.get(normalizeFsPath(item.thumbPath))
+      if (!links?.length) return []
+      return [...new Set(links.map((l) => l.folderId))]
+    },
+    [workspaceIndex],
+  )
+
+  // 抽屉视图可见列表
+  const drawerVisible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return tasks.filter((t) => {
-      if (category === 'canvas' && t.kind !== 'text2image' && t.kind !== 'image2image') {
-        return false
+    return unified.filter((item) => {
+      if (category !== 'all' && item.source !== category) return false
+      if (!q) return true
+      return item.title.toLowerCase().includes(q) || item.model.toLowerCase().includes(q)
+    })
+  }, [unified, category, query])
+
+  // 管理大窗左侧统计（按统一数据即时计算）
+  const [sevenDaysAgo] = useState(() => Math.floor(Date.now() / 1000) - 7 * 86400)
+  const manageCounts = useMemo(() => {
+    let recent7 = 0
+    let failed = 0
+    let deepseek = 0
+    let canvas = 0
+    let comfyui = 0
+    let unassigned = 0
+    const byProject = new Map<string, number>()
+
+    for (const item of unified) {
+      if (item.createdAt >= sevenDaysAgo) recent7 += 1
+      if (item.status === 'failed') failed += 1
+      if (item.source === 'deepseek') deepseek += 1
+      if (item.source === 'canvas') canvas += 1
+      if (item.source === 'comfyui') comfyui += 1
+      const pids = itemProjectIds(item)
+      if (pids.length === 0) {
+        unassigned += 1
+      } else {
+        for (const pid of pids) {
+          byProject.set(pid, (byProject.get(pid) ?? 0) + 1)
+        }
+      }
+    }
+    return {
+      total: unified.length,
+      recent7,
+      failed,
+      deepseek,
+      canvas,
+      comfyui,
+      unassigned,
+      byProject,
+    }
+  }, [unified, sevenDaysAgo, itemProjectIds])
+
+  // 管理大窗未按日期勾选过滤前的基准集（供多月日历渲染准确红蓝圆点与每日条数）
+  const manageBaseFiltered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return unified.filter((item) => {
+      if (quickFilter === 'recent7' && item.createdAt < sevenDaysAgo) return false
+      if (quickFilter === 'failed' && item.status !== 'failed') return false
+      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
+      if (mediaFilter === 'image' && item.mediaType !== 'image') return false
+      if (mediaFilter === 'video' && item.mediaType !== 'video') return false
+      if (projectFilter !== 'all') {
+        const pids = itemProjectIds(item)
+        if (projectFilter === 'unassigned') {
+          if (pids.length > 0) return false
+        } else if (!pids.includes(projectFilter)) {
+          return false
+        }
       }
       if (!q) return true
-      return (
-        t.prompt.toLowerCase().includes(q) ||
-        t.model.toLowerCase().includes(q)
-      )
+      return item.title.toLowerCase().includes(q) || item.model.toLowerCase().includes(q)
     })
-  }, [tasks, category, query])
+  }, [unified, query, quickFilter, sevenDaysAgo, sourceFilter, mediaFilter, projectFilter, itemProjectIds])
+
+  const calendarMonths = useMemo(() => buildCalendarMonths(manageBaseFiltered), [manageBaseFiltered])
+
+  const manageVisible = useMemo(() => {
+    const daySet = selectedDays.length > 0 ? new Set(selectedDays) : null
+    const list = daySet
+      ? manageBaseFiltered.filter((item) => daySet.has(toDayKey(item.createdAt)))
+      : manageBaseFiltered
+    return [...list].sort((a, b) =>
+      sortOrder === 'desc' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt,
+    )
+  }, [manageBaseFiltered, selectedDays, sortOrder])
+
+  // 按天分组数据（开启日期分组时渲染）
+  const groupedByDay = useMemo(() => {
+    const map = new Map<string, UnifiedHistoryItem[]>()
+    for (const item of manageVisible.slice(0, manageLimit)) {
+      const k = toDayKey(item.createdAt)
+      const arr = map.get(k)
+      if (arr) arr.push(item)
+      else map.set(k, [item])
+    }
+    return [...map.entries()]
+  }, [manageVisible, manageLimit])
+
+  // 预热缩略图缓存
+  useEffect(() => {
+    const targetList = manageOpen ? manageVisible.slice(0, manageLimit) : drawerVisible.slice(0, limit)
+    for (const item of targetList) {
+      if (item.kind !== 'chat_session' && item.thumbPath) {
+        void ensureCanvasPreview(item.thumbPath)
+      }
+    }
+  }, [manageOpen, manageVisible, manageLimit, drawerVisible, limit, ensureCanvasPreview])
+
+  async function refreshAll() {
+    await refreshTasks()
+    const [vJobs, sessions, ws] = await Promise.all([
+      api.listVideoJobs().catch(() => []),
+      api.listChatSessions().catch(() => []),
+      api.getCanvasWorkspace().catch(() => null),
+    ])
+    setVideoJobs(vJobs)
+    setChatSessions(sessions)
+    setWorkspace(ws)
+  }
 
   function toggleSelect(id: string) {
-    setSelectedIds((curr) =>
-      curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id],
+    setSelectedIds((curr) => (curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]))
+  }
+
+  function toggleDay(dayKey: string) {
+    setSelectedDays((curr) =>
+      curr.includes(dayKey) ? curr.filter((d) => d !== dayKey) : [...curr, dayKey],
     )
   }
 
-  async function handleBulkDelete() {
-    for (const id of selectedIds) {
-      await deleteTask(id)
+  function toggleMonthDays(monthData: CalendarMonthData) {
+    if (!monthData.dayKeys.length) return
+    const allChosen = monthData.dayKeys.every((d) => selectedDays.includes(d))
+    if (allChosen) {
+      setSelectedDays((curr) => curr.filter((d) => !monthData.dayKeys.includes(d)))
+    } else {
+      setSelectedDays((curr) => [...new Set([...curr, ...monthData.dayKeys])])
     }
-    setSelectedIds([])
-    setManageMode(false)
   }
 
+  function selectWholeDayItems(items: UnifiedHistoryItem[]) {
+    setSelectMode(true)
+    const ids = items.map((i) => i.id)
+    const allChecked = ids.every((id) => selectedIds.includes(id))
+    if (allChecked) {
+      setSelectedIds((curr) => curr.filter((id) => !ids.includes(id)))
+    } else {
+      setSelectedIds((curr) => [...new Set([...curr, ...ids])])
+    }
+  }
+
+  async function handleDeleteOne(item: UnifiedHistoryItem) {
+    if (item.kind === 'image_task') {
+      await deleteTask(item.task.id)
+    } else if (item.kind === 'video_job') {
+      await api.deleteVideoWorkbenchJob(item.job.id).catch(() => {})
+      setVideoJobs((curr) => curr.filter((j) => j.id !== item.job.id))
+    } else {
+      await api.deleteChatSession(item.session.id).catch(() => {})
+      setChatSessions((curr) => curr.filter((s) => s.id !== item.session.id))
+    }
+    setSelectedIds((curr) => curr.filter((x) => x !== item.id))
+  }
+
+  async function handleBulkDelete() {
+    if (!selectedIds.length) return
+    if (!window.confirm(`确定从历史记录中移除选中的 ${selectedIds.length} 条记录吗？`)) return
+    for (const id of selectedIds) {
+      const target = unified.find((u) => u.id === id)
+      if (target) await handleDeleteOne(target)
+    }
+    setSelectedIds([])
+    setSelectMode(false)
+    pushToast({ title: '已批量移除历史记录', body: '', tone: 'success' })
+  }
+
+  async function handleCleanUnreferencedFiles() {
+    const historyPaths = new Set<string>()
+    for (const item of unified) {
+      if (item.thumbPath) historyPaths.add(normalizeFsPath(item.thumbPath))
+      for (const p of item.downloadPaths) historyPaths.add(normalizeFsPath(p))
+    }
+    const candidates = assets.filter((a) => {
+      if (a.deletedAt !== null || a.favorite) return false
+      const norm = normalizeFsPath(a.path)
+      return !historyPaths.has(norm) && !workspaceIndex.allReferencedPaths.has(norm)
+    })
+    if (candidates.length === 0) {
+      pushToast({ title: '没有未引用文件', body: '当前所有素材均已被历史记录、画布或收藏引用。', tone: 'success' })
+      return
+    }
+    if (
+      !window.confirm(
+        `检测到 ${candidates.length} 个未被历史记录、画布或收藏引用的素材文件，是否将它们安全移入回收站（可随时恢复）？`,
+      )
+    ) {
+      return
+    }
+    for (const a of candidates) {
+      await trashAsset(a.id)
+    }
+    pushToast({
+      title: '清理完成',
+      body: `已将 ${candidates.length} 个未引用文件移入素材回收站（可恢复）`,
+      tone: 'success',
+    })
+  }
+
+  function handleRefineToBrain() {
+    const chosen = unified.filter((u) => selectedIds.includes(u.id))
+    if (!chosen.length) return
+    const refs = chosen
+      .map((u) => u.thumbPath)
+      .filter((p): p is string => Boolean(p))
+      .slice(0, 6)
+    const promptLines = chosen
+      .slice(0, 6)
+      .map((u, i) => `${i + 1}. [${sourceLabel(u.source)} · ${u.model}] ${u.title}`)
+      .join('\n')
+    const brief = `请基于以下 ${chosen.length} 条历史生成记录，提炼可复用的视觉风格、构图要点与高转化提示词经验：\n${promptLines}`
+    useWorkbench.setState({
+      requestedBrainContext: { brief, references: refs },
+      tab: 'brain',
+    })
+    setManageOpen(false)
+    onClose()
+    pushToast({ title: '已发送到设计大脑', body: `携带 ${chosen.length} 条历史记录作为提炼证据`, tone: 'success' })
+  }
+
+  function openLightboxFor(item: UnifiedHistoryItem, listSource: UnifiedHistoryItem[]) {
+    if (!item.thumbPath) return
+    const previewables = listSource
+      .filter((u): u is UnifiedHistoryItem & { thumbPath: string } => Boolean(u.thumbPath))
+      .map((u) => ({ id: u.id, path: u.thumbPath, title: u.title }))
+    const idx = Math.max(0, previewables.findIndex((p) => p.id === item.id))
+    setLightboxList(previewables)
+    setLightboxIndex(idx)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  function stepLightbox(delta: number) {
+    if (lightboxList.length <= 1) return
+    setLightboxIndex((curr) => (curr + delta + lightboxList.length) % lightboxList.length)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  async function handleCopyImage(path?: string) {
+    if (!path) return
+    let dataUrl: string | undefined = imageCache[path] ?? canvasPreviewCache[path]?.url
+    if (!dataUrl) {
+      dataUrl = await api.readImageDataUrl(path).catch(() => undefined)
+    }
+    if (!dataUrl) {
+      pushToast({ title: '无法读取图片', body: '', tone: 'error' })
+      return
+    }
+    const ok = await copyImageDataUrlToClipboard(dataUrl)
+    pushToast({
+      title: ok ? '已复制图片' : '复制图片失败',
+      body: ok ? '可直接粘贴到画布或外部软件' : '请检查系统剪贴板权限',
+      tone: ok ? 'success' : 'error',
+    })
+  }
+
+  async function handleBookmarkItem(item: UnifiedHistoryItem) {
+    const already = bookmarkedIds.includes(item.id)
+    const next = already
+      ? bookmarkedIds.filter((x) => x !== item.id)
+      : [...bookmarkedIds, item.id]
+    setBookmarkedIds(next)
+    saveIdSet(BOOKMARKED_KEY, next)
+    if (!already && item.kind === 'image_task' && item.task.resultPaths[0]) {
+      await importAsset({ path: item.task.resultPaths[0], folder: '灵感收藏' }).catch(() => {})
+      pushToast({ title: '已收藏到灵感库', body: '同步归入素材库「灵感收藏」文件夹', tone: 'success' })
+    } else if (already) {
+      pushToast({ title: '已取消灵感收藏', body: '', tone: 'success' })
+    } else if (item.kind === 'image_task') {
+      reuseTaskToDraft(item.task)
+    }
+  }
+
+  function handleRateItem(item: UnifiedHistoryItem) {
+    const next = ratedIds.includes(item.id)
+      ? ratedIds.filter((x) => x !== item.id)
+      : [...ratedIds, item.id]
+    setRatedIds(next)
+    saveIdSet(RATED_KEY, next)
+  }
+
+  function renderHistoryCard(
+    item: UnifiedHistoryItem,
+    listSource: UnifiedHistoryItem[],
+    isManageView: boolean,
+    index: number,
+  ) {
+    const thumbUrl =
+      item.kind !== 'chat_session' && item.thumbPath
+        ? (canvasPreviewCache[item.thumbPath]?.url ?? imageCache[item.thumbPath])
+        : undefined
+    const checked = selectedIds.includes(item.id)
+    const isBookmarked = bookmarkedIds.includes(item.id)
+    const isRated = ratedIds.includes(item.id)
+    const deferClass = isManageView && index >= 10 ? 'hm-card-deferred' : ''
+
+    return (
+      <li
+        key={item.id}
+        className={`history-visual-card ${checked && selectMode && isManageView ? 'selected' : ''} ${isManageView && selectMode ? 'is-selectable' : ''} ${deferClass}`}
+        onClick={() => {
+          if (isManageView && selectMode) {
+            toggleSelect(item.id)
+          }
+        }}
+      >
+        <button
+          type="button"
+          className="history-visual-media"
+          onClick={(e) => {
+            if (isManageView && selectMode) {
+              e.stopPropagation()
+              toggleSelect(item.id)
+              return
+            }
+            if (item.kind === 'chat_session') {
+              setManageOpen(false)
+              onClose()
+              setTab('deepseek')
+              return
+            }
+            if (item.thumbPath) {
+              openLightboxFor(item, listSource)
+            }
+          }}
+        >
+          {isManageView && selectMode && (
+            <span className={`hm-check-circle ${checked ? 'is-checked' : ''}`} aria-hidden="true">
+              {checked && <IconCheck size={11} />}
+            </span>
+          )}
+          <span
+            className={`history-source-tag ${isManageView && selectMode ? 'is-shifted' : ''}`}
+          >
+            {sourceLabel(item.source)}
+          </span>
+          {thumbUrl ? (
+            <img src={thumbUrl} alt="" decoding="async" />
+          ) : item.kind === 'chat_session' ? (
+            <IconChat size={26} />
+          ) : item.kind === 'video_job' ? (
+            <IconFilm size={26} />
+          ) : (
+            <IconImage size={26} />
+          )}
+          {item.kind !== 'chat_session' && (
+            <span className="history-drag-hint" title="拖到画布保留原图；拖到外部自动压缩">
+              拖到画布 · 拖出自动压缩
+            </span>
+          )}
+        </button>
+
+        <p className="history-visual-title" title={item.title}>
+          {item.title}
+        </p>
+        <div className="history-visual-meta">
+          {formatShortTime(item.createdAt)} · {item.model}
+          {item.status !== 'succeeded' ? ` · ${STATUS_LABEL[item.status]}` : ''}
+        </div>
+
+        <div
+          className="history-visual-actions"
+          onClick={(e) => {
+            if (isManageView && selectMode) e.stopPropagation()
+          }}
+        >
+          <button
+            type="button"
+            className="history-icon-act"
+            title="预览"
+            aria-label="预览"
+            disabled={item.kind !== 'chat_session' && !item.thumbPath}
+            onClick={() => {
+              if (item.kind === 'chat_session') {
+                setManageOpen(false)
+                onClose()
+                setTab('deepseek')
+              } else {
+                openLightboxFor(item, listSource)
+              }
+            }}
+          >
+            <IconImageTool tool="expand" size={13} />
+          </button>
+
+          <button
+            type="button"
+            className="history-icon-act"
+            title="下载"
+            aria-label="下载"
+            disabled={item.downloadPaths.length === 0}
+            onClick={() => void api.saveCanvasFiles(item.downloadPaths)}
+          >
+            <IconDownload size={13} />
+          </button>
+
+          <button
+            type="button"
+            className="history-icon-act"
+            title="复制图片"
+            aria-label="复制图片"
+            disabled={item.kind === 'chat_session' || !item.thumbPath}
+            onClick={() => void handleCopyImage(item.thumbPath)}
+          >
+            <IconImage size={13} />
+          </button>
+
+          <button
+            type="button"
+            className="history-icon-act"
+            title="复制提示词"
+            aria-label="复制提示词"
+            onClick={() => {
+              void navigator.clipboard.writeText(item.title).then(() => {
+                pushToast({
+                  title: '已复制提示词',
+                  body: item.title.slice(0, 48),
+                  tone: 'success',
+                })
+              })
+            }}
+          >
+            <IconImageTool tool="copy" size={13} />
+          </button>
+
+          <button
+            type="button"
+            className={`history-icon-act ${isBookmarked ? 'is-marked' : ''}`}
+            title="收藏到设计大脑灵感库"
+            aria-label="收藏到设计大脑灵感库"
+            onClick={() => void handleBookmarkItem(item)}
+          >
+            <IconBookmark size={13} filled={isBookmarked} />
+          </button>
+
+          <button
+            type="button"
+            className={`history-icon-act ${isRated ? 'is-starred' : ''}`}
+            title={item.status === 'failed' ? '重试任务' : '质量评价'}
+            aria-label={item.status === 'failed' ? '重试任务' : '质量评价'}
+            onClick={() => {
+              if (item.kind === 'image_task' && (item.status === 'failed' || item.status === 'cancelled')) {
+                void retryTask(item.task.id)
+              } else {
+                handleRateItem(item)
+              }
+            }}
+          >
+            <IconStar size={13} filled={isRated} />
+          </button>
+
+          <button
+            type="button"
+            className="history-icon-act danger"
+            title="从历史记录移除"
+            aria-label="从历史记录移除"
+            disabled={item.status === 'running'}
+            onClick={() => void handleDeleteOne(item)}
+          >
+            <IconTrash size={13} />
+          </button>
+        </div>
+      </li>
+    )
+  }
+
+  const lightboxUrl = activeLightbox
+    ? (imageCache[activeLightbox.path] ?? canvasPreviewCache[activeLightbox.path]?.url)
+    : undefined
+
   return (
-    <div className="page-container">
-      {/* 原版历史记录顶部 Banner */}
-      <header className="page-banner">
+    <div className="page-container history-workspace">
+      {/* 1. 左侧 370px 历史记录抽屉 */}
+      <header className="card history-heading">
+        <button
+          type="button"
+          className="btn small history-close"
+          aria-label="关闭历史记录"
+          onClick={onClose}
+        >
+          ×
+        </button>
         <div>
-          <h1>历史记录</h1>
+          <h1>
+            <IconClock size={20} /> 历史记录
+          </h1>
           <p className="muted">
             查看、下载和管理所有生成图片和视频；图片拖到画布保留原图，拖到外部会自动压缩。
           </p>
         </div>
-        <div className="row">
+
+        <label className="am-search-input-wrap" style={{ width: '100%' }}>
+          <IconSearch size={14} />
           <input
             type="search"
+            aria-label="搜索历史记录"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索历史记录…"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setLimit(24)
+            }}
+            placeholder="搜索提示词或模型"
           />
+        </label>
+
+        <div className="row between" style={{ marginTop: 2 }}>
           <button
             type="button"
-            className={`btn ${manageMode ? 'primary' : ''}`}
+            className="btn small primary history-manage-entry"
+            title="进入历史记录管理"
             onClick={() => {
-              setManageMode((v) => !v)
+              setManageOpen(true)
+              setSelectMode(false)
               setSelectedIds([])
             }}
           >
-            管理历史
+            <IconTasks size={13} /> 管理历史
           </button>
-          {manageMode && selectedIds.length > 0 && (
-            <button
-              type="button"
-              className="btn danger"
-              onClick={handleBulkDelete}
-            >
-              删除选中 ({selectedIds.length})
-            </button>
-          )}
           <button
             type="button"
-            className="btn"
-            onClick={() => void refreshTasks()}
+            className="btn small history-refresh"
+            title="刷新历史记录"
+            onClick={() => void refreshAll()}
           >
-            刷新
+            <IconRefresh size={13} /> 刷新
           </button>
         </div>
       </header>
 
-      {/* 原版五分类胶囊栏 + 记录数统计 */}
-      <div className="row between">
-        <div className="segmented">
+      <div className="history-filters">
+        <div className="segmented" aria-label="历史记录分类">
           {CATEGORY_TABS.map((c) => (
             <button
               key={c.key}
               type="button"
               className={category === c.key ? 'active' : ''}
-              onClick={() => setCategory(c.key)}
+              aria-pressed={category === c.key}
+              onClick={() => {
+                setCategory(c.key)
+                setLimit(24)
+              }}
             >
               {c.label}
             </button>
           ))}
         </div>
-        <span className="muted">{visible.length} 条记录</span>
       </div>
 
-      <section className="card">
-        {visible.length === 0 ? (
-          <p className="muted">当前分类下暂无历史记录。</p>
+      <section className="card history-results">
+        {drawerVisible.length === 0 ? (
+          <div className="nx-desktop-empty">
+            <IconClock size={26} />
+            <span>当前分类下暂无历史记录</span>
+          </div>
         ) : (
-          <ul className="task-list">
-            {visible.map((t) => (
-              <li key={t.id} className="task-item">
-                <div className="row between">
-                  <div className="row">
-                    {manageMode && (
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(t.id)}
-                        onChange={() => toggleSelect(t.id)}
-                      />
-                    )}
-                    <span className={`badge status-${t.status}`}>
-                      {STATUS_LABEL[t.status]}
-                    </span>
-                    <strong>
-                      {t.kind === 'image2image' ? '图生图' : '文生图'}
-                    </strong>
-                    <span className="muted">
-                      {providerName(t.providerId)} / {t.model}
-                    </span>
-                  </div>
-                  <span className="muted mono">
-                    {new Date(t.createdAt * 1000).toLocaleString()}
-                  </span>
-                </div>
-
-                <p className="prompt-line">{t.prompt}</p>
-                {t.error && <p className="error-line">{t.error}</p>}
-
-                {t.resultPaths.length > 0 && (
-                  <div className="thumb-row">
-                    {t.resultPaths.map((p) =>
-                      imageCache[p] ? (
-                        <img
-                          key={p}
-                          src={imageCache[p]}
-                          alt={t.prompt}
-                          className="thumb clickable"
-                          onClick={() => setPreviewPath(p)}
-                        />
-                      ) : (
-                        <span key={p} className="mono muted">
-                          {p}
-                        </span>
-                      ),
-                    )}
-                  </div>
-                )}
-
-                <div className="row">
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => reuseTaskToDraft(t)}
-                  >
-                    复用参数
-                  </button>
-                  {(t.status === 'queued' || t.status === 'running') && (
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => cancelTask(t.id)}
-                    >
-                      取消
-                    </button>
-                  )}
-                  {(t.status === 'failed' || t.status === 'cancelled') && (
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      onClick={() => retryTask(t.id)}
-                    >
-                      重试
-                    </button>
-                  )}
-                  {t.status !== 'running' && (
-                    <button
-                      type="button"
-                      className="btn small danger"
-                      onClick={() => deleteTask(t.id)}
-                    >
-                      删除记录
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
+          <ul className="history-card-grid">
+            {drawerVisible.slice(0, limit).map((item, idx) =>
+              renderHistoryCard(item, drawerVisible, false, idx),
+            )}
           </ul>
         )}
       </section>
 
-      {previewPath && imageCache[previewPath] && (
-        <div className="lightbox" onClick={() => setPreviewPath(null)}>
-          <div className="lightbox-inner" onClick={(e) => e.stopPropagation()}>
-            <img src={imageCache[previewPath]} alt="预览" />
-            <div className="row between">
-              <span className="mono muted">{previewPath}</span>
+      {drawerVisible.length > limit && (
+        <button
+          type="button"
+          className="btn history-more"
+          onClick={() => setLimit((current) => current + 24)}
+        >
+          加载更多
+        </button>
+      )}
+
+      {/* 2.「历史记录管理」全量居中模态工作台（原生 <dialog closedby="any">） */}
+      <dialog
+        ref={manageDialogRef}
+        className="hm-modal-dialog"
+        aria-labelledby="hm-modal-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            // 阻止 Escape 冒泡到外层 .history-overlay，关闭管理大窗时保留底层 370px 抽屉
+            e.stopPropagation()
+          }
+        }}
+        onClose={() => {
+          setManageOpen(false)
+          setSelectMode(false)
+          setSelectedIds([])
+        }}
+        onPointerDown={manageDismiss.onPointerDown}
+        onPointerUp={manageDismiss.onPointerUp}
+      >
+        <div className="hm-modal-shell">
+          {/* 左栏筛选导航（196px） */}
+          <aside className="hm-modal-sidebar" aria-label="历史筛选导航">
+            <div className="hm-sidebar-title">历史记录管理</div>
+
+            <div className="hm-sidebar-scroll">
+              <div className="hm-side-group">
+                <div className="hm-side-group-label">快速筛选</div>
+                <button
+                  type="button"
+                  className={`hm-side-item ${quickFilter === 'all' && sourceFilter === 'all' && projectFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setQuickFilter('all')
+                    setSourceFilter('all')
+                    setProjectFilter('all')
+                  }}
+                >
+                  <span className="hm-side-item-left"><IconLayers size={13} /> 全部记录</span>
+                  <span className="hm-side-count">{manageCounts.total}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hm-side-item ${quickFilter === 'recent7' ? 'is-active' : ''}`}
+                  onClick={() => setQuickFilter((v) => (v === 'recent7' ? 'all' : 'recent7'))}
+                >
+                  <span className="hm-side-item-left"><IconClock size={13} /> 最近 7 天</span>
+                  <span className="hm-side-count">{manageCounts.recent7}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hm-side-item ${quickFilter === 'failed' ? 'is-active' : ''}`}
+                  onClick={() => setQuickFilter((v) => (v === 'failed' ? 'all' : 'failed'))}
+                >
+                  <span className="hm-side-item-left"><IconX size={13} /> 生成失败</span>
+                  <span className="hm-side-count">{manageCounts.failed}</span>
+                </button>
+              </div>
+
+              <div className="hm-side-group">
+                <div className="hm-side-group-label">按来源</div>
+                <button
+                  type="button"
+                  className={`hm-side-item ${sourceFilter === 'deepseek' ? 'is-active' : ''}`}
+                  onClick={() => setSourceFilter((v) => (v === 'deepseek' ? 'all' : 'deepseek'))}
+                >
+                  <span className="hm-side-item-left"><IconChat size={13} /> DeepSeek 对话</span>
+                  <span className="hm-side-count">{manageCounts.deepseek}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hm-side-item ${sourceFilter === 'canvas' ? 'is-active' : ''}`}
+                  onClick={() => setSourceFilter((v) => (v === 'canvas' ? 'all' : 'canvas'))}
+                >
+                  <span className="hm-side-item-left"><IconCanvas size={13} /> 小美画布</span>
+                  <span className="hm-side-count">{manageCounts.canvas}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hm-side-item ${sourceFilter === 'comfyui' ? 'is-active' : ''}`}
+                  onClick={() => setSourceFilter((v) => (v === 'comfyui' ? 'all' : 'comfyui'))}
+                >
+                  <span className="hm-side-item-left"><IconComfy size={13} /> ComfyUI 工作台</span>
+                  <span className="hm-side-count">{manageCounts.comfyui}</span>
+                </button>
+              </div>
+
+              <div className="hm-side-group">
+                <div className="hm-side-group-label">按项目</div>
+                <button
+                  type="button"
+                  className={`hm-side-item ${projectFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setProjectFilter('all')}
+                >
+                  <span className="hm-side-item-left"><IconLayers size={13} /> 全部项目</span>
+                  <span className="hm-side-count">{manageCounts.total}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hm-side-item ${projectFilter === 'comfyui' ? 'is-active' : ''}`}
+                  onClick={() => setProjectFilter('comfyui')}
+                >
+                  <span className="hm-side-item-left"><IconComfy size={13} /> ComfyUI 工作台</span>
+                  <span className="hm-side-count">{manageCounts.comfyui}</span>
+                </button>
+                {workspaceIndex.projects.map((proj) => (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    className={`hm-side-item ${projectFilter === proj.id ? 'is-active' : ''}`}
+                    onClick={() => setProjectFilter(proj.id)}
+                  >
+                    <span className="hm-side-item-left" title={proj.title}>
+                      <IconFolder size={13} />
+                      <span className="hm-side-ellipsis">{proj.title}</span>
+                    </span>
+                    <span className="hm-side-count">{manageCounts.byProject.get(proj.id) ?? 0}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`hm-side-item ${projectFilter === 'unassigned' ? 'is-active' : ''}`}
+                  onClick={() => setProjectFilter('unassigned')}
+                >
+                  <span className="hm-side-item-left"><IconFolder size={13} /> 未归属项目</span>
+                  <span className="hm-side-count">{manageCounts.unassigned}</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="hm-sidebar-foot">
+              图片可拖到画布继续使用，拖到外部应用会自动压缩副本。
+            </p>
+          </aside>
+
+          {/* 右栏主视图 */}
+          <div className="hm-modal-main">
+            {/* 顶栏 */}
+            <header className="hm-modal-header">
+              <div className="hm-modal-title-group">
+                <h1 id="hm-modal-title">
+                  <span className="hm-title-icon"><IconClock size={18} /></span>
+                  <span>历史记录管理</span>
+                </h1>
+                <p className="muted">查看、下载并批量整理所有生成图片和视频。</p>
+              </div>
+
+              <label className="am-search-input-wrap hm-modal-search">
+                <IconSearch size={14} />
+                <input
+                  type="search"
+                  aria-label="在历史记录管理中搜索"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setManageLimit(30)
+                  }}
+                  placeholder="搜索提示词或模型"
+                />
+              </label>
+
               <button
                 type="button"
-                className="btn small"
-                onClick={() => setPreviewPath(null)}
+                className="hm-modal-close-btn"
+                aria-label="关闭历史记录管理"
+                onClick={() => manageDialogRef.current?.close()}
               >
-                关闭
+                <IconX size={16} />
               </button>
+            </header>
+
+            {/* 工具栏行 */}
+            <div className="hm-toolbar-row">
+              <div className="hm-toolbar-left">
+                <div className="hm-media-segmented" role="group" aria-label="媒体类型筛选">
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['image', '图片'],
+                      ['video', '视频'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={mediaFilter === key ? 'active' : ''}
+                      aria-pressed={mediaFilter === key}
+                      onClick={() => setMediaFilter(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {selectMode ? (
+                  <div className="hm-selection-bar" role="group" aria-label="批量选择操作">
+                    <button
+                      type="button"
+                      className="btn small is-pressed"
+                      onClick={() => {
+                        setSelectMode(false)
+                        setSelectedIds([])
+                      }}
+                    >
+                      <IconCheck size={12} /> 选择模式
+                    </button>
+                    <span className="hm-selection-count">已选 {selectedIds.length} 个</span>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => setSelectedIds(manageVisible.map((i) => i.id))}
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small danger"
+                      disabled={!selectedIds.length}
+                      onClick={() => void handleBulkDelete()}
+                    >
+                      <IconTrash size={12} /> 删除所选
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={!selectedIds.length}
+                      title="把所选记录作为证据，在设计大脑中提炼项目经验"
+                      onClick={handleRefineToBrain}
+                    >
+                      <IconBrain size={12} /> 提炼到设计大脑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small dark-run"
+                      onClick={() => {
+                        setSelectMode(false)
+                        setSelectedIds([])
+                      }}
+                    >
+                      完成
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      setSelectMode(true)
+                      setSelectedIds([])
+                    }}
+                  >
+                    <IconCheck size={12} /> 选择模式
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn small"
+                  title="把图片空间中不再被历史记录、画布或素材收藏引用的文件移入回收站（可恢复）"
+                  onClick={() => void handleCleanUnreferencedFiles()}
+                >
+                  <IconImageTool tool="eraser" size={13} /> 清理未引用文件
+                </button>
+              </div>
+
+              <div className="hm-toolbar-right">
+                <span className="hm-sort-label">生成日期</span>
+                <div className="hm-sort-toggle" role="group" aria-label="按生成日期排序">
+                  <button
+                    type="button"
+                    className={sortOrder === 'asc' ? 'active' : ''}
+                    title="按生成日期升序"
+                    aria-label="按生成日期升序"
+                    onClick={() => setSortOrder('asc')}
+                  >
+                    <IconArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className={sortOrder === 'desc' ? 'active' : ''}
+                    title="按生成日期降序"
+                    aria-label="按生成日期降序"
+                    onClick={() => setSortOrder('desc')}
+                  >
+                    <IconArrowDown size={13} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={`btn small ${dateGroupOpen ? 'is-teal-active' : ''}`}
+                  aria-pressed={dateGroupOpen}
+                  onClick={() => setDateGroupOpen((v) => !v)}
+                >
+                  <IconCalendar size={13} /> 日期分组
+                </button>
+
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => void refreshAll()}
+                >
+                  <IconRefresh size={13} /> 刷新
+                </button>
+              </div>
+            </div>
+
+            {/* 可滚动主体（多月日历 + 5 列网格 / 按日分组网格） */}
+            <div className="hm-modal-scroll">
+              {dateGroupOpen && (
+                <section className="hm-calendar-panel" aria-label="按日期筛选">
+                  <div className="hm-calendar-head">
+                    <div className="row" style={{ gap: '0.75rem' }}>
+                      <strong className="row" style={{ gap: '0.35rem' }}>
+                        <IconCalendar size={14} /> 日期选择
+                      </strong>
+                      <span className="hm-legend-item"><i className="is-has" /> 有生图</span>
+                      <span className="hm-legend-item"><i className="is-none" /> 无生图</span>
+                    </div>
+                    <div className="row" style={{ gap: '0.55rem' }}>
+                      <small className="muted">点击日期选中当天全部记录，可多选</small>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={selectedDays.length === 0}
+                        onClick={() => setSelectedDays([])}
+                      >
+                        清空选择
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="hm-calendar-months">
+                    {calendarMonths.map((m) => (
+                      <div key={m.label} className="hm-month-card">
+                        <div className="hm-month-head">
+                          <div>
+                            <strong>{m.label}</strong>
+                            <small className="muted"> {m.total} 条</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn small"
+                            disabled={m.dayKeys.length === 0}
+                            onClick={() => toggleMonthDays(m)}
+                          >
+                            全选本月
+                          </button>
+                        </div>
+
+                        <div className="hm-week-header">
+                          {['一', '二', '三', '四', '五', '六', '日'].map((w) => (
+                            <span key={w}>{w}</span>
+                          ))}
+                        </div>
+
+                        <div className="hm-month-grid">
+                          {m.cells.map((cell, idx) => {
+                            if (!cell) return <span key={`empty-${idx}`} className="hm-day-empty" />
+                            const isPicked = selectedDays.includes(cell.key)
+                            const hasData = cell.count > 0
+                            return (
+                              <button
+                                key={cell.key}
+                                type="button"
+                                disabled={!hasData}
+                                className={`hm-day-cell ${hasData ? 'has-data' : ''} ${isPicked ? 'is-picked' : ''}`}
+                                onClick={() => toggleDay(cell.key)}
+                              >
+                                <span className="hm-day-num">{cell.day}</span>
+                                {hasData && <span className="hm-day-count">{cell.count}</span>}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {manageVisible.length === 0 ? (
+                <div className="nx-desktop-empty">
+                  <IconClock size={28} />
+                  <span>当前筛选条件下暂无历史记录</span>
+                </div>
+              ) : dateGroupOpen ? (
+                <div className="hm-day-groups">
+                  {groupedByDay.map(([dayKey, items]) => (
+                    <section key={dayKey} className="hm-day-section">
+                      <div className="hm-day-section-head">
+                        <div className="row" style={{ gap: '0.45rem' }}>
+                          <IconCalendar size={14} />
+                          <strong>{formatDayHeading(dayKey)}</strong>
+                          <small className="muted">{items.length} 条</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => selectWholeDayItems(items)}
+                        >
+                          <IconCheck size={12} /> 选择本日
+                        </button>
+                      </div>
+                      <ul className="hm-card-grid-5">
+                        {items.map((item, idx) => renderHistoryCard(item, manageVisible, true, idx))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <ul className="hm-card-grid-5">
+                  {manageVisible.slice(0, manageLimit).map((item, idx) =>
+                    renderHistoryCard(item, manageVisible, true, idx),
+                  )}
+                </ul>
+              )}
+
+              {manageVisible.length > manageLimit && (
+                <div className="hm-load-more-wrap">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setManageLimit((c) => c + 30)}
+                  >
+                    加载更多（剩余 {manageVisible.length - manageLimit} 条）
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
-      )}
+      </dialog>
+
+      {/* 3. 全屏专业大图预览灯箱（计数 + 左右翻页 + 缩放平移 + 复制图片） */}
+      <dialog
+        ref={lightboxDialogRef}
+        className="hm-lightbox-dialog"
+        aria-label={activeLightbox ? `预览 ${activeLightbox.title}` : '历史图片预览'}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onClose={() => {
+          setLightboxList([])
+          setLightboxIndex(0)
+          setZoom(1)
+          setPan({ x: 0, y: 0 })
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            // 阻止冒泡到管理大窗和历史抽屉，按 Esc 仅关闭最顶层大图预览灯箱
+            e.stopPropagation()
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            stepLightbox(-1)
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            stepLightbox(1)
+          }
+        }}
+        onPointerDown={lightboxDismiss.onPointerDown}
+        onPointerUp={lightboxDismiss.onPointerUp}
+      >
+        {activeLightbox && (
+          <div className="hm-lightbox-stage">
+            <div className="hm-lightbox-counter">
+              {lightboxIndex + 1} / {lightboxList.length}
+            </div>
+
+            <button
+              type="button"
+              className="hm-lightbox-close"
+              aria-label="关闭预览"
+              onClick={() => lightboxDialogRef.current?.close()}
+            >
+              <IconX size={18} />
+            </button>
+
+            {lightboxList.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="hm-lightbox-nav is-prev"
+                  aria-label="上一张"
+                  onClick={() => stepLightbox(-1)}
+                >
+                  <IconChevronLeft size={20} />
+                </button>
+                <button
+                  type="button"
+                  className="hm-lightbox-nav is-next"
+                  aria-label="下一张"
+                  onClick={() => stepLightbox(1)}
+                >
+                  <IconChevronRight size={20} />
+                </button>
+              </>
+            )}
+
+            <div
+              className="hm-lightbox-canvas"
+              onWheel={(e) => {
+                e.preventDefault()
+                setZoom((z) => Math.min(4, Math.max(0.25, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))))
+              }}
+              onDoubleClick={() => {
+                setZoom(1)
+                setPan({ x: 0, y: 0 })
+              }}
+              onPointerDown={(e) => {
+                if (zoom <= 1) return
+                e.currentTarget.setPointerCapture(e.pointerId)
+                draggingRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+              }}
+              onPointerMove={(e) => {
+                const drag = draggingRef.current
+                if (!drag) return
+                setPan({
+                  x: drag.origX + (e.clientX - drag.startX),
+                  y: drag.origY + (e.clientY - drag.startY),
+                })
+              }}
+              onPointerUp={() => {
+                draggingRef.current = null
+              }}
+            >
+              {lightboxUrl ? (
+                <img
+                  src={lightboxUrl}
+                  alt={activeLightbox.title}
+                  className="hm-lightbox-img"
+                  draggable={false}
+                  style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+                />
+              ) : (
+                <span className="hm-lightbox-loading">正在加载高清原图…</span>
+              )}
+            </div>
+
+            <div className="hm-lightbox-toolbar" role="toolbar" aria-label="媒体预览工具">
+              <button
+                type="button"
+                title="复制图片"
+                aria-label="复制图片"
+                onClick={() => void handleCopyImage(activeLightbox.path)}
+              >
+                <IconImageTool tool="copy" size={15} />
+              </button>
+              <button
+                type="button"
+                title="缩小"
+                aria-label="缩小"
+                onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
+              >
+                <IconZoomOut size={15} />
+              </button>
+              <span className="hm-lightbox-zoom-pct">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                title="放大"
+                aria-label="放大"
+                onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+              >
+                <IconZoomIn size={15} />
+              </button>
+              <button
+                type="button"
+                title="适应窗口"
+                aria-label="适应窗口"
+                onClick={() => {
+                  setZoom(1)
+                  setPan({ x: 0, y: 0 })
+                }}
+              >
+                <IconImageTool tool="expand" size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   )
 }

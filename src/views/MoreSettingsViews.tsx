@@ -36,13 +36,16 @@ function usePreferencesForm() {
   async function save(patch: Partial<AppPreferences>) {
     setPrefs((current) => ({ ...current, ...patch }))
     try {
-      await api.saveAppPreferences(patch)
+      const saved = await api.saveAppPreferences(patch)
+      setPrefs(saved)
       setSavedNotice(true)
       window.setTimeout(() => setSavedNotice(false), 1800)
+      return saved
     } catch (err) {
       useWorkbench.setState({
         bannerError: err instanceof Error ? err.message : String(err),
       })
+      return null
     }
   }
 
@@ -50,16 +53,31 @@ function usePreferencesForm() {
 }
 
 export function AssetSettingsView() {
-  const { prefs, setPrefs, save, savedNotice } = usePreferencesForm()
+  const { prefs, setPrefs, save } = usePreferencesForm()
+  const scanAssets = useWorkbench((state) => state.scanAssets)
+  const assetScan = useWorkbench((state) => state.assetScan)
+  const [saving, setSaving] = useState(false)
+  const [showScanResult, setShowScanResult] = useState(false)
+
+  async function saveAssetSettings() {
+    setSaving(true)
+    setShowScanResult(false)
+    try {
+      const saved = await save({ outputDir: prefs.outputDir, autoIndexOutputs: prefs.autoIndexOutputs })
+      if (saved) {
+        setShowScanResult(true)
+        await scanAssets(true)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <section className="card desktop-settings-panel">
-      <div className="row between">
-        <h2><IconFolder /> 资产管理设置</h2>
-        {savedNotice && <span className="badge ok">已保存生效</span>}
-      </div>
-      <p className="muted">
-        配置生图结果与本地素材的存储目录（支持中文路径，更改目录不会删除已有图片）。
+      <h2><IconFolder /> 资产管理设置</h2>
+      <p className="muted" id="asset-directory-help">
+        这里存放生图结果。保存后，目录及子目录中的图片会登记到素材库。
       </p>
 
       <label className="field">
@@ -68,12 +86,15 @@ export function AssetSettingsView() {
           <input
             style={{ flex: 1 }}
             value={prefs.outputDir}
+            disabled={saving}
+            aria-describedby="asset-directory-help"
             onChange={(e) => setPrefs({ ...prefs, outputDir: e.target.value })}
             placeholder="例如：D:\小美画布数据\outputs"
           />
           <button
             type="button"
             className="btn"
+            disabled={saving}
             onClick={async () => {
               const folder = await api.pickFolder()
               if (folder) {
@@ -90,6 +111,7 @@ export function AssetSettingsView() {
         <input
           type="checkbox"
           checked={prefs.autoIndexOutputs}
+          disabled={saving}
           onChange={(e) =>
             setPrefs({ ...prefs, autoIndexOutputs: e.target.checked })
           }
@@ -101,10 +123,17 @@ export function AssetSettingsView() {
         <button
           type="button"
           className="btn primary"
-          onClick={() => void save({ outputDir: prefs.outputDir, autoIndexOutputs: prefs.autoIndexOutputs })}
+          disabled={saving || !prefs.outputDir.trim()}
+          onClick={() => void saveAssetSettings()}
         >
-          保存资产管理设置
+          {saving ? '正在保存并读取图片…' : '保存资产管理设置'}
         </button>
+        <span role="status" className="muted">
+          {showScanResult && assetScan.state === 'complete' && (
+            `已保存，新增 ${assetScan.added} 张图片${assetScan.skipped ? `，${assetScan.skipped} 项无法读取` : ''}`
+          )}
+          {showScanResult && assetScan.state === 'failed' && `已保存。${assetScan.message}。请检查目录后重试。`}
+        </span>
       </div>
     </section>
   )
@@ -112,6 +141,30 @@ export function AssetSettingsView() {
 
 export function ComfySettingsView() {
   const { prefs, setPrefs, save, savedNotice } = usePreferencesForm()
+  const [newBackend, setNewBackend] = useState('')
+  const backends = Array.from(new Set([
+    prefs.comfyServerUrl.trim(),
+    ...(prefs.comfyBackends ?? []),
+  ].filter(Boolean)))
+
+  async function addBackend() {
+    const trimmed = newBackend.trim()
+    if (!trimmed) return
+    const next = Array.from(new Set([...backends, trimmed]))
+    setNewBackend('')
+    await save({ comfyBackends: next })
+  }
+
+  async function selectBackend(target: string) {
+    const next = Array.from(new Set([target, ...backends]))
+    await save({ comfyServerUrl: target, comfyBackends: next })
+  }
+
+  async function removeBackend(target: string) {
+    const next = backends.filter((item) => item !== target)
+    const nextPrimary = prefs.comfyServerUrl === target ? (next[0] ?? 'http://127.0.0.1:8188') : prefs.comfyServerUrl
+    await save({ comfyServerUrl: nextPrimary, comfyBackends: next })
+  }
 
   return (
     <section className="card desktop-settings-panel">
@@ -120,11 +173,11 @@ export function ComfySettingsView() {
         {savedNotice && <span className="badge ok">已保存生效</span>}
       </div>
       <p className="muted">
-        配置外部独立运行的 ComfyUI 引擎地址与本地目录（主程序通过 HTTP/WebSocket 与其通信）。
+        配置外部独立运行的 ComfyUI 引擎地址、多后端实例与本地目录（主程序通过 HTTP/WebSocket 与其通信）。
       </p>
 
       <label className="field">
-        <span>ComfyUI 服务地址</span>
+        <span>当前默认 ComfyUI 服务地址</span>
         <input
           value={prefs.comfyServerUrl}
           onChange={(e) =>
@@ -133,6 +186,50 @@ export function ComfySettingsView() {
           placeholder="http://127.0.0.1:8188"
         />
       </label>
+
+      <div className="stack" style={{ gap: '0.45rem' }}>
+        <div className="row between">
+          <strong>后端地址列表（{backends.length}）</strong>
+          <span className="muted" style={{ fontSize: 'var(--c-font-caption)' }}>支持配置多台本机或局域网 ComfyUI 节点</span>
+        </div>
+        <div className="row">
+          <input
+            style={{ flex: 1 }}
+            value={newBackend}
+            onChange={(e) => setNewBackend(e.target.value)}
+            placeholder="例如：http://192.168.1.50:8188"
+          />
+          <button type="button" className="btn small" disabled={!newBackend.trim()} onClick={() => void addBackend()}>
+            ＋ 添加后端
+          </button>
+        </div>
+        <ul className="nx-task-list">
+          {backends.map((endpoint) => {
+            const isActive = endpoint === prefs.comfyServerUrl.trim()
+            return (
+              <li key={endpoint} className="task-item row between">
+                <div className="row" style={{ gap: '0.45rem', minWidth: 0 }}>
+                  <span className={`conn-dot ${isActive ? 'ok' : ''}`} aria-hidden="true" />
+                  <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{endpoint}</span>
+                  {isActive && <span className="badge ok">当前默认</span>}
+                </div>
+                <div className="row">
+                  {!isActive && (
+                    <button type="button" className="btn small" onClick={() => void selectBackend(endpoint)}>
+                      设为默认
+                    </button>
+                  )}
+                  {backends.length > 1 && (
+                    <button type="button" className="btn small danger" onClick={() => void removeBackend(endpoint)}>
+                      移除
+                    </button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
 
       <label className="field">
         <span>本地 ComfyUI 根目录（可选）</span>

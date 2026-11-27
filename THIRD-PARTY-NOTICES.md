@@ -12,6 +12,7 @@
 | `@xyflow/react` (React Flow) | MIT | Copyright (c) 2019-present webkid GmbH (https://github.com/xyflow/xyflow) |
 | `zustand` | MIT | Copyright (c) 2019 Paul Henschel (https://github.com/pmndrs/zustand) |
 | `@tauri-apps/api` / `@tauri-apps/cli` | Apache-2.0 OR MIT | Copyright (c) 2019 - present, The Tauri Programme within The Commons Conservancy (https://github.com/tauri-apps/tauri) |
+| `PhotoCraft` (`photocraft-web` v0.23.1) | MIT OR Apache-2.0 | Copyright (c) ArtCraft / storytold contributors (https://github.com/storytold/photocraft) — 完整许可证与归属声明见 `public/photocraft/LICENSE-MIT`、`LICENSE-APACHE`、`NOTICE`、`ATTRIBUTION.md` |
 
 ---
 
@@ -29,6 +30,20 @@
 | `rfd` (Rusty File Dialogs) | MIT | Copyright (c) PolyMeilex (https://github.com/PolyMeilex/rfd) |
 | `uuid` | Apache-2.0 OR MIT | Copyright (c) Ashley Mannix, Dylan DPC, Hunar Roop Kahlon and contributors (https://github.com/uuid-rs/uuid) |
 | `base64` | Apache-2.0 OR MIT | Copyright (c) Alice Maz, Marshall Pierce (https://github.com/marshallpierce/rust-base64) |
+| `image` | Apache-2.0 OR MIT | The image-rs Developers (https://github.com/image-rs/image) |
+| `vtracer` | MIT OR Apache-2.0 | Chris Tsang and contributors (https://github.com/visioncortex/vtracer) |
+| `visioncortex`（`vtracer` 依赖） | MIT OR Apache-2.0 | Vision Cortex contributors (https://github.com/visioncortex/visioncortex) |
+| `ag-psd` | MIT | Vasyanator and contributors (https://github.com/Vasyanator/ag-psd-rs) |
+| `zip` | MIT | zip-rs contributors (https://github.com/zip-rs/zip2) |
+| `quick-xml` | MIT | Johann Tuffe and contributors (https://github.com/tafia/quick-xml) |
+| `calamine` | MIT | Johann Tuffe and contributors (https://github.com/tafia/calamine) |
+| `lopdf` | MIT | Copyright (c) 2016 Junfeng Liu (https://github.com/J-F-Liu/lopdf) |
+| `windows-sys` | MIT OR Apache-2.0 | Microsoft Corporation (https://github.com/microsoft/windows-rs) |
+| `dunce` | CC0-1.0 OR MIT-0 OR Apache-2.0 | Kornel Lesiński and contributors (https://gitlab.com/kornelski/dunce) |
+| `ort` / `ort-sys` | Apache-2.0 OR MIT | pyke.io and contributors (https://github.com/pykeio/ort) |
+| ONNX Runtime | MIT | Copyright (c) Microsoft Corporation (https://github.com/microsoft/onnxruntime) |
+| `sha2` | Apache-2.0 OR MIT | RustCrypto Contributors (https://github.com/RustCrypto/hashes) |
+| U²-NetP 模型 | Apache-2.0 | Xuebin Qin et al. (https://github.com/xuebinqin/U-2-Net), ONNX 发布来自 rembg (https://github.com/danielgatis/rembg/releases/tag/v0.0.0) |
 | `log` | Apache-2.0 OR MIT | Copyright (c) The Rust Project Developers (https://github.com/rust-lang/log) |
 
 ---
@@ -62,3 +77,37 @@ SOFTWARE.
 ## 四、Apache License 2.0 摘要说明
 
 双许可（`Apache-2.0 OR MIT`）组件在本产品中均选择适用 MIT 许可证条款分发；亦可参阅 Apache License, Version 2.0 标准全文：http://www.apache.org/licenses/LICENSE-2.0
+
+---
+
+## 五、开发与构建依赖 (Development & Build Dependencies)
+
+以下组件仅用于开发、构建、类型检查与代码检查，不随应用分发。
+
+| 组件名称 | 许可证 | 版权声明 / 上游地址 |
+| --- | --- | --- |
+| `typescript` | Apache-2.0 | Copyright (c) Microsoft Corporation (https://github.com/microsoft/TypeScript) |
+| `vite` | MIT | Copyright (c) 2019-present, VoidZero Inc. and Vite contributors (https://github.com/vitejs/vite) |
+| `@vitejs/plugin-react` | MIT | Copyright (c) 2019-present, Yuxi (Evan) You and Vite contributors (https://github.com/vitejs/vite-plugin-react) |
+| `oxlint` | MIT | Copyright (c) 2024-present VoidZero Inc. & Contributors; Copyright (c) 2023 Boshen (https://github.com/oxc-project/oxc) |
+| `@types/node` | MIT | Copyright (c) Microsoft Corporation (https://github.com/DefinitelyTyped/DefinitelyTyped) |
+| `@types/react` | MIT | Copyright (c) Microsoft Corporation (https://github.com/DefinitelyTyped/DefinitelyTyped) |
+| `@types/react-dom` | MIT | Copyright (c) Microsoft Corporation (https://github.com/DefinitelyTyped/DefinitelyTyped) |
+
+---
+
+## 六、待确认的依赖（未在白名单内，尚未获批准）
+
+以下组件的许可证为 MPL-2.0 或 CDLA-Permissive-2.0，不在 `AGENTS.md` 规定的宽松许可证白名单（MIT / Apache-2.0 / BSD / ISC 等）内。它们不是 GPL/AGPL，但在获得明确批准前，请勿新增或扩大使用范围。
+
+| 组件 | 版本 | 许可证 | 引入路径 |
+| --- | --- | --- | --- |
+| `lightningcss` (npm) | 1.33.0 | MPL-2.0 | Vite 的 CSS 构建工具，仅构建时使用 |
+| `cssparser` (crate) | 0.37.0 / 0.38.0 | MPL-2.0 | Tauri/WebView 传递依赖 |
+| `cssparser-macros` (crate) | 0.7.1 | MPL-2.0 | `cssparser` 传递依赖 |
+| `selectors` (crate) | 0.38.0 / 0.41.0 | MPL-2.0 | `cssparser` 传递依赖 |
+| `dtoa-short` (crate) | 0.3.5 | MPL-2.0 | `cssparser` 传递依赖 |
+| `option-ext` (crate) | 0.2.0 | MPL-2.0 | 目录路径相关的传递依赖 |
+| `webpki-roots` (crate) | 1.0.12 | CDLA-Permissive-2.0 | TLS 根证书数据，`reqwest` 传递依赖 |
+
+处理方式待定：批准保留（需补充上述许可证全文与版权声明），或替换依赖。

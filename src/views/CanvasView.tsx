@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ClipboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   Background,
+  BackgroundVariant,
   BaseEdge,
   EdgeLabelRenderer,
   Handle,
@@ -9,20 +11,485 @@ import {
   ReactFlow,
   addEdge,
   getBezierPath,
+  getViewportForBounds,
   useEdgesState,
   useNodesState,
+  useStore,
+  useStoreApi,
   useReactFlow,
+  useUpdateNodeInternals,
   ReactFlowProvider,
   type Connection,
   type Edge,
   type EdgeProps,
   type Node,
+  type NodeChange,
   type NodeProps,
+  type OnConnectEnd,
+  type XYPosition,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api } from '../api'
+import { IconChat, IconCheck, IconCube, IconDoc, IconKeyboard, IconImage, IconImageTool, IconLayers, IconLibrary, IconLink, IconLog, IconPalette, IconRefresh, IconSparkle, IconTarget, IconTrash, IconUpload, IconUsers, IconX } from '../components/NavIcons'
+import { canvasChatOptions, canvasImageEditProviders, supportsImageTasks } from '../providerCapabilities'
 import { useWorkbench } from '../store'
-import type { TaskStatus } from '../types'
+import type { CanvasProject, Provider, Skill, Task, TaskInput, TaskParams, TaskStatus } from '../types'
+import { CanvasWorkspace } from './CanvasWorkspace'
+import { CanvasWorkflowPanel } from './CanvasWorkflowPanel'
+import { CanvasLogs, CanvasShortcuts } from './CanvasToolbarPanels'
+import { CanvasAgentDrawer, CanvasCollabDialog, CanvasCollabPopover, CanvasNetworkPopover, CanvasPromptQuickPanel } from './CanvasExtraPanels'
+import { CanvasAssetLibrary } from './CanvasAssetLibrary'
+import { CanvasSketchBoard } from './CanvasSketchBoard'
+import { CanvasDocumentCard } from './CanvasDocumentCard'
+import { CanvasUploadGallery } from './CanvasUploadGallery'
+import { CanvasClonePendingResult, CloneRunBadge } from './CanvasCloneRun'
+import { CanvasComfyNode, type CanvasComfyActions, type CanvasComfyData } from './CanvasComfyNode'
+import { CanvasComfyResult } from './CanvasComfyResult'
+import { CanvasComparisonPreview, CanvasImageComparison } from './CanvasComparison'
+import { CanvasChatSkillLibrary } from './CanvasChatSkills'
+import { CanvasChatPromptLibrary } from './CanvasChatPromptLibrary'
+import { CanvasGroupGrid } from './CanvasGroupGrid'
+import { CanvasNodeImageEditor, type CanvasImageEditorHandle, type CanvasImageEditorMode } from './CanvasImageCrop'
+import { CanvasImageVector } from './CanvasImageVector'
+import { CanvasImageLayers, CanvasLayerOutput, type CanvasLayerOutputData } from './CanvasImageLayers'
+import { CanvasLongSlices } from './CanvasLongSlices'
+import { CanvasImageOcr, type OcrEdit } from './CanvasImageOcr'
+import { CanvasSmartEdit, type SmartEdit } from './CanvasSmartEdit'
+import { COMFY_RESULT_SIZE, type ComfyOutcome } from './comfyTypes'
+import { AdvancedNodeCard, type RenderResultPrompt, type RetouchResultState, type RetouchSubmission } from './CanvasAdvancedNodes'
+import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
+import { CanvasPromptActions } from './CanvasPromptActions'
+import { CanvasPaintCount, CanvasPaintModel, CanvasPaintParameters } from './CanvasPaintControls'
+import { pickDefaultImageModel, type PaintRatioKey, type PaintResolution } from './canvasPaintParams'
+import type { BatchLoopTask, RunBatchLoop } from './batchLoopPlan'
+import { CanvasTemplatePicker, ModelFields, NodeDialog, NodeError, NodeImage, NodeMedia, NodePorts, RegionPicker,
+  type CanvasSelectionMedia, type ConnectedInputs, type ModelConfig, type PickCanvasImages } from './CanvasNodeTools'
+import type { CanvasExpansion, CanvasGridLayout, CanvasImageEdit, CanvasImageRotation, CanvasLayerJob, CanvasLayerSource, CanvasMaskStroke, CanvasPerspectiveRepair, CanvasRegion } from '../api'
+import { areCanvasNodePropsEqual, cameraPrompt, cloneResultSize, cloneRunState, DEFAULT_COMPOSER_INSETS, sizedRatio, tableText, useFloatingNodeMetrics, useNodeAction, VIDEO_TIMELINE_DESCRIPTION,
+  type Camera, type CanvasFusionCrop, type CloneJob, type CloneRun, type CloneRunState, type GuardSettings, type Table } from './canvasNodeData'
+import { canvasFileKind, canvasFilePattern, canvasPortMatches, canvasPorts, canvasUploadImages, canvasUploadItems, canvasUploadOutput, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
+import { ArchivedCanvasNode, ArchivedConnectionPorts, CanvasImportedGallery, CanvasImportedImage, type ImportedMedia } from './CanvasImportedMedia'
+import { canvasGroupColumns, canvasGroupGrid, canvasNodeFrameSize, canvasNodeMinimumSize, canvasNodePosition, canvasResultPositionBeside, canvasSelectionIds, canConnectCanvasNodes,
+  createCanvasGroup, fitCanvasGroups, GROUP_IMAGE_SIZE, isCanvasImageNode, readCanvasGraph, selectedCanvasGraph,
+  serializeCanvasGraph, ungroupCanvasMembers, type CanvasGraph } from './canvasGraph'
+import { useCanvasUndo } from './useCanvasUndo'
+import './CanvasEditor.css'
+
+const GRAPH_CLIPBOARD_TYPE = 'application/x-xiaomei-canvas'
+const MIN_CANVAS_ZOOM = 0.01
+const MAX_CANVAS_ZOOM = 4
+const EMPTY_GROUP_SIZE = { width: 340, height: 286 }
+const RENDER_RESULT_WIDTH = 440
+const EXPANSION_TASK_WIDTH = 400
+const EXPANSION_TASK_HEIGHT = 168
+const LAYER_OUTPUT_SIZE = { width: 320, height: 427 }
+const LAYER_OUTPUT_GAP = 140
+const PROMPT_LLM_MINIMUM = [260, 490] as const
+const CHAT_SYSTEM_PLACEHOLDER = '设定身份、规则和输出格式'
+
+function comfyCanvasNode(workflow: { id: string; title: string }, position: XYPosition): Node {
+  return { id: crypto.randomUUID(), type: 'specialistNode', position,
+    data: { kind: 'comfy_flow', title: workflow.title, workflowId: workflow.id } }
+}
+
+function isTextInput(target: EventTarget) {
+  return target instanceof HTMLElement && (target.isContentEditable ||
+    Boolean(target.closest('textarea, input:not([type=range]), select, [contenteditable=true]')))
+}
+
+function replaceUploadData(node: Node, path: string, label = fileName(path)): Node['data'] {
+  return { ...node.data, path, label, importedMedia: undefined, uploadImages: undefined, uploadSelection: undefined, uploadFolded: undefined }
+}
+
+function pruneUploadEdges(edges: Edge[], id: string, { inputs, outputs }: ReturnType<typeof canvasPorts>) {
+  return edges.filter(edge => {
+    if (edge.source === id && edge.sourceHandle !== 'archive' && !outputs.some(output => output === portType(edge.sourceHandle ?? 'image'))) return false
+    return edge.target !== id || edge.targetHandle === 'archive' || inputs.includes(edge.targetHandle ?? 'image')
+  })
+}
+
+function paintRequest(data: PaintNodeData, providers: Provider[], prompts: string[], images: string[]): TaskInput {
+  const provider = providers.find(item => item.id === data.providerId) ?? providers[0]
+  if (!provider) throw new Error('请先在 API 设置中添加生图平台')
+  const prompt = [...prompts, data.renderBasePrompt, data.extraPrompt?.trim()].filter(Boolean).join('\n')
+  if (!prompt) throw new Error('请输入绘画提示词或连接提示词节点')
+  if (data.smartEdit && (provider.transport === 'http' || data.smartEdit.mask?.length)) {
+    if (provider.transport !== 'http' || provider.id !== data.providerId) throw new Error('请选择支持图片编辑的 HTTP 生图模型')
+    return {
+      kind: 'image2image', providerId: provider.id, model: pickDefaultImageModel(provider, data.model), prompt,
+      referencePaths: [data.smartEdit.source],
+      params: { size: data.size, n: 1, quality: data.quality, canvasSmartEdit: { regions: data.smartEdit.mask ?? [] } },
+    }
+  }
+  if (data.canvasExpansion) {
+    if (provider.transport !== 'http' || provider.id !== data.providerId)
+      throw new Error('请选择支持图片编辑的 HTTP 生图模型')
+    const { source, margins, initialSize } = data.canvasExpansion
+    const resolution = data.size !== initialSize && /^\d+x\d+$/.test(data.size)
+      ? Math.max(...data.size.split('x').map(Number)) : data.canvasExpansion.resolution
+    return {
+      kind: 'image2image',
+      providerId: provider.id,
+      model: pickDefaultImageModel(provider, provider.id === data.providerId ? data.model : undefined),
+      prompt,
+      referencePaths: [source],
+      params: { size: data.size, n: data.n || 1, quality: data.quality, canvasExpansion: { margins, resolution } },
+    }
+  }
+  const referencePaths = [...new Set([...(data.referencePaths ?? []), ...images])]
+  return {
+    kind: referencePaths.length ? 'image2image' : 'text2image',
+    providerId: provider.id,
+    model: pickDefaultImageModel(provider, provider.id === data.providerId ? data.model : undefined),
+    prompt,
+    referencePaths,
+    params: { size: data.size || '1024x1024', n: data.n || 1, quality: data.quality },
+  }
+}
+
+function sameExpansion(first: TaskParams['canvasExpansion'], second: TaskParams['canvasExpansion']) {
+  if (!first || !second) return first === second
+  return first.resolution === second.resolution
+    && first.margins.left === second.margins.left && first.margins.right === second.margins.right
+    && first.margins.top === second.margins.top && first.margins.bottom === second.margins.bottom
+}
+
+function sameSmartEdit(first: TaskParams['canvasSmartEdit'], second: TaskParams['canvasSmartEdit']) {
+  if (!first || !second) return first === second
+  return first.regions.length === second.regions.length && first.regions.every((region, index) => {
+    const other = second.regions[index]
+    return region.x === other.x && region.y === other.y && region.width === other.width && region.height === other.height
+  })
+}
+
+function acceptsReferenceFile(path: string, media: CanvasSelectionMedia) {
+  const kind = canvasFileKind(path)
+  if (media === 'media') return kind !== 'file'
+  if (media === 'image-or-video') return kind === 'image' || kind === 'video'
+  return kind === media
+}
+
+function selectableCanvasPaths(node: Node, images: ReadonlyMap<string, string[]>, media: CanvasSelectionMedia) {
+  const upload = node.type === 'uploadNode' || node.type === 'assetNode'
+  if (upload && media === 'media') {
+    const items = canvasUploadItems(node.data).map(item => item.path).filter(path => acceptsReferenceFile(path, media))
+    if (items.length || !node.data.cloneBatch) return items
+  }
+  const uploaded = upload ? canvasUploadImages(node.data).map(item => item.path) : []
+  const imagePaths = media === 'video' ? [] : upload && (uploaded.length || !node.data.cloneBatch) ? uploaded : images.get(node.id) ?? []
+  if (media === 'image') return imagePaths
+  if (upload) return [...imagePaths, ...canvasUploadItems(node.data).filter(item => canvasFileKind(item.path) === 'video').map(item => item.path)]
+  const path = node.data.resultPath ?? node.data.path
+  return typeof path === 'string' && canvasFileKind(path) !== 'image' && acceptsReferenceFile(path, media) ? [...imagePaths, path] : imagePaths
+}
+
+function canvasResultPosition(source: Node, current: Node[], sourceWidth: number, gap = 86, resultSize = RENDER_RESULT_WIDTH, offsetY = 0) {
+  const origin = canvasNodePosition(source, current)
+  const position = { x: origin.x + (source.measured?.width ?? sourceWidth) + gap, y: origin.y + offsetY }
+  const occupied = current.filter(node => !node.hidden && node.id !== source.id).flatMap(node => {
+    const { x, y } = canvasNodePosition(node, current)
+    const width = node.measured?.width ?? node.width ?? RENDER_RESULT_WIDTH
+    const height = node.measured?.height ?? node.height ?? RENDER_RESULT_WIDTH
+    return x < position.x + resultSize && x + width > position.x ? [{ y, height }] : []
+  }).sort((a, b) => a.y - b.y)
+  for (const { y, height } of occupied) {
+    if (position.y < y + height + 24 && position.y + resultSize + 24 > y) position.y = y + height + 24
+  }
+  return position
+}
+
+function guardPrompt(node: Node) {
+  const mode = node.data.guardMode ?? '光影融合'
+  const settings = node.data.guardSettings as GuardSettings | undefined
+  const effectiveMode = settings?.allowChanges === false ? '仅换背景' : mode
+  const shape = settings?.shapeEnabled !== false
+    ? settings?.shapeRules ? settings.shapeRules.join('、') : '保持商品结构和比例'
+    : ''
+  return [
+    `商品保护：按${effectiveMode}处理。`,
+    shape && `${shape}。`,
+    settings?.allowChanges !== false && settings?.changeScope && `改动范围仅限${settings.changeScope}。`,
+    settings?.productEnabled !== false && settings?.category && `商品类目：${settings.category}。`,
+    settings?.productEnabled !== false && settings?.shape && settings.shape !== '不指定形状' && `商品外形：${settings.shape}。`,
+    node.data.keepMarks !== false ? '保留原有文字及花纹。' : '',
+    settings?.allowChanges !== false && (settings?.angleEnabled ?? mode === '换拍摄角度') &&
+      node.data.guardAngle ? `拍摄角度：${node.data.guardAngle}。` : '',
+    node.data.physicalSize && node.data.guardIncludeSize !== false ? `商品尺寸：${node.data.physicalSize}。` : '',
+  ].join('')
+}
+
+function collectOutputImages(
+  node: Node, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>, visited = new Set<string>(),
+): string[] {
+  if (visited.has(node.id)) return []
+  if (node.type === 'group') {
+    visited.add(node.id)
+    const grouped = nodes.filter(child => child.parentId === node.id).flatMap(child =>
+      child.type === 'uploadNode' || child.type === 'assetNode'
+        ? canvasUploadImages(child.data).map(item => item.path)
+        : collectOutputImages(child, nodes, edges, pathsByNode, visited))
+    visited.delete(node.id)
+    return [...new Set(grouped)]
+  }
+  const kind = node.data.kind
+  const isChat = node.type === 'chatNode'
+  const forwardsAnalysis = isChat || kind === 'expert_team'
+  const forwardsReference = kind === 'camera_control' || kind === 'product_guard'
+  if (!forwardsAnalysis && !forwardsReference) return pathsByNode.get(node.id) ?? []
+  if (forwardsAnalysis && (node.data.downstreamMode ?? (isChat ? 'text_and_image' : 'text_only')) !== 'text_and_image') return []
+
+  visited.add(node.id)
+  const inputs = edges.filter(edge => edge.target === node.id && edge.targetHandle !== 'archive' &&
+    ((portType(edge.sourceHandle) ?? 'image') === 'image' || portType(edge.sourceHandle) === 'mixed'))
+    .flatMap(edge => {
+      const source = nodes.find(item => item.id === edge.source)
+      return source ? collectOutputImages(source, nodes, edges, pathsByNode, visited) : []
+    })
+  visited.delete(node.id)
+  if (forwardsAnalysis) {
+    const selected = (node.data as ChatNodeData).referencePaths ?? []
+    return [...new Set([...selected, ...inputs])]
+  }
+  const original = inputs.length ? inputs : (node.data.slotPaths as ConnectedInputs | undefined)?.image ?? []
+  const reference = node.data.resultSource === original[0] ? pathsByNode.get(node.id) ?? [] : []
+  const settings = node.data.guardSettings as GuardSettings | undefined
+  const details = kind === 'product_guard' && node.data.keepMarks !== false && settings?.detailMode && settings.detailMode !== '只用商品原图'
+    ? settings.detailPaths ?? [] : []
+  const angles = kind === 'product_guard' && settings?.allowChanges !== false &&
+    (settings?.angleEnabled ?? node.data.guardMode === '换拍摄角度') ? settings?.anglePaths ?? [] : []
+  return [...new Set([...original, ...reference, ...details, ...angles])]
+}
+
+const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodeProps) {
+  const pushToast = useWorkbench(state => state.pushToast)
+  const change = data.onChange as ((id: string, patch: Record<string, unknown>) => void) | undefined
+  const onArrange = data.onArrange as ((id: string) => void) | undefined
+  const onUngroup = data.onUngroup as ((ids: string[]) => void) | undefined
+  const onDeleteGroup = data.onDeleteGroup as ((id: string) => void) | undefined
+  const onImport = data.onImportGroupImages as ((id: string) => Promise<void>) | undefined
+  const removeBackground = data.onRemoveGroupBackground as ((id: string, paths: string[]) => Promise<void>) | undefined
+  const outputGrid = data.onOutputGroupGrid as ((id: string, paths: string[], layout?: CanvasGridLayout) => void) | undefined
+  const addFromGroup = data.onAddFromGroup as ((id: string, x: number, y: number) => void) | undefined
+  const paths = data.groupImages as string[] | undefined ?? []
+  const gridLayout = data.gridLayout as CanvasGridLayout | undefined
+  const grid = typeof data.gridResult === 'string' ? data.gridResult : undefined
+  const action = useNodeAction()
+  const count = Number(data.memberCount) || 0
+  const collapsed = Boolean(data.collapsed)
+  const isImageGroup = Boolean(data.imageGroup)
+  const isFoldedStack = collapsed && paths.length > 0
+  const title = typeof data.title === 'string' && data.title !== '分组' ? data.title : ''
+  const defaultPlaceholder = !count ? '双击或拖入图片' : isImageGroup ? `${count} 图片` : `${count} 个节点`
+  const modifier = [
+    !count && 'is-empty',
+    isImageGroup && !collapsed && 'is-image-group',
+    collapsed && 'is-collapsed',
+    isFoldedStack && 'is-folded-stack',
+    data.dropTarget && 'is-drop-target',
+  ].filter(Boolean).join(' ')
+
+  function toggleCollapsed() {
+    const next = !collapsed
+    change?.(id, { collapsed: next })
+    pushToast({
+      title: next ? `已折叠 ${paths.length || count} 张图片` : '已取消折叠',
+      body: '',
+      tone: 'success',
+    })
+  }
+
+  return <div className={`canvas-group-card${modifier ? ` ${modifier}` : ''}`}>
+    {selected && (collapsed ? (
+      <div className="canvas-group-toolbar is-folded-toolbar nodrag nopan" role="group" aria-label="折叠图片操作">
+        <button type="button" aria-expanded={false} onClick={toggleCollapsed}>
+          <IconLayers size={13} />取消折叠
+        </button>
+        <button type="button" aria-label="批量下载" title="下载" disabled={!paths.length || action.busy}
+          onClick={() => void action.run(async () => { await api.saveCanvasFiles(paths) })}>
+          <IconImageTool tool="download" size={13} />
+        </button>
+        <button type="button" aria-label="删除分组" title="删除" onClick={() => onDeleteGroup?.(id)}>
+          <IconTrash size={13} />
+        </button>
+      </div>
+    ) : (
+      <div className="canvas-group-toolbar nodrag nopan" role="group" aria-label="分组操作">
+        <button type="button" disabled={!count} onClick={() => onArrange?.(id)}>
+          <IconImageTool tool="grid" size={13} />整理排列
+        </button>
+        <NodeDialog title="分组图片" button="预览" disabled={!paths.length} icon={<IconImage size={13} />}>
+          <div className="canvas-group-images">{paths.map((path, i) => <NodeImage key={path} path={path} label={`分组图片 ${i + 1}`} />)}</div>
+        </NodeDialog>
+        <button type="button" disabled={count < 2} aria-expanded={!collapsed} onClick={toggleCollapsed}>
+          <IconLayers size={13} />折叠
+        </button>
+        <button type="button" disabled={!paths.length || !!data.groupCutoutBusy || action.busy}
+          onClick={() => { if (removeBackground) void action.run(() => removeBackground(id, paths)) }}>
+          <IconImageTool tool="eraser" size={13} />{paths.length > 1 ? '批量去背景' : '去背景'}
+        </button>
+        <CanvasGroupGrid paths={paths} layout={gridLayout} recent={grid}
+          onOutput={(path, layout) => outputGrid?.(id, [path], layout)}
+          onSplit={splitPaths => outputGrid?.(id, splitPaths)} />
+        <button type="button" disabled={!paths.length || action.busy}
+          onClick={() => void action.run(async () => { await api.saveCanvasFiles(paths) })}>
+          <IconImageTool tool="download" size={13} />批量下载
+        </button>
+        <button type="button" onClick={() => onUngroup?.([id])}><IconLink size={13} />解散分组</button>
+      </div>
+    ))}
+
+    {isFoldedStack ? (
+      <div className="canvas-group-folded-stack" onDoubleClick={event => { event.stopPropagation(); toggleCollapsed() }}>
+        {paths.slice(1, 3).reverse().map((path, idx) => (
+          <div key={`${path}-${idx}`} className={`canvas-group-stack-layer layer-${idx + 1}`} aria-hidden="true">
+            <NodeImage path={path} label="" decoding="sync" />
+          </div>
+        ))}
+        <div className="canvas-group-stack-cover">
+          <NodeImage path={paths[0]} label={title || `${paths.length} 张折叠图片`} decoding="sync" />
+        </div>
+      </div>
+    ) : (
+      <>
+        <div className="canvas-group-heading">
+          <IconImageTool tool="groupFrame" size={13} />
+          <input className="nodrag" aria-label="分组名称" value={title}
+            placeholder={defaultPlaceholder}
+            onChange={event => change?.(id, { title: event.target.value })} />
+          {selected && (
+            <button type="button" className="canvas-group-delete nodrag nopan" aria-label="删除分组" title="删除分组"
+              onClick={event => { event.stopPropagation(); onDeleteGroup?.(id) }}>
+              <IconTrash size={11} />
+            </button>
+          )}
+        </div>
+        <NodeError error={action.error} />
+        {!collapsed && !count && <button type="button" className="canvas-group-empty nodrag" aria-label="导入图片到分组"
+          disabled={action.busy} onDoubleClick={event => {
+            event.stopPropagation()
+            if (onImport) void action.run(() => onImport(id))
+          }} onClick={event => { if (event.detail === 0 && onImport) void action.run(() => onImport(id)) }}>
+          <span aria-hidden="true">＋</span><strong>拖入图片自动收进分组</strong>
+        </button>}
+      </>
+    )}
+
+    {!collapsed && (
+      <Handle type="source" position={Position.Right} id="image" title="输出图片"
+        className={selected ? 'xm-handle canvas-output-shortcut' : 'xm-handle canvas-group-hidden-handle'}>
+        {selected && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从分组添加下游节点"
+          onClick={event => {
+            event.stopPropagation()
+            const point = event.currentTarget.getBoundingClientRect()
+            addFromGroup?.(id, point.right + 24, point.top + point.height / 2)
+          }}>+</button>}
+      </Handle>
+    )}
+    {selected && !collapsed && <span className="canvas-group-corner-grip" aria-hidden="true">⌟</span>}
+  </div>
+}, areCanvasNodePropsEqual)
+
+function CanvasSelectionOverlay({
+  nodes,
+  imagePaths,
+  canFold,
+  onArrange,
+  onGroup,
+  onFold,
+  onRetouch,
+  onDownload,
+  onAddDownstream,
+}: {
+  nodes: Node[]
+  imagePaths: string[]
+  canFold: boolean
+  onArrange: () => void
+  onGroup: () => void
+  onFold: () => void
+  onRetouch: () => void
+  onDownload: () => void
+  onAddDownstream: (left: number, top: number) => void
+}) {
+  const [vx, vy, zoom] = useStore(state => state.transform)
+  const [collapsedBar, setCollapsedBar] = useState(false)
+  const action = useNodeAction()
+  const overlayRef = useRef<HTMLDivElement>(null)
+
+  if (nodes.length < 2) return null
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const node of nodes) {
+    const size = canvasNodeFrameSize(node)
+    minX = Math.min(minX, node.position.x)
+    minY = Math.min(minY, node.position.y)
+    maxX = Math.max(maxX, node.position.x + size.width)
+    maxY = Math.max(maxY, node.position.y + size.height)
+  }
+  if (!Number.isFinite(minX)) return null
+
+  const pad = 12
+  const left = minX * zoom + vx - pad
+  const top = minY * zoom + vy - pad
+  const width = (maxX - minX) * zoom + pad * 2
+  const height = (maxY - minY) * zoom + pad * 2
+  const centerX = left + width / 2
+  const toolbarTop = Math.max(54, top - 44)
+
+  return (
+    <div ref={overlayRef} className="canvas-selection-overlay">
+      <div className="canvas-selection-frame" style={{ left, top, width, height }} aria-hidden="true">
+        <span className="canvas-selection-corner">⌟</span>
+      </div>
+
+      <div
+        className={`canvas-selection-toolbar nodrag nopan${collapsedBar ? ' is-collapsed' : ''}`}
+        role="toolbar"
+        aria-label="多选节点操作"
+        style={{ left: centerX, top: toolbarTop }}
+      >
+        {collapsedBar ? (
+          <button type="button" className="canvas-selection-toggle" aria-label="展开多选操作栏" title="展开操作栏"
+            onClick={() => setCollapsedBar(false)}>›</button>
+        ) : (
+          <>
+            <button type="button" onClick={onArrange}><IconImageTool tool="grid" size={13} />整理</button>
+            <button type="button" onClick={onGroup}><IconImageTool tool="groupFrame" size={13} />打组</button>
+            <button type="button" disabled={!canFold} onClick={onFold}><IconLayers size={13} />折叠</button>
+            <button type="button" disabled={!imagePaths.length} onClick={onRetouch}>
+              <IconImageTool tool="generate" size={13} />产品精修
+            </button>
+            <button type="button" disabled={!imagePaths.length || action.busy}
+              onClick={() => void action.run(async () => { await Promise.resolve(onDownload()) })}>
+              <IconImageTool tool="download" size={13} />下载
+            </button>
+            <button type="button" className="canvas-selection-toggle" aria-label="收起多选操作栏" title="收起操作栏"
+              onClick={() => setCollapsedBar(true)}>‹</button>
+          </>
+        )}
+      </div>
+
+      {imagePaths.length > 0 && (
+        <button
+          type="button"
+          className="canvas-selection-add nodrag nopan"
+          aria-label="从选中节点添加下游节点"
+          title="连接下游节点"
+          style={{ left: left + width + 18, top: top + height / 2 }}
+          onClick={event => {
+            event.stopPropagation()
+            const rect = event.currentTarget.getBoundingClientRect()
+            onAddDownstream(rect.right + 24, rect.top + rect.height / 2)
+          }}
+        >
+          +
+        </button>
+      )}
+    </div>
+  )
+}
 
 export type BlueprintKind =
   | 'upload'
@@ -34,6 +501,7 @@ export type BlueprintKind =
   | 'camera_control'
   | 'group_box'
   | 'prompt_text'
+  | 'reverse_prompt'
   | 'batch_gen'
   | 'smart_chat'
   | 'expert_team'
@@ -57,8 +525,34 @@ export interface NodeCatalogEntry {
     | 'paintNode'
     | 'chatNode'
     | 'promptNode'
-    | 'storyboardNode'
+    | 'group'
     | 'specialistNode'
+}
+
+function renderCatalogIcon(kind: BlueprintKind) {
+  switch (kind) {
+    case 'upload': return <IconUpload size={16} />
+    case 'paint': return <IconPalette size={16} />
+    case 'video': return <IconImageTool tool="video" size={16} />
+    case 'ai_render': return <IconImageTool tool="generate" size={16} />
+    case 'one_click_clone': return <IconImageTool tool="copy" size={16} />
+    case 'color_restore': return <IconPalette size={16} />
+    case 'camera_control': return <IconImageTool tool="camera" size={16} />
+    case 'group_box': return <IconImageTool tool="groupFrame" size={16} />
+    case 'prompt_text': return <IconImageTool tool="promptCursor" size={16} />
+    case 'reverse_prompt': return <IconImageTool tool="scanText" size={16} />
+    case 'batch_gen': return <IconImageTool tool="repeat" size={16} />
+    case 'smart_chat': return <IconImageTool tool="robot" size={16} />
+    case 'expert_team': return <IconImageTool tool="flow" size={16} />
+    case 'compare_slider': return <IconImageTool tool="compare" size={16} />
+    case 'sketch_board': return <IconImageTool tool="pencil" size={16} />
+    case 'comfy_flow': return <IconImageTool tool="workflow" size={16} />
+    case 'multi_table': return <IconImageTool tool="table" size={16} />
+    case 'video_timeline': return <IconImageTool tool="video" size={16} />
+    case 'product_guard': return <IconImageTool tool="shield" size={16} />
+    case 'local_fusion': return <IconImageTool tool="repair" size={16} />
+    case 'product_retouch': return <IconImageTool tool="generate" size={16} />
+  }
 }
 
 const NODE_CATALOG: NodeCatalogEntry[] = [
@@ -67,7 +561,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '☁️',
     title: '上传节点',
     subtitle: '图片、影音、WPS / Office、PDF、XMind',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'uploadNode',
   },
   {
@@ -75,7 +569,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🎨',
     title: '绘画',
     subtitle: '使用模型生成或编辑图片',
-    accent: '#0b6fa4',
+    accent: '#374151',
     engineType: 'paintNode',
   },
   {
@@ -91,16 +585,16 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✨',
     title: 'AI 渲染',
     subtitle: '白模、风格和产品参考，生成电商视觉',
-    accent: '#0b6fa4',
-    engineType: 'paintNode',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
   {
     kind: 'one_click_clone',
     icon: '❐',
     title: '一键复刻',
     subtitle: '用商品图替换版式模板中的商品',
-    accent: '#0b6fa4',
-    engineType: 'paintNode',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
   {
     kind: 'color_restore',
@@ -115,7 +609,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⌖',
     title: '视角控制',
     subtitle: '内置相机控制，参考图可传递到绘画',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -123,31 +617,39 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⊞',
     title: '分组',
     subtitle: '把提示词、图片、循环收进同一组',
-    accent: '#667085',
-    engineType: 'storyboardNode',
+    accent: '#374151',
+    engineType: 'group',
   },
   {
     kind: 'prompt_text',
     icon: '¶',
     title: '提示词',
     subtitle: '手写或用 LLM 生成文本',
-    accent: '#1f7a4c',
+    accent: '#374151',
     engineType: 'promptNode',
+  },
+  {
+    kind: 'reverse_prompt',
+    icon: '✦',
+    title: '反推提示词',
+    subtitle: '连接图片，一键生成生图提示词',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
   {
     kind: 'batch_gen',
     icon: '⇄',
     title: '批量生成',
     subtitle: '循环执行绘画节点，生成多张图片',
-    accent: '#0b6fa4',
-    engineType: 'storyboardNode',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
   {
     kind: 'smart_chat',
     icon: '🤖',
     title: '智能对话',
     subtitle: '持久分析节点；仅用于高级工作流',
-    accent: '#0b6fa4',
+    accent: '#374151',
     engineType: 'chatNode',
   },
   {
@@ -155,15 +657,15 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '品',
     title: '专家协作',
     subtitle: '在一个节点内连接多位 Skill 专家',
-    accent: '#15803d',
-    engineType: 'chatNode',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
   {
     kind: 'compare_slider',
     icon: '◫',
     title: '对比',
     subtitle: '滑动对比两张图片',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -171,7 +673,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✒️',
     title: '手绘板',
     subtitle: '支持鼠绘、手写和数位板压感',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -187,15 +689,15 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '田',
     title: '多维表格',
     subtitle: '整理商品、镜头和提示词数据',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
     kind: 'video_timeline',
     icon: '🎬',
     title: '视频时间线',
-    subtitle: '编排画面、配音、字幕并导出成片',
-    accent: '#475467',
+    subtitle: VIDEO_TIMELINE_DESCRIPTION,
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -203,7 +705,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🛡️',
     title: '产品保护',
     subtitle: '保护产品形状、文字和花纹',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -211,7 +713,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⬚',
     title: '智能局部融合',
     subtitle: '修好局部，再无缝融回完整原图',
-    accent: '#475467',
+    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -219,27 +721,70 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✦',
     title: '产品精修',
     subtitle: '连接商品图，优化材质、光影与清晰度',
-    accent: '#0b6fa4',
-    engineType: 'paintNode',
+    accent: '#374151',
+    engineType: 'specialistNode',
   },
 ]
 
-export interface UploadNodeData extends Record<string, unknown> {
+export interface UploadNodeData extends Record<string, unknown>, CanvasNodeResizeData {
   path: string
   label: string
+  cloneBatch?: CloneRun
+  cloneResult?: CloneRunState
+  resultReplacements?: Record<string, string>
+  onReplaceCloneResult?: (id: string, original: string, replacement: string) => void
+  importedMedia?: ImportedMedia[]
+  canDragImage?: boolean
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onDelete?: (id: string) => void
+  onCrop?: (id: string, path: string, region: CanvasRegion) => Promise<void>
+  onCreateMask?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
+  onEraseRegion?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
+  onExpandImage?: (id: string, path: string, input: CanvasExpansion) => Promise<void>
+  onOpenOcr?: (id: string, path: string) => void
+  onOpenSmartEdit?: (id: string, path: string) => void
+  onRefineImage?: (id: string, path: string) => void
+  onOpenLayers?: (id: string, path: string) => void
+  onOpenLongSlices?: (id: string, path: string) => void
+  onRemoveImageBackground?: (id: string, path: string) => Promise<void>
+  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  onSaveBrush?: (id: string, path: string) => void
+  onDetailRepair?: (id: string, path: string) => void
+  onEditImage?: (id: string, path: string, repair: CanvasPerspectiveRepair) => Promise<void>
+  canvasImages?: { path: string; label: string }[]
+  onAddFromResult?: (id: string, left: number, top: number, sourceHandle?: string) => void
+  composerInsets?: typeof DEFAULT_COMPOSER_INSETS
+  uploadImages?: CanvasUploadItem[]
+  uploadSelection?: string[]
+  uploadLayout?: 'grid' | 'horizontal' | 'vertical'
+  uploadFolded?: boolean
+  groupCutoutBusy?: boolean
+  onAppendUploads?: (id: string, paths: string[]) => void
+  onManageUploads?: (id: string, patch: Partial<UploadNodeData>, resetSize?: boolean) => void
+  onRemoveGroupBackground?: (id: string, paths: string[]) => Promise<void>
+  onRetouchUploads?: (id: string) => void
 }
 
-export interface PromptNodeData extends Record<string, unknown> {
+export interface PromptNodeData extends Record<string, unknown>, CanvasNodeResizeData {
   text: string
+  upstreamText?: string
+  linkedImagePaths?: string[]
+  referencePaths?: string[]
+  pickCanvasImages?: PickCanvasImages
+  collapsed?: boolean
+  request?: string
+  systemPrompt?: string
+  textModel?: ModelConfig
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onDelete?: (id: string) => void
+  onAddFromResult?: (id: string, left: number, top: number, sourceHandle?: string) => void
 }
 
-export interface ChatNodeData extends Record<string, unknown> {
+export interface ChatNodeData extends Record<string, unknown>, CanvasNodeResizeData {
   title?: string
   systemPrompt: string
+  skillId?: string
+  chatRun?: { status: 'succeeded' | 'failed'; seconds: number }
   userPrompt: string
   outputText: string
   downstreamMode: 'text_and_image' | 'text_only'
@@ -247,7 +792,11 @@ export interface ChatNodeData extends Record<string, unknown> {
   model: string
   running?: boolean
   linkedImagePaths?: string[]
+  referencePaths?: string[]
+  connected?: ConnectedInputs
+  pickCanvasImages?: PickCanvasImages
   onChange?: (id: string, patch: Record<string, unknown>) => void
+  onAddFromResult?: (id: string, left: number, top: number, sourceHandle?: string) => void
   onRunChat?: (id: string) => void
   onDelete?: (id: string) => void
 }
@@ -259,23 +808,76 @@ export interface PaintNodeData extends Record<string, unknown> {
   model: string
   size: string
   ratioLabel?: string
+  paintResolution?: PaintResolution
+  paintRatio?: PaintRatioKey
+  paintCustomWidth?: number
+  paintCustomHeight?: number
+  paintRatioW?: number
+  paintRatioH?: number
   n: number
   extraPrompt: string
   lastTaskId?: string
+  renderResult?: boolean
+  renderBasePrompt?: string
+  retouchRunId?: string
+  retouchSubmissionError?: string
+  canvasExpansion?: NonNullable<TaskParams['canvasExpansion']> & { source: string; initialSize: string }
+  smartEdit?: { source: string; aspectRatio: number; mask?: CanvasRegion[] }
+  gridSlices?: string[]
+  gridSlicesFolded?: boolean
+  gridSliceGap?: number
+  expansionSubmissionError?: string
+  comfyOutcome?: ComfyOutcome
+  onUpdateComfyOutcome?: (next: ComfyOutcome) => void
+  onRetryComfy?: () => void
+  running?: boolean
+  referencePaths?: string[]
+  importedMedia?: ImportedMedia[]
+  canDragImage?: boolean
+  linkedImagePaths?: string[]
+  canvasImages?: { path: string; label: string }[]
+  pickCanvasImages?: PickCanvasImages
+  upstreamText?: string
+  quality?: TaskParams['quality']
+  resultPath?: string
+  resultReplacements?: Record<string, string>
+  resultDisplayWidth?: number
+  composerInsets?: typeof DEFAULT_COMPOSER_INSETS
+  onCrop?: (id: string, path: string, region: CanvasRegion) => Promise<void>
+  onCreateMask?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
+  onEraseRegion?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
+  onExpandImage?: (id: string, path: string, input: CanvasExpansion) => Promise<void>
+  onOpenOcr?: (id: string, path: string) => void
+  onOpenSmartEdit?: (id: string, path: string) => void
+  onRefineImage?: (id: string, path: string) => void
+  onOpenLayers?: (id: string, path: string) => void
+  onOpenLongSlices?: (id: string, path: string) => void
+  onRemoveImageBackground?: (id: string, path: string) => Promise<void>
+  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  onSaveBrush?: (id: string, path: string) => void
+  onDetailRepair?: (id: string, path: string) => void
+  onEditImage?: (id: string, path: string, repair: CanvasPerspectiveRepair) => Promise<void>
+  onAddFromResult?: (id: string, left: number, top: number) => void
+  onViewRetouch?: () => void
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onRun?: (id: string) => void
   onDelete?: (id: string) => void
 }
 
-export interface SpecialistNodeData extends Record<string, unknown> {
+export interface SpecialistNodeData extends Record<string, unknown>, CanvasComfyData, CanvasComfyActions, CanvasNodeResizeData {
   kind: BlueprintKind
   title: string
   subtitle: string
   icon: string
   note: string
+  hasComfyOutput?: boolean
   compareValue?: number
   linkedImagePaths?: string[]
-  onChange?: (id: string, patch: Record<string, unknown>) => void
+  importedMedia?: ImportedMedia[]
+  canDragImage?: boolean
+  path?: string
+  sketch?: import('./CanvasSketchBoard').Sketch
+  onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
   onDelete?: (id: string) => void
 }
 
@@ -291,19 +893,13 @@ export interface StoryboardScreenItem {
 export interface StoryboardNodeData extends Record<string, unknown> {
   title?: string
   screens: StoryboardScreenItem[]
+  canDragImage?: boolean
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onRunScreen?: (nodeId: string, screenIndex: number) => void
   onSpawnPaintFromScreen?: (nodeId: string, screenIndex: number) => void
   onDuplicateGroup?: (nodeId: string) => void
   onDelete?: (id: string) => void
 }
-
-const SIZE_PRESETS: Array<{ label: string; size: string }> = [
-  { label: '1:1 · 4K', size: '1024x1024' },
-  { label: '3:2 · 横版', size: '1536x1024' },
-  { label: '2:3 · 竖版', size: '1024x1536' },
-  { label: '1:1 · 标准', size: '512x512' },
-]
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   queued: '排队中',
@@ -313,7 +909,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消',
 }
 
-function RemovableEdge({
+const RemovableEdge = memo(function RemovableEdge({
   id,
   sourceX,
   sourceY,
@@ -342,6 +938,7 @@ function RemovableEdge({
         <button
           type="button"
           className="edge-remove-btn nodrag nopan"
+          data-edge-id={id}
           style={{
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
           }}
@@ -356,230 +953,597 @@ function RemovableEdge({
       </EdgeLabelRenderer>
     </>
   )
+})
+
+const IMPORTED_IMAGE_EDGE = 520
+const UPLOAD_IMAGE_MINIMUM = [48, 48] as const
+const LONG_IMAGE_MIN_ASPECT = 1.8
+
+type RotationPreview = { path: string; rotation: CanvasImageRotation }
+const emptyRotation: CanvasImageRotation = { quarterTurns: 0, flipHorizontal: false, flipVertical: false }
+
+function imageRotationStyle(path: string, aspect: number, preview?: RotationPreview) {
+  if (preview?.path !== path) return
+  const { quarterTurns, flipHorizontal, flipVertical } = preview.rotation
+  const scale = quarterTurns % 2 ? Math.min(aspect, 1 / aspect) : 1
+  return { transform: `scale(${scale * (flipHorizontal ? -1 : 1)}, ${scale * (flipVertical ? -1 : 1)}) rotate(${quarterTurns * 90}deg)` }
 }
 
-function UploadNodeCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
-  const { imageCache, pickImageFiles, ensureImageUrl } = useWorkbench()
+function UploadedImageToolsOverlay({ id, path, originalPath, data, dragging, defaultWidth, defaultHeight, resizeRatio, tallImage, onReplace, onPreviewRotation, partialResult }: {
+  id: string
+  path: string
+  originalPath?: string
+  data: UploadNodeData
+  dragging?: boolean
+  defaultWidth: number
+  defaultHeight: number
+  resizeRatio: number
+  tallImage: boolean
+  onReplace: (path: string) => void
+  onPreviewRotation: (preview?: RotationPreview) => void
+  partialResult?: boolean
+}) {
+  const { viewportX, viewportY, zoom, stageWidth, positionAbsoluteX, positionAbsoluteY, measuredWidth } = useFloatingNodeMetrics(id, dragging)
+  const insets = data.composerInsets ?? DEFAULT_COMPOSER_INSETS
+  const nodeX = positionAbsoluteX * zoom + viewportX
+  const nodeY = positionAbsoluteY * zoom + viewportY
+  const toolbarWidth = Math.max(0, Math.min(partialResult ? 466 : 560, (stageWidth - insets.right - 12) / zoom))
+  const cardWidth = data.cardSized ? measuredWidth ?? defaultWidth : defaultWidth
+  const desiredLeft = nodeX + (cardWidth - toolbarWidth) * zoom / 2
+  const toolbarLeft = Math.max(12, Math.min(desiredLeft, stageWidth - toolbarWidth * zoom - insets.right))
+  const toolbarTop = Math.max(insets.top, nodeY - (partialResult ? 42 : 48) * zoom)
+
+  return <PaintResultTools key={path} id={id} path={path} originalPath={originalPath} data={data} width={cardWidth} tallImage={tallImage}
+    onPreviewRotation={onPreviewRotation}
+    style={{ left: (toolbarLeft - nodeX) / zoom, top: (toolbarTop - nodeY) / zoom, maxWidth: toolbarWidth }}
+    onReplace={onReplace} minimumWidth={UPLOAD_IMAGE_MINIMUM[0]} partialResult={partialResult}
+    onWidthChange={next => data.onSizeChange?.(id, next ?? defaultWidth,
+      next ? Math.max(UPLOAD_IMAGE_MINIMUM[1], Math.round(next / resizeRatio)) : defaultHeight)} />
+}
+
+function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, originalPath, onReplaceImage, onPreviewImage, deleteLabel = '删除上传节点' }:
+  NodeProps<Node<UploadNodeData>> & {
+    baseSize?: { width: number; height: number }; originalPath?: string; onReplaceImage?: (path: string) => void
+    onPreviewImage?: (path: string) => void; deleteLabel?: string
+  }) {
+  const [rotationPreview, setRotationPreview] = useState<RotationPreview>()
+  const cachedPreview = useWorkbench(state => state.canvasPreviewCache[data.path])
+  const fallbackUrl = useWorkbench(state => state.imageCache[data.path])
+  const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const url = cachedPreview?.url ?? fallbackUrl
+  const [preview, setPreview] = useState<{ path: string; dimensions?: [number, number]; failed?: boolean }>()
+  const action = useNodeAction()
+  const updateNodeInternals = useUpdateNodeInternals()
+  const dimensions: readonly [number, number] | undefined = cachedPreview?.width && cachedPreview?.height
+    ? [cachedPreview.width, cachedPreview.height]
+    : (preview?.path === data.path ? preview.dimensions : undefined)
+  const failed = preview?.path === data.path && preview.failed
+  const ratio = dimensions ? dimensions[0] / dimensions[1] : 4 / 3
+  const edge = data.cloneResult ? cloneResultSize(1).width : IMPORTED_IMAGE_EDGE
+  const defaultWidth = baseSize?.width ?? (parentId ? GROUP_IMAGE_SIZE.width
+    : Math.max(UPLOAD_IMAGE_MINIMUM[0], Math.round(Math.min(edge, edge * ratio))))
+  const defaultHeight = baseSize?.height ?? (parentId ? GROUP_IMAGE_SIZE.height
+    : Math.max(UPLOAD_IMAGE_MINIMUM[1], Math.round(Math.min(edge, edge / ratio))))
+  const resizeRatio = baseSize ? baseSize.width / baseSize.height : ratio
+  const label = data.label || fileName(data.path)
+  const replace = onReplaceImage ?? ((path: string) => data.onChange?.(id, { path, label: fileName(path), importedMedia: undefined }))
 
   useEffect(() => {
-    if (data.path) {
-      void ensureImageUrl(data.path)
+    let active = true
+    if (!url) {
+      void ensureCanvasPreview(data.path).then(() => {
+        const state = useWorkbench.getState()
+        if (active && !state.canvasPreviewCache[data.path] && !state.imageCache[data.path]) setPreview({ path: data.path, failed: true })
+      })
     }
-  }, [data.path, ensureImageUrl])
+    return () => { active = false }
+  }, [data.path, ensureCanvasPreview, url])
+  useEffect(() => { updateNodeInternals(id) }, [id, selected, updateNodeInternals])
+
+  const picture = url && !failed && <img src={url} alt={label} className="upload-preview-img" draggable={false} decoding="async"
+    data-canvas-image={data.canDragImage ? data.path : undefined}
+    style={imageRotationStyle(data.path, ratio, selected ? rotationPreview : undefined)}
+    onLoad={event => {
+      if (cachedPreview?.width && cachedPreview?.height) return
+      const { naturalWidth, naturalHeight } = event.currentTarget
+      if (naturalWidth && naturalHeight) setPreview({ path: data.path, dimensions: [naturalWidth, naturalHeight] })
+    }}
+    onError={() => setPreview({ path: data.path, failed: true })} />
+  const inGroup = Boolean(parentId)
+  const inMultiSelection = Boolean((data as Record<string, unknown>).inMultiSelection)
+  const showSingleChrome = Boolean(selected && !inGroup && !inMultiSelection)
+  return <div className={`paint-node-wrapper canvas-uploaded-image${data.cloneResult ? ' canvas-clone-result' : ''}${inGroup ? ' is-in-group' : ''}`}
+    data-status={data.cloneResult?.state}
+    style={data.cardSized && !inGroup ? undefined : { width: defaultWidth, height: defaultHeight }}>
+    {data.cloneResult && <CloneRunBadge run={data.cloneResult} />}
+    <ArchivedConnectionPorts data={data} />
+    {!inGroup && <Handle id="image" type="target" position={Position.Left} title="输入图片" className="xm-handle" />}
+    <div className="canvas-uploaded-surface" data-rotating={selected && rotationPreview?.path === data.path}>
+      {picture ? onPreviewImage ? <button type="button" className="canvas-uploaded-preview-button"
+        aria-label={`预览 ${label}`} aria-haspopup="dialog" data-preview-path={data.path}
+        onClick={event => { if (event.detail === 0) onPreviewImage(data.path) }}
+        onDoubleClick={event => { event.stopPropagation(); onPreviewImage(data.path) }}>{picture}</button> : picture
+        : <div className="canvas-upload-preview-status nodrag">
+          <span role="status">{failed ? '图片无法预览' : '正在读取图片…'}</span>
+          {failed && <button type="button" disabled={action.busy} onClick={() => void action.run(async () => {
+            const [path] = await api.pickCanvasFiles(false)
+            if (path) replace(path)
+          })}>更换素材</button>}
+          <NodeError error={action.error} />
+        </div>}
+      {selected && dimensions && !inMultiSelection && <span className="canvas-uploaded-size">{dimensions[0]} × {dimensions[1]} px</span>}
+      {selected && !inMultiSelection && <button type="button" className="canvas-uploaded-delete nodrag" aria-label={deleteLabel}
+        onClick={() => data.onDelete?.(id)}><IconTrash size={12} /></button>}
+    </div>
+    {selected && <span className="canvas-uploaded-name" title={label}>{label}</span>}
+    {!inGroup && <Handle id="image" type="source" position={Position.Right} title="输出图片"
+      className={showSingleChrome ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
+      {showSingleChrome && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+        onClick={event => {
+          event.stopPropagation()
+          const point = event.currentTarget.getBoundingClientRect()
+          data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
+        }}>+</button>}
+    </Handle>}
+    {showSingleChrome && url && !failed && <UploadedImageToolsOverlay id={id} path={data.path} originalPath={originalPath} data={data}
+      dragging={dragging} defaultWidth={defaultWidth} defaultHeight={defaultHeight} resizeRatio={resizeRatio}
+      tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT}
+      onReplace={replace} onPreviewRotation={setRotationPreview} />}
+    {showSingleChrome && data.onFirstResize && data.onSizeChange &&
+      <CanvasNodeResize id={id} minimum={UPLOAD_IMAGE_MINIMUM} onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
+  </div>
+}
+
+const LayerOutputCard = memo(function LayerOutputCard(props: NodeProps<Node<CanvasLayerOutputData & Partial<UploadNodeData>>>) {
+  const { id, data } = props
+  const result = data.resultPath
+  const path = result && (data.resultReplacements?.[result] ?? result)
+  return <CanvasLayerOutput id={id} data={data}>
+    {result && path && <UploadedImageCard {...props} data={{ ...data, path, label: '分层合成图' }} baseSize={LAYER_OUTPUT_SIZE}
+      originalPath={data.layerSource.sourcePath} deleteLabel="删除分层合成节点"
+      onReplaceImage={replacement => data.onChange?.(id, { resultReplacements: { ...data.resultReplacements, [result]: replacement } })} />}
+  </CanvasLayerOutput>
+}, areCanvasNodePropsEqual)
+
+function PendingCloneUpload({ id, data, run, selected, dragging, onPreview }: NodeProps<Node<UploadNodeData>> & {
+  run: CloneRunState; onPreview: (path: string) => void
+}) {
+  const [rotation, setRotation] = useState<RotationPreview>()
+  const images = run.rows.flatMap(row => row.paths)
+  const picked = data.uploadSelection?.find(path => images.includes(path))
+  const active = picked ?? images[0]
+  const original = run.rows.flatMap(row => row.task?.resultPaths ?? [])
+    .find(path => (data.resultReplacements?.[path] ?? path) === active)
+  const size = cloneResultSize(run.rows.length)
+  function select(path: string) {
+    data.onManageUploads?.(id, { uploadSelection: [path] })
+  }
+  return <CanvasClonePendingResult id={id} run={run} canDrag={data.canDragImage} onDelete={() => data.onDelete?.(id)}
+    picked={picked} cardSized={data.cardSized} onSelect={select} onPreview={path => { select(path); onPreview(path) }}
+    imageStyle={(path, aspect) => imageRotationStyle(path, aspect, selected ? rotation : undefined)}
+    onAddOutput={data.onAddFromResult && ((x, y) => data.onAddFromResult?.(id, x, y))}>
+    {selected && active && original && <UploadedImageToolsOverlay id={id} path={active} data={data} dragging={dragging}
+      partialResult defaultWidth={size.width} defaultHeight={size.height} resizeRatio={size.width / size.height} tallImage={false}
+      onReplace={replacement => data.onReplaceCloneResult?.(id, original, replacement)} onPreviewRotation={setRotation} />}
+    {selected && data.onFirstResize && data.onSizeChange && <CanvasNodeResize id={id} minimum={[320, 240]}
+      onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
+  </CanvasClonePendingResult>
+}
+
+const UploadNodeCard = memo(function UploadNodeCard(props: NodeProps<Node<UploadNodeData>>) {
+  const { id, data } = props
+  const [preview, setPreview] = useState<string>()
+  const previewFrom = useRef<string | undefined>(undefined)
+  const items = canvasUploadItems(data)
+  if (data.cloneResult) {
+    const run = data.cloneResult
+    const partial = data.cloneBatch?.finishedAt === undefined
+    const paths = partial ? run.rows.flatMap(row => row.paths) : items.filter(item => canvasFileKind(item.path) === 'image').map(item => item.path)
+    function originalOf(path: string) {
+      return Object.entries(data.resultReplacements ?? {}).find(([, replacement]) => replacement === path)?.[0]
+    }
+    function openPreview(path: string) {
+      previewFrom.current = path
+      setPreview(path)
+    }
+    function closePreview() {
+      setPreview(undefined)
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || !previewFrom.current) return
+        const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+        const path = CSS.escape(previewFrom.current)
+        node?.querySelector<HTMLButtonElement>(`button[data-preview-path="${path}"], button[data-canvas-image="${path}"]`)
+          ?.focus({ preventScroll: true })
+      })
+    }
+    return <>
+      {partial ? <PendingCloneUpload {...props} run={run} onPreview={openPreview} />
+        : items.length > 1 ? <CanvasUploadGallery {...props} items={items} onPreviewImage={openPreview} />
+          : <UploadedImageCard {...props} onPreviewImage={openPreview} originalPath={originalOf(data.path)}
+            onReplaceImage={replacement => data.onReplaceCloneResult?.(id, originalOf(data.path) ?? data.path, replacement)} />}
+      {preview && paths.includes(preview) && <CanvasNodeImageEditor id={id} data={data} path={preview}
+        originalPath={originalOf(preview)}
+        galleryPreview={{ paths, onSelect: setPreview, onClose: closePreview }} />}
+    </>
+  }
+  if (items.length > 1) return <CanvasUploadGallery {...props} items={items} />
+  if (data.path && canvasFileKind(data.path) === 'file') return <CanvasDocumentCard key={data.path} {...props} />
+  if (data.path && canvasFileKind(data.path) === 'image' && !data.importedMedia?.length) {
+    return <UploadedImageCard {...props} />
+  }
+  return <UploadPlaceholderCard {...props} />
+}, areCanvasNodePropsEqual)
+
+function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
+  const preview = useWorkbench(state => data.path ? state.canvasPreviewCache[data.path] : undefined)
+  const fallback = useWorkbench(state => data.path ? state.imageCache[data.path] : undefined)
+  const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const previewUrl = preview?.url ?? fallback
+  const action = useNodeAction()
+  const [selection, setSelection] = useState<{ path: string; region: CanvasRegion | null }>()
+  const updateNodeInternals = useUpdateNodeInternals()
+  const kind = data.path ? canvasFileKind(data.path) : 'image'
+  useEffect(() => { updateNodeInternals(id) }, [id, kind, updateNodeInternals])
+  const imported = data.importedMedia?.find((media) => media.path && media.path === data.path) ??
+    (!data.path ? data.importedMedia?.[0] : undefined)
+  const hasImage = kind === 'image' && Boolean(data.path || imported?.previewPath)
+  const uploadHint = '点击 / 拖入图片、影音或策划文件'
+
+  useEffect(() => {
+    if (data.path && !imported && kind === 'image') {
+      void ensureCanvasPreview(data.path)
+    }
+  }, [data.path, imported, ensureCanvasPreview, kind])
 
   async function handlePick() {
-    const picked = await pickImageFiles(false)
-    if (picked[0]) {
-      const name = picked[0].split(/[\\/]/).pop() ?? picked[0]
-      data.onChange?.(id, { path: picked[0], label: name })
-    }
+    const [first, ...rest] = await api.pickCanvasFiles(!data.path && !imported)
+    if (!first) return
+    if (rest.length && data.onAppendUploads) data.onAppendUploads(id, [first, ...rest])
+    else data.onChange?.(id, { path: first, label: fileName(first), importedMedia: undefined })
   }
 
   return (
-    <div className="xm-node upload-node-card">
-      <div className="xm-node-header">
+    <div className="nx-node upload-node-card">
+      <ArchivedConnectionPorts data={data} />
+      {!data.path && !imported && (
+        <Handle type="target" position={Position.Left} id="image" title="连接输入" className="xm-handle" />
+      )}
+      <div className="nx-node-header">
         <span>上传节点</span>
         <button
           type="button"
           className="node-close nodrag"
+          aria-label="删除上传节点"
+          title="删除上传节点"
           onClick={() => data.onDelete?.(id)}
         >
-          ×
+          <IconTrash size={12} />
         </button>
       </div>
 
-      <div className="upload-dropzone nodrag" onClick={handlePick}>
-        {data.path && imageCache[data.path] ? (
-          <img src={imageCache[data.path]} alt={data.label} className="upload-preview-img" />
-        ) : (
+      {data.path && kind !== 'image' && <div className="nodrag nopan"><NodeMedia path={data.path} /></div>}
+      <button type="button" className={kind === 'image' ? `upload-dropzone nodrag nopan${hasImage ? ' has-image' : ''}` : 'canvas-upload-replace nodrag nopan'}
+        onClick={() => void action.run(handlePick)} aria-label={hasImage || data.path ? '更换素材' : '选择素材'}>
+        {kind !== 'image' ? '更换素材' :
+        imported ? <CanvasImportedImage media={imported} className="upload-preview-img" canDrag={data.canDragImage} /> : data.path && previewUrl ? (
+          <img src={previewUrl} alt={data.label} className="upload-preview-img" draggable={false} decoding="async"
+            data-canvas-image={data.canDragImage ? data.path : undefined} />
+        ) : hasImage ? <span>图片预览</span> : (
           <>
-            <div className="upload-circle-icon">☁️</div>
+            <span className="upload-circle-icon"><IconUpload size={22} /></span>
             <strong>上传节点</strong>
-            <span>点击/拖入图片、影音或策划文件</span>
+            <span>{uploadHint}</span>
           </>
         )}
-      </div>
+      </button>
 
-      <div className="xm-node-foot">
-        {data.label || '点击/拖入图片、影音或策划文件'}
+      <div className="nx-node-foot" title={hasImage ? data.label || imported?.name : undefined}>
+        {hasImage ? 'Image' : data.label || uploadHint}
       </div>
+      {data.path && <div className="canvas-tool-row canvas-node-tools nodrag nopan">
+        {kind === 'image' && <NodeDialog title="裁剪图片" button="裁剪">
+          <div className="canvas-node-tools">
+            <RegionPicker path={data.path} value={selection?.path === data.path ? selection.region ?? undefined : undefined}
+              onChange={region => setSelection({ path: data.path, region })} />
+            <button type="button" disabled={action.busy || selection?.path !== data.path || !selection.region}
+              onClick={() => void action.run(async () => {
+                if (selection?.region) await data.onCrop?.(id, data.path, selection.region)
+              })}>生成裁剪图</button>
+            <NodeError error={action.error} />
+          </div>
+        </NodeDialog>}
+        <button type="button" disabled={action.busy} onClick={() => void action.run(async () => { await api.saveCanvasFiles([data.path]) })}>下载素材</button>
+      </div>}
+      <NodeError error={action.error} />
+      {!!data.importedMedia?.length && (data.importedMedia.length > 1 || !imported) &&
+        <details className="canvas-imported-details nodrag nopan">
+          <summary>旧版素材 · {data.importedMedia.length}</summary>
+          <CanvasImportedGallery media={data.importedMedia} canDrag={data.canDragImage} />
+        </details>}
 
-      <Handle
+      {(data.path || imported) && <Handle
         type="source"
         position={Position.Right}
-        id="image"
+        id={kind}
         className="xm-handle"
-      />
+      />}
     </div>
   )
 }
 
-function PromptNodeCard({ id, data }: NodeProps<Node<PromptNodeData>>) {
-  const { prompts } = useWorkbench()
-
-  return (
-    <div className="xm-node prompt-node-card">
-      <div className="xm-node-header">
-        <span>¶ 提示词</span>
-        <button
-          type="button"
-          className="node-close nodrag"
-          onClick={() => data.onDelete?.(id)}
-        >
-          ×
-        </button>
+function CanvasSkillPicker({ onUse, button = 'Skill 库' }: { onUse: (prompt: string) => void; button?: string }) {
+  const skills = useWorkbench(state => state.skills)
+  const [query, setQuery] = useState('')
+  const matches = skills.filter(skill => (skill.name + skill.description).toLowerCase().includes(query.trim().toLowerCase()))
+  return <NodeDialog title="Skill 库" button={button} icon={<IconLibrary size={14} />}>
+    <div className="canvas-node-tools">
+      <input type="search" aria-label="搜索 Skill" placeholder="搜索 Skill" value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="paint-template-list">
+        {matches.map(skill => <details key={skill.id}>
+          <summary>{skill.name}</summary>
+          {skill.description && <p>{skill.description}</p>}
+          <pre>{skill.systemPrompt}</pre>
+          <form method="dialog"><button type="submit" onClick={() => onUse(skill.systemPrompt)}>使用 Skill</button></form>
+        </details>)}
+        {!matches.length && <p className="muted">{skills.length ? '没有匹配的 Skill' : 'Skill 库为空'}</p>}
       </div>
-      {prompts.length > 0 && (
-        <select
-          className="nodrag"
-          value=""
-          onChange={(e) => {
-            const tpl = prompts.find((p) => p.id === e.target.value)
-            if (tpl) data.onChange?.(id, { text: tpl.body })
-          }}
-        >
-          <option value="">从提示词库套用…</option>
-          {prompts.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.title}
-            </option>
-          ))}
-        </select>
-      )}
-      <textarea
-        className="nodrag"
-        rows={4}
-        value={data.text ?? ''}
-        onChange={(e) => data.onChange?.(id, { text: e.target.value })}
-        placeholder="手写或用 LLM 生成文本…"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="prompt"
-        className="xm-handle"
-      />
     </div>
-  )
+  </NodeDialog>
 }
 
-function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
-  const { providers, skills, imageCache, createSkill } = useWorkbench()
-  const activeProvider =
-    providers.find((p) => p.id === data.providerId) ?? providers[0]
-  const models = activeProvider?.models ?? []
-  const linkedImages = data.linkedImagePaths ?? []
-  const mode = data.downstreamMode ?? 'text_and_image'
+function CanvasSkillInstaller({ onInstalled }: { onInstalled: (systemPrompt: string, skillId: string) => void }) {
+  const createSkill = useWorkbench(state => state.createSkill)
+  const input = useRef<HTMLInputElement>(null)
+  const action = useNodeAction()
 
-  async function handleSaveSkill() {
-    const sys = (data.systemPrompt ?? '').trim()
-    if (!sys) return
-    const name = window.prompt('输入要保存的 Skill 名称：', '自定义视觉分析 Skill')
-    if (!name?.trim()) return
-    await createSkill({
-      name: name.trim(),
-      description: '从智能对话节点保存的 Skill',
-      systemPrompt: sys,
-    })
+  async function install(files: File[]) {
+    const sources = files.filter(file => file.name.toLowerCase() === 'skill.md')
+    if (!sources.length) throw new Error('所选文件夹没有 SKILL.md，请选择 Skill 所在的文件夹')
+    const skills = await Promise.all(sources.map(async file => {
+      if (file.size > 1024 * 1024) throw new Error(`${file.webkitRelativePath || file.name} 超过 1 MB`)
+      const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+      const header = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+      const name = header?.[1].match(/^name:\s*(.+)$/m)?.[1].trim().replace(/^['"]|['"]$/g, '')
+        || file.webkitRelativePath.split('/').at(-2) || '自定义 Skill'
+      const description = header?.[1].match(/^description:\s*(.+)$/m)?.[1].trim().replace(/^['"]|['"]$/g, '')
+      const systemPrompt = (header ? source.slice(header[0].length) : source).trim()
+      if (!systemPrompt) throw new Error(`${name} 的 SKILL.md 缺少指令内容`)
+      return { name, description, systemPrompt }
+    }))
+    let first: Skill | undefined
+    for (const skill of skills) {
+      const installed = await createSkill(skill)
+      if (!installed) throw new Error(`无法安装 ${skill.name}，请查看应用提示后重试`)
+      first ??= installed
+    }
+    if (first) onInstalled(first.systemPrompt, first.id)
   }
 
-  return (
-    <div className="xm-node chat-node-card">
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="image"
-        style={{ top: '42%' }}
-        className="xm-handle"
-      />
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="prompt"
-        style={{ top: '65%' }}
-        className="xm-handle"
-      />
+  return <>
+    <input ref={input} type="file" hidden multiple {...({ webkitdirectory: '' } as Record<string, string>)}
+      onChange={event => {
+        const files = Array.from(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+        if (files.length) void action.run(() => install(files))
+      }} />
+    <button type="button" disabled={action.busy} className="tool-pill-btn" onClick={() => input.current?.click()}>
+      <IconImageTool tool="replace" size={14} />{action.busy ? '安装中…' : '安装 Skill'}
+    </button>
+    <NodeError error={action.error} />
+  </>
+}
 
-      <div className="xm-node-header">
+const PromptNodeCard = memo(function PromptNodeCard({ id, data, selected }: NodeProps<Node<PromptNodeData>>) {
+  const prompts = useWorkbench(state => state.prompts)
+  const providers = useWorkbench(state => state.providers)
+  const skills = useWorkbench(state => state.skills)
+  const [showLlm, setShowLlm] = useState(() => !!(data.request || data.systemPrompt))
+  const [showSystem, setShowSystem] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
+  const [search, setSearch] = useState('')
+  const [searchIndex, setSearchIndex] = useState(-1)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const textArea = useRef<HTMLTextAreaElement>(null)
+  const textId = useId()
+  const action = useNodeAction()
+  const chat = canvasChatOptions(providers, data.textModel)
+  const minimum = showLlm ? PROMPT_LLM_MINIMUM : canvasNodeMinimumSize('promptNode')
+  const change = (patch: Partial<PromptNodeData>) => data.onChange?.(id, patch)
+  const references = [...new Set([...(data.linkedImagePaths ?? []), ...(data.referencePaths ?? [])])]
+  const skillName = skills.find(skill => skill.systemPrompt === data.systemPrompt)?.name
+  const lower = (data.text ?? '').toLocaleLowerCase()
+  const query = search.toLocaleLowerCase()
+  const matches: number[] = []
+  for (let at = query ? lower.indexOf(query) : -1; at >= 0; at = lower.indexOf(query, at + query.length)) matches.push(at)
+
+  function moveMatch(step: number) {
+    if (!matches.length || !textArea.current) return
+    const next = searchIndex < 0 ? (step < 0 ? matches.length - 1 : 0) : (searchIndex + step + matches.length) % matches.length
+    setSearchIndex(next)
+    textArea.current.focus({ preventScroll: true })
+    textArea.current.setSelectionRange(matches[next], matches[next] + search.length)
+  }
+
+  return <div className={`nx-node nx-prompt-node-card${showLlm && !data.collapsed ? ' is-llm' : ''}`}>
+    <ArchivedConnectionPorts data={data} />
+    <NodePorts inputs={['prompt-input']} outputs={['prompt']}
+      onAddImageOutput={selected && data.onAddFromResult ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
+    <div className="canvas-prompt-fold-bar nodrag nopan" data-visible={selected || undefined}>
+      <button type="button" className="canvas-prompt-fold" aria-expanded={!data.collapsed}
+        onClick={() => change({ collapsed: !data.collapsed })}>
+        <IconLayers size={14} />{data.collapsed ? '展开' : '收起'}
+      </button>
+      {data.collapsed && <button type="button" className="canvas-prompt-fold is-danger" aria-label="删除提示词节点"
+        onClick={() => data.onDelete?.(id)}>
+        <IconTrash size={13} />删除
+      </button>}
+    </div>
+    <div className="nx-node-header">
+      <span>提示词</span>
+      <div className="canvas-tool-row nodrag">
+        {!data.collapsed && <button type="button" className="btn small" aria-label="从画布选择参考图" onClick={() =>
+          data.pickCanvasImages?.(data.referencePaths ?? [], 20, referencePaths => change({ referencePaths }))}>从画布选择</button>}
+        <button type="button" className="node-close canvas-prompt-delete nodrag" aria-label="删除提示词节点" title="删除提示词节点"
+          onClick={() => data.onDelete?.(id)}><IconTrash size={12} /></button>
+      </div>
+    </div>
+    {data.collapsed ? <div className="canvas-prompt-summary">{data.text?.trim() || '提示词已收起'}</div>
+      : <div className={`canvas-node-tools nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
+      <div className="canvas-tool-row canvas-text-tools">
+        <CanvasTemplatePicker label="模板库" templates={prompts} onUse={text => change({ text })} icon={<IconLibrary size={14} />} />
+        <CanvasSkillPicker button={skillName || 'Skill 库'} onUse={systemPrompt => { change({ systemPrompt }); setShowLlm(true) }} />
+        <CanvasSkillInstaller onInstalled={systemPrompt => { change({ systemPrompt }); setShowLlm(true) }} />
+        <div className="canvas-tool-row canvas-prompt-actions">
+          <button type="button" aria-expanded={showLlm} onClick={() => setShowLlm(value => !value)}>
+            <IconImageTool tool="generate" size={13} />LLM
+          </button>
+          {showLlm && <button type="button" aria-expanded={showSystem} onClick={() => setShowSystem(value => !value)}>系统提示词</button>}
+          <button type="button" aria-expanded={showSearch} onClick={() => setShowSearch(value => !value)}>
+            <IconImageTool tool="search" size={13} />查找
+          </button>
+        </div>
+      </div>
+      {!!references.length && <div className="paint-ref-strip" aria-label="提示词参考图">
+        {references.map((path, index) => <span key={path}><NodeImage path={path} label={`参考图 ${index + 1}`} />
+          {data.referencePaths?.includes(path) && <button type="button" aria-label={`移除参考图 ${index + 1}`}
+            onClick={() => change({ referencePaths: data.referencePaths?.filter(item => item !== path) })}>×</button>}</span>)}
+      </div>}
+      {showLlm && showSystem && <label>系统提示词<textarea value={data.systemPrompt ?? ''} rows={2}
+        onChange={event => change({ systemPrompt: event.target.value })} /></label>}
+      {showLlm && <label>处理要求<textarea value={data.request ?? ''} rows={2} placeholder="说明如何处理上游文本"
+        onChange={event => change({ request: event.target.value })} /></label>}
+      <div className="canvas-prompt-output">
+        <label htmlFor={textId}>输出提示词</label>
+        {showSearch && <div className="canvas-prompt-search">
+          <IconImageTool tool="search" size={13} />
+          <input ref={searchInput} type="search" aria-label="查找提示词内容" placeholder="查找提示词内容" autoFocus value={search}
+            onChange={event => { setSearch(event.target.value); setSearchIndex(-1) }}
+            onKeyDown={event => {
+              if (event.key === 'Enter') { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) }
+              if (event.key === 'Escape') { event.stopPropagation(); setShowSearch(false) }
+            }} />
+          {query && <output aria-live="polite">{searchIndex >= 0 ? `${searchIndex + 1}/` : ''}{matches.length}</output>}
+          <button type="button" aria-label="上一个匹配" title="上一个匹配" disabled={!matches.length} onClick={() => moveMatch(-1)}>↑</button>
+          <button type="button" aria-label="下一个匹配" title="下一个匹配" disabled={!matches.length} onClick={() => moveMatch(1)}>↓</button>
+          <button type="button" aria-label="清空查找" title="清空查找" onClick={() => {
+            setSearch(''); setSearchIndex(-1); searchInput.current?.focus()
+          }}><IconImageTool tool="eraser" size={12} /></button>
+          <button type="button" aria-label="关闭查找" title="关闭查找" onClick={() => setShowSearch(false)}>×</button>
+        </div>}
+        <textarea id={textId} ref={textArea} rows={showLlm ? 7 : 3} value={data.text ?? ''}
+          onChange={event => { change({ text: event.target.value }); setSearchIndex(-1) }} placeholder="输入提示词…" />
+      </div>
+      {showLlm && <div className="canvas-prompt-run">
+        <ModelFields label="文本" layout="compact" providers={chat.providers} value={chat.selection} onChange={textModel => change({ textModel })} />
+        <button type="button" className="primary" disabled={action.busy} onClick={() => void action.run(async () => {
+          const { providerId, model } = chat.selection
+          if (!providerId || !model) throw new Error('请在 API 设置中添加对话平台并选择模型')
+          const userPrompt = [data.request, data.upstreamText, data.text].filter(Boolean).join('\n').trim()
+          if (!userPrompt && !references.length) throw new Error('请填写处理要求或连接参考素材')
+          const output = await api.runMultimodalChat({ providerId, model,
+            systemPrompt: data.systemPrompt || '根据输入生成可直接使用的提示词，只输出提示词正文。',
+            userPrompt: userPrompt || '根据参考图生成提示词。', imagePaths: references })
+          change({ text: output.reply })
+        })}>{action.busy ? '运行中…' : '运行'}</button>
+      </div>}
+      <NodeError error={action.error} />
+    </div>}
+    {!data.collapsed && minimum && selected && data.onFirstResize && data.onSizeChange &&
+      <CanvasNodeResize id={id} minimum={minimum} onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
+  </div>
+}, areCanvasNodePropsEqual)
+
+const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: NodeProps<Node<ChatNodeData>>) {
+  const allProviders = useWorkbench(state => state.providers)
+  const skills = useWorkbench(state => state.skills)
+  const [skillOpen, setSkillOpen] = useState(false)
+  const activeSkill = skills.find(skill => skill.id === data.skillId)
+  const selectSkill = (skillId?: string) => data.onChange?.(id, { skillId })
+  const chatStatus = data.running ? 'running' : data.chatRun?.status
+  const { providers, selection } = canvasChatOptions(allProviders, data)
+  const activeProvider = providers.find(provider => provider.id === selection.providerId)
+  const models = activeProvider?.models ?? []
+  const linkedImages = [...new Set([...(data.linkedImagePaths ?? []), ...(data.referencePaths ?? [])])]
+  const mode = data.downstreamMode ?? 'text_and_image'
+  const files = data.connected?.file ?? []
+  const minimum = canvasNodeMinimumSize('chatNode')
+
+  return (
+    <div className={`nx-node chat-node-card${skillOpen ? ' is-skill-open' : ''}${activeSkill ? ' has-active-skill' : ''}`}
+      data-chat-status={chatStatus}>
+      <ArchivedConnectionPorts data={data} />
+      <NodePorts inputs={['chat-input']} outputs={['mixed']}
+        onAddImageOutput={selected && data.onAddFromResult ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
+
+      <div className="nx-node-header">
         <div className="row">
-          <span>🤖 {data.title || '智能对话'}</span>
+          <span className="canvas-chat-heading"><IconChat size={15} />{data.title || '智能对话'}</span>
         </div>
         <div className="row">
-          <span className="pill-outline">从画布选择</span>
+          <button type="button" className="tool-pill-btn nodrag" aria-label="从画布选择参考图" onClick={() =>
+            data.pickCanvasImages?.(data.referencePaths ?? [], 20, referencePaths => data.onChange?.(id, { referencePaths }))}>
+            从画布选择
+          </button>
+          {chatStatus && <span className="canvas-chat-run-status" role="status">
+            {chatStatus === 'succeeded' ? <IconCheck size={12} /> : <IconImageTool tool="info" size={12} />}
+            {chatStatus === 'running' ? '运行中…' : `${chatStatus === 'succeeded' ? '已完成' : '运行失败'} · ${data.chatRun?.seconds ?? 0}秒`}
+          </span>}
           <button
             type="button"
             className="node-close nodrag"
+            aria-label="删除智能对话节点"
+            title="删除智能对话节点"
             onClick={() => data.onDelete?.(id)}
           >
-            ×
+            <IconTrash size={12} />
           </button>
         </div>
       </div>
 
+      <div className={`canvas-chat-fields${data.cardSized || skillOpen || activeSkill ? ' nowheel nopan nodrag' : ''}`}>
       {linkedImages.length > 0 && (
         <div className="chat-ref-strip">
           {linkedImages.map((p, idx) => (
             <div key={p} className="chat-ref-thumb" title={`图${idx + 1}: ${p}`}>
-              {imageCache[p] ? (
-                <img src={imageCache[p]} alt={`图${idx + 1}`} />
-              ) : (
-                <span className="mono">图{idx + 1}</span>
-              )}
+              <NodeImage path={p} label={`图${idx + 1}`} />
+              {data.referencePaths?.includes(p) && <button type="button" className="nodrag" aria-label="移除参考图"
+                onClick={() => data.onChange?.(id, { referencePaths: data.referencePaths?.filter(path => path !== p) })}>×</button>}
             </div>
           ))}
         </div>
       )}
+      {!!files.length && <div className="canvas-tool-row chat-file-strip" aria-label="已连接文件">
+        {files.map(path => <span key={path} title={path}>{fileName(path)}</span>)}
+      </div>}
 
       <div className="chat-tool-pills nodrag">
-        <button
-          type="button"
-          className="tool-pill-btn"
-          onClick={() => {
-            const polish =
-              skills.find((s) => s.id === 'skill-prompt-polish') ?? skills[0]
-            if (polish) {
-              data.onChange?.(id, { systemPrompt: polish.systemPrompt })
-            }
-          }}
-        >
-          🪄 提示词助手
+        <CanvasChatPromptLibrary current={data.systemPrompt === CHAT_SYSTEM_PLACEHOLDER ? '' : data.systemPrompt ?? ''}
+          onApply={systemPrompt => data.onChange?.(id, { systemPrompt })} />
+
+        <button type="button" className="tool-pill-btn" aria-expanded={skillOpen} onClick={() => setSkillOpen(open => !open)}>
+          <IconLibrary size={14} />Skill 库
         </button>
 
-        <select
-          className="tool-pill-select"
-          value=""
-          onChange={(e) => {
-            const chosen = skills.find((s) => s.id === e.target.value)
-            if (chosen) {
-              data.onChange?.(id, { systemPrompt: chosen.systemPrompt })
-            }
-          }}
-        >
-          <option value="">📦 Skill 库</option>
-          {skills.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-
-        <button type="button" className="tool-pill-btn" onClick={handleSaveSkill}>
-          📥 安装 Skill
-        </button>
+        <CanvasSkillInstaller onInstalled={(_systemPrompt, skillId) => selectSkill(skillId)} />
       </div>
 
-      <label className="xm-field">
+      {skillOpen && <CanvasChatSkillLibrary activeId={data.skillId} onUse={selectSkill} />}
+      {activeSkill && <div className="canvas-chat-active-skill"><IconImageTool tool="flow" size={13} />
+        <span>{activeSkill.name}</span><button type="button" aria-label={`取消调用 ${activeSkill.name}`} onClick={() => selectSkill()}>×</button>
+      </div>}
+
+      <label className="xm-field chat-meta-field">
         <span>元提示词</span>
         <textarea
           className="nodrag gray-box"
           rows={2}
-          value={data.systemPrompt ?? ''}
+          value={data.systemPrompt === CHAT_SYSTEM_PLACEHOLDER ? '' : data.systemPrompt ?? ''}
           onChange={(e) => data.onChange?.(id, { systemPrompt: e.target.value })}
-          placeholder="设定身份、规则和输出格式"
+          placeholder={CHAT_SYSTEM_PLACEHOLDER}
         />
       </label>
 
-      <label className="xm-field">
+      <label className="xm-field chat-request-field">
         <span>用户要求</span>
         <textarea
           className="nodrag gray-box"
@@ -590,7 +1554,7 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         />
       </label>
 
-      <label className="xm-field">
+      <label className="xm-field chat-result-field">
         <span>输出内容</span>
         <textarea
           className="nodrag white-box"
@@ -601,13 +1565,14 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         />
       </label>
 
-      <div className="row between" style={{ marginTop: 2 }}>
+      <div className="row between canvas-chat-output">
         <div className="row">
           <span className="muted">下游输出</span>
           <div className="mode-toggle nodrag">
             <button
               type="button"
               className={mode === 'text_and_image' ? 'active' : ''}
+              aria-pressed={mode === 'text_and_image'}
               onClick={() =>
                 data.onChange?.(id, { downstreamMode: 'text_and_image' })
               }
@@ -617,6 +1582,7 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
             <button
               type="button"
               className={mode === 'text_only' ? 'active' : ''}
+              aria-pressed={mode === 'text_only'}
               onClick={() => data.onChange?.(id, { downstreamMode: 'text_only' })}
             >
               T 仅文本
@@ -632,7 +1598,9 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
 
       <div className="chat-bottom-bar nodrag">
         <select
+          aria-label="对话平台"
           value={activeProvider?.id ?? ''}
+          disabled={!providers.length}
           onChange={(e) => {
             const p = providers.find((item) => item.id === e.target.value)
             data.onChange?.(id, {
@@ -651,7 +1619,8 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
 
         {models.length > 0 ? (
           <select
-            value={data.model || models[0]}
+            aria-label="对话模型"
+            value={selection.model}
             onChange={(e) => data.onChange?.(id, { model: e.target.value })}
           >
             {models.map((m) => (
@@ -662,7 +1631,9 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
           </select>
         ) : (
           <input
-            value={data.model ?? ''}
+            aria-label="对话模型"
+            value={selection.model}
+            disabled={!activeProvider}
             onChange={(e) => data.onChange?.(id, { model: e.target.value })}
             placeholder="模型名称"
           />
@@ -671,315 +1642,821 @@ function ChatNodeCard({ id, data }: NodeProps<Node<ChatNodeData>>) {
         <button
           type="button"
           className="btn dark-run"
+          title="运行智能对话"
           disabled={data.running}
           onClick={() => data.onRunChat?.(id)}
         >
           {data.running ? '运行中…' : '▷ 运行'}
         </button>
       </div>
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="prompt"
-        style={{ top: '42%' }}
-        className="xm-handle"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="image"
-        style={{ top: '68%' }}
-        className="xm-handle"
-      />
+      </div>
+      {minimum && selected && data.onFirstResize && data.onSizeChange &&
+        <CanvasNodeResize id={id} minimum={minimum} onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
     </div>
+  )
+}, areCanvasNodePropsEqual)
+
+function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRotation, onWidthChange, minimumWidth = 128, width, style, tallImage, gridImages, gridFold, downloadPaths, partialResult }: {
+  id: string; path: string; originalPath?: string
+  data: Pick<PaintNodeData, 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onRefineImage' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
+    & { providerId?: string; model?: string; groupCutoutBusy?: boolean }
+  onReplace: (path: string) => void; onWidthChange?: (value?: number) => void; minimumWidth?: number; width: number
+  onPreviewRotation: (preview?: RotationPreview) => void
+  style: CSSProperties
+  tallImage: boolean
+  gridImages?: string[]
+  gridFold?: { folded: boolean; toggle: () => void }
+  downloadPaths?: string[]
+  partialResult?: boolean
+}) {
+  const toolbar = useRef<HTMLDivElement>(null)
+  const imageEditor = useRef<CanvasImageEditorHandle>(null)
+  const settings = useRef<HTMLDialogElement>(null)
+  const settingsTrigger = useRef<HTMLButtonElement>(null)
+  const settingsId = useId()
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [vectorOpen, setVectorOpen] = useState(false)
+  const [rotation, setRotation] = useState<CanvasImageRotation>()
+  const rotating = !!rotation
+  const showLongSlices = tallImage && !!data.onOpenLongSlices
+  const action = useNodeAction()
+  const pushToast = useWorkbench(state => state.pushToast)
+  const refreshAssets = useWorkbench(state => state.refreshAssets)
+
+  useEffect(() => {
+    const bar = toolbar.current
+    if (!bar || 'focusGroup' in HTMLElement.prototype) return
+    const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>(':scope > button'))
+    function focusButton(active: HTMLButtonElement) {
+      for (const button of buttons) button.tabIndex = button === active ? 0 : -1
+    }
+    function handleFocus(event: FocusEvent) {
+      if (event.target instanceof HTMLButtonElement && buttons.includes(event.target)) focusButton(event.target)
+    }
+    function handleKey(event: globalThis.KeyboardEvent) {
+      const current = buttons.indexOf(event.target as HTMLButtonElement)
+      if (current === -1) return
+      const direction = bar && getComputedStyle(bar).direction === 'rtl' ? -1 : 1
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+        event.key === 'ArrowLeft' ? current - direction : event.key === 'ArrowRight' ? current + direction : undefined
+      if (index === undefined) return
+      event.preventDefault()
+      event.stopPropagation()
+      buttons[(index + buttons.length) % buttons.length].focus()
+    }
+    if (buttons[0]) focusButton(buttons[0])
+    bar.addEventListener('focusin', handleFocus)
+    bar.addEventListener('keydown', handleKey)
+    return () => {
+      bar.removeEventListener('focusin', handleFocus)
+      bar.removeEventListener('keydown', handleKey)
+    }
+  }, [rotating, showLongSlices])
+
+  useEffect(() => () => onPreviewRotation(undefined), [onPreviewRotation])
+
+  function startTool(run: () => void) {
+    const panel = settings.current
+    if (panel?.open) panel.close()
+    else panel?.hidePopover()
+    settingsTrigger.current?.focus({ preventScroll: true })
+    run()
+  }
+
+  function openEditor(mode: CanvasImageEditorMode) {
+    startTool(() => imageEditor.current?.open(mode))
+  }
+
+  function editRotation(next?: CanvasImageRotation) {
+    setRotation(next)
+    onPreviewRotation(next ? { path, rotation: next } : undefined)
+  }
+
+  const rotationButtons = rotation && [
+    { label: '上下镜像', icon: 'flipVertical', next: { ...rotation, flipVertical: !rotation.flipVertical } },
+    { label: '左右镜像', icon: 'flipHorizontal', next: { ...rotation, flipHorizontal: !rotation.flipHorizontal } },
+    { label: '向左 90°', icon: 'rotateLeft', next: { quarterTurns: (rotation.quarterTurns + 3) % 4, flipHorizontal: rotation.flipVertical, flipVertical: rotation.flipHorizontal } },
+    { label: '向右 90°', icon: 'rotateRight', next: { quarterTurns: (rotation.quarterTurns + 1) % 4, flipHorizontal: rotation.flipVertical, flipVertical: rotation.flipHorizontal } },
+  ] as const
+
+  return <div className="paint-result-actions nodrag nopan nowheel" style={style}>
+    <div className={`paint-result-toolbar${gridFold ? ' is-grid-slice-toolbar' : ''}${rotating ? ' canvas-rotation-toolbar' : ''}`}
+      ref={toolbar} role="toolbar" aria-label={rotating ? '旋转图片' : '图片操作'} {...{ focusgroup: 'toolbar wrap' }}
+      onKeyDown={event => {
+        if (rotating && event.key === 'Escape') {
+          event.stopPropagation()
+          if (!action.busy) editRotation()
+          return
+        }
+        if (event.target instanceof HTMLButtonElement && event.target.parentElement === event.currentTarget &&
+          ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(event.key)) event.stopPropagation()
+      }}>
+      {rotation && rotationButtons ? <>
+        <button type="button" aria-label="关闭旋转" title="关闭旋转" autoFocus disabled={action.busy} onClick={() => editRotation()}><IconX size={15} /></button>
+        {rotationButtons.map(({ label, icon, next }) => <button type="button" key={label} aria-label={label} title={label}
+          disabled={action.busy} onClick={() => editRotation(next)}><IconImageTool tool={icon} /></button>)}
+        <button type="button" className="canvas-rotation-save" disabled={action.busy} onClick={() => void action.run(async () => {
+          const result = await api.editCanvasImage({ operation: 'rotate', source: path, ...rotation })
+          editRotation()
+          onReplace(result)
+          pushToast({ title: '已保存旋转结果', body: '', tone: 'success' })
+        })}><IconImageTool tool="save" />{action.busy ? '保存中…' : '保存'}</button>
+      </> : <>
+      {gridFold && <button type="button" aria-expanded={!gridFold.folded} onClick={gridFold.toggle}>
+        <IconLayers size={14} />{gridFold.folded ? '展开' : '折叠'}</button>}
+      {!partialResult && <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
+        await api.saveCanvasAsset(path, '收藏案例')
+        await refreshAssets()
+        pushToast({ title: '已收藏案例', body: fileName(path), tone: 'success' })
+      })}><IconImageTool tool="favorite" />收藏案例</button>}
+      <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
+        const [replacement] = await api.pickImageFiles(false)
+        if (replacement) onReplace(replacement)
+      })}><IconImageTool tool="replace" />替换</button>
+      <CanvasNodeImageEditor id={id} data={data} path={path} originalPath={originalPath} editorRef={imageEditor}
+        gridImages={gridImages} gridGap={data.gridSliceGap}
+        preferred={{ providerId: data.providerId, model: data.model }} />
+      {showLongSlices && <button type="button" aria-haspopup="dialog" onClick={() => data.onOpenLongSlices?.(id, path)}>
+        <IconImageTool tool="crop" />长图切片</button>}
+      <button type="button" disabled={!data.onDetailRepair || action.busy} onClick={() => data.onDetailRepair?.(id, path)}>
+        <IconImageTool tool="repair" />局部修复</button>
+      <button type="button" aria-haspopup="dialog" disabled={!data.onOpenSmartEdit || action.busy}
+        onClick={() => data.onOpenSmartEdit?.(id, path)}><IconImageTool tool="edit" />智能改图</button>
+      <button ref={settingsTrigger} type="button" popoverTarget={settingsId} aria-expanded={settingsOpen} aria-haspopup="dialog"
+        onClick={() => {
+          const panel = settings.current
+          if (panel && typeof panel.showPopover !== 'function') { panel.showModal(); setSettingsOpen(true) }
+        }}><IconImageTool tool="settings" />设置</button>
+      <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
+        await api.saveCanvasFiles(downloadPaths ?? [path])
+      })}><IconImageTool tool="download" />下载</button>
+      </>}
+    </div>
+    <dialog ref={settings} id={settingsId} popover="auto" aria-label="图片设置" className="canvas-image-settings nodrag nopan nowheel"
+      onBeforeToggle={event => setSettingsOpen(event.newState === 'open')} onClose={() => setSettingsOpen(false)}
+      onKeyDown={event => event.stopPropagation()}>
+      <button type="button" disabled={!data.onRemoveImageBackground || action.busy || data.groupCutoutBusy}
+        onClick={() => startTool(() => void action.run(async () => { await data.onRemoveImageBackground?.(id, path) }))}>
+        <IconImageTool tool="eraser" />去背景</button>
+      <button type="button" onClick={() => startTool(() => data.onRefineImage?.(id, path))} disabled={!data.onRefineImage}>
+        <IconImageTool tool="edit" />产品精修</button>
+      <button type="button" onClick={() => startTool(() => data.onOpenLongSlices?.(id, path))} disabled={!data.onOpenLongSlices} aria-haspopup="dialog">
+        <IconImageTool tool="crop" />长图切片</button>
+      <button type="button" onClick={() => startTool(() => editRotation(emptyRotation))}><IconImageTool tool="rotateRight" />旋转</button>
+      <button type="button" onClick={() => openEditor('expand')} disabled={!data.onExpandImage}><IconImageTool tool="expand" />扩图</button>
+      <button type="button" onClick={() => startTool(() => data.onOpenLayers?.(id, path))} disabled={!data.onOpenLayers}><IconLayers size={15} />AI 分层</button>
+      <button type="button" onClick={() => openEditor('erase')} disabled={!data.onEraseRegion}><IconImageTool tool="eraser" />抹除</button>
+      <button type="button" onClick={() => openEditor('mask')} disabled={!data.onCreateMask}><IconImageTool tool="repair" />蒙版</button>
+      <button type="button" onClick={() => startTool(() => data.onOpenOcr?.(id, path))}
+        disabled={!data.onOpenOcr}><IconImageTool tool="text" />OCR 改字</button>
+      <button type="button" onClick={() => openEditor('brush')} disabled={!data.onSaveBrush}><IconImageTool tool="brush" />画笔</button>
+      <button type="button" onClick={() => openEditor('grid')} disabled={!data.onOutputImageGrid}><IconImageTool tool="grid" />宫格切分</button>
+      <button type="button" onClick={() => startTool(() => setVectorOpen(true))} aria-haspopup="dialog"><IconImageTool tool="vector" />矢量</button>
+      {!partialResult && <details>
+        <summary><IconImageTool tool="settings" />预览宽度</summary>
+        <label>预览宽度 {Math.round(width)} px
+          <input type="range" min={minimumWidth} max={Math.max(900, Math.round(width))} value={width} onChange={event => {
+            if (onWidthChange) onWidthChange(event.target.valueAsNumber)
+            else data.onChange?.(id, { resultDisplayWidth: event.target.valueAsNumber })
+          }} />
+        </label>
+        <button type="button" onClick={() => {
+          if (onWidthChange) onWidthChange()
+          else data.onChange?.(id, { resultDisplayWidth: undefined })
+        }}>恢复默认大小</button>
+      </details>}
+    </dialog>
+    {vectorOpen && <CanvasImageVector path={path} onClose={() => setVectorOpen(false)} />}
+    <NodeError error={action.error} />
+  </div>
+}
+
+function paintSubmissionError(data: PaintNodeData) {
+  if (data.running) return
+  if (data.canvasExpansion) return data.expansionSubmissionError || (!data.lastTaskId ? '未能确认扩图任务已提交，请重试' : undefined)
+  if (!data.retouchRunId) return
+  return data.retouchSubmissionError || (!data.lastTaskId ? '未能确认精修任务已提交，请重试' : undefined)
+}
+
+function RenderTaskCard({ id, data, task, selected, width, resizeControl }: {
+  id: string; data: PaintNodeData; task?: Task; selected?: boolean; width: number; resizeControl?: ReactNode
+}) {
+  const retouch = Boolean(data.retouchRunId)
+  const expansion = Boolean(data.canvasExpansion)
+  const smart = data.smartEdit
+  const resubmitting = (retouch || expansion || smart) && data.running
+  const submissionError = paintSubmissionError(data)
+  const error = submissionError || task?.error
+  const failed = !resubmitting && (task?.status === 'failed' || Boolean(submissionError))
+  const retryable = !resubmitting && (failed || task?.status === 'cancelled' || retouch && task?.status === 'succeeded')
+  const status = failed ? '生成失败' : resubmitting ? smart ? '正在提交改图…' : expansion ? '正在提交扩图…' : '正在提交精修…'
+    : !task ? '正在读取任务…' : task.status === 'succeeded' ? '任务未返回图片'
+      : task.status === 'running' ? '正在生成…' : STATUS_LABEL[task.status]
+  const elapsed = task?.startedAt ? Math.max(0, task.updatedAt - task.startedAt) : 0
+  const compact = expansion || Boolean(smart && failed)
+  const elapsedMinutes = !retouch && !compact || elapsed >= 60 ? `${Math.floor(elapsed / 60)}分` : ''
+  const waiting = smart && (resubmitting || !task || task.status === 'queued' || task.status === 'running')
+  const [time, setTime] = useState(Date.now)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setInterval(() => setTime(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [waiting])
+  const runningSeconds = waiting && task ? Math.max(0, Math.floor(time / 1000 - (task.startedAt ?? task.createdAt))) : 0
+  const cardStatus = waiting && task?.status === 'queued' ? '排队中 · 等待空位' : status
+  const title = data.title ?? '渲染结果'
+  return <div className={`nx-node canvas-render-task-card${failed ? ' has-failed' : ''}${retouch ? ' is-retouch-result' : ''}${compact ? ' is-expansion-task' : ''}${waiting ? ' is-smart-edit-waiting' : ''}`}
+    style={{ width, minHeight: waiting ? Math.max(168, Math.min(540, width / smart.aspectRatio)) : undefined }} role="group" aria-label={title}>
+    <Handle type="target" position={Position.Left} id="paint-input" className="xm-handle"
+      title={retouch ? '精修来源' : '输入图片或提示词'} />
+    <button type="button" className="node-close nodrag" aria-label={`删除${title}节点`} onClick={() => data.onDelete?.(id)}>
+      <IconTrash size={12} />
+    </button>
+    {failed && <span className="canvas-render-task-state">
+      {(retouch || compact) && <IconImageTool tool="info" size={12} />}
+      运行失败{elapsed > 0 || retouch || compact ? ` · ${elapsedMinutes}${elapsed % 60}秒` : ''}
+    </span>}
+    {waiting ? <div className="canvas-comfy-elapsed">
+      <progress aria-label={cardStatus} /><span aria-hidden="true">{runningSeconds}s</span>
+    </div> : <span className="canvas-render-task-icon">{failed ? <IconX size={18} /> : <IconImageTool tool="generate" size={18} />}</span>}
+    <strong role="status">{cardStatus}</strong>
+    {!waiting && data.model && <span className="canvas-render-task-model">{data.model}</span>}
+    <NodeError error={resubmitting ? undefined : error || undefined} />
+    {retryable && <>
+      <small>可修改参数后重新生成，结果会更新到当前节点</small>
+      <button type="button" className="canvas-render-task-retry nodrag" disabled={data.running}
+        onClick={() => data.onRun?.(id)}><IconRefresh size={16} />重新生成</button>
+    </>}
+    {(expansion || smart) && <Handle type="source" position={Position.Right} id="image" title="输出图片"
+      className={selected ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
+      {selected && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+        onClick={event => {
+          event.stopPropagation()
+          const point = event.currentTarget.getBoundingClientRect()
+          data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
+        }}>+</button>}
+    </Handle>}
+    {resizeControl}
+  </div>
+}
+
+function PaintNodeFloatingOverlays({
+  id, data, dragging, focused, showComposer, result, originalPath, originals, resultIndex, results,
+  resultWidth, nodeWidth, tallImage, sliceGallery, pickedSlice, emptyPreview, compactEditTask, smartEditTask,
+  refs, references, providers, activeProvider, modelName, inputSize,
+  busy, linkedTaskError, onPreviewRotation,
+}: {
+  id: string
+  data: PaintNodeData
+  dragging?: boolean
+  focused: boolean
+  showComposer: boolean
+  result?: string
+  originalPath?: string
+  originals: string[]
+  resultIndex: number
+  results: string[]
+  resultWidth: number
+  nodeWidth: number
+  tallImage: boolean
+  sliceGallery: boolean
+  pickedSlice?: number
+  emptyPreview: boolean
+  compactEditTask: boolean
+  smartEditTask: boolean
+  refs: string[]
+  references: string[]
+  providers: Provider[]
+  activeProvider?: Provider
+  modelName: string
+  inputSize?: { width: number; height: number }
+  busy: boolean
+  linkedTaskError?: string | null
+  onPreviewRotation: (preview?: RotationPreview) => void
+}) {
+  const prompts = useWorkbench(state => state.prompts)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const findInputRef = useRef<HTMLInputElement>(null)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findMatchIdx, setFindMatchIdx] = useState(0)
+
+  const promptText = data.extraPrompt ?? ''
+  const findMatches = (() => {
+    const q = findQuery.trim().toLowerCase()
+    if (!q) return [] as number[]
+    const lower = promptText.toLowerCase()
+    const indices: number[] = []
+    let pos = lower.indexOf(q, 0)
+    while (pos !== -1) {
+      indices.push(pos)
+      pos = lower.indexOf(q, pos + Math.max(1, q.length))
+    }
+    return indices
+  })()
+
+  function jumpToFindMatch(step: number) {
+    if (!findMatches.length) return
+    const nextIdx = (findMatchIdx + step + findMatches.length) % findMatches.length
+    setFindMatchIdx(nextIdx)
+    const start = findMatches[nextIdx]
+    const len = findQuery.trim().length
+    const el = textareaRef.current
+    if (el) {
+      el.focus()
+      el.setSelectionRange(start, start + len)
+    }
+  }
+  const { zoom, measuredHeight } = useFloatingNodeMetrics(id, dragging)
+  const safeZoom = Math.max(0.2, zoom)
+  const nodeHeight = measuredHeight ?? nodeWidth
+  // 严格固定在绘画节点正下方水平居中，保持恒定屏幕宽度（664px），不因窗口边界跳到上方或压盖图片
+  const composerWidth = 664
+  const composerLeft = (nodeWidth * safeZoom - composerWidth) / (2 * safeZoom)
+  const composerTop = nodeHeight + 20 / safeZoom
+  const toolbarTop = -(sliceGallery ? 48 : 54)
+
+  return (
+    <>
+      {focused && result && <PaintResultTools key={result} id={id} path={result} originalPath={originalPath} data={data} width={resultWidth} gridImages={results}
+        onPreviewRotation={onPreviewRotation} tallImage={tallImage}
+        gridFold={sliceGallery ? { folded: !!data.gridSlicesFolded, toggle: () => data.onChange?.(id, { gridSlicesFolded: !data.gridSlicesFolded }) } : undefined}
+        downloadPaths={sliceGallery && pickedSlice === undefined ? results : undefined}
+        style={{ left: '50%', top: toolbarTop, transform: 'translateX(-50%)' }}
+        onReplace={path => data.onChange?.(id, {
+          resultReplacements: { ...data.resultReplacements, [originals[resultIndex]]: path },
+          ...(sliceGallery ? { referencePaths: refs.map(reference => reference === result ? path : reference) } : {}),
+        })} />}
+
+      {showComposer && <div className={'paint-composer nodrag nopan nowheel' +
+        (emptyPreview ? ' is-placeholder-composer' : '') + (compactEditTask || smartEditTask ? ' is-expansion-composer' : '') +
+        (sliceGallery ? ' is-grid-slice-composer' : '')}
+        style={{
+          left: composerLeft,
+          top: composerTop,
+          width: composerWidth,
+          transform: `scale(${1 / safeZoom})`,
+          transformOrigin: 'top left',
+        }}>
+        {!data.renderResult && linkedTaskError && <div className="error-line" role="status">{linkedTaskError}</div>}
+        <div className="composer-top-row">
+          <div className="paint-ref-strip" aria-label="参考图">
+            {references.map((path, index) => <span key={path} title={fileName(path)}>
+              <NodeImage path={path} label={'参考图 ' + (index + 1)} />
+              <b>图{index + 1}</b>
+              {refs.includes(path) && <button type="button" aria-label={'移除参考图 ' + (index + 1)} onClick={() => {
+                data.onChange?.(id, { referencePaths: refs.filter((item) => item !== path) })
+              }}>×</button>}
+            </span>)}
+          </div>
+          <div className="composer-reference-actions">
+            {!!references.length && <span className="muted">{references.length} 输入图</span>}
+            <button type="button" className="btn small" onClick={() =>
+              data.pickCanvasImages?.(refs, 20, referencePaths => data.onChange?.(id, { referencePaths }))}>从画布选择</button>
+          </div>
+        </div>
+
+        {data.upstreamText && <details className="paint-upstream">
+          <summary>查看上游提示词</summary>
+          <pre className="nowheel">{data.upstreamText}</pre>
+        </details>}
+        <div className="composer-textarea-wrap">
+          <textarea
+            ref={textareaRef}
+            aria-label="绘画提示词"
+            rows={4}
+            value={promptText}
+            onChange={event => data.onChange?.(id, { extraPrompt: event.target.value })}
+            onKeyDown={event => {
+              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !busy) {
+                event.preventDefault()
+                data.onRun?.(id)
+              }
+            }}
+            placeholder="描述你想生成或编辑的图片..."
+          />
+          <CanvasPromptActions mode="library" prompt={promptText} upstream={data.upstreamText}
+            templates={prompts} onUse={extraPrompt => data.onChange?.(id, { extraPrompt })} />
+        </div>
+
+        {findOpen && (
+          <div className="paint-find-bar" role="search" aria-label="查找提示词内容">
+            <input
+              ref={findInputRef}
+              type="text"
+              value={findQuery}
+              onChange={event => {
+                setFindQuery(event.target.value)
+                setFindMatchIdx(0)
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  jumpToFindMatch(event.shiftKey ? -1 : 1)
+                } else if (event.key === 'Escape') {
+                  event.stopPropagation()
+                  setFindOpen(false)
+                }
+              }}
+              placeholder="查找提示词内容"
+            />
+            {findQuery.trim() && (
+              <span className="paint-find-count">
+                {findMatches.length ? `${Math.min(findMatchIdx + 1, findMatches.length)}/${findMatches.length}` : '0/0'}
+              </span>
+            )}
+            <button type="button" aria-label="上一个匹配项" title="上一个匹配项"
+              disabled={!findMatches.length} onClick={() => jumpToFindMatch(-1)}>⌃</button>
+            <button type="button" aria-label="下一个匹配项" title="下一个匹配项"
+              disabled={!findMatches.length} onClick={() => jumpToFindMatch(1)}>⌄</button>
+            <button type="button" aria-label="清空关键词" title="清空关键词"
+              disabled={!findQuery} onClick={() => { setFindQuery(''); setFindMatchIdx(0); findInputRef.current?.focus() }}>
+              <IconImageTool tool="eraser" size={13} />
+            </button>
+            <button type="button" aria-label="关闭查找" title="关闭查找"
+              onClick={() => setFindOpen(false)}>×</button>
+          </div>
+        )}
+
+        <div className="composer-bottom-bar">
+          <div className="row composer-controls">
+            <CanvasPaintModel providers={providers} activeProvider={activeProvider} model={modelName}
+              onSelect={(providerId, model) => data.onChange?.(id, { providerId, model })} />
+            <CanvasPaintParameters
+              fields={data}
+              activeProvider={activeProvider}
+              modelName={modelName}
+              inputSize={inputSize}
+              onPatch={patch => data.onChange?.(id, patch)}
+            />
+            <CanvasPaintCount
+              count={data.n ?? 1}
+              max={8}
+              onChange={n => data.onChange?.(id, { n })}
+            />
+          </div>
+
+          <div className="row composer-actions">
+            <button
+              type="button"
+              className="composer-icon-btn"
+              aria-label="查找提示词内容"
+              aria-pressed={findOpen}
+              title="查找提示词内容"
+              onClick={() => {
+                setFindOpen(prev => {
+                  const next = !prev
+                  if (next) window.setTimeout(() => findInputRef.current?.focus(), 0)
+                  return next
+                })
+              }}
+            >
+              <IconImageTool tool="search" size={16} />
+            </button>
+            <CanvasPromptActions mode="optimize" prompt={promptText} upstream={data.upstreamText}
+              templates={prompts} onUse={extraPrompt => data.onChange?.(id, { extraPrompt })} />
+            <button type="button" className="composer-go-btn" aria-label="运行（Ctrl/Cmd + Enter）" title="运行（Ctrl/Cmd + Enter）"
+              disabled={busy} onClick={() => data.onRun?.(id)}>
+              {busy ? '…' : <IconImageTool tool="generate" size={18} />}
+            </button>
+          </div>
+        </div>
+      </div>}
+    </>
   )
 }
 
-function PaintNodeCard({ id, data, selected }: NodeProps<Node<PaintNodeData>>) {
-  const { providers, tasks, prompts, imageCache } = useWorkbench()
+const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging, parentId }: NodeProps<Node<PaintNodeData>>) {
+  const allProviders = useWorkbench(state => state.providers)
+  const linkedTask = useWorkbench(state => data.lastTaskId ? state.tasks.find(t => t.id === data.lastTaskId) : undefined)
+  const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const storeApi = useStoreApi()
+  const providers = data.canvasExpansion || data.smartEdit?.mask ? canvasImageEditProviders(allProviders) : allProviders.filter(supportsImageTasks)
   const activeProvider =
     providers.find((p) => p.id === data.providerId) ?? providers[0]
-  const models = activeProvider?.models ?? []
-  const linkedTask = tasks.find((t) => t.id === data.lastTaskId)
-  const firstResult = linkedTask?.resultPaths[0]
+  const modelName = pickDefaultImageModel(activeProvider, activeProvider?.id === data.providerId ? data.model : undefined)
+  const comfyOutcome = data.comfyOutcome
+  const importedMedia = data.importedMedia ?? []
+  const archivedResults = importedMedia.flatMap(media =>
+    media.path && media.previewPath && !media.missing ? [media.path] : [])
+  const originals = comfyOutcome?.phase === 'finished' ? comfyOutcome.paths
+    : linkedTask?.resultPaths.length ? linkedTask.resultPaths :
+    data.gridSlices ?? (data.resultPath && canvasFileKind(data.resultPath) === 'image' ? [data.resultPath] : archivedResults)
+  const results = originals.map(path => data.resultReplacements?.[path] ?? path)
+  const busy = Boolean(data.running || linkedTask?.status === 'queued' || linkedTask?.status === 'running')
+  const deleteLabel = data.renderResult ? `删除${data.title ?? '结果'}节点` : '删除绘画节点'
+  const [activeResult, setActiveResult] = useState(0)
+  const [rotationPreview, setRotationPreview] = useState<RotationPreview>()
+  const [pickedSlice, setPickedSlice] = useState<number>()
+  const [imageSize, setImageSize] = useState<{ path: string; width: number; height: number }>()
+  const [resizeWidth, setResizeWidth] = useState<number>()
+  const resizing = useRef<{ x: number; width: number; next: number } | null>(null)
+  const updateNodeInternals = useUpdateNodeInternals()
+  const resultIndex = Math.min(activeResult, results.length - 1)
+  const result = results[resultIndex]
+  const resultPreview = useWorkbench(state => result ? state.canvasPreviewCache[result] : undefined)
+  const resultFallback = useWorkbench(state => result ? state.imageCache[result] : undefined)
+  const resultUrl = resultPreview?.url ?? resultFallback
+  const originalPath = linkedTask?.status === 'succeeded' && linkedTask.kind === 'image2image'
+    && linkedTask.referencePaths.length === 1 && linkedTask.resultPaths.includes(result) && linkedTask.referencePaths[0] !== result
+    ? linkedTask.referencePaths[0] : undefined
+  const hasResult = Boolean(result)
+  const sliceGallery = Boolean(data.gridSlices && data.gridSlices.length > 1 && !linkedTask?.resultPaths.length)
+  const showSlices = sliceGallery && !data.gridSlicesFolded
+  const singleImageResult = Boolean(result && !sliceGallery)
+  const inGroup = Boolean(parentId && singleImageResult)
+  const inMultiSelection = Boolean((data as Record<string, unknown>).inMultiSelection)
+  const focused = Boolean(selected && result)
+  const showSingleOverlays = Boolean(focused && !inGroup && !inMultiSelection)
+  const retouchOutput = Boolean(data.retouchRunId && result)
+  const showComposer = Boolean(selected && !inGroup && !inMultiSelection && !comfyOutcome && (!data.retouchRunId || !hasResult))
+  const resultName = result && fileName(result)
+  const retouchName = resultName && `产品精修${resultName.match(/\.[^.]+$/)?.[0] ?? ''}`
+  const emptyPreview = !results.length && !importedMedia.length
+  const dimensions = resultPreview?.width && resultPreview?.height
+    ? { path: result, width: resultPreview.width, height: resultPreview.height }
+    : (imageSize?.path === result ? imageSize : undefined)
+  const ratio = dimensions ? dimensions.width / dimensions.height : 1
+  const compactEditTask = !hasResult && Boolean(data.canvasExpansion || data.smartEdit && linkedTask?.status === 'failed')
+  const smartEditTask = Boolean(data.smartEdit && !hasResult)
+  const minimumResultWidth = compactEditTask || smartEditTask ? 320 : 128
+  const preferredWidth = inGroup ? GROUP_IMAGE_SIZE.width : resizeWidth ?? data.resultDisplayWidth ?? (compactEditTask ? EXPANSION_TASK_WIDTH
+    : comfyOutcome ? COMFY_RESULT_SIZE : data.renderResult ? RENDER_RESULT_WIDTH : Math.max(128, Math.min(380, Math.round(354 * ratio))))
+  const resultWidth = compactEditTask || smartEditTask ? Math.max(minimumResultWidth, preferredWidth) : preferredWidth
+  const nodeWidth = inGroup ? GROUP_IMAGE_SIZE.width : singleImageResult || focused || data.renderResult ? resultWidth : emptyPreview ? 300 : 366
+  const refs = data.referencePaths ?? []
+  const references = [...new Set([...refs, ...(data.linkedImagePaths ?? [])])]
+  const firstRefPath = references[0]
+  const firstRefPreview = useWorkbench(state => firstRefPath ? state.canvasPreviewCache[firstRefPath] : undefined)
+  const paintInputSize = firstRefPreview?.width && firstRefPreview?.height
+    ? { width: firstRefPreview.width, height: firstRefPreview.height }
+    : (dimensions ? { width: dimensions.width, height: dimensions.height } : undefined)
+
+  useEffect(() => { if (result) void ensureCanvasPreview(result) }, [result, ensureCanvasPreview])
+  useEffect(() => { if (firstRefPath) void ensureCanvasPreview(firstRefPath) }, [firstRefPath, ensureCanvasPreview])
+  useEffect(() => { updateNodeInternals(id) }, [id, focused, hasResult, nodeWidth, updateNodeInternals])
+
+  function resizeResult(event: PointerEvent<HTMLButtonElement>) {
+    if (!resizing.current) return
+    const { x, width } = resizing.current
+    const zoom = storeApi.getState().transform[2]
+    const next = Math.max(minimumResultWidth, Math.min(900, Math.round(width + (event.clientX - x) / zoom)))
+    resizing.current.next = next
+    setResizeWidth(next)
+  }
+
+  function finishResize(commit: boolean) {
+    if (resizing.current && commit && resizing.current.width !== resizing.current.next) {
+      data.onChange?.(id, { resultDisplayWidth: resizing.current.next })
+    }
+    resizing.current = null
+    setResizeWidth(undefined)
+  }
+
+  const resizeControl = <button type="button" className="paint-result-resize nodrag nopan" aria-label={compactEditTask || smartEditTask ? '调整节点大小' : '调整图片大小'}
+    title={compactEditTask || smartEditTask ? '拖动调整宽度，也可用左右方向键' : '拖动调整图片大小，也可用左右方向键'}
+    onPointerDown={event => {
+      if (event.button !== 0) return
+      event.currentTarget.setPointerCapture(event.pointerId)
+      resizing.current = { x: event.clientX, width: resultWidth, next: resultWidth }
+    }}
+    onPointerMove={resizeResult} onPointerUp={() => finishResize(true)} onLostPointerCapture={() => finishResize(false)}
+    onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.stopPropagation()
+      event.preventDefault()
+      const offset = event.key === 'ArrowLeft' ? -16 : 16
+      data.onChange?.(id, { resultDisplayWidth: Math.max(minimumResultWidth, Math.min(900, Math.round(resultWidth + offset))) })
+    }}>⌟</button>
 
   return (
     <div className="paint-node-wrapper">
-      <div className={`xm-node paint-node-card ${selected ? 'selected-ring' : ''}`}>
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="prompt"
-          style={{ top: '38%' }}
-          className="xm-handle"
-        />
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="image"
-          style={{ top: '66%' }}
-          className="xm-handle"
-        />
+      <ArchivedConnectionPorts data={data} />
+      {comfyOutcome && !result ? <CanvasComfyResult outcome={comfyOutcome} submitting={data.running}
+        onChange={next => data.onUpdateComfyOutcome?.(next)} onRetry={data.onRetryComfy} onDelete={() => data.onDelete?.(id)} />
+        : data.renderResult && !result ? <RenderTaskCard id={id} data={data} task={linkedTask} selected={selected}
+          width={compactEditTask || smartEditTask ? resultWidth : RENDER_RESULT_WIDTH}
+          resizeControl={selected && Boolean(compactEditTask || smartEditTask) && resizeControl} /> :
+        <div className={'nx-node paint-node-card' + (data.renderResult ? ' is-render-result' : '') + (retouchOutput ? ' is-retouch-result' : '') +
+        (comfyOutcome ? ' is-comfy-result' : '') + (singleImageResult ? ' is-single-result' : '') + (inGroup ? ' is-in-group' : '') +
+        (focused ? ' is-focused-result' : emptyPreview ? ' is-placeholder' : '')}
+        style={inGroup ? { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height } : singleImageResult || focused || data.renderResult ? { width: resultWidth } : undefined}>
+        {comfyOutcome && result && <span className="canvas-comfy-result-done"><IconCheck size={12} />已完成</span>}
+        {!inGroup && <Handle type="target" position={Position.Left} id={comfyOutcome ? 'image' : 'paint-input'}
+          title={comfyOutcome ? '输入图片' : '输入图片或提示词'}
+          style={{ top: '50%' }} className="xm-handle" />}
 
-        <div className="xm-node-header">
-          <span>{data.title || '绘画'}</span>
-          <button
-            type="button"
-            className="node-close nodrag"
-            onClick={() => data.onDelete?.(id)}
-          >
-            ×
-          </button>
+        <div className="nx-node-header">
+          <span title={focused ? resultName : undefined}>{focused ? retouchOutput ? retouchName : resultName : result ? 'Image' : data.title || '绘画'}</span>
+          <button type="button" className="node-close nodrag" aria-label={deleteLabel} title={deleteLabel}
+            onClick={() => data.onDelete?.(id)}><IconTrash size={12} /></button>
         </div>
 
-        <div className="paint-stage-box">
-          {firstResult && imageCache[firstResult] ? (
-            <img
-              src={imageCache[firstResult]}
-              alt="绘画结果"
-              className="paint-result-img"
-            />
-          ) : (
+        <div className={'paint-stage-box' + (result || importedMedia.length ? ' with-results' : '')}>
+          {showSlices ? <div className="paint-result-frame canvas-grid-slices-frame">
+            <div className="canvas-grid-slices" role="group" aria-label="宫格裁片"
+              style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.ceil(Math.sqrt(results.length)))}, minmax(0, 1fr))` }}>
+              {results.map((path, index) => <button type="button" key={originals[index]} className="nodrag nopan"
+                aria-label={`选择宫格裁片 ${index + 1}`} aria-pressed={pickedSlice === index && focused}
+                title={fileName(path)} onClick={() => { setActiveResult(index); setPickedSlice(index) }}>
+                <NodeImage path={path} label={`宫格裁片 ${index + 1}`} canDrag={data.canDragImage}
+                  style={imageRotationStyle(path, ratio, focused ? rotationPreview : undefined)} />
+              </button>)}
+            </div>
+            {focused && resizeControl}
+          </div> : result ? (
+            <div className="paint-result-frame" data-rotating={focused && rotationPreview?.path === result}>
+              {resultUrl ? <img key={result} src={resultUrl} alt={fileName(result)}
+                className={'paint-result-img' + (data.canDragImage ? ' nodrag nopan' : '')} draggable={false} decoding="async"
+                data-canvas-image={data.canDragImage ? result : undefined}
+                style={imageRotationStyle(result, ratio, focused ? rotationPreview : undefined)}
+                onLoad={event => {
+                  if (resultPreview?.width && resultPreview?.height) return
+                  const { naturalWidth, naturalHeight } = event.currentTarget
+                  if (naturalHeight) setImageSize({ path: result, width: naturalWidth, height: naturalHeight })
+                }} /> : <span>{fileName(result)}</span>}
+              {focused && dimensions && !sliceGallery && !inMultiSelection && <small className="canvas-retouch-result-size">
+                {dimensions.width} × {dimensions.height} px
+              </small>}
+              {data.onViewRetouch && !inGroup && <button type="button" className="canvas-retouch-result-origin nodrag nopan"
+                title="查看产品精修节点" aria-label="查看产品精修节点" onClick={event => {
+                  event.stopPropagation()
+                  data.onViewRetouch?.()
+                }}>产品精修</button>}
+              {showSingleOverlays && resizeControl}
+            </div>
+          ) : importedMedia.length ? <CanvasImportedGallery media={importedMedia} canDrag={data.canDragImage} /> : (
             <>
-              <div className="paint-circle-icon">🎨</div>
+              <div className="paint-circle-icon"><IconPalette size={22} /></div>
               <strong>{data.title || '绘画'}</strong>
               <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
             </>
           )}
         </div>
+        {results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
+          {results.map((path, index) => <button type="button" key={originals[index]}
+            title={fileName(path)} aria-pressed={index === resultIndex} aria-label={'选择绘画结果 ' + (index + 1)}
+            onClick={() => setActiveResult(index)}>{index + 1}</button>)}
+        </div>}
+        {!focused && result && !linkedTask && importedMedia.length > archivedResults.length &&
+          <details className="canvas-imported-details nodrag nopan">
+            <summary>导入素材</summary>
+            <CanvasImportedGallery media={importedMedia} canDrag={data.canDragImage} />
+          </details>}
 
-        <div className="xm-node-foot row between">
-          <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
-          {linkedTask && (
-            <span className={`badge status-${linkedTask.status}`}>
-              {STATUS_LABEL[linkedTask.status]}
-            </span>
-          )}
-        </div>
+        {(!focused || linkedTask?.status !== 'succeeded' && linkedTask) && <div className="nx-node-foot row between">
+          {!focused && <span>{data.subtitle || '使用模型生成或编辑图片'}</span>}
+          {linkedTask && linkedTask.status !== 'succeeded' &&
+            <span className={'badge status-' + linkedTask.status}>{STATUS_LABEL[linkedTask.status]}</span>}
+        </div>}
 
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="image"
-          className="xm-handle"
-        />
-      </div>
+        {!inGroup && <Handle type="source" position={Position.Right} id="image" title="输出图片"
+          className={showSingleOverlays ? 'xm-handle canvas-output-shortcut' : emptyPreview && !result ? 'xm-handle canvas-comfy-unfilled-output' : 'xm-handle'}>
+          {showSingleOverlays && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+            onClick={event => {
+              event.stopPropagation()
+              const point = event.currentTarget.getBoundingClientRect()
+              data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
+            }}>+</button>}
+        </Handle>}
+      </div>}
 
-      {/* 图2 右下角同款：关联在绘画节点下方的悬浮提示词与参数输入舱 */}
-      <div className="paint-composer nodrag">
-        <div className="composer-top-row">
-          <span className="muted">
-            {linkedTask?.error ? (
-              <span className="error-line">{linkedTask.error}</span>
-            ) : (
-              ''
-            )}
-          </span>
-          <span className="pill-outline">从画布选择</span>
-        </div>
-
-        <div className="composer-textarea-wrap">
-          <textarea
-            rows={3}
-            value={data.extraPrompt ?? ''}
-            onChange={(e) => data.onChange?.(id, { extraPrompt: e.target.value })}
-            placeholder="描述你想生成或编辑的图片..."
-          />
-          {prompts.length > 0 && (
-            <select
-              className="composer-tpl-btn"
-              title="从收藏提示词库选择"
-              value=""
-              onChange={(e) => {
-                const chosen = prompts.find((p) => p.id === e.target.value)
-                if (chosen) data.onChange?.(id, { extraPrompt: chosen.body })
-              }}
-            >
-              <option value="">📚</option>
-              {prompts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="composer-bottom-bar">
-          <div className="row">
-            <select
-              className="composer-pill-select"
-              value={activeProvider?.id ?? ''}
-              onChange={(e) => {
-                const p = providers.find((item) => item.id === e.target.value)
-                data.onChange?.(id, {
-                  providerId: e.target.value,
-                  model: p?.models[0] ?? '',
-                })
-              }}
-            >
-              {providers.length === 0 && <option value="">未设平台</option>}
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-
-            {models.length > 0 ? (
-              <select
-                className="composer-pill-select"
-                value={data.model || models[0]}
-                onChange={(e) => data.onChange?.(id, { model: e.target.value })}
-              >
-                {models.map((m) => (
-                  <option key={m} value={m}>
-                    ✨ {m}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                className="composer-pill-input"
-                value={data.model ?? ''}
-                onChange={(e) => data.onChange?.(id, { model: e.target.value })}
-                placeholder="✨ 输入模型名"
-              />
-            )}
-
-            <select
-              className="composer-pill-select"
-              value={data.size || '1024x1024'}
-              onChange={(e) => data.onChange?.(id, { size: e.target.value })}
-            >
-              {SIZE_PRESETS.map((preset) => (
-                <option key={preset.size} value={preset.size}>
-                  ⚙️ 参数 {preset.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              className="composer-pill-select"
-              value={data.n ?? 1}
-              onChange={(e) =>
-                data.onChange?.(id, { n: Number(e.target.value) || 1 })
-              }
-            >
-              {[1, 2, 3, 4].map((count) => (
-                <option key={count} value={count}>
-                  ❐ {count}张
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="row">
-            <button
-              type="button"
-              className="composer-go-btn"
-              title="立即生成"
-              onClick={() => data.onRun?.(id)}
-            >
-              ✨
-            </button>
-          </div>
-        </div>
-      </div>
+      {(showSingleOverlays || showComposer) && <PaintNodeFloatingOverlays
+        id={id} data={data} dragging={dragging} focused={showSingleOverlays} showComposer={showComposer}
+        result={result} originalPath={originalPath} originals={originals} resultIndex={resultIndex} results={results}
+        resultWidth={resultWidth} nodeWidth={nodeWidth} tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT} sliceGallery={sliceGallery} pickedSlice={pickedSlice}
+        emptyPreview={emptyPreview} compactEditTask={compactEditTask} smartEditTask={smartEditTask}
+        refs={refs} references={references} providers={providers} activeProvider={activeProvider}
+        modelName={modelName} inputSize={paintInputSize}
+        busy={busy} linkedTaskError={linkedTask?.error ?? undefined} onPreviewRotation={setRotationPreview} />}
     </div>
   )
-}
+}, areCanvasNodePropsEqual)
 
-function SpecialistNodeCard({ id, data }: NodeProps<Node<SpecialistNodeData>>) {
-  const { imageCache } = useWorkbench()
+const SpecialistNodeCard = memo(function SpecialistNodeCard({ id, data, selected, dragging }: NodeProps<Node<SpecialistNodeData>>) {
   const linked = data.linkedImagePaths ?? []
+  const compare = data.compareValue ?? 50
+  const sketchBoard = data.kind === 'sketch_board'
+  const comparison = data.kind === 'compare_slider'
+  const comfy = data.kind === 'comfy_flow'
+  const minimum = canvasNodeMinimumSize(data.kind)
+  const first = comparison ? linked[0] : undefined
+  const second = comparison ? linked[1] : undefined
+  const firstPreview = useWorkbench(state => first ? (state.canvasPreviewCache[first]?.url ?? state.imageCache[first]) : undefined)
+  const secondPreview = useWorkbench(state => second ? (state.canvasPreviewCache[second]?.url ?? state.imageCache[second]) : undefined)
+  const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const compareCount = Math.min(linked.length, 2)
+  const compareLoaded = !!(first && second && firstPreview && secondPreview)
+  const compareHint = compareLoaded ? '拖动中间滑块对比' : '连接两张图片后开始对比'
+  useEffect(() => {
+    if (first) void ensureCanvasPreview(first)
+    if (second) void ensureCanvasPreview(second)
+  }, [ensureCanvasPreview, first, second])
+
+  if (!sketchBoard && !comparison && !comfy) {
+    return <AdvancedNodeCard id={id} data={data as unknown as Parameters<typeof AdvancedNodeCard>[0]['data']}
+      selected={selected} dragging={dragging} />
+  }
 
   return (
-    <div className="xm-node specialist-node-card">
-      <Handle
+    <div className={`nx-node specialist-node-card canvas-kind-${data.kind} ${sketchBoard ? 'sketch-node-card' : ''}`}>
+      <ArchivedConnectionPorts data={data} />
+      {!sketchBoard && <Handle
         type="target"
         position={Position.Left}
         id="image"
-        style={{ top: '40%' }}
+        style={{ top: '50%' }}
         className="xm-handle"
-      />
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="prompt"
-        style={{ top: '70%' }}
-        className="xm-handle"
-      />
+      />}
 
-      <div className="xm-node-header">
-        <span>
-          {data.icon} {data.title}
-        </span>
+      {!comfy && <div className="nx-node-header">
+        {comparison ? <div className="canvas-compare-meta">
+          <span><IconImageTool tool="compare" size={13} />已连接 {compareCount}/2 张图片</span><span>{compareHint}</span>
+        </div> : <span>{!sketchBoard && data.icon} {data.title}</span>}
         <button
           type="button"
           className="node-close nodrag"
+          aria-label={comparison || sketchBoard ? `删除${data.title}节点` : undefined}
           onClick={() => data.onDelete?.(id)}
         >
-          ×
+          {comparison || sketchBoard ? <IconTrash size={11} /> : '×'}
         </button>
-      </div>
+      </div>}
 
-      <div className="muted">{data.subtitle}</div>
-
-      {data.kind === 'compare_slider' && linked.length >= 2 ? (
-        <div className="nodrag stack">
-          <div className="thumb-row">
-            {linked.slice(0, 2).map((p, idx) =>
-              imageCache[p] ? (
-                <img key={p} src={imageCache[p]} alt={`对比${idx + 1}`} className="thumb" />
-              ) : null,
-            )}
+      {sketchBoard ? (
+        <CanvasSketchBoard sketch={data.sketch} outputPath={data.path} onChange={(patch) => data.onChange?.(id, patch)} />
+      ) : comfy ? (
+        <CanvasComfyNode data={data} images={linked} canDragImage={data.canDragImage} onDelete={() => data.onDelete?.(id)}
+          latestComfyResult={data.latestComfyResult} onBeginComfyResult={data.onBeginComfyResult}
+          onUpdateComfyResult={data.onUpdateComfyResult} registerComfyRetry={data.registerComfyRetry}
+          onChange={(patch) => data.onChange?.(id, { ...patch }, 'workflowId' in patch)} />
+      ) : comparison ? (
+        <div className="nodrag nopan canvas-node-tools">
+          {compareLoaded && first && second && firstPreview && secondPreview
+            ? <CanvasImageComparison first={firstPreview} second={secondPreview} value={compare}
+              onChange={compareValue => data.onChange?.(id, { compareValue })} />
+            : data.importedMedia?.length ? <CanvasImportedGallery media={data.importedMedia} canDrag={data.canDragImage} />
+              : <div className="canvas-compare-empty muted">
+                <span className="canvas-compare-symbol"><IconImageTool tool="compare" size={21} /></span>
+                <strong>{second ? '正在读取两张图片…' : compareHint}</strong>
+                {compareCount < 2 && <span>还需 {2 - compareCount} 张图片</span>}
+                <div className="canvas-compare-empty-sources">{[first, second].map((path, index) =>
+                  <div key={index}>{path ? <NodeImage path={path} label={`第 ${index + 1} 张图片`} /> : <IconImage size={19} />}
+                    <small>第 {index + 1} 张图片</small></div>)}</div>
+              </div>}
+          {compareLoaded && <div className="canvas-compare-sources">{[first, second].map((path, index) => <div key={index}>
+            {path ? <NodeImage path={path} label={`图 ${index + 1}`} /> : <IconImage size={20} />}
+            <span><strong>图 {index + 1}</strong><small title={path}>{path ? fileName(path) : '待接入图片'}</small></span>
+          </div>)}</div>}
+          <div className="canvas-compare-footer">
+            <span className="muted">已连接 {compareCount}/2 张图片</span>
+            {compareLoaded && first && second && firstPreview && secondPreview ?
+              <CanvasComparisonPreview first={{ path: first, url: firstPreview }} second={{ path: second, url: secondPreview }} />
+              : <span>{compareHint}</span>}
           </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={data.compareValue ?? 50}
-            onChange={(e) =>
-              data.onChange?.(id, { compareValue: Number(e.target.value) })
-            }
-          />
         </div>
-      ) : (
-        <textarea
-          className="nodrag gray-box"
-          rows={3}
-          value={data.note ?? ''}
-          onChange={(e) => data.onChange?.(id, { note: e.target.value })}
-          placeholder={`配置「${data.title}」节点的参数、镜头或表格数据，将自动传递到下游绘画节点…`}
-        />
-      )}
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="prompt"
-        style={{ top: '45%' }}
-        className="xm-handle"
-      />
-      <Handle
+      ) : null}
+      {selected && minimum && data.onFirstResize && data.onSizeChange &&
+        <CanvasNodeResize id={id} minimum={minimum} horizontal={sketchBoard}
+          onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
+      {!comparison && <Handle
         type="source"
         position={Position.Right}
         id="image"
-        style={{ top: '75%' }}
-        className="xm-handle"
-      />
+        style={{ top: '50%' }}
+        className={`xm-handle ${(comfy && !data.hasComfyOutput) || (sketchBoard && !data.path) ? 'canvas-comfy-unfilled-output' : ''}`}
+      />}
     </div>
   )
-}
+}, areCanvasNodePropsEqual)
 
-function StoryboardGroupCard({
+const StoryboardScreenPreviewImage = memo(function StoryboardScreenPreviewImage({ path, headline, subline, canDrag }: {
+  path?: string; headline: string; subline: string; canDrag?: boolean
+}) {
+  const preview = useWorkbench(state => path ? state.canvasPreviewCache[path] : undefined)
+  const fallback = useWorkbench(state => path ? state.imageCache[path] : undefined)
+  const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const url = preview?.url ?? fallback
+  useEffect(() => { if (path) void ensureCanvasPreview(path) }, [path, ensureCanvasPreview])
+  if (path && url) {
+    return <img src={url} alt={headline} draggable={false} decoding="async" data-canvas-image={canDrag ? path : undefined} />
+  }
+  return (
+    <div className="sb-placeholder">
+      <strong>{headline}</strong>
+      <small>{subline}</small>
+    </div>
+  )
+})
+
+const StoryboardGroupCard = memo(function StoryboardGroupCard({
   id,
   data,
 }: NodeProps<Node<StoryboardNodeData>>) {
-  const { tasks, imageCache } = useWorkbench()
+  const tasks = useWorkbench(state => state.tasks)
   const screens = data.screens ?? []
+  const action = useNodeAction()
+  const results = screens.flatMap(screen => tasks.find(task => task.id === screen.taskId)?.resultPaths ?? [])
 
   function addScreen() {
     const nextIdx = screens.length + 1
@@ -995,7 +2472,7 @@ function StoryboardGroupCard({
   }
 
   return (
-    <div className="xm-node storyboard-card">
+    <div className="nx-node storyboard-card">
       <Handle
         type="target"
         position={Position.Left}
@@ -1019,14 +2496,19 @@ function StoryboardGroupCard({
         <button
           type="button"
           className="sb-tool-btn"
-          onClick={() => window.alert('已导出当前组分屏图片到输出目录')}
+          disabled={!results.length || action.busy}
+          onClick={() => void action.run(async () => { await api.saveCanvasFiles(results) })}
         >
           ↓ 下载
         </button>
         <button
           type="button"
           className="sb-tool-btn"
-          onClick={() => window.alert('已按顺序纵向拼接为完整详情长图')}
+          disabled={!results.length || action.busy}
+          onClick={() => void action.run(async () => {
+            const path = await api.editCanvasImage({ operation: 'grid', sources: results, columns: 1 })
+            await api.saveCanvasFiles([path])
+          })}
         >
           ◫ 拼接
         </button>
@@ -1038,6 +2520,7 @@ function StoryboardGroupCard({
           🗑️ 删除
         </button>
       </div>
+      <NodeError error={action.error} />
 
       <div className="storyboard-grid nodrag">
         {screens.map((sc, idx) => {
@@ -1045,21 +2528,14 @@ function StoryboardGroupCard({
           const firstImg = linked?.resultPaths[0]
           const statusText = linked
             ? STATUS_LABEL[linked.status]
-            : '• 已完成'
+            : '待生成'
 
           return (
             <div key={sc.code + idx} className="sb-screen-card">
               <div className="sb-screen-preview">
                 <span className="sb-code-badge">{sc.code}</span>
-                <span className="sb-state-badge">• 已完成</span>
-                {firstImg && imageCache[firstImg] ? (
-                  <img src={imageCache[firstImg]} alt={sc.headline} />
-                ) : (
-                  <div className="sb-placeholder">
-                    <strong>{sc.headline}</strong>
-                    <small>{sc.subline}</small>
-                  </div>
-                )}
+                <span className="sb-state-badge">{statusText}</span>
+                <StoryboardScreenPreviewImage path={firstImg} headline={sc.headline} subline={sc.subline} canDrag={data.canDragImage} />
               </div>
 
               <div className="sb-screen-meta">
@@ -1092,7 +2568,7 @@ function StoryboardGroupCard({
         })}
       </div>
 
-      <div className="xm-node-foot row between">
+      <div className="nx-node-foot row between">
         <span>分屏策划组 · 共 {screens.length} 屏</span>
         <span>长图拼接：先把每屏宽度统一为 790px</span>
       </div>
@@ -1106,102 +2582,649 @@ function StoryboardGroupCard({
       />
     </div>
   )
+}, areCanvasNodePropsEqual)
+
+function CanvasSingleCutoutStatus({ startedAt, preparing }: { startedAt: number; preparing: boolean }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  return <div className="canvas-group-cutout-status canvas-single-cutout-status" role="status">
+    <strong><i aria-hidden="true" />{preparing ? '准备本地抠图模型' : '正在去背景'}</strong>
+    <small aria-hidden="true">已用时 {seconds} 秒</small>
+    <progress aria-label="去背景处理进度" />
+  </div>
 }
 
-const DEFAULT_NODES: Node[] = [
-  {
-    id: 'upload-1',
-    type: 'uploadNode',
-    position: { x: 40, y: 70 },
-    data: { path: '', label: '' },
-  },
-  {
-    id: 'chat-1',
-    type: 'chatNode',
-    position: { x: 380, y: 60 },
-    data: {
-      title: '智能对话',
-      systemPrompt: '设定身份、规则和输出格式',
-      userPrompt: '',
-      outputText: '',
-      downstreamMode: 'text_and_image',
-      providerId: '',
-      model: '',
-    },
-  },
-  {
-    id: 'paint-1',
-    type: 'paintNode',
-    position: { x: 860, y: 120 },
-    data: {
-      title: '绘画',
-      subtitle: '使用模型生成或编辑图片',
-      providerId: '',
-      model: '',
-      size: '1024x1024',
-      n: 1,
-      extraPrompt: '',
-    },
-  },
-]
+function useStableNodes(nodes: Node[], same: (a: Node, b: Node) => boolean): Node[] {
+  const [stable, setStable] = useState(nodes)
+  const unchanged = stable === nodes
+    || (stable.length === nodes.length && stable.every((item, index) => item === nodes[index] || same(item, nodes[index])))
+  if (!unchanged) {
+    setStable(nodes)
+    return nodes
+  }
+  return stable
+}
 
-const DEFAULT_EDGES: Edge[] = [
-  {
-    id: 'e-upload-chat',
-    type: 'removable',
-    source: 'upload-1',
-    sourceHandle: 'image',
-    target: 'chat-1',
-    targetHandle: 'image',
-  },
-  {
-    id: 'e-chat-paint',
-    type: 'removable',
-    source: 'chat-1',
-    sourceHandle: 'prompt',
-    target: 'paint-1',
-    targetHandle: 'prompt',
-  },
-]
+function sameContentNode(a: Node, b: Node): boolean {
+  return a.id === b.id && a.type === b.type && a.data === b.data && a.parentId === b.parentId && a.hidden === b.hidden
+}
 
-function CanvasStageInner() {
-  const {
-    providers,
-    tasks,
-    prompts,
-    canvases,
-    refreshTasks,
-    refreshCanvases,
-    createCanvas,
-    renameCanvas,
-    deleteCanvas,
-    runMultimodalChat,
-  } = useWorkbench()
+function sameStructuralNode(a: Node, b: Node): boolean {
+  return sameContentNode(a, b)
+    && a.width === b.width
+    && a.height === b.height
+    && a.style === b.style
+    && a.className === b.className
+}
 
+const CanvasZoomControls = memo(function CanvasZoomControls() {
   const reactFlow = useReactFlow()
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(DEFAULT_NODES)
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(DEFAULT_EDGES)
+  const zoom = useStore((state) => state.transform[2])
+  const zoomPercent = Math.round(zoom * 100)
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="缩小"
+        disabled={zoom <= MIN_CANVAS_ZOOM}
+        onClick={() => void reactFlow.zoomOut()}
+      >
+        −
+      </button>
+      <input
+        type="range"
+        aria-label="画布缩放"
+        aria-valuetext={`${zoomPercent}%`}
+        title={`${zoomPercent}%`}
+        min={MIN_CANVAS_ZOOM * 100}
+        max={MAX_CANVAS_ZOOM * 100}
+        value={zoomPercent}
+        onChange={(event) => void reactFlow.zoomTo(event.currentTarget.valueAsNumber / 100)}
+      />
+      <button
+        type="button"
+        aria-label="放大"
+        disabled={zoom >= MAX_CANVAS_ZOOM}
+        onClick={() => void reactFlow.zoomIn()}
+      >
+        +
+      </button>
+    </>
+  )
+})
 
-  const [showListModal, setShowListModal] = useState(false)
-  const [showPickerModal, setShowPickerModal] = useState(false)
-  const [showShortcutsModal, setShowShortcutsModal] = useState(false)
-  const [showLogsModal, setShowLogsModal] = useState(false)
-  const [showFavoritesModal, setShowFavoritesModal] = useState(false)
-  const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null)
-  const [newTitle, setNewTitle] = useState('')
-  const [zoomPercent, setZoomPercent] = useState(100)
-  const loadedRef = useRef(false)
+function CanvasStageInner({ canvas, initialGraph, onBack }: {
+  canvas: CanvasProject
+  initialGraph: CanvasGraph
+  onBack: () => void
+}) {
+  const canvasGridStyle = useWorkbench((state) => state.canvasGridStyle)
+  const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)
+  const providers = useWorkbench((state) => state.providers)
+  const tasks = useWorkbench((state) => state.tasks)
+  const refreshTasks = useWorkbench((state) => state.refreshTasks)
+  const runMultimodalChat = useWorkbench((state) => state.runMultimodalChat)
+  const pushToast = useWorkbench((state) => state.pushToast)
+
+  const imageProviders = useMemo(() => providers.filter(supportsImageTasks), [providers])
+  const reactFlow = useReactFlow()
+  const stageRef = useRef<HTMLDivElement>(null)
+  const topToolbar = useRef<HTMLDivElement>(null)
+  const bottomToolbar = useRef<HTMLDivElement>(null)
+  const addNodeOrb = useRef<HTMLButtonElement>(null)
+  const [composerInsets, setComposerInsets] = useState(DEFAULT_COMPOSER_INSETS)
+  const [ocrSource, setOcrSource] = useState<{ id: string; path: string }>()
+  const [smartEditSource, setSmartEditSource] = useState<{ id: string; path: string }>()
+  const [layerDialog, setLayerDialog] = useState<{ source: CanvasLayerSource; jobId?: string }>()
+  const [sliceSource, setSliceSource] = useState<{ id: string; path: string }>()
+  const [imageSelection, setImageSelection] = useState<{
+    nodeId: string; paths: string[]; limit: number; apply: (paths: string[]) => void; media: CanvasSelectionMedia
+  }>()
+  const imageSelectionRef = useRef(imageSelection)
+  imageSelectionRef.current = imageSelection
+  const [selectingLocalFiles, setSelectingLocalFiles] = useState(false)
+  const groupCutoutRunning = useRef(false)
+  const [groupCutout, setGroupCutout] = useState<{ total: number; processed?: number; single?: boolean; startedAt: number }>()
+  const groupCutoutBusy = !!groupCutout
+  const openImageSelection = useCallback((
+    nodeId: string, paths: string[], limit: number, apply: (paths: string[]) => void, media: CanvasSelectionMedia = 'image',
+  ) => {
+    setImageSelection({ nodeId, paths, limit, apply, media })
+    stageRef.current?.focus({ preventScroll: true })
+  }, [])
+  useEffect(() => { stageRef.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    const stage = stageRef.current
+    const top = topToolbar.current
+    const bottom = bottomToolbar.current
+    const orb = addNodeOrb.current
+    if (!stage || !top || !bottom || !orb) return
+    const measure = () => {
+      const rect = stage.getBoundingClientRect()
+      const next = {
+        top: Math.ceil(top.getBoundingClientRect().bottom - rect.top) + 8,
+        bottom: Math.ceil(rect.bottom - bottom.getBoundingClientRect().top) + 8,
+        right: Math.ceil(rect.right - orb.getBoundingClientRect().left) + 8,
+      }
+      setComposerInsets(current => current.top === next.top && current.bottom === next.bottom && current.right === next.right ? current : next)
+    }
+    const observer = new ResizeObserver(measure)
+    for (const element of [stage, top, bottom, orb]) observer.observe(element)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+  const initialNodes = useMemo(() => fitCanvasGroups(initialGraph.nodes), [initialGraph])
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(initialNodes)
+  const openImageOcr = useCallback((id: string, path: string) => {
+    setOcrSource({ id, path })
+    setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node))
+  }, [setNodes])
+  const openSmartEdit = useCallback((id: string, path: string) => setSmartEditSource({ id, path }), [])
+  const openLongSlices = useCallback((id: string, path: string) => setSliceSource({ id, path }), [])
+  const nodePlacement = useRef(new Map<string, XYPosition>())
+  const lastCanvasPointer = useRef<XYPosition | null>(null)
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialGraph.edges)
+  const graphRef = useRef<CanvasGraph>({ nodes, edges })
+  useEffect(() => { graphRef.current = { nodes, edges } }, [nodes, edges])
+  useEffect(() => {
+    if (nodes.some(node => node.dragging || node.resizing)) return
+    const fitted = fitCanvasGroups(nodes)
+    if (fitted !== nodes) setNodes(fitted)
+  }, [nodes, setNodes])
+  const { record, undo, redo, canUndo, canRedo } = useCanvasUndo({ nodes, edges }, (graph) => {
+    setNodes(graph.nodes.map(({ dragging: _dragging, ...node }) => ({
+      ...node, data: { ...node.data, running: false },
+    })))
+    setEdges(graph.edges)
+  })
+  const recordEdit = useCallback((key?: string) => record(graphRef.current, key), [record])
+  const comfyRetries = useRef(new Map<string, (id: string) => void>())
+
+  useEffect(() => {
+    if (!requestedComfyWorkflow || useWorkbench.getState().requestedComfyWorkflow !== requestedComfyWorkflow) return
+    const stage = stageRef.current
+    if (!stage) return
+    const bounds = stage.getBoundingClientRect()
+    const center = reactFlow.screenToFlowPosition({ x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 })
+    const position = { x: center.x - 215, y: center.y - 205 }
+    const current = graphRef.current.nodes
+    const neighbors = current.filter(node => !node.hidden).map(node => {
+      const origin = canvasNodePosition(node, current)
+      const width = node.measured?.width ?? node.width ?? 430
+      const height = node.measured?.height ?? node.height ?? 410
+      return { ...origin, width, height }
+    }).filter(node => node.y < position.y + 434 && node.y + node.height > position.y - 24)
+      .sort((a, b) => a.x - b.x)
+    for (const node of neighbors) {
+      if (node.x < position.x + 454) position.x = Math.max(position.x, node.x + node.width + 30)
+    }
+    const node = comfyCanvasNode(requestedComfyWorkflow, position)
+    useWorkbench.setState({ requestedComfyWorkflow: undefined })
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), { ...node, selected: true }])
+    const end = reactFlow.flowToScreenPosition({ x: position.x + 430, y: position.y + 410 })
+    if (end.x > bounds.right - 24 || end.y > bounds.bottom - 42) {
+      void reactFlow.fitBounds({ ...position, width: 430, height: 410 }, { padding: 0.25 })
+    }
+    stage.focus({ preventScroll: true })
+  }, [requestedComfyWorkflow, reactFlow, recordEdit, setNodes])
+
+  const measureNewNodes = useCallback((changes: NodeChange<Node>[]) => {
+    let hasPendingPlacement = false
+    for (const change of changes) {
+      if (change.type === 'remove') nodePlacement.current.delete(change.id)
+      else if (change.type === 'dimensions' && change.dimensions && nodePlacement.current.has(change.id)) {
+        hasPendingPlacement = true
+      }
+    }
+    if (!hasPendingPlacement) {
+      onNodesChange(changes)
+      return
+    }
+    const positions: NodeChange<Node>[] = []
+    const bounds = stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect()
+    if (bounds) {
+      const zoom = reactFlow.getZoom()
+      for (const change of changes) {
+        if (change.type !== 'dimensions' || !change.dimensions) continue
+        const origin = nodePlacement.current.get(change.id)
+        if (!origin) continue
+        nodePlacement.current.delete(change.id)
+        const center = reactFlow.flowToScreenPosition(origin)
+        const { width, height } = change.dimensions
+        const x = Math.max(bounds.left + 12, Math.min(center.x - width * zoom / 2, bounds.right - width * zoom - 12))
+        const y = Math.max(bounds.top + composerInsets.top,
+          Math.min(center.y - height * zoom / 2, bounds.bottom - height * zoom - composerInsets.bottom))
+        positions.push({ id: change.id, type: 'position', position: reactFlow.screenToFlowPosition({ x, y }) })
+      }
+    }
+    onNodesChange(positions.length ? [...changes, ...positions] : changes)
+  }, [composerInsets, onNodesChange, reactFlow])
+
+  const setNodeSize = useCallback((id: string, width: number, height: number) => {
+    recordEdit(`${id}:size`)
+    measureNewNodes([{ id, type: 'dimensions', dimensions: { width, height }, setAttributes: true }])
+  }, [measureNewNodes, recordEdit])
+
+  const [showWorkflows, setShowWorkflows] = useState(false)
+  const [picker, setPicker] = useState<{ position: XYPosition; anchored: boolean; anchor?: XYPosition; connection?: {
+    nodeId: string; handleId: string | null; type: 'source' | 'target'
+  } } | null>(null)
+  const pickerPanel = useRef<HTMLDivElement>(null)
+  const [pickerPanelSize, setPickerPanelSize] = useState({ width: 0, height: 0 })
+  const [showShortcuts, setShowShortcuts] = useState(false)
+  const shortcutId = useId()
+  const shortcutRef = useRef<HTMLElement>(null)
+  const shortcutTrigger = useRef<HTMLButtonElement>(null)
+  const logDialog = useRef<HTMLDialogElement>(null)
+  const [showFavorites, setShowFavorites] = useState(false)
+  const favoritesRef = useRef<HTMLElement>(null)
+  const favoritesActions = useRef<{ saveImage: (path: string) => Promise<void> }>(null)
+  const favoritesTrigger = useRef<HTMLButtonElement>(null)
+  const favoritesId = useId()
+  useEffect(() => {
+    if (!showShortcuts) return
+    shortcutRef.current?.querySelector('button')?.focus({ preventScroll: true })
+    function dismissOnOutsideClick(event: globalThis.PointerEvent) {
+      if (!(event.target instanceof Node) ||
+        shortcutRef.current?.contains(event.target) ||
+        shortcutTrigger.current?.contains(event.target)) return
+      setShowShortcuts(false)
+    }
+    document.addEventListener('pointerdown', dismissOnOutsideClick, true)
+    return () => document.removeEventListener('pointerdown', dismissOnOutsideClick, true)
+  }, [showShortcuts])
+  const [showMap, setShowMap] = useState(false)
+  const [showPromptQuick, setShowPromptQuick] = useState(false)
+  const [collabOpen, setCollabOpen] = useState(false)
+  const [collabModalOpen, setCollabModalOpen] = useState(false)
+  const [agentOpen, setAgentOpen] = useState(false)
+  const [networkOpen, setNetworkOpen] = useState(false)
+  const [snapGrid, setSnapGrid] = useState(false)
+  const [followDownstream, setFollowDownstream] = useState(false)
+  const dragOriginRef = useRef<{ id: string; x: number; y: number } | null>(null)
+  const [returning, setReturning] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const runningNodes = useRef(new Set<string>())
+  const eraser = useRef<{ x: number; y: number; ids: Set<string> } | null>(null)
+  const boxSelection = useRef<{ start: XYPosition; subtract: boolean } | null>(null)
+  const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
+  const [dropHoverGroupId, setDropHoverGroupId] = useState<string | null>(null)
+  const altDrag = useRef<{
+    nodes: Node[]
+    start: XYPosition
+    includeInputs: boolean
+    copyOrigins?: Map<string, XYPosition>
+  } | null>(null)
+  const suppressCopyContextMenu = useRef(false)
+  const imageDrag = useRef<{
+    path: string
+    source: 'canvas' | 'library'
+    start: XYPosition
+    active: boolean
+    capturesPointer: boolean
+    dropRect: DOMRect | null
+    flowRect: DOMRect | null
+    overLibrary: boolean
+  } | null>(null)
+  const dragPreviewRef = useRef<HTMLDivElement>(null)
+  const [dragOverLibrary, setDragOverLibrary] = useState(false)
+  const contentNodes = useStableNodes(nodes, sameContentNode)
+  const structuralNodes = useStableNodes(nodes, sameStructuralNode)
+  const isAnyNodeInteracting = nodes.some(node => node.dragging || node.resizing)
+  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
+  const taskByIdRef = useRef(taskById)
+  taskByIdRef.current = taskById
+  const cloneRuns = useMemo(() => {
+    const batches = new Map<string, CloneRunState>()
+    for (const node of contentNodes) {
+      const data = node.data as UploadNodeData
+      if (node.type === 'uploadNode' && data.cloneBatch?.jobs?.length) {
+        batches.set(node.id, cloneRunState(data.cloneBatch, taskById, Boolean(data.running), data.resultReplacements))
+      }
+    }
+    const sources = new Map<string, { id: string; run: CloneRunState }>()
+    for (const edge of edges) {
+      const run = batches.get(edge.target)
+      if (run && edge.sourceHandle === 'image' && edge.targetHandle === 'image' &&
+        run.startedAt >= (sources.get(edge.source)?.run.startedAt ?? 0)) sources.set(edge.source, { id: edge.target, run })
+    }
+    return { batches, sources }
+  }, [contentNodes, edges, taskById])
+  useEffect(() => {
+    const completed = [...cloneRuns.batches].filter(([, run]) => run.state === 'succeeded' && !run.pending)
+    const finished = completed.filter(([id]) => (graphRef.current.nodes.find(node => node.id === id)?.data as UploadNodeData)?.cloneBatch?.finishedAt === undefined)
+    if (!finished.length) return
+    const byId = new Map(finished)
+    setNodes(nodes => nodes.map(node => {
+      const run = byId.get(node.id)
+      const { cloneBatch: batch, resultReplacements } = node.data as UploadNodeData
+      if (!run || !batch || batch.finishedAt !== undefined) return node
+      const paths = [...new Set(run.rows.flatMap(row => row.task?.resultPaths.map(path => resultReplacements?.[path] ?? path) ?? []))]
+      if (!paths.length) return node
+      const items = paths.map(path => ({ path, label: fileName(path) }))
+      return { ...node, data: {
+        ...node.data, ...items[0], uploadImages: items.length > 1 ? items : undefined,
+        cloneBatch: { ...batch, finishedAt: run.finishedAt },
+      } }
+    }))
+  }, [cloneRuns, setNodes])
+  const comfyResults = useMemo(() => {
+    const byId = new Map(contentNodes.map(node => [node.id, node]))
+    const latest = new Map<string, Node<PaintNodeData>>()
+    const finished = new Map<string, Node<PaintNodeData>>()
+    const origins = new Map<string, string>()
+    const waiting = new Set<string>()
+    for (const edge of edges) {
+      if (edge.sourceHandle !== 'image' || edge.targetHandle !== 'image' || byId.get(edge.source)?.data.kind !== 'comfy_flow') continue
+      const node = byId.get(edge.target) as Node<PaintNodeData> | undefined
+      const outcome = node?.data.comfyOutcome
+      if (!node || !outcome) continue
+      origins.set(node.id, edge.source)
+      if (outcome.phase === 'waiting') waiting.add(node.id)
+      if ((latest.get(edge.source)?.data.comfyOutcome?.startedAt ?? 0) <= outcome.startedAt) latest.set(edge.source, node)
+      if (outcome.phase === 'finished' && outcome.paths.length &&
+        (finished.get(edge.source)?.data.comfyOutcome?.startedAt ?? 0) <= outcome.startedAt) finished.set(edge.source, node)
+    }
+    return { latest, finished, origins, waiting }
+  }, [contentNodes, edges])
+  const retouchRuns = useMemo(() => {
+    const byId = new Map(contentNodes.map(node => [node.id, node]))
+    const runs = new Map<string, RetouchResultState[]>()
+    for (const node of contentNodes) {
+      if (node.data.kind === 'product_retouch' && node.data.retouchRunId) runs.set(node.id, [])
+    }
+    for (const edge of edges) {
+      const run = runs.get(edge.source)
+      if (!run || edge.sourceHandle !== 'image' || (edge.targetHandle !== 'image' && edge.targetHandle !== 'paint-input')) continue
+      const target = byId.get(edge.target)
+      const data = target?.data as PaintNodeData | undefined
+      if (target?.type !== 'paintNode' || !data || data.retouchRunId !== byId.get(edge.source)?.data.retouchRunId) continue
+      const task = taskById.get(data.lastTaskId ?? '')
+      const paths = task?.resultPaths.map(path => data.resultReplacements?.[path] ?? path) ?? []
+      const error = paintSubmissionError(data) || task?.error || (task?.status === 'succeeded' && !paths.length ? '任务未返回图片' : undefined)
+      const status = data.running ? 'submitting' : error ? 'failed' : task?.status ?? 'queued'
+      run.push({ paths, error, status })
+    }
+    return runs
+  }, [contentNodes, edges, taskById])
+  const imagePathsByNode = useMemo(() => new Map(contentNodes.map((node) => {
+    const cloneBatch = cloneRuns.batches.get(node.id)
+    if (cloneBatch && (node.data as UploadNodeData).cloneBatch?.finishedAt === undefined) {
+      const paths = cloneBatch.rows.flatMap(row => row.paths)
+      const selected = (node.data as UploadNodeData).uploadSelection?.find(path => paths.includes(path))
+      return [node.id, selected ? [selected] : paths.slice(0, 1)]
+    }
+    if (node.type === 'uploadNode' || node.type === 'assetNode') {
+      const path = canvasUploadOutput(node.data, 'image')
+      return [node.id, path ? [path] : []]
+    }
+    if (node.data.kind === 'sketch_board') {
+      const path = (node.data as UploadNodeData).path
+      return [node.id, path && canvasFileKind(path) === 'image' ? [path] : []]
+    }
+    const comfy = node.data.kind === 'comfy_flow' ? comfyResults.finished.get(node.id)?.data : node.data as PaintNodeData
+    if (comfy?.comfyOutcome?.phase === 'finished') {
+      return [node.id, comfy.comfyOutcome.paths.map(path => comfy.resultReplacements?.[path] ?? path)]
+    }
+    if (node.data.kind === 'comfy_flow') return [node.id, (node.data as CanvasComfyData).resultPaths ?? []]
+    const retouchRun = retouchRuns.get(node.id)
+    if (retouchRun) return [node.id, retouchRun.flatMap(result => result.paths)]
+    const clone = node.data.kind === 'one_click_clone' && cloneRuns.sources.get(node.id)
+    if (clone) {
+      const paths = clone.run.rows.flatMap(row => row.paths)
+      const output = contentNodes.find(item => item.id === clone.id)
+      return [node.id, paths.length || !output ? paths : canvasUploadImages(output.data).map(item => item.path)]
+    }
+    if (node.data.kind === 'batch_gen' || node.type === 'storyboardNode') {
+      const screens = (node.data as StoryboardNodeData).screens ?? []
+      const loop = (node.data.batchLoopTasks as BatchLoopTask[] | undefined) ?? []
+      return [node.id, [...new Set([...screens, ...loop].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
+    }
+    const aiFusion = node.data.kind === 'local_fusion' && node.data.fusionMode === '双图细节修复'
+    const localFusion = node.data.kind === 'local_fusion' && !aiFusion
+    if (Array.isArray(node.data.activeTaskIds)) {
+      const generated = node.data.activeTaskIds.flatMap(id => taskById.get(String(id))?.resultPaths ?? [])
+      if (generated.length && !localFusion) return [node.id, generated]
+    }
+    const task = taskById.get(String(node.data.lastTaskId ?? ''))
+    if (task?.resultPaths.length && !localFusion) {
+      const replacements = (node.data as PaintNodeData).resultReplacements
+      return [node.id, task.resultPaths.map(path => replacements?.[path] ?? path)]
+    }
+    const replacements = (node.data as PaintNodeData).resultReplacements
+    const slices = (node.data as PaintNodeData).gridSlices
+    if (slices?.length) return [node.id, slices.map(path => replacements?.[path] ?? path)]
+    if (!aiFusion && typeof node.data.resultPath === 'string' && canvasFileKind(node.data.resultPath) === 'image') {
+      return [node.id, [replacements?.[node.data.resultPath] ?? node.data.resultPath]]
+    }
+    const imported = (node.data.importedMedia as ImportedMedia[] | undefined) ?? []
+    return [node.id, imported.flatMap((media) =>
+      media.path && media.previewPath ? [replacements?.[media.path] ?? media.path] : [],
+    )]
+  })), [contentNodes, taskById, retouchRuns, comfyResults, cloneRuns])
+  const imagePathsByNodeRef = useRef(imagePathsByNode)
+  imagePathsByNodeRef.current = imagePathsByNode
+  const canvasImages = useMemo(() => Array.from(new Set(
+    Array.from(imagePathsByNode.values()).flat(),
+  )).map((path) => ({ path, label: path.split(/[\\/]/).pop() ?? path })), [imagePathsByNode])
+  const canvasTasks = useMemo(() => {
+    const ids = new Set<string>()
+    for (const node of contentNodes) {
+      if (typeof node.data.lastTaskId === 'string') ids.add(node.data.lastTaskId)
+      if (Array.isArray(node.data.taskIds)) {
+        for (const id of node.data.taskIds) if (typeof id === 'string') ids.add(id)
+      }
+      for (const job of (node.data as UploadNodeData).cloneBatch?.jobs ?? []) {
+        if (job.taskId) ids.add(job.taskId)
+      }
+      if (node.type === 'storyboardNode' || node.data.kind === 'batch_gen') {
+        for (const screen of (node.data as StoryboardNodeData).screens ?? []) {
+          if (screen.taskId) ids.add(screen.taskId)
+        }
+      }
+    }
+    return tasks.filter((task) => ids.has(task.id) && !task.canvasLogHidden)
+  }, [contentNodes, tasks])
+  const savedGraph = useRef<string | null>(null)
+  if (savedGraph.current === null) savedGraph.current = serializeCanvasGraph(initialNodes, initialGraph.edges)
+  const pendingSave = useRef(Promise.resolve())
+
+  const saveGraph = useCallback((json: string) => {
+    const save = pendingSave.current.then(async () => {
+      if (json === savedGraph.current) return
+      await api.updateCanvasGraph(canvas.id, json)
+      savedGraph.current = json
+    })
+    pendingSave.current = save.catch(() => {})
+    return save
+  }, [canvas.id])
+
+  const addCanvasFiles = useCallback((paths: string[], position: XYPosition, { replaceId, groupId, labels, groupUploads, center }:
+    { replaceId?: string; groupId?: string; labels?: string[]; groupUploads?: boolean; center?: boolean } = {}) => {
+    if (!paths.length) return
+    const picked = paths.map((path, i) => ({ path, label: labels?.[i] || fileName(path) }))
+    const files = groupUploads ? [...new Map(picked.map(item => [item.path, item])).values()] : picked
+    const galleryId = groupUploads && files.length > 1 ? crypto.randomUUID() : undefined
+    if (galleryId && center) nodePlacement.current.set(galleryId, position)
+    recordEdit()
+    setNodes((current) => {
+      const group = groupId ? current.find(node => node.id === groupId && node.type === 'group' && !node.data.collapsed) : undefined
+      if (group) {
+        const members = current.filter(node => node.parentId === group.id)
+        const offsetY = Math.max(0, ...members.map(node => node.position.y + (node.measured?.height ?? node.height ?? 300)))
+        const children = files.map((data): Node => ({
+          id: crypto.randomUUID(), type: 'uploadNode', parentId: group.id, position: { x: 0, y: 0 }, data,
+        }))
+        const { positions, size } = canvasGroupGrid(children)
+        return [...current.map(node => node.id === group.id ? {
+          ...node, selected: true, style: {
+            ...node.style, width: Math.max(Number(node.style?.width ?? EMPTY_GROUP_SIZE.width), size.width),
+            height: Math.max(Number(node.style?.height ?? EMPTY_GROUP_SIZE.height), size.height + offsetY),
+          },
+        } : { ...node, selected: false }), ...children.map(node => {
+          const { x, y } = positions.get(node.id)!
+          return { ...node, position: { x, y: y + offsetY } }
+        })]
+      }
+      const target = current.find(node => node.id === replaceId)
+      const previous = target && groupUploads ? canvasUploadItems(target.data) : []
+      const previousPaths = new Set(previous.map(item => item.path))
+      const added = files.filter(item => !previousPaths.has(item.path))
+      if (!added.length) return current
+      const items = [...previous, ...added]
+      const galleryData = groupUploads && items.length > 1 ? { ...items[0], uploadImages: items } : undefined
+      const replacements = current.map((node) => {
+        if (node.id !== target?.id) return { ...node, selected: false }
+        if (galleryData) return { ...node, selected: true,
+          width: previous.length > 1 ? node.width : undefined,
+          height: previous.length > 1 ? node.height : undefined,
+          data: { ...node.data, ...galleryData },
+        }
+        return {
+          ...node, selected: true, data: replaceUploadData(node, paths[0], labels?.[0]),
+          ...(canvasFileKind(paths[0]) !== canvasFileKind(String(node.data.path ?? '')) && { width: undefined, height: undefined }),
+        }
+      })
+      if (galleryId && galleryData && !target) return [...replacements, {
+        id: galleryId, type: 'uploadNode', position, data: { ...galleryData, uploadSelection: [] }, selected: true,
+      }]
+      const offset = galleryData ? files.length : target ? 1 : 0
+      return [...replacements, ...files.slice(offset).map((data, index): Node => ({
+        id: crypto.randomUUID(),
+        type: 'uploadNode',
+        position: { x: position.x + (index + offset) * 34, y: position.y + (index + offset) * 30 },
+        data,
+        selected: true,
+      }))]
+    })
+    const previous = replaceId && graphRef.current.nodes.find(node => node.id === replaceId)
+    if (previous && (!groupUploads || !previous.data.path)) {
+      const data = replaceUploadData(previous, paths[0], labels?.[0])
+      if (groupUploads && files.length > 1) data.uploadImages = files
+      const ports = canvasPorts({ type: previous.type, data })
+      setEdges(current => pruneUploadEdges(current, previous.id, ports))
+    }
+  }, [recordEdit, setNodes, setEdges])
+
+  const appendCanvasUploads = useCallback((id: string, paths: string[]) => {
+    const { nodes } = graphRef.current
+    const target = nodes.find(node => node.id === id)
+    if (target) addCanvasFiles(paths, canvasNodePosition(target, nodes), { replaceId: id, groupUploads: true })
+  }, [addCanvasFiles])
+
+  const importGroupImages = useCallback(async (id: string) => {
+    const paths = await api.pickImageFiles(true)
+    const group = graphRef.current.nodes.find(node => node.id === id && node.type === 'group')
+    if (group && paths.length) addCanvasFiles(paths, group.position, { groupId: group.id })
+  }, [addCanvasFiles])
+
+  const removeGroupBackground = useCallback(async (id: string, paths: string[], single = false) => {
+    if (groupCutoutRunning.current || !paths.length) return
+    groupCutoutRunning.current = true
+    const progress = { total: paths.length, single, startedAt: Date.now() }
+    setGroupCutout(progress)
+    const results: string[] = []
+    const errors: string[] = []
+    try {
+      await api.prepareCanvasBackground()
+      setGroupCutout({ ...progress, processed: 0 })
+      for (const [index, path] of paths.entries()) {
+        try { results.push(await api.removeCanvasBackground(path)) }
+        catch (error) { errors.push(`${fileName(path)}，${String(error)}`) }
+        setGroupCutout({ ...progress, processed: index + 1 })
+      }
+      const current = graphRef.current.nodes
+      const group = current.find(node => node.id === id && (single || node.type === 'group' || canvasUploadImages(node.data).length > 1))
+      if (group && results.length) {
+        const position = single
+          ? canvasResultPositionBeside(group, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 60)
+          : canvasNodePosition(group, current)
+        const offset = single ? 0 : (group.measured?.width ?? Number(group.style?.width ?? EMPTY_GROUP_SIZE.width)) + 62
+        addCanvasFiles(results, { x: position.x + offset, y: position.y })
+      }
+      if (errors.length) throw new Error(`已输出 ${results.length} 张，${errors.length} 张失败。 ${errors[0]}`)
+      if (group) pushToast({ title: single ? '已去除背景' : `已输出 ${results.length} 张透明图片`,
+        body: group.type === 'group' ? '结果已添加到分组右侧' : '结果已添加到图片卡右侧', tone: 'success' })
+    } finally {
+      groupCutoutRunning.current = false
+      setGroupCutout(undefined)
+    }
+  }, [addCanvasFiles, pushToast])
+
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return
+    const webview = getCurrentWebview()
+    let stopped = false
+    const listen = webview.onDragDropEvent(({ payload }) => {
+      if (stopped || payload.type !== 'drop') return
+      const stage = stageRef.current
+      const point = { x: payload.position.x / window.devicePixelRatio, y: payload.position.y / window.devicePixelRatio }
+      const target = document.elementFromPoint(point.x, point.y)
+      if (!stage || !target || !stage.contains(target) || !target.closest('.react-flow')) return
+      const paths = payload.paths.filter((path) => canvasFilePattern.test(path))
+      if (!paths.length) {
+        pushToast({ title: '无法导入素材', body: '请选择图片、影音、Office/WPS、PDF 或 XMind 文件', tone: 'error' })
+        return
+      }
+      const upload = target.closest('.upload-node-card, .canvas-uploaded-image, .canvas-document-card, .canvas-upload-gallery')?.closest<HTMLElement>('.react-flow__node')
+      const group = target.closest<HTMLElement>('.react-flow__node-group')
+      const imagesOnly = paths.every(path => canvasFileKind(path) === 'image')
+      const groupId = !upload && imagesOnly ? group?.dataset.id : undefined
+      const replaces = upload && !upload.querySelector('.canvas-upload-gallery') && paths.length === 1
+      addCanvasFiles(paths, reactFlow.screenToFlowPosition(point), { replaceId: upload?.dataset.id, groupId, groupUploads: !replaces })
+      setPicker(null)
+      stage.focus({ preventScroll: true })
+    })
+    void listen.catch((error) => console.error('Unable to listen for dropped files', error))
+    return () => {
+      stopped = true
+      void listen.then((unlisten) => unlisten(), () => {})
+    }
+  }, [addCanvasFiles, pushToast, reactFlow])
+
+  useEffect(() => {
+    if (isAnyNodeInteracting) return
+    const timer = window.setTimeout(() => {
+      const json = serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+      void saveGraph(json).then(() => setSaveError(''), (err) => setSaveError(String(err)))
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [nodes, edges, isAnyNodeInteracting, saveGraph])
+
+  useEffect(() => () => {
+    const json = serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+    void saveGraph(json).catch(console.error)
+  }, [saveGraph])
+
+  async function returnToWorkspace() {
+    setReturning(true)
+    try {
+      const json = serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+      await saveGraph(json)
+      onBack()
+    } catch (err) {
+      setSaveError(String(err))
+      setReturning(false)
+    }
+  }
 
   const nodeTypes = useMemo(
     () => ({
       uploadNode: UploadNodeCard,
       assetNode: UploadNodeCard,
       promptNode: PromptNodeCard,
+      layerOutputNode: LayerOutputCard,
       chatNode: ChatNodeCard,
       paintNode: PaintNodeCard,
       generatorNode: PaintNodeCard,
       storyboardNode: StoryboardGroupCard,
       specialistNode: SpecialistNodeCard,
+      group: GroupNodeCard,
+      archivedNode: ArchivedCanvasNode,
     }),
     [],
   )
@@ -1214,147 +3237,364 @@ function CanvasStageInner() {
   )
 
   const patchNodeData = useCallback(
-    (id: string, patch: Record<string, unknown>) => {
-      setNodes((curr) =>
-        curr.map((n) =>
-          n.id === id ? { ...n, data: { ...n.data, ...patch } } : n,
-        ),
-      )
+    (id: string, patch: Record<string, unknown> | ((data: Node['data']) => Node['data']), undoable = true) => {
+      if (undoable) recordEdit(`${id}:${Object.keys(patch).join(',')}`)
+      const node = graphRef.current.nodes.find(item => item.id === id)
+      if (typeof patch !== 'function' && typeof patch.path === 'string' &&
+        (node?.type === 'uploadNode' || node?.type === 'assetNode')) {
+        const ports = canvasPorts({ type: node.type, data: { ...node.data, ...patch } })
+        setEdges(current => pruneUploadEdges(current, id, ports))
+      }
+      setNodes(curr => curr.map(n => {
+        if (n.id !== id) return n
+        const change = typeof patch === 'function' ? patch(n.data) : patch
+        const resetSize = (n.type === 'uploadNode' || n.type === 'assetNode') && typeof change.path === 'string'
+          && canvasFileKind(change.path) !== canvasFileKind(String(n.data.path ?? ''))
+        return { ...n, ...(resetSize && { width: undefined, height: undefined }), data: { ...n.data, ...change } }
+      }))
     },
-    [setNodes],
+    [recordEdit, setNodes, setEdges],
   )
 
   const deleteNode = useCallback(
     (id: string) => {
+      recordEdit()
       setNodes((curr) => curr.filter((n) => n.id !== id))
       setEdges((curr) =>
         curr.filter((e) => e.source !== id && e.target !== id),
       )
     },
-    [setNodes, setEdges],
+    [recordEdit, setNodes, setEdges],
   )
+
+  const manageUploadGallery = useCallback((id: string, patch: Partial<UploadNodeData>, resetSize = false) => {
+    if (Object.keys(patch).some(key => key !== 'uploadSelection')) recordEdit()
+    if ('uploadImages' in patch) {
+      stageRef.current?.focus({ preventScroll: true })
+      const node = graphRef.current.nodes.find(node => node.id === id)
+      if (node) {
+        const ports = canvasPorts({ type: node.type, data: { ...node.data, ...patch } })
+        setEdges(current => pruneUploadEdges(current, id, ports))
+      }
+    }
+    setNodes(current => current.map(node => node.id === id ? {
+      ...node, selected: true, ...(resetSize && { width: undefined, height: undefined }), data: { ...node.data, ...patch },
+    } : { ...node, selected: false }))
+  }, [recordEdit, setEdges, setNodes])
+
+  const replaceCloneResult = useCallback((id: string, original: string, replacement: string) => {
+    const node = graphRef.current.nodes.find(item => item.id === id)
+    const data = node?.data as UploadNodeData | undefined
+    const batch = data?.cloneBatch
+    if (!data || !batch) return
+    const previous = data.resultReplacements?.[original] ?? original
+    if (previous === replacement) return
+    const items = canvasUploadItems(data)
+    const paths = batch.finishedAt === undefined
+      ? cloneRunState(batch, taskByIdRef.current, Boolean(data.running), data.resultReplacements).rows.flatMap(row => row.paths)
+      : items.map(item => item.path)
+    if (!paths.includes(previous)) return
+    if (paths.includes(replacement)) throw new Error('此图片已在当前节点中')
+    recordEdit()
+    setNodes(current => current.map(node => {
+      if (node.id !== id) return node.selected ? { ...node, selected: false } : node
+      const latest = node.data as UploadNodeData
+      if (!latest.cloneBatch) return node
+      const currentPath = latest.resultReplacements?.[original] ?? original
+      const next: Partial<UploadNodeData> = {
+        resultReplacements: { ...latest.resultReplacements, [original]: replacement },
+        uploadSelection: [replacement],
+      }
+      if (latest.cloneBatch.finishedAt !== undefined) {
+        const images = canvasUploadItems(latest)
+        if (!images.some(image => image.path === currentPath) || images.some(image => image.path === replacement)) return node
+        const updated = images.map(image => image.path === currentPath ? { path: replacement, label: fileName(replacement) } : image)
+        Object.assign(next, updated[0], { uploadImages: updated.length > 1 ? updated : undefined })
+      }
+      return { ...node, selected: true, data: { ...latest, ...next } }
+    }))
+  }, [recordEdit, setNodes])
 
   const removeEdgeById = useCallback(
     (edgeId: string) => {
+      recordEdit()
       setEdges((curr) => curr.filter((e) => e.id !== edgeId))
     },
-    [setEdges],
+    [recordEdit, setEdges],
   )
 
-  const collectUpstreamForNode = useCallback(
-    (targetId: string) => {
-      const incoming = edges.filter((e) => e.target === targetId)
+  const collectUpstreamFrom = useCallback(
+    (
+      targetId: string,
+      sourceNodes: Node[],
+      sourceEdges: Edge[],
+      pathsByNode: Map<string, string[]>,
+      tasksMap: Map<string, Task>,
+      nodeById?: Map<string, Node>,
+      incomingByTarget?: Map<string, Edge[]>,
+      excludeSource?: string,
+    ) => {
+      const incoming = (incomingByTarget
+        ? incomingByTarget.get(targetId) ?? []
+        : sourceEdges.filter((e) => e.target === targetId))
+        .filter((e) => e.source !== excludeSource)
+      const target = nodeById ? nodeById.get(targetId) : sourceNodes.find(node => node.id === targetId)
+      const renderResult = target?.data.renderResult
       const promptParts: string[] = []
       const imagePaths: string[] = []
+      const connected: ConnectedInputs = {}
+      const linkedCrops: Record<string, CanvasFusionCrop> = {}
+      const append = (port: string, paths: string[]) => {
+        if (!paths.length) return
+        connected[port] = [...new Set([...(connected[port] ?? []), ...paths])]
+      }
 
       for (const edge of incoming) {
-        const src = nodes.find((n) => n.id === edge.source)
+        if (edge.sourceHandle === 'archive' || edge.targetHandle === 'archive') continue
+        const src = nodeById ? nodeById.get(edge.source) : sourceNodes.find((n) => n.id === edge.source)
         if (!src) continue
+        // Result links identify the source card. The composer keeps the submitted reference images.
+        if (target?.data.cloneBatch && src.data.kind === 'one_click_clone') continue
+        if (renderResult && (src.data.kind === 'ai_render' || src.data.kind === 'local_fusion'
+          || target?.data.retouchRunId && src.data.kind === 'product_retouch'
+          || target?.data.comfyOutcome && src.data.kind === 'comfy_flow')) continue
+        const sourcePort = portType(edge.sourceHandle) ?? 'image'
+        const targetPort = edge.targetHandle === 'media' || edge.targetHandle === 'table'
+          || edge.targetHandle === 'video-input' || edge.targetHandle === 'paint-input'
+          || edge.targetHandle === 'prompt-input' || edge.targetHandle === 'chat-input'
+          || edge.targetHandle === 'fusion-input'
+          ? (sourcePort === 'mixed' ? 'image' : sourcePort) : edge.targetHandle ?? (sourcePort === 'mixed' ? 'image' : sourcePort)
+        if (sourcePort === 'image' || sourcePort === 'mixed') {
+          const kind = src.data.kind
+          const gallery = target?.data.batchRetouch && (src.type === 'uploadNode' || src.type === 'assetNode')
+            ? canvasUploadImages(src.data) : []
+          const forwarded = gallery.length ? gallery.map(item => item.path) : collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
+          imagePaths.push(...forwarded)
+          if (target?.data.kind === 'local_fusion' && edge.targetHandle === 'fusion-input') {
+            if (src.data.fusionCropOrigin) {
+              append('image:patch', forwarded)
+            } else {
+              append('image', forwarded)
+            }
+          } else {
+            append(targetPort, forwarded)
+          }
+          append('visual', forwarded)
+          if (target?.data.kind === 'local_fusion' && (targetPort === 'image:patch' || edge.targetHandle === 'fusion-input') && src.data.fusionCropOrigin) {
+            const crop = src.data.fusionCropOrigin as CanvasFusionCrop
+            const task = tasksMap.get(String(src.data.lastTaskId ?? ''))
+            if (task?.referencePaths.includes(crop.preview)) {
+              for (const path of forwarded) {
+                if (task.resultPaths.includes(path)) linkedCrops[path] = crop
+              }
+            }
+          }
+          if (kind === 'camera_control') promptParts.push(cameraPrompt(src.data.camera as Camera | undefined))
+          if (kind === 'product_guard') promptParts.push(guardPrompt(src))
+          if (kind === 'expert_team') {
+            const expert = src.data as ChatNodeData
+            if (expert.outputText) promptParts.push(expert.outputText)
+          }
+        }
+        if (sourcePort === 'audio' || sourcePort === 'file' || sourcePort === 'video') {
+          const path = src.type === 'uploadNode' || src.type === 'assetNode'
+            ? canvasUploadOutput(src.data, sourcePort) : src.data.resultPath ?? src.data.path
+          if (typeof path === 'string' && canvasFileKind(path) === sourcePort) {
+            append(targetPort, [path])
+            if (sourcePort === 'video') append('visual', [path])
+          }
+        }
         if (src.type === 'promptNode') {
           const t = String((src.data as PromptNodeData).text ?? '').trim()
           if (t) promptParts.push(t)
-        } else if (src.type === 'uploadNode' || src.type === 'assetNode') {
-          const p = String((src.data as UploadNodeData).path ?? '').trim()
-          if (p && !imagePaths.includes(p)) imagePaths.push(p)
         } else if (src.type === 'specialistNode') {
-          const note = String((src.data as SpecialistNodeData).note ?? '').trim()
-          if (note) promptParts.push(note)
+          if (sourcePort !== 'prompt' && sourcePort !== 'mixed') continue
+          const note = String(src.data.outputText ?? src.data.note ?? '').trim()
+          if (src.data.kind === 'camera_control') promptParts.push(cameraPrompt(src.data.camera as Camera | undefined))
+          else if (src.data.kind === 'product_guard') promptParts.push(guardPrompt(src))
+          else if (src.data.kind === 'multi_table' && src.data.table) {
+            const output = tableText(src.data.table as Table)
+            if (output) promptParts.push(output)
+          } else if (note) promptParts.push(note)
         } else if (src.type === 'chatNode') {
           const cData = src.data as ChatNodeData
           const out = String(cData.outputText || cData.userPrompt || '').trim()
           if (out) promptParts.push(out)
-          if ((cData.downstreamMode ?? 'text_and_image') === 'text_and_image') {
-            const chatIncoming = edges.filter((e) => e.target === src.id)
-            for (const ce of chatIncoming) {
-              const cSrc = nodes.find((n) => n.id === ce.source)
-              if (cSrc?.type === 'uploadNode' || cSrc?.type === 'assetNode') {
-                const p = String((cSrc.data as UploadNodeData).path ?? '').trim()
-                if (p && !imagePaths.includes(p)) imagePaths.push(p)
-              }
-            }
-          }
         }
       }
-      return { promptParts, imagePaths }
+      if (target?.data.kind === 'local_fusion') {
+        const allImages = connected.image ?? []
+        if (!(connected['image:patch']?.length) && allImages.length > 1) {
+          connected['image:patch'] = allImages.slice(1)
+        }
+      }
+      return { promptParts: [...new Set(promptParts)], imagePaths: [...new Set(imagePaths)], connected, linkedCrops }
     },
-    [nodes, edges],
+    [],
+  )
+
+  const collectUpstreamForNode = useCallback(
+    (targetId: string, excludeSource?: string) => {
+      const { nodes: currentNodes, edges: currentEdges } = graphRef.current
+      return collectUpstreamFrom(
+        targetId,
+        currentNodes,
+        currentEdges,
+        imagePathsByNodeRef.current,
+        taskByIdRef.current,
+        undefined,
+        undefined,
+        excludeSource,
+      )
+    },
+    [collectUpstreamFrom],
   )
 
   const runChatNode = useCallback(
     async (chatId: string) => {
-      const target = nodes.find((n) => n.id === chatId)
-      if (!target) return
+      const target = graphRef.current.nodes.find((n) => n.id === chatId)
+      if (!target || runningNodes.current.has(chatId)) return
       const cData = target.data as ChatNodeData
-      const { promptParts, imagePaths } = collectUpstreamForNode(chatId)
-      const fallbackProvider =
-        providers.find((p) => p.id === cData.providerId) ?? providers[0]
-      const providerId = fallbackProvider?.id ?? ''
-      const model = cData.model || fallbackProvider?.models[0] || ''
-      const combinedUserPrompt = [...promptParts, cData.userPrompt ?? '']
+      const { promptParts, imagePaths, connected } = collectUpstreamForNode(chatId)
+      const { providerId, model } = canvasChatOptions(providers, cData).selection
+      const startedAt = Date.now()
+      const outcome = (status: 'succeeded' | 'failed') => ({ status, seconds: Math.floor((Date.now() - startedAt) / 1000) })
+      let combinedUserPrompt = [...promptParts, cData.userPrompt ?? '']
         .map((s) => s.trim())
         .filter(Boolean)
         .join('\n')
-
-      patchNodeData(chatId, { running: true })
-      const res = await runMultimodalChat({
-        providerId,
-        model,
-        systemPrompt: cData.systemPrompt ?? '',
-        userPrompt: combinedUserPrompt,
-        imagePaths,
-      })
-      patchNodeData(chatId, {
-        running: false,
-        ...(res ? { outputText: res.reply } : {}),
-      })
+      if (!providerId || !model) {
+        useWorkbench.setState({ bannerError: '请在 API 设置中添加对话平台并选择模型' })
+        patchNodeData(chatId, { chatRun: outcome('failed') }, false)
+        return
+      }
+      if (!combinedUserPrompt && !connected.file?.length && !imagePaths.length && !cData.referencePaths?.length) {
+        useWorkbench.setState({ bannerError: '请输入要求或连接提示词节点' })
+        patchNodeData(chatId, { chatRun: outcome('failed') }, false)
+        return
+      }
+      runningNodes.current.add(chatId)
+      patchNodeData(chatId, { running: true }, false)
+      try {
+        const files = await Promise.all((connected.file ?? []).map(async path => {
+          if (/\.(csv|tsv|txt)$/i.test(path)) return `${fileName(path)}\n${await api.readCanvasTableFile(path)}`
+          try {
+            const { text } = await api.inspectCanvasDocument(path)
+            if (!text) throw new Error('没有可读取的文字')
+            return `${fileName(path)}\n${text}`
+          } catch (error) {
+            throw new Error(`${fileName(path)}，${error instanceof Error ? error.message : String(error)}`)
+          }
+        }))
+        combinedUserPrompt = [combinedUserPrompt, ...files].filter(Boolean).join('\n\n')
+        const voice = cData.systemPrompt === CHAT_SYSTEM_PLACEHOLDER ? '' : cData.systemPrompt?.trim()
+        const skill = useWorkbench.getState().skills.find(item => item.id === cData.skillId)
+        const res = await runMultimodalChat({
+          providerId, model, systemPrompt: [voice, skill?.systemPrompt].filter(Boolean).join('\n\n'),
+          userPrompt: combinedUserPrompt || '请分析参考图。',
+          imagePaths: [...new Set([...imagePaths, ...(cData.referencePaths ?? [])])],
+        })
+        patchNodeData(chatId, res ? { outputText: res.reply, chatRun: outcome('succeeded') } : { chatRun: outcome('failed') }, false)
+      } catch (error) {
+        useWorkbench.setState({ bannerError: String(error) })
+        patchNodeData(chatId, { chatRun: outcome('failed') }, false)
+      } finally {
+        runningNodes.current.delete(chatId)
+        patchNodeData(chatId, { running: false }, false)
+      }
     },
-    [nodes, providers, collectUpstreamForNode, patchNodeData, runMultimodalChat],
+    [providers, collectUpstreamForNode, patchNodeData, runMultimodalChat],
   )
+
+  const recordPaintTask = useCallback((paintId: string, taskId: string) => patchNodeData(paintId, data => ({
+    lastTaskId: taskId,
+    resultReplacements: undefined,
+    taskIds: [...new Set([
+      ...(Array.isArray(data.taskIds) ? data.taskIds : []),
+      ...(typeof data.lastTaskId === 'string' ? [data.lastTaskId] : []),
+      taskId,
+    ])],
+  }), false), [patchNodeData])
 
   const runPaintNode = useCallback(
     async (paintId: string) => {
-      const target = nodes.find((n) => n.id === paintId)
-      if (!target) return
+      const target = graphRef.current.nodes.find((n) => n.id === paintId)
+      if (!target || runningNodes.current.has(paintId)) return
       const { promptParts, imagePaths } = collectUpstreamForNode(paintId)
       const gData = target.data as PaintNodeData
-      if (gData.extraPrompt?.trim()) {
-        promptParts.push(gData.extraPrompt.trim())
-      }
-      const finalPrompt = promptParts.join('\n')
-      const fallbackProvider =
-        providers.find((p) => p.id === gData.providerId) ?? providers[0]
-      const providerId = fallbackProvider?.id ?? ''
-      const model = gData.model || fallbackProvider?.models[0] || ''
-
+      if (gData.comfyOutcome) return
+      const previous = useWorkbench.getState().tasks.find(task => task.id === gData.lastTaskId)
+      if (previous?.status === 'queued' || previous?.status === 'running') return
+      runningNodes.current.add(paintId)
+      patchNodeData(paintId, { running: true }, false)
       try {
-        const created = await api.createTask({
-          kind: imagePaths.length > 0 ? 'image2image' : 'text2image',
-          providerId,
-          model,
-          prompt: finalPrompt,
-          params: { size: gData.size || '1024x1024', n: gData.n || 1 },
-          referencePaths: imagePaths,
-        })
-        patchNodeData(paintId, { lastTaskId: created.id })
+        const input = paintRequest(gData, imageProviders, promptParts, imagePaths)
+        if (gData.retouchRunId && !input.referencePaths?.length) throw new Error('请添加商品原图后再精修')
+        const retry = gData.renderResult && previous && ['failed', 'cancelled'].includes(previous.status)
+          && input.prompt === previous.prompt && input.providerId === previous.providerId && input.model === previous.model
+          && input.params?.size === previous.params.size && input.params?.n === previous.params.n
+          && (input.params?.quality ?? 'auto') === (previous.params.quality ?? 'auto')
+          && sameExpansion(input.params?.canvasExpansion, previous.params.canvasExpansion)
+          && sameSmartEdit(input.params?.canvasSmartEdit, previous.params.canvasSmartEdit)
+          && JSON.stringify(input.referencePaths) === JSON.stringify(previous.referencePaths)
+        const created = retry ? await api.retryTask(previous.id) : await api.createTask(input)
+        recordPaintTask(paintId, created.id)
+        if (gData.retouchSubmissionError) patchNodeData(paintId, { retouchSubmissionError: undefined }, false)
+        if (gData.expansionSubmissionError) patchNodeData(paintId, { expansionSubmissionError: undefined }, false)
         await refreshTasks()
       } catch (err) {
-        useWorkbench.setState({
-          bannerError: err instanceof Error ? err.message : String(err),
-        })
+        const error = err instanceof Error ? err.message : String(err)
+        if (gData.canvasExpansion) patchNodeData(paintId, { expansionSubmissionError: error }, false)
+        else if (gData.retouchRunId) patchNodeData(paintId, { retouchSubmissionError: error }, false)
+        else useWorkbench.setState({ bannerError: error })
+      } finally {
+        runningNodes.current.delete(paintId)
+        patchNodeData(paintId, { running: false }, false)
       }
     },
-    [nodes, providers, collectUpstreamForNode, patchNodeData, refreshTasks],
+    [imageProviders, collectUpstreamForNode, patchNodeData, recordPaintTask, refreshTasks],
   )
+
+  const runCanvasBatchLoop = useCallback(async (batchId: string, run: Parameters<RunBatchLoop>[0]) => {
+    const graph = graphRef.current
+    const paint = graph.edges.filter(edge => edge.source === batchId && edge.sourceHandle === 'image')
+      .map(edge => graph.nodes.find(node => node.id === edge.target))
+      .find(node => node && (node.type === 'paintNode' || node.type === 'generatorNode'))
+    if (!paint) throw new Error('请把批量生成节点连接到下游绘画节点')
+    const { id } = paint
+    const data = paint.data as PaintNodeData
+    const previous = useWorkbench.getState().tasks.find(task => task.id === data.lastTaskId)
+    if (runningNodes.current.has(id) || previous?.status === 'queued' || previous?.status === 'running') {
+      throw new Error('下游绘画节点正在生成，请稍后再试')
+    }
+    const { promptParts, imagePaths } = collectUpstreamForNode(id, batchId)
+    runningNodes.current.add(id)
+    patchNodeData(id, { running: true }, false)
+    try {
+      await run(async job => {
+        const current = graphRef.current
+        if (!current.edges.some(edge => edge.source === batchId && edge.sourceHandle === 'image' && edge.target === id)) {
+          throw new Error('下游绘画节点的连线已断开')
+        }
+        const created = await api.createTask(paintRequest(data, imageProviders, [...promptParts, job.prompt], [...job.paths, ...imagePaths]))
+        recordPaintTask(id, created.id)
+        return created
+      })
+    } finally {
+      runningNodes.current.delete(id)
+      patchNodeData(id, { running: false }, false)
+    }
+  }, [collectUpstreamForNode, imageProviders, patchNodeData, recordPaintTask])
 
   const runStoryboardScreen = useCallback(
     async (nodeId: string, screenIndex: number) => {
-      const target = nodes.find((n) => n.id === nodeId)
+      const target = graphRef.current.nodes.find((n) => n.id === nodeId)
       if (!target) return
       const sbData = target.data as StoryboardNodeData
       const screen = sbData.screens?.[screenIndex]
       if (!screen) return
       const { imagePaths } = collectUpstreamForNode(nodeId)
-      const fallbackProvider = providers[0]
+      const fallbackProvider = imageProviders[0]
       if (!fallbackProvider) {
         useWorkbench.setState({ bannerError: '请先在 API 设置中添加生图平台' })
         return
@@ -1368,10 +3608,18 @@ function CanvasStageInner() {
           params: { size: '1024x1024', n: 1 },
           referencePaths: imagePaths,
         })
-        const nextScreens = sbData.screens.map((item, idx) =>
-          idx === screenIndex ? { ...item, taskId: created.id } : item,
-        )
-        patchNodeData(nodeId, { screens: nextScreens })
+        patchNodeData(nodeId, (data) => {
+          const screens = (data as StoryboardNodeData).screens ?? []
+          const previous = screens[screenIndex]?.taskId
+          return {
+            screens: screens.map((item, idx) => idx === screenIndex ? { ...item, taskId: created.id } : item),
+            taskIds: [...new Set([
+              ...(Array.isArray(data.taskIds) ? data.taskIds : []),
+              ...(previous ? [previous] : []),
+              created.id,
+            ])],
+          }
+        })
         await refreshTasks()
       } catch (err) {
         useWorkbench.setState({
@@ -1379,17 +3627,18 @@ function CanvasStageInner() {
         })
       }
     },
-    [nodes, providers, collectUpstreamForNode, patchNodeData, refreshTasks],
+    [imageProviders, collectUpstreamForNode, patchNodeData, refreshTasks],
   )
 
   const spawnPaintFromScreen = useCallback(
     (nodeId: string, screenIndex: number) => {
-      const target = nodes.find((n) => n.id === nodeId)
+      const target = graphRef.current.nodes.find((n) => n.id === nodeId)
       if (!target) return
       const sbData = target.data as StoryboardNodeData
       const screen = sbData.screens?.[screenIndex]
       if (!screen) return
-      const newId = `paint-${Date.now().toString(36)}`
+      recordEdit()
+      const newId = crypto.randomUUID()
       setNodes((curr) => [
         ...curr,
         {
@@ -1402,8 +3651,8 @@ function CanvasStageInner() {
           data: {
             title: screen.headline,
             subtitle: screen.subline,
-            providerId: providers[0]?.id ?? '',
-            model: providers[0]?.models[0] ?? '',
+            providerId: imageProviders[0]?.id ?? '',
+            model: imageProviders[0]?.models[0] ?? '',
             size: '1024x1024',
             n: 1,
             extraPrompt: screen.prompt,
@@ -1411,14 +3660,256 @@ function CanvasStageInner() {
         },
       ])
     },
-    [nodes, providers, setNodes],
+    [imageProviders, recordEdit, setNodes],
   )
+
+  const attachRenderResult = useCallback((sourceId: string, task: Task, prompt: RenderResultPrompt) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === sourceId)
+    if (!source || source.data.renderResultTaskId === task.id) return
+    const position = canvasResultPosition(source, current, 480)
+    const id = crypto.randomUUID()
+    recordEdit()
+    setNodes(nodes => [
+      ...nodes.map(node => {
+        if (node.id !== sourceId) return node
+        const history = Array.isArray(node.data.taskIds) ? node.data.taskIds : []
+        const previous = typeof node.data.lastTaskId === 'string' ? [node.data.lastTaskId] : []
+        return { ...node, data: {
+          ...node.data, lastTaskId: task.id, activeTaskIds: [task.id], renderResultTaskId: task.id,
+          taskIds: [...new Set([...history, ...previous, task.id])],
+        } }
+      }),
+      {
+        id, type: 'paintNode', position,
+        data: { renderResult: true, title: '渲染结果', lastTaskId: task.id,
+          providerId: task.providerId, model: task.model, extraPrompt: prompt.request, renderBasePrompt: prompt.base,
+          referencePaths: task.referencePaths,
+          size: task.params.size ?? '1024x1024', n: task.params.n ?? 1, quality: task.params.quality },
+      },
+    ])
+    setEdges(edges => addEdge({ source: sourceId, target: id, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable' }, edges))
+  }, [recordEdit, setNodes, setEdges])
+
+  const replaceRetouchSource = useCallback((sourceId: string, path?: string) => {
+    patchNodeData(sourceId, { retouchInputs: undefined, slotPaths: { image: path ? [path] : [] } })
+    setEdges(edges => edges.filter(edge =>
+      edge.target !== sourceId || (edge.targetHandle ?? portType(edge.sourceHandle) ?? 'image') !== 'image'))
+  }, [patchNodeData, setEdges])
+
+  const viewRetouchSource = useCallback((id: string) => {
+    setNodes(nodes => nodes.map(node => ({ ...node, selected: node.id === id })))
+    void reactFlow.fitView({ nodes: [{ id }], maxZoom: 1, duration: 200 })
+  }, [reactFlow, setNodes])
+
+  const revealCanvasResult = useCallback((source: Node, current: Node[], position: XYPosition, spaceBelow: number,
+    size = RENDER_RESULT_WIDTH, height = size, spaceAbove = 0) => {
+    const viewport = stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect()
+    const end = reactFlow.flowToScreenPosition({ x: position.x + size, y: position.y + height })
+    const start = reactFlow.flowToScreenPosition({ x: position.x, y: position.y - spaceAbove })
+    if (viewport && (end.x > viewport.right - 24 || end.y > viewport.bottom - 36 || spaceAbove && start.y < viewport.top + 60)) {
+      const origin = canvasNodePosition(source, current)
+      void reactFlow.fitBounds({
+        x: origin.x, y: origin.y - spaceAbove,
+        width: position.x + size - origin.x,
+        height: Math.max(source.measured?.height ?? 512, position.y + height + spaceBelow - origin.y) + spaceAbove,
+      }, { padding: 0.18 })
+    }
+  }, [reactFlow])
+
+  const updateComfyOutcome = useCallback((id: string, next: ComfyOutcome) => {
+    setNodes(nodes => nodes.map(node => {
+      const previous = (node.data as PaintNodeData).comfyOutcome
+      if (node.id !== id || previous?.startedAt !== next.startedAt) return node
+      return { ...node, data: { ...node.data, comfyOutcome: next, running: false } }
+    }))
+  }, [setNodes])
+
+  const attachComfyResult = useCallback((sourceId: string, workflowId: string, outcome: ComfyOutcome, reuseId?: string) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === sourceId && node.data.kind === 'comfy_flow')
+    if (!source) return
+    const reusable = current.find(node => node.id === reuseId && node.data.comfyOutcome)
+    recordEdit()
+    if (reusable) {
+      setNodes(nodes => nodes.map(node => {
+        if (node.id === sourceId) return { ...node, data: { ...node.data, workflowId } }
+        if (node.id !== reuseId) return node
+        return { ...node, data: { ...node.data, comfyOutcome: outcome, running: true, resultReplacements: undefined } }
+      }))
+      return reusable.id
+    }
+    const id = crypto.randomUUID()
+    const position = canvasResultPosition(source, current, 430, 80, COMFY_RESULT_SIZE)
+    setNodes(nodes => [
+      ...nodes.map(node => node.id === sourceId ? { ...node, data: { ...node.data, workflowId } } : node),
+      { id, type: 'paintNode', position, data: {
+        title: 'ComfyUI 结果', renderResult: true, comfyOutcome: outcome, running: true,
+        providerId: '', model: '', size: '', n: 1, extraPrompt: '',
+      } },
+    ])
+    setEdges(edges => addEdge({ source: sourceId, target: id, sourceHandle: 'image', targetHandle: 'image', type: 'removable' }, edges))
+    revealCanvasResult(source, current, position, 24, COMFY_RESULT_SIZE)
+    return id
+  }, [recordEdit, revealCanvasResult, setEdges, setNodes])
+
+  const submitCloneJob = useCallback(async (id: string, index: number, job: CloneJob) => {
+    let update: Partial<CloneJob>
+    try {
+      const previous = job.taskId ? taskByIdRef.current.get(job.taskId) : undefined
+      if (previous?.status === 'queued' || previous?.status === 'running' || previous?.resultPaths.length) return
+      let task: Task
+      if (previous?.status === 'failed' || previous?.status === 'cancelled') {
+        task = await api.retryTask(previous.id)
+      } else {
+        const template = job.input.referencePaths?.[1]
+        let input = job.input
+        if (template && job.followTemplate) {
+          const [width, height] = await api.canvasImageSize(template)
+          input = { ...input, params: { ...input.params, size: sizedRatio(width / height, '1K') } }
+        }
+        task = await api.createTask(input)
+      }
+      update = { taskId: task.id, submissionError: undefined }
+    } catch (error) {
+      update = { submissionError: error instanceof Error ? error.message : String(error) }
+    }
+    patchNodeData(id, data => {
+      const batch = (data as UploadNodeData).cloneBatch
+      return batch ? { cloneBatch: { ...batch, jobs: batch.jobs.map((item, row) => row === index ? { ...item, ...update } : item) } } : {}
+    }, false)
+  }, [patchNodeData])
+
+  const runCloneBatch = useCallback(async (sourceId: string, jobs: CloneJob[]) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === sourceId)
+    if (!source || !jobs.length) return
+    const id = crypto.randomUUID()
+    const size = cloneResultSize(jobs.length)
+    const position = canvasResultPositionBeside(source, current, size, 80)
+    const cloneBatch: CloneRun = { startedAt: Math.floor(Date.now() / 1000), jobs }
+    recordEdit()
+    setNodes(nodes => [...nodes, {
+      id, type: 'uploadNode', position, data: { cloneBatch, running: true, path: '', label: '复刻结果' },
+    }])
+    setEdges(edges => addEdge({ source: sourceId, target: id, sourceHandle: 'image', targetHandle: 'image', type: 'removable',
+      style: { stroke: 'var(--desktop-accent)' } }, edges))
+    const stage = stageRef.current
+    const viewport = stage?.querySelector('.react-flow')?.getBoundingClientRect()
+    if (viewport) {
+      const top = Math.max(viewport.top, topToolbar.current?.getBoundingClientRect().bottom ?? viewport.top) + 8
+      const bottom = Math.min(viewport.bottom, bottomToolbar.current?.getBoundingClientRect().top ?? viewport.bottom,
+        stage?.querySelector('.canvas-editor-minimap')?.getBoundingClientRect().top ?? viewport.bottom) - 8
+      const origin = canvasNodePosition(source, current)
+      const bounds = {
+        x: origin.x, y: origin.y - 36, width: position.x + size.width - origin.x,
+        height: Math.max((source.measured?.height ?? 554) + 204, position.y + size.height - origin.y) + 36,
+      }
+      const start = reactFlow.flowToScreenPosition(bounds)
+      const end = reactFlow.flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height })
+      if (bottom > top && (start.x < viewport.left + 12 || start.y < top || end.x > viewport.right - 12 || end.y > bottom)) {
+        const view = getViewportForBounds(bounds, viewport.width, bottom - top, MIN_CANVAS_ZOOM, 1, 0.08)
+        void reactFlow.setViewport({ ...view, y: view.y + top - viewport.top })
+      }
+    }
+    try {
+      for (const [index, job] of jobs.entries()) {
+        await submitCloneJob(id, index, job)
+      }
+      await refreshTasks()
+    } finally {
+      patchNodeData(id, { running: false }, false)
+    }
+  }, [patchNodeData, reactFlow, recordEdit, refreshTasks, setEdges, setNodes, submitCloneJob])
+
+  const retryCloneJob = useCallback(async (id: string, index: number) => {
+    const result = graphRef.current.nodes.find(node => node.id === id)
+    const batch = (result?.data as UploadNodeData | undefined)?.cloneBatch
+    const job = batch?.jobs[index]
+    if (!batch || !job || batch.finishedAt !== undefined || result?.data.running) return
+    const state = cloneRunState(batch, taskByIdRef.current, false)
+    if (state.pending || !['failed', 'cancelled'].includes(state.rows[index].status)) return
+    patchNodeData(id, { cloneBatch: { ...batch, startedAt: Math.floor(Date.now() / 1000) }, running: true }, false)
+    try {
+      await submitCloneJob(id, index, job)
+      await refreshTasks()
+    } finally {
+      patchNodeData(id, { running: false }, false)
+    }
+  }, [patchNodeData, refreshTasks, submitCloneJob])
+
+  const cancelCloneBatch = useCallback(async (id: string) => {
+    const node = graphRef.current.nodes.find(item => item.id === id)
+    const batch = (node?.data as UploadNodeData | undefined)?.cloneBatch
+    if (!batch || node?.data.running) return
+    const pending = batch.jobs.flatMap(job => {
+      const task = job.taskId && taskByIdRef.current.get(job.taskId)
+      return task && (task.status === 'queued' || task.status === 'running') ? [task.id] : []
+    })
+    const result = await Promise.allSettled(pending.map(api.cancelTask))
+    await refreshTasks()
+    const failures = result.flatMap(entry => entry.status === 'rejected' ? [String(entry.reason)] : [])
+    if (failures.length) throw new Error(failures.join('\n'))
+  }, [refreshTasks])
+
+  const attachRetouchResults = useCallback((sourceId: string, inputs: TaskInput[]) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === sourceId)
+    if (!source) return
+    const retouchRunId = crypto.randomUUID()
+    const results: Node<PaintNodeData>[] = []
+    for (const input of inputs) {
+      results.push({
+        id: crypto.randomUUID(), type: 'paintNode', position: canvasResultPosition(source, [...current, ...results], 520, 78),
+        data: {
+          title: '精修结果', renderResult: true, retouchRunId, running: true,
+          providerId: input.providerId, model: input.model, extraPrompt: input.prompt, referencePaths: input.referencePaths,
+          size: input.params?.size ?? '1024x1024', n: input.params?.n ?? 1, quality: input.params?.quality,
+        },
+      })
+    }
+    recordEdit()
+    setNodes(nodes => [
+      ...nodes.map(node => node.id === sourceId ? { ...node, data: { ...node.data, retouchRunId } } : node),
+      ...results,
+    ])
+    setEdges(edges => results.reduce((next, result) => addEdge({
+      source: sourceId, target: result.id, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable',
+    }, next), edges))
+    if (results[0]) revealCanvasResult(source, current, results[0].position, 24)
+    return (index: number, submission: RetouchSubmission) => {
+      patchNodeData(results[index].id, { ...submission, running: false }, false)
+    }
+  }, [patchNodeData, recordEdit, revealCanvasResult, setNodes, setEdges])
+
+  const attachFusionResult = useCallback((sourceId: string, resultPath: string, sourcePath: string) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === sourceId)
+    if (!source) return
+    const id = crypto.randomUUID()
+    const provider = imageProviders[0]
+    const position = canvasResultPosition(source, current, 420)
+    recordEdit()
+    setNodes(nodes => [
+      ...nodes.map(node => ({ ...node, selected: false, ...(node.id === sourceId ? {
+        data: { ...node.data, resultPath, resultSource: sourcePath, fusionResultNodeId: id },
+      } : {}) })),
+      {
+        id, type: 'paintNode', position, selected: true,
+        data: { renderResult: true, title: '融合结果', resultPath, referencePaths: [resultPath],
+          providerId: provider?.id ?? '', model: provider?.models[0] ?? '', extraPrompt: '', size: '1024x1024', n: 1 },
+      },
+    ])
+    setEdges(edges => addEdge({ source: sourceId, target: id, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable' }, edges))
+    revealCanvasResult(source, current, position, 320)
+  }, [imageProviders, recordEdit, revealCanvasResult, setNodes, setEdges])
 
   const duplicateStoryboardGroup = useCallback(
     (nodeId: string) => {
-      const target = nodes.find((n) => n.id === nodeId)
+      const target = graphRef.current.nodes.find((n) => n.id === nodeId)
       if (!target) return
-      const cloneId = `sb-${Date.now().toString(36)}`
+      recordEdit()
+      const cloneId = crypto.randomUUID()
       setNodes((curr) => [
         ...curr,
         {
@@ -1432,196 +3923,765 @@ function CanvasStageInner() {
         },
       ])
     },
-    [nodes, setNodes],
+    [recordEdit, setNodes],
   )
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const saved = await api.loadCanvasGraph()
-        if (saved) {
-          const parsed = JSON.parse(saved) as { nodes?: Node[]; edges?: Edge[] }
-          if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
-            setNodes(parsed.nodes)
-          }
-          if (Array.isArray(parsed.edges)) {
-            setEdges(parsed.edges)
-          }
+  const addEditedResult = useCallback((id: string, result: string, label?: string) => {
+    const current = graphRef.current.nodes
+    const original = current.find(node => node.id === id)
+    if (!original) return
+    const position = canvasResultPositionBeside(original, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 40)
+    addCanvasFiles([result], position, { labels: label ? [label] : undefined })
+  }, [addCanvasFiles])
+
+  const addImageRetouch = useCallback((id: string, path?: string) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source || (!path && canvasUploadImages(source.data).length < 2)) return
+    const entry = NODE_CATALOG.find(item => item.kind === 'product_retouch')!
+    const origin = canvasNodePosition(source, current)
+    const target = crypto.randomUUID()
+    const outputs = imagePathsByNodeRef.current.get(id)
+    const connected = !path || (outputs?.length === 1 && outputs[0] === path && canvasPorts(source).outputs.includes('image'))
+    const position = path ? canvasResultPositionBeside(source, current, { width: 500, height: 520 }, 60)
+      : { x: origin.x + (source.measured?.width ?? 398) + 62, y: origin.y }
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), {
+      id: target, type: 'specialistNode', selected: true, position,
+      data: { kind: entry.kind, title: entry.title, subtitle: entry.subtitle, icon: entry.icon,
+        ...(!path && { batchRetouch: true }), ...(path && !connected && { slotPaths: { image: [path] } }) },
+    }])
+    if (connected) setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges))
+    if (path) revealCanvasResult(source, current, position, 80, 500, 520)
+  }, [recordEdit, revealCanvasResult, setEdges, setNodes])
+
+  const editLayerOutput = useCallback((source: CanvasLayerSource, jobId: string) => setLayerDialog({ source, jobId }), [])
+
+  const attachLayerOutput = useCallback((source: CanvasLayerSource, job: CanvasLayerJob) => {
+    setLayerDialog(current => current && current.source.canvasId === source.canvasId &&
+      current.source.sourceNodeId === source.sourceNodeId && current.source.sourcePath === source.sourcePath ? undefined : current)
+    const current = graphRef.current.nodes
+    const original = current.find(node => node.id === source.sourceNodeId)
+    const id = `layer-output-${job.id}`
+    if (!original || current.some(node => node.id === id)) return
+    const position = canvasResultPositionBeside(original, current, LAYER_OUTPUT_SIZE, LAYER_OUTPUT_GAP)
+    position.y += ((original.measured?.height ?? original.height ?? LAYER_OUTPUT_SIZE.height) - LAYER_OUTPUT_SIZE.height) / 2
+    const data: CanvasLayerOutputData = { layerSource: source, layerJobId: job.id, layerOrigin: position }
+    recordEdit()
+    setNodes(list => list.some(node => node.id === id) ? list : [...list, { id, type: 'layerOutputNode', position, data }])
+    if (canvasPorts(original).outputs.includes('image')) {
+      setEdges(list => addEdge({ source: original.id, target: id, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, list))
+    }
+    pushToast({ title: '分层已开始', body: '请在画布查看输出节点和进度。', tone: 'success' })
+  }, [pushToast, recordEdit, setEdges, setNodes])
+
+  const publishLayerOutput = useCallback((id: string, job: CanvasLayerJob) => {
+    const current = graphRef.current.nodes
+    const bundle = current.find(node => node.id === id)
+    if (!bundle || !job.layers.some(layer => layer.path)) return
+    const data = bundle.data as CanvasLayerOutputData
+    const paths = job.layers.map(layer => layer.path ?? null)
+    const resultPath = job.compositePath ?? data.resultPath
+    if (resultPath === data.resultPath && paths.every((path, index) => path === data.layerPaths?.[index])) return
+    const move = (index: number) => ({ x: data.layerOrigin.x + index * (LAYER_OUTPUT_SIZE.width + LAYER_OUTPUT_GAP), y: data.layerOrigin.y })
+    const newLayers = job.layers.flatMap((layer, index) => layer.path && !data.layerPaths?.[index] ? [{
+      id: `${id}-${index}`, type: 'uploadNode', position: move(index), ...LAYER_OUTPUT_SIZE,
+      data: { path: layer.path, label: `${layer.name}.png`, originalPath: data.layerSource.sourcePath },
+    }] : [])
+    setNodes(list => {
+      if (!list.some(node => node.id === id)) return list
+      const known = new Set(list.map(node => node.id))
+      const updated = list.map(node => {
+        if (node.id === id) {
+          const atOrigin = node.position.x === data.layerOrigin.x && node.position.y === data.layerOrigin.y
+          return { ...node, position: atOrigin && !data.layerPaths ? move(paths.length) : node.position,
+            data: { ...node.data, resultPath, layerPaths: paths } }
         }
-      } catch {
-        // ignore broken cache
-      } finally {
-        loadedRef.current = true
+        const index = paths.findIndex((_, layerIndex) => node.id === `${id}-${layerIndex}`)
+        const path = paths[index]
+        return path && data.layerPaths?.[index] && node.data.path === data.layerPaths[index] && path !== node.data.path
+          ? { ...node, data: { ...node.data, path } } : node
+      })
+      return [...updated, ...newLayers.filter(node => !known.has(node.id))]
+    })
+    if (newLayers.length && current.some(node => node.id === data.layerSource.sourceNodeId && canvasPorts(node).outputs.includes('image'))) {
+      setEdges(list => newLayers.reduce((edges, node) => addEdge({ source: data.layerSource.sourceNodeId,
+        target: node.id, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges), list))
+    }
+  }, [setEdges, setNodes])
+
+  const addEditedImage = useCallback(async (id: string, input: CanvasImageEdit, label?: string) =>
+    addEditedResult(id, await api.editCanvasImage(input), label), [addEditedResult])
+
+  const cropUpload = useCallback((id: string, source: string, region: CanvasRegion) =>
+    addEditedImage(id, { operation: 'crop', source, region }), [addEditedImage])
+  const createImageMask = useCallback((id: string, source: string, strokes: CanvasMaskStroke[]) =>
+    addEditedImage(id, { operation: 'protection_mask', source, strokes }, '保护蒙版.png'), [addEditedImage])
+  const saveImageBrush = useCallback((id: string, result: string) =>
+    addEditedResult(id, result, '画笔标注.png'), [addEditedResult])
+  const eraseImageRegion = useCallback(async (id: string, source: string, strokes: CanvasMaskStroke[]) => {
+    const original = graphRef.current.nodes.find(node => node.id === id)
+    const paint = original?.type === 'paintNode' ? original.data as PaintNodeData : undefined
+    const available = imageProviders.filter(provider => provider.transport === 'http' && provider.hasKey)
+      .flatMap(provider => provider.models.map(model => ({ providerId: provider.id, model, kind: provider.modelKinds?.[model] })))
+      .filter(option => option.kind !== 'chat' && option.kind !== 'video')
+    const selected = available.find(option => option.providerId === paint?.providerId && option.model === paint?.model)
+      ?? available.find(option => option.providerId === paint?.providerId && option.kind === 'image')
+      ?? available.find(option => option.kind === 'image')
+      ?? available[0]
+    if (!selected) throw new Error('请先在 API 设置添加支持图片编辑的生图模型并填写密钥')
+    const { providerId, model } = selected
+    const result = await api.eraseCanvasRegion({ source, strokes, providerId, model })
+    addEditedResult(id, result, '抹除结果.png')
+  }, [addEditedResult, imageProviders])
+  const expandImage = useCallback(async (id: string, source: string, input: CanvasExpansion) => {
+    const current = graphRef.current.nodes
+    const original = current.find(node => node.id === id)
+    if (!original) return
+    const sourceHeight = original.measured?.height ?? EXPANSION_TASK_HEIGHT
+    const offsetY = Math.max(0, (sourceHeight - EXPANSION_TASK_HEIGHT) / 2)
+    const position = canvasResultPosition(original, current, IMPORTED_IMAGE_EDGE, 86, RENDER_RESULT_WIDTH, offsetY)
+    const paintId = crypto.randomUUID()
+    const linked = canvasPorts(original).outputs.includes('image')
+    const { providerId, model, size, quality, count, margins, resolution } = input
+    const extraPrompt = [input.prompt.trim(), `将图片扩展到 ${size}，沿原图边缘自然延续背景、结构和光线。保留原图的位置和主体。`]
+      .filter(Boolean).join('\n\n')
+    const data: PaintNodeData = {
+      title: '绘画', providerId, model, size, quality, n: count, extraPrompt,
+      renderResult: true, running: true, canvasExpansion: { source, initialSize: size, margins, resolution },
+      referencePaths: linked ? [] : [source],
+    }
+    const task = paintRequest(data, imageProviders, [], [])
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })),
+      { id: paintId, type: 'paintNode', position, selected: true, data }])
+    if (linked) setEdges(edges => addEdge({
+      source: id, target: paintId, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable',
+    }, edges))
+    revealCanvasResult(original, current, position, 390, RENDER_RESULT_WIDTH, EXPANSION_TASK_HEIGHT)
+    try {
+      const created = await api.createTask(task)
+      recordPaintTask(paintId, created.id)
+      void refreshTasks()
+    } catch (error) {
+      patchNodeData(paintId, { expansionSubmissionError: error instanceof Error ? error.message : String(error) }, false)
+    } finally {
+      patchNodeData(paintId, { running: false }, false)
+    }
+  }, [imageProviders, patchNodeData, recordEdit, recordPaintTask, refreshTasks, revealCanvasResult, setEdges, setNodes])
+
+  const generateEditedImage = useCallback(async (source: { id: string; path: string }, input: OcrEdit | SmartEdit) => {
+    const before = graphRef.current.nodes
+    const original = before.find(node => node.id === source.id)
+    if (!original) throw new Error('原图已移除，请重新选择图片')
+    const { providerId, model, prompt } = input
+    const smart = 'aspectRatio' in input ? input : undefined
+    const size = smart?.size ?? (typeof original.data.size === 'string' ? original.data.size : 'auto')
+    const smartEdit = smart && { source: source.path, aspectRatio: smart.aspectRatio, mask: smart.mask }
+    const httpEdit = smartEdit && imageProviders.some(item => item.id === providerId && item.transport === 'http')
+    const task = await api.createTask({
+      kind: 'image2image', providerId, model, prompt, referencePaths: [source.path],
+      params: { size, n: 1, ...(httpEdit ? { canvasSmartEdit: { regions: smartEdit.mask ?? [] } } : {}) },
+    })
+    const current = graphRef.current.nodes
+    const activeSource = current.find(node => node.id === source.id)
+    const position = canvasResultPosition(activeSource ?? original, activeSource ? current : before, IMPORTED_IMAGE_EDGE)
+    const paintId = crypto.randomUUID()
+    const canLinkOriginal = activeSource && imagePathsByNodeRef.current.get(source.id)?.length === 1
+      && imagePathsByNodeRef.current.get(source.id)?.[0] === source.path && canvasPorts(activeSource).outputs.includes('image')
+    const data: PaintNodeData = {
+      title: smart ? '智能改图' : 'OCR 改字', renderResult: true, providerId, model, size, n: 1, extraPrompt: prompt, lastTaskId: task.id,
+      smartEdit,
+      referencePaths: canLinkOriginal ? [] : [source.path],
+    }
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })),
+      { id: paintId, type: 'paintNode', position, selected: true, data }])
+    if (canLinkOriginal) setEdges(edges => addEdge({
+      source: source.id, target: paintId, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable',
+    }, edges))
+    if (activeSource) revealCanvasResult(activeSource, current, position, smart ? 280 : 100, RENDER_RESULT_WIDTH,
+      smart ? Math.max(168, Math.min(540, RENDER_RESULT_WIDTH / smart.aspectRatio)) : RENDER_RESULT_WIDTH)
+    void refreshTasks()
+  }, [imageProviders, recordEdit, refreshTasks, revealCanvasResult, setEdges, setNodes])
+
+  const addDetailRepair = useCallback((id: string, path: string) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source) return
+    const position = canvasResultPositionBeside(source, current, { width: 420, height: 512 }, 64)
+    const repairId = crypto.randomUUID()
+    const entry = NODE_CATALOG.find(item => item.kind === 'local_fusion')!
+    const outputs = imagePathsByNodeRef.current.get(id)
+    const linked = outputs?.length === 1 && outputs[0] === path && canvasPorts(source).outputs.includes('image')
+    const repair: Node = {
+      id: repairId, type: 'specialistNode', position, selected: true,
+      data: {
+        kind: entry.kind, title: '细节修复', subtitle: entry.subtitle, icon: entry.icon,
+        fusionMode: '双图细节修复',
+        ...(linked ? {} : { slotPaths: { image: [path] } }),
+      },
+    }
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), repair])
+    if (linked) setEdges(edges => addEdge({ source: id, target: repairId, sourceHandle: 'image', targetHandle: 'fusion-input', type: 'removable' }, edges))
+    revealCanvasResult(source, current, position, 100, 420)
+  }, [recordEdit, revealCanvasResult, setEdges, setNodes])
+
+  const editPaintResult = useCallback(async (id: string, path: string, repair: CanvasPerspectiveRepair) => {
+    const { crop, reference } = await api.prepareCanvasPerspective(path, repair)
+    const { region } = repair
+    const current = graphRef.current.nodes
+    const original = current.find(node => node.id === id)
+    if (!original) return
+    const position = canvasNodePosition(original, current)
+    const x = position.x + (original.measured?.width ?? 366) + 110
+    const paintId = crypto.randomUUID()
+    const source = original.data as PaintNodeData
+    const provider = imageProviders.find(item => item.id === source.providerId) ?? imageProviders[0]
+    const edit: Node = {
+      id: paintId,
+      type: 'paintNode',
+      position: { x, y: position.y },
+      data: {
+        title: '绘画',
+        providerId: provider?.id ?? '',
+        model: (provider?.id === source.providerId && source.model) || provider?.models[0] || '',
+        size: '1024x1024',
+        quality: source.quality,
+        n: 1,
+        extraPrompt: '以图 1 为待修复场景，使用图 2 的透视参考修复对应区域，保留区域外的构图和光线。',
+        referencePaths: [crop, reference],
+        fusionCropOrigin: { source: path, preview: crop, region } satisfies CanvasFusionCrop,
+      },
+      selected: true,
+    }
+    recordEdit()
+
+    const fusionId = crypto.randomUUID()
+    const entry = NODE_CATALOG.find(item => item.kind === 'local_fusion')!
+    const fusion: Node = {
+      id: fusionId,
+      type: 'specialistNode',
+      position: { x: x + 500, y: position.y },
+      data: {
+        kind: entry.kind, title: entry.title, subtitle: entry.subtitle, icon: entry.icon, note: '',
+        slotPaths: { image: [path] }, region, regionSource: path, croppedPath: crop, croppedSource: path,
+      },
+    }
+    setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), edit, fusion])
+    setEdges(edges => addEdge({
+      source: paintId, target: fusionId, sourceHandle: 'image', targetHandle: 'fusion-input', type: 'removable',
+    }, edges))
+  }, [imageProviders, recordEdit, setEdges, setNodes])
+
+  const addFromPaintResult = useCallback((id: string, left: number, top: number, sourceHandle = 'image') => {
+    setPicker({
+      position: reactFlow.screenToFlowPosition({ x: left, y: top }),
+      anchor: { x: left, y: top },
+      anchored: true,
+      connection: { nodeId: id, handleId: sourceHandle, type: 'source' },
+    })
+  }, [reactFlow])
+
+  const arrangeGroup = useCallback((id: string) => {
+    const members = graphRef.current.nodes.filter(node => node.parentId === id)
+    if (!members.length) return
+    recordEdit()
+    const { positions, size } = canvasGroupGrid(members)
+    setNodes(current => current.map(node => {
+      if (node.id === id) return { ...node, style: { ...node.style, ...size } }
+      const position = positions.get(node.id)
+      return position ? { ...node, position } : node
+    }))
+    pushToast({ title: '已整理分组', body: '', tone: 'success' })
+  }, [pushToast, recordEdit, setNodes])
+
+  const deleteGroupById = useCallback((groupId: string) => {
+    const ids = canvasSelectionIds(graphRef.current.nodes, [groupId])
+    if (!ids.size) return
+    recordEdit()
+    setNodes(current => current.filter(node => !ids.has(node.id)))
+    setEdges(current => current.filter(edge => !ids.has(edge.source) && !ids.has(edge.target)))
+  }, [recordEdit, setEdges, setNodes])
+
+  const outputCanvasGrid = useCallback((id: string, paths: string[], gridLayout?: CanvasGridLayout, splitGap?: number) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source || !paths.length) return
+    if (!gridLayout && source.type !== 'group') {
+      const width = 406
+      const rows = Math.ceil(paths.length / Math.min(3, Math.ceil(Math.sqrt(paths.length))))
+      const height = Math.min(420, rows * 185 + 32)
+      const position = canvasResultPositionBeside(source, current, { width, height }, 40)
+      const original = source.data as PaintNodeData
+      const provider = imageProviders.find(item => item.id === original.providerId) ?? imageProviders[0]
+      const data: PaintNodeData = {
+        title: '绘画', renderResult: true, resultDisplayWidth: width, gridSlices: paths, gridSliceGap: splitGap, referencePaths: paths,
+        providerId: provider?.id, model: provider?.id === original.providerId && original.model || provider?.models[0],
+        size: '4096x4096', quality: 'auto', n: 1, extraPrompt: '',
       }
-    })()
-  }, [setNodes, setEdges])
+      recordEdit()
+      setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })),
+        { id: crypto.randomUUID(), type: 'paintNode', position, data, selected: true }])
+      revealCanvasResult(source, current, position, 0, width + 40, height + 250, 64)
+      return
+    }
+    const position = canvasResultPositionBeside(source, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 62)
+    addCanvasFiles(paths, position, { labels: gridLayout ? [source.type === 'group' ? '分组拼图.png' : '宫格拼图.png']
+      : paths.map((_, index) => `宫格裁片 ${index + 1}.png`), groupUploads: !gridLayout })
+    if (gridLayout && source.type === 'group') {
+      setNodes(nodes => nodes.map(node => node.id === id ? { ...node, data: { ...node.data, gridLayout, gridResult: paths[0] } } : node))
+    }
+    if (gridLayout && source.type !== 'group') pushToast({ title: '已输出拼接图片', body: '', tone: 'success' })
+    revealCanvasResult(source, current, position, 30)
+  }, [addCanvasFiles, imageProviders, pushToast, recordEdit, revealCanvasResult, setNodes])
 
-  useEffect(() => {
-    if (!loadedRef.current) return
-    const timer = window.setTimeout(() => {
-      const serializableNodes = nodes.map((n) => {
-        const rest = { ...(n.data as Record<string, unknown>) }
-        delete rest.onChange
-        delete rest.onRun
-        delete rest.onRunChat
-        delete rest.onRunScreen
-        delete rest.onSpawnPaintFromScreen
-        delete rest.onDuplicateGroup
-        delete rest.onDelete
-        delete rest.linkedImagePaths
-        delete rest.running
-        return { ...n, data: rest }
-      })
-      const serializableEdges = edges.map((e) => {
-        const { data: _d, ...rest } = e
-        return rest
-      })
-      const json = JSON.stringify({
-        nodes: serializableNodes,
-        edges: serializableEdges,
-      })
-      void api.saveCanvasGraph(json)
-      if (activeCanvasId) {
-        void api.updateCanvasGraph(activeCanvasId, json)
+  const ungroupByIds = useCallback((groupIds: string[]) => {
+    if (!groupIds.length) return
+    recordEdit()
+    const ids = new Set(groupIds)
+    const previewCache = useWorkbench.getState().canvasPreviewCache
+    const getExpandedSize = (node: Node) => {
+      if (node.data.cardSized && typeof node.width === 'number' && typeof node.height === 'number') {
+        return { width: node.width, height: node.height }
       }
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [nodes, edges, activeCanvasId])
-
-  const decoratedNodes = useMemo(
-    () =>
-      nodes.map((n) => {
-        const linkedImagePaths = edges
-          .filter((e) => e.target === n.id)
-          .map((e) => nodes.find((src) => src.id === e.source))
-          .filter(
-            (src): src is Node =>
-              src?.type === 'uploadNode' || src?.type === 'assetNode',
-          )
-          .map((src) => String((src.data as UploadNodeData).path ?? '').trim())
-          .filter(Boolean)
-
+      if (node.type === 'uploadNode' || node.type === 'assetNode') {
+        const path = typeof node.data.path === 'string' ? node.data.path : ''
+        const meta = path ? previewCache[path] : undefined
+        const ratio = meta?.width && meta?.height ? meta.width / meta.height : 4 / 3
+        const edge = node.data.cloneResult ? cloneResultSize(1).width : IMPORTED_IMAGE_EDGE
         return {
-          ...n,
-          data: {
-            ...n.data,
-            linkedImagePaths,
-            onChange: patchNodeData,
-            onRun: runPaintNode,
-            onRunChat: runChatNode,
-            onRunScreen: runStoryboardScreen,
-            onSpawnPaintFromScreen: spawnPaintFromScreen,
-            onDuplicateGroup: duplicateStoryboardGroup,
-            onDelete: deleteNode,
-          },
+          width: Math.max(UPLOAD_IMAGE_MINIMUM[0], Math.round(Math.min(edge, edge * ratio))),
+          height: Math.max(UPLOAD_IMAGE_MINIMUM[1], Math.round(Math.min(edge, edge / ratio))),
         }
-      }),
-    [
-      nodes,
-      edges,
-      patchNodeData,
-      runPaintNode,
-      runChatNode,
-      runStoryboardScreen,
-      spawnPaintFromScreen,
-      duplicateStoryboardGroup,
-      deleteNode,
-    ],
+      }
+      if (node.type === 'paintNode') {
+        const path = typeof node.data.resultPath === 'string' ? node.data.resultPath : ''
+        const meta = path ? previewCache[path] : undefined
+        const ratio = meta?.width && meta?.height ? meta.width / meta.height : 1
+        const width = typeof node.data.resultDisplayWidth === 'number'
+          ? node.data.resultDisplayWidth : Math.max(128, Math.min(380, Math.round(354 * ratio)))
+        return { width, height: Math.max(128, Math.round(width / ratio)) }
+      }
+      return canvasNodeFrameSize(node)
+    }
+    setNodes(current => {
+      const nextPositions = new Map<string, XYPosition>()
+      for (const groupId of ids) {
+        const group = current.find(node => node.id === groupId)
+        if (!group) continue
+        const members = current.filter(node => node.parentId === groupId)
+        const layout = ungroupCanvasMembers(group, members, current, getExpandedSize)
+        layout.forEach((pos, memberId) => nextPositions.set(memberId, pos))
+      }
+      return current.filter(node => !ids.has(node.id)).map(node => {
+        if (!node.parentId || !ids.has(node.parentId)) return { ...node, selected: false }
+        return {
+          ...node,
+          parentId: undefined,
+          extent: undefined,
+          hidden: false,
+          position: nextPositions.get(node.id) ?? canvasNodePosition(node, current),
+          selected: true,
+        }
+      })
+    })
+    setEdges(current => current.filter(edge => !ids.has(edge.source) && !ids.has(edge.target)))
+    pushToast({ title: '已解散分组', body: '', tone: 'success' })
+  }, [pushToast, recordEdit, setNodes, setEdges])
+
+  const outputLongSlices = useCallback((id: string, paths: string[], grouped: boolean) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source || !paths.length) return
+    const position = canvasResultPositionBeside(source, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 62)
+    if (grouped || paths.length === 1) {
+      addCanvasFiles(paths, position, { groupUploads: grouped })
+    } else {
+      recordEdit()
+      setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), ...paths.map((path, index): Node => ({
+        id: crypto.randomUUID(), type: 'uploadNode', data: { path, label: fileName(path) }, selected: index === 0,
+        position: { x: position.x + index % 3 * 555, y: position.y + Math.floor(index / 3) * 555 },
+      }))])
+    }
+    revealCanvasResult(source, current, position, 30)
+    pushToast({ title: `已输出 ${paths.length} 张切片`, body: '', tone: 'success' })
+  }, [addCanvasFiles, pushToast, recordEdit, revealCanvasResult, setNodes])
+
+  const openLayers = useCallback(
+    (sourceNodeId: string, sourcePath: string) => setLayerDialog({ source: { canvasId: canvas.id, sourceNodeId, sourcePath } }),
+    [canvas.id],
+  )
+  const removeSingleImageBackground = useCallback(
+    (id: string, path: string) => removeGroupBackground(id, [path], true),
+    [removeGroupBackground],
   )
 
-  const decoratedEdges = useMemo(
-    () =>
-      edges.map((e) => ({
-        ...e,
-        type: 'removable',
-        data: { onRemove: removeEdgeById },
-      })),
-    [edges, removeEdgeById],
-  )
+  const decoratedSpecsById = useMemo(() => {
+    const nodeById = new Map<string, Node>()
+    const membersByGroup = new Map<string, Node[]>()
+    const collapsedGroups = new Set<string>()
+    const visibleRetouchIds = new Set<string>()
+    for (const node of structuralNodes) {
+      nodeById.set(node.id, node)
+      if (node.parentId) {
+        const list = membersByGroup.get(node.parentId)
+        if (list) list.push(node)
+        else membersByGroup.set(node.parentId, [node])
+      }
+      if (node.type === 'group' && node.data.collapsed) collapsedGroups.add(node.id)
+      if (node.data.kind === 'product_retouch' && !node.hidden) visibleRetouchIds.add(node.id)
+    }
+    const incomingByTarget = new Map<string, Edge[]>()
+    for (const edge of edges) {
+      const list = incomingByTarget.get(edge.target)
+      if (list) list.push(edge)
+      else incomingByTarget.set(edge.target, [edge])
+    }
+
+    const specs = new Map<string, {
+      width: number | undefined
+      height: number | undefined
+      className: string
+      hidden: boolean
+      style: CSSProperties | undefined
+      data: Record<string, unknown>
+    }>()
+
+    for (const n of structuralNodes) {
+      const { imagePaths: linkedImagePaths, connected, promptParts, linkedCrops } = collectUpstreamFrom(
+        n.id, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget,
+      )
+      const sourcePaths = imageSelection ? selectableCanvasPaths(n, imagePathsByNode, imageSelection.media) : []
+      const mayPick = !!imageSelection && imageSelection.nodeId !== n.id && !!sourcePaths.length
+      const picked = mayPick && sourcePaths.some(path => imageSelection.paths.includes(path))
+      const pickCanvasImages: PickCanvasImages = (paths, limit, apply, media) => openImageSelection(n.id, paths, limit, apply, media)
+      const upload = n.type === 'uploadNode' || n.type === 'assetNode'
+      const uploadedKind = upload && typeof n.data.path === 'string' && canvasFileKind(n.data.path)
+      const uploadGallery = upload && canvasUploadItems(n.data).length > 1
+      const resized = (canvasNodeMinimumSize(n.data.kind ?? n.type) || uploadedKind === 'image' || uploadedKind === 'file' ||
+        uploadGallery || n.data.cloneBatch || n.type === 'layerOutputNode')
+        && typeof n.width === 'number' && (n.data.kind === 'sketch_board' || typeof n.height === 'number')
+      const foldedPrompt = n.type === 'promptNode' && n.data.collapsed && resized
+      const foldedUpload = uploadGallery && n.data.uploadFolded
+      const incoming = incomingByTarget.get(n.id) ?? []
+      const retouchSource = n.type === 'paintNode' && n.data.retouchRunId
+        ? incoming.find(edge => (edge.targetHandle === 'image' || edge.targetHandle === 'paint-input') && visibleRetouchIds.has(edge.source))
+        : undefined
+      const latestComfyResult = comfyResults.latest.get(n.id)
+      const comfyOrigin = comfyResults.origins.get(n.id)
+      const comfySource = n.data.kind === 'comfy_flow'
+      const clone = n.data.kind === 'one_click_clone'
+      const lastClone = clone ? cloneRuns.sources.get(n.id) : undefined
+      const colorCycle = n.data.kind === 'color_restore' && incoming.some(edge =>
+        !canConnectCanvasNodes({ source: edge.source, target: edge.target, sourceHandle: null, targetHandle: null }, edges))
+      const members = n.type === 'group' ? (membersByGroup.get(n.id) ?? []) : undefined
+      const groupImagePaths = members ? [...new Set(members.flatMap(node => (node.type === 'uploadNode' || node.type === 'assetNode')
+        ? canvasUploadImages(node.data).map(item => item.path) : imagePathsByNode.get(node.id) ?? []))] : undefined
+      const foldedImageGroup = Boolean(n.type === 'group' && n.data.collapsed && groupImagePaths?.length)
+
+      specs.set(n.id, {
+        width: foldedUpload ? undefined : n.width,
+        height: foldedPrompt || foldedUpload || n.data.kind === 'sketch_board' ? undefined : n.height,
+        className: [n.className, resized && 'canvas-resized-node', mayPick && 'canvas-image-pick-candidate',
+          picked && 'canvas-image-pick-selected', foldedImageGroup && 'canvas-folded-group-node'].filter(Boolean).join(' '),
+        hidden: n.hidden || Boolean(n.parentId && collapsedGroups.has(n.parentId)),
+        style: foldedImageGroup ? { ...n.style, width: 220, height: 220 }
+          : n.data.collapsed && n.type === 'group' ? { ...n.style, height: 56 }
+            : foldedPrompt ? { ...n.style, height: 'auto' } : n.style,
+        data: {
+          ...n.data,
+          linkedImagePaths,
+          connected,
+          fusionCropLinks: linkedCrops,
+          upstreamText: [...new Set(promptParts)].join('\n'),
+          composerInsets,
+          memberCount: members?.length,
+          imageGroup: members?.every(isCanvasImageNode),
+          groupImages: groupImagePaths,
+          onArrange: arrangeGroup,
+          onOutputGroupGrid: outputCanvasGrid,
+          onOutputImageGrid: outputCanvasGrid,
+          onUngroup: ungroupByIds,
+          onDeleteGroup: deleteGroupById,
+          onImportGroupImages: importGroupImages,
+          onRemoveGroupBackground: removeGroupBackground,
+          groupCutoutBusy,
+          onCrop: cropUpload,
+          onCreateMask: createImageMask,
+          onEraseRegion: eraseImageRegion,
+          onExpandImage: expandImage,
+          onOpenOcr: openImageOcr,
+          onOpenSmartEdit: openSmartEdit,
+          onSaveBrush: saveImageBrush,
+          onDetailRepair: addDetailRepair,
+          onEditImage: editPaintResult,
+          onAddFromResult: addFromPaintResult,
+          onAddFromGroup: addFromPaintResult,
+          canvasImages,
+          pickCanvasImages,
+          canDragImage: showFavorites,
+          onChange: patchNodeData,
+          onRun: runPaintNode,
+          onRenderQueued: n.data.kind === 'ai_render' ? (task: Task, prompt: RenderResultPrompt) => attachRenderResult(n.id, task, prompt) : undefined,
+          cloneResult: cloneRuns.batches.get(n.id),
+          cloneRun: lastClone?.run,
+          onRunClone: clone ? (jobs: CloneJob[]) => runCloneBatch(n.id, jobs) : undefined,
+          onRetryClone: lastClone ? (index: number) => retryCloneJob(lastClone.id, index) : undefined,
+          onCancelClone: lastClone ? () => cancelCloneBatch(lastClone.id) : undefined,
+          onFusionResult: n.data.kind === 'local_fusion' ? (path: string, source: string) => attachFusionResult(n.id, path, source) : undefined,
+          latestComfyResult: latestComfyResult?.data.comfyOutcome ? {
+            id: latestComfyResult.id, outcome: latestComfyResult.data.comfyOutcome, submitting: latestComfyResult.data.running,
+          } : undefined,
+          hasComfyOutput: comfySource && Boolean(imagePathsByNode.get(n.id)?.length),
+          onBeginComfyResult: comfySource
+            ? (workflowId: string, outcome: ComfyOutcome, reuseId?: string) => attachComfyResult(n.id, workflowId, outcome, reuseId) : undefined,
+          onUpdateComfyResult: comfySource ? updateComfyOutcome : undefined,
+          registerComfyRetry: comfySource ? (retry: (id: string) => void) => {
+            comfyRetries.current.set(n.id, retry)
+            return () => { if (comfyRetries.current.get(n.id) === retry) comfyRetries.current.delete(n.id) }
+          } : undefined,
+          onUpdateComfyOutcome: n.data.comfyOutcome ? (next: ComfyOutcome) => updateComfyOutcome(n.id, next) : undefined,
+          onRetryComfy: comfyOrigin ? () => comfyRetries.current.get(comfyOrigin)?.(n.id) : undefined,
+          onRetouchQueued: n.data.kind === 'product_retouch' ? (inputs: TaskInput[]) => attachRetouchResults(n.id, inputs) : undefined,
+          onRetouchSourceChange: n.data.kind === 'product_retouch' ? (path?: string) => replaceRetouchSource(n.id, path) : undefined,
+          onViewRetouch: retouchSource ? () => viewRetouchSource(retouchSource.source) : undefined,
+          retouchRun: retouchRuns.get(n.id),
+          runBatchLoop: n.data.kind === 'batch_gen' ? (run: Parameters<RunBatchLoop>[0]) => runCanvasBatchLoop(n.id, run) : undefined,
+          onRunChat: runChatNode,
+          onRunScreen: runStoryboardScreen,
+          onSpawnPaintFromScreen: spawnPaintFromScreen,
+          onDuplicateGroup: duplicateStoryboardGroup,
+          onDelete: deleteNode,
+          onAppendUploads: appendCanvasUploads,
+          onManageUploads: manageUploadGallery,
+          onReplaceCloneResult: n.data.cloneBatch ? replaceCloneResult : undefined,
+          onRefineImage: addImageRetouch,
+          onOpenLayers: openLayers,
+          onOpenLongSlices: openLongSlices,
+          onEditLayerOutput: editLayerOutput,
+          onPublishLayerOutput: publishLayerOutput,
+          onRemoveImageBackground: removeSingleImageBackground,
+          onRetouchUploads: addImageRetouch,
+          onFirstResize: recordEdit,
+          onSizeChange: setNodeSize,
+          cardSized: !!resized,
+          colorCycle,
+        },
+      })
+    }
+    return specs
+  }, [
+    structuralNodes,
+    edges,
+    taskById,
+    composerInsets,
+    arrangeGroup,
+    outputCanvasGrid,
+    ungroupByIds,
+    deleteGroupById,
+    importGroupImages,
+    removeGroupBackground,
+    removeSingleImageBackground,
+    groupCutoutBusy,
+    cropUpload,
+    createImageMask,
+    eraseImageRegion,
+    expandImage,
+    openImageOcr,
+    openSmartEdit,
+    openLongSlices,
+    openLayers,
+    editLayerOutput,
+    publishLayerOutput,
+    saveImageBrush,
+    addDetailRepair,
+    editPaintResult,
+    addFromPaintResult,
+    imagePathsByNode,
+    imageSelection,
+    openImageSelection,
+    canvasImages,
+    showFavorites,
+    collectUpstreamFrom,
+    patchNodeData,
+    runPaintNode,
+    attachRenderResult,
+    attachFusionResult,
+    attachComfyResult,
+    updateComfyOutcome,
+    comfyResults,
+    cloneRuns,
+    runCloneBatch,
+    retryCloneJob,
+    cancelCloneBatch,
+    attachRetouchResults,
+    replaceRetouchSource,
+    viewRetouchSource,
+    retouchRuns,
+    runCanvasBatchLoop,
+    runChatNode,
+    runStoryboardScreen,
+    spawnPaintFromScreen,
+    duplicateStoryboardGroup,
+    deleteNode,
+    appendCanvasUploads,
+    manageUploadGallery,
+    replaceCloneResult,
+    addImageRetouch,
+    recordEdit,
+    setNodeSize,
+  ])
+
+  const decoratedNodeCacheRef = useRef(new Map<string, { raw: Node; spec: unknown; inMulti: boolean; dropTarget: boolean; node: Node }>())
+  const decoratedNodes = useMemo(() => {
+    const prevCache = decoratedNodeCacheRef.current
+    const nextCache = new Map<string, { raw: Node; spec: unknown; inMulti: boolean; dropTarget: boolean; node: Node }>()
+    const topSelectedCount = nodes.reduce((acc, node) => acc + (node.selected && !node.parentId && node.type !== 'group' ? 1 : 0), 0)
+    const multiActive = topSelectedCount >= 2
+    const result = nodes.map((n) => {
+      const spec = decoratedSpecsById.get(n.id)
+      if (!spec) return n
+      const inMulti = multiActive && Boolean(n.selected && !n.parentId && n.type !== 'group')
+      const dropTarget = n.type === 'group' && dropHoverGroupId === n.id
+      const cached = prevCache.get(n.id)
+      if (cached && cached.raw === n && cached.spec === spec && cached.inMulti === inMulti && cached.dropTarget === dropTarget) {
+        nextCache.set(n.id, cached)
+        return cached.node
+      }
+      const nextNode: Node = {
+        ...n,
+        width: spec.width,
+        height: spec.height,
+        className: [spec.className, dropTarget && 'is-drop-target-group'].filter(Boolean).join(' '),
+        hidden: spec.hidden,
+        style: spec.style,
+        data: inMulti || dropTarget ? { ...spec.data, inMultiSelection: inMulti, dropTarget } : spec.data,
+      }
+      nextCache.set(n.id, { raw: n, spec, inMulti, dropTarget, node: nextNode })
+      return nextNode
+    })
+    decoratedNodeCacheRef.current = nextCache
+    return result
+  }, [nodes, decoratedSpecsById, dropHoverGroupId])
+
+  const focusedPaintResultKey = nodes
+    .filter(node => node.selected && (node.type === 'paintNode' || node.type === 'generatorNode') && imagePathsByNode.get(node.id)?.length)
+    .map(node => node.id)
+    .join('\0')
+
+  const decoratedEdges = useMemo(() => {
+    const focusedResults = new Set(focusedPaintResultKey ? focusedPaintResultKey.split('\0') : [])
+    return edges.map(edge => ({
+      ...edge,
+      className: focusedResults.has(edge.source) || focusedResults.has(edge.target) ? 'paint-result-edge' : edge.className,
+      animated: edge.animated || comfyResults.origins.get(edge.target) === edge.source && comfyResults.waiting.has(edge.target),
+      type: 'removable',
+      data: { onRemove: removeEdgeById },
+    }))
+  }, [edges, focusedPaintResultKey, removeEdgeById, comfyResults])
 
   const onConnect = useCallback(
-    (connection: Connection) =>
-      setEdges((eds) =>
-        addEdge({ ...connection, type: 'removable' }, eds),
-      ),
-    [setEdges],
+    (connection: Connection) => {
+      const current = graphRef.current.edges
+      const next = addEdge({ ...connection, type: 'removable' }, current)
+      if (next === current || next.length === current.length) return
+      recordEdit()
+      setEdges((edges) => addEdge({ ...connection, type: 'removable' }, edges))
+    },
+    [recordEdit, setEdges],
   )
 
-  function spawnFromCatalog(entry: NodeCatalogEntry) {
-    const id = `${entry.kind}-${Date.now().toString(36)}`
-    const offset = (nodes.length % 6) * 34
+  const showNodePicker = useCallback((point?: XYPosition, connection?: NonNullable<typeof picker>['connection']) => {
+    if (imageSelection) return
+    const bounds = stageRef.current?.getBoundingClientRect()
+    if (!bounds) return
+    const last = lastCanvasPointer.current
+    const anchor = point ?? (last && last.x >= bounds.left && last.x <= bounds.right &&
+      last.y >= bounds.top && last.y <= bounds.bottom ? last : undefined)
+    setPicker({
+      position: reactFlow.screenToFlowPosition(anchor ?? {
+        x: bounds.left + bounds.width / 2 - 100,
+        y: bounds.top + bounds.height / 2 - 100,
+      }),
+      anchor: point ? { x: point.x, y: point.y } : undefined,
+      anchored: Boolean(point || connection),
+      connection,
+    })
+  }, [imageSelection, reactFlow])
+
+  const onConnectStart = useCallback(() => {
+    stageRef.current?.setAttribute('data-connecting', 'true')
+  }, [])
+
+  const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
+    stageRef.current?.removeAttribute('data-connecting')
+    if (state.isValid || state.toHandle || !state.fromNode || !state.fromHandle ||
+      !(event.target instanceof Element) || !event.target.closest('.react-flow__pane')) return
+    const pointer = 'changedTouches' in event ? event.changedTouches[0] : event
+    if (!pointer) return
+    showNodePicker({ x: pointer.clientX, y: pointer.clientY }, {
+      nodeId: state.fromNode.id,
+      handleId: state.fromHandle.id ?? null,
+      type: state.fromHandle.type,
+    })
+  }, [showNodePicker])
+
+  function spawnFromCatalog(entry: NodeCatalogEntry, pointer?: XYPosition) {
+    if (!picker) return
+    const id = crypto.randomUUID()
+    const bounds = stageRef.current?.getBoundingClientRect()
+    const onCanvas = Boolean(pointer && bounds && pointer.x >= bounds.left && pointer.x <= bounds.right &&
+      pointer.y >= bounds.top && pointer.y <= bounds.bottom)
+    const position = picker.anchored || !onCanvas
+      ? picker.position
+      : reactFlow.screenToFlowPosition(pointer!)
+    const { connection } = picker
+    if (!connection) nodePlacement.current.set(id, position)
     let node: Node
     if (entry.engineType === 'uploadNode') {
       node = {
         id,
         type: 'uploadNode',
-        position: { x: 60 + offset, y: 80 + offset },
+        position,
         data: { path: '', label: '' },
       }
     } else if (entry.engineType === 'promptNode') {
       node = {
         id,
         type: 'promptNode',
-        position: { x: 120 + offset, y: 120 + offset },
+        position,
         data: { text: '' },
       }
     } else if (entry.engineType === 'chatNode') {
+      const { providerId, model } = canvasChatOptions(providers).selection
       node = {
         id,
         type: 'chatNode',
-        position: { x: 380 + offset, y: 70 + offset },
+        position,
         data: {
           title: entry.title,
-          systemPrompt: '设定身份、规则和输出格式',
+          systemPrompt: '',
           userPrompt: '',
           outputText: '',
           downstreamMode: 'text_and_image',
-          providerId: providers[0]?.id ?? '',
-          model: providers[0]?.models[0] ?? '',
+          providerId: providerId ?? '',
+          model,
         },
       }
-    } else if (entry.engineType === 'storyboardNode') {
-      node = {
-        id,
-        type: 'storyboardNode',
-        position: { x: 80 + offset, y: 80 + offset },
-        data: {
-          title: entry.title,
-          screens: [
-            {
-              code: '01',
-              headline: '一站式配齐 · 到手直接画',
-              subline: '开箱即画一站式透明清晰',
-              prompt: '商业摄影俯拍平铺，中央实木相框，左右摆放彩笔与贴纸配件，白底柔光',
-              ratio: '1:1',
-            },
-            {
-              code: '02',
-              headline: '自由心画 · 每一笔都是独一无二',
-              subline: '手作同舟盒展示，第一人称特写打造专属礼物',
-              prompt: '原木桌面第一人称视角手绘透明相框，温暖阳光，生活氛围感',
-              ratio: '1:1',
-            },
-            {
-              code: '03',
-              headline: '定格温馨瞬间',
-              subline: '把爱融入现代家居的每一处角落',
-              prompt: '现代极简家居床头柜摆放装饰相框，柔和室内光影，高质感细节',
-              ratio: '1:1',
-            },
-          ],
-        },
-      }
+    } else if (entry.engineType === 'group') {
+      node = { id, type: 'group', position, data: { title: '分组' }, style: EMPTY_GROUP_SIZE }
     } else if (entry.engineType === 'paintNode') {
       node = {
         id,
         type: 'paintNode',
-        position: { x: 820 + offset, y: 110 + offset },
+        position,
         data: {
           title: entry.title,
           subtitle: entry.subtitle,
-          providerId: providers[0]?.id ?? '',
-          model: providers[0]?.models[0] ?? '',
+          providerId: imageProviders[0]?.id ?? '',
+          model: imageProviders[0]?.models[0] ?? '',
           size: '1024x1024',
           n: 1,
           extraPrompt: '',
@@ -1631,253 +4691,1216 @@ function CanvasStageInner() {
       node = {
         id,
         type: 'specialistNode',
-        position: { x: 340 + offset, y: 200 + offset },
+        position,
         data: {
           kind: entry.kind,
           title: entry.title,
           subtitle: entry.subtitle,
           icon: entry.icon,
           note: '',
+          ...(entry.kind === 'one_click_clone' ? { pairing: '一款多版' } : {}),
+          ...(entry.kind === 'video_timeline' ? { timelineSubtitle: '' } : {}),
+          ...(entry.kind === 'local_fusion' ? { fusionOverlap: 'reject' } : {}),
         },
       }
     }
-    setNodes((curr) => [...curr, node])
-    setShowPickerModal(false)
+    recordEdit()
+    setNodes((current) => [...current.map((item) => ({ ...item, selected: false })), { ...node, selected: true }])
+    if (connection?.handleId && graphRef.current.nodes.some((item) => item.id === connection.nodeId)) {
+      const input = connection.type === 'source'
+      const ports = canvasPorts(node)
+      const matching = (input ? ports.inputs : ports.outputs).find(handle =>
+        input ? canvasPortMatches(connection.handleId, handle) : canvasPortMatches(handle, connection.handleId))
+      if (matching) {
+        const edge: Connection = input
+          ? { source: connection.nodeId, target: id, sourceHandle: connection.handleId, targetHandle: matching }
+          : { source: id, target: connection.nodeId, sourceHandle: matching, targetHandle: connection.handleId }
+        setEdges((current) => addEdge({ ...edge, type: 'removable' }, current))
+      }
+    }
+    setPicker(null)
+    stageRef.current?.focus({ preventScroll: true })
   }
 
   function tidyNodes() {
-    setNodes((curr) =>
-      curr.map((n, idx) => ({
-        ...n,
-        position: {
-          x: 60 + (idx % 3) * 410,
-          y: 70 + Math.floor(idx / 3) * 380,
+    const targets = (nodes.some((node) => node.selected) ? nodes.filter((node) => node.selected) : nodes)
+      .filter((node) => !node.parentId)
+    if (targets.length < 2) return
+    recordEdit()
+    const ordered = [...targets].sort((a, b) => {
+      const rowDiff = Math.round(a.position.y / 140) - Math.round(b.position.y / 140)
+      return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
+    })
+    const allImages = ordered.every(isCanvasImageNode)
+    const columns = canvasGroupColumns(ordered.length, allImages)
+    const gap = 28
+    const left = Math.round(Math.min(...ordered.map((node) => node.position.x)))
+    const top = Math.round(Math.min(...ordered.map((node) => node.position.y)))
+    const sizes = ordered.map(canvasNodeFrameSize)
+    const colWidths = Array.from({ length: columns }, () => 0)
+    ordered.forEach((_, idx) => {
+      const col = idx % columns
+      colWidths[col] = Math.max(colWidths[col], sizes[idx].width)
+    })
+    const nextPositions = new Map<string, XYPosition>()
+    let y = top
+    for (let start = 0; start < ordered.length; start += columns) {
+      const row = ordered.slice(start, start + columns)
+      const rowHeight = Math.max(...sizes.slice(start, start + columns).map(size => size.height))
+      let x = left
+      row.forEach((node, col) => {
+        nextPositions.set(node.id, { x, y })
+        x += colWidths[col] + gap
+      })
+      y += rowHeight + gap
+    }
+    setNodes((curr) => curr.map((node) => {
+      const pos = nextPositions.get(node.id)
+      return pos ? { ...node, position: pos } : node
+    }))
+    pushToast({ title: '已整理选中节点', body: '', tone: 'success' })
+  }
+
+  function addSelectionRetouch() {
+    if (!selectionImagePaths.length) return
+    const entry = NODE_CATALOG.find(item => item.kind === 'product_retouch')!
+    const right = Math.max(...groupMembers.map(node => node.position.x + canvasNodeFrameSize(node).width))
+    const top = Math.min(...groupMembers.map(node => node.position.y))
+    const target = crypto.randomUUID()
+    recordEdit()
+    setNodes(curr => [...curr.map(node => ({ ...node, selected: false })), {
+      id: target,
+      type: 'specialistNode',
+      selected: true,
+      position: { x: Math.round(right + 62), y: Math.round(top) },
+      data: {
+        kind: entry.kind,
+        title: entry.title,
+        subtitle: entry.subtitle,
+        icon: entry.icon,
+        batchRetouch: selectionImagePaths.length > 1,
+        slotPaths: { image: selectionImagePaths },
+      },
+    }])
+    pushToast({ title: `已创建产品精修（${selectionImagePaths.length} 张图）`, body: '', tone: 'success' })
+  }
+
+  const workflowSelection = useMemo(() => {
+    if (!showWorkflows) return null
+    const picked = selectedCanvasGraph(nodes, edges)
+    return { graphJson: serializeCanvasGraph(picked.nodes, picked.edges), count: picked.nodes.length }
+  }, [showWorkflows, nodes, edges])
+  const directlySelected = nodes.filter((node) => node.selected)
+  const groupMembers = directlySelected.filter((node) =>
+    !node.parentId && node.type !== 'group',
+  )
+  const selectionImagePaths = useMemo(() => [...new Set(groupMembers.flatMap(node => (
+    node.type === 'uploadNode' || node.type === 'assetNode'
+      ? canvasUploadImages(node.data).map(item => item.path)
+      : imagePathsByNode.get(node.id) ?? []
+  )))], [groupMembers, imagePathsByNode])
+  const selectedGroups = directlySelected.filter((node) => node.type === 'group')
+  const catalog = NODE_CATALOG.filter((entry) => {
+    const connection = picker?.connection
+    if (!connection?.handleId) return true
+    const ports = canvasPorts({ type: entry.engineType, data: { kind: entry.kind } })
+    return (connection.type === 'source' ? ports.inputs : ports.outputs)
+      .some(handle => connection.type === 'source'
+        ? canvasPortMatches(connection.handleId, handle) : canvasPortMatches(handle, connection.handleId))
+  })
+
+  useLayoutEffect(() => {
+    const panel = pickerPanel.current
+    if (!picker || !panel) return
+    const rect = panel.getBoundingClientRect()
+    setPickerPanelSize((prev) => Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+      ? prev : { width: rect.width, height: rect.height })
+  }, [picker, catalog.length])
+
+  const pickerPlacement = useMemo(() => {
+    if (!picker?.anchor) return undefined
+    const bounds = stageRef.current?.getBoundingClientRect()
+    if (!bounds) return undefined
+    const gap = 10
+    const width = pickerPanelSize.width || Math.min(698, Math.max(240, bounds.width - gap * 2))
+    const height = pickerPanelSize.height || Math.min(640, Math.max(240, bounds.height - gap * 2))
+    const maxHeight = Math.max(220, bounds.height - gap * 2)
+    const anchorX = picker.anchor.x - bounds.left
+    const anchorY = picker.anchor.y - bounds.top
+    let left = anchorX + gap
+    if (left + width > bounds.width - gap) left = anchorX - width - gap
+    let top = anchorY + gap
+    if (top + Math.min(height, maxHeight) > bounds.height - gap) top = anchorY - Math.min(height, maxHeight) - gap
+    left = Math.min(Math.max(gap, left), Math.max(gap, bounds.width - width - gap))
+    top = Math.min(Math.max(gap, top), Math.max(gap, bounds.height - Math.min(height, maxHeight) - gap))
+    return { position: 'absolute' as const, left, top, maxHeight }
+  }, [picker, pickerPanelSize.height, pickerPanelSize.width])
+
+  function insertWorkflow(graph: CanvasGraph, paste = false) {
+    if (!graph.nodes.length) return
+    recordEdit()
+    const bounds = stageRef.current?.getBoundingClientRect()
+    const origin = reactFlow.screenToFlowPosition({
+      x: (bounds?.left ?? 0) + (paste ? (bounds?.width ?? 0) / 2 - 100 : 56),
+      y: (bounds?.top ?? 0) + (paste ? (bounds?.height ?? 0) / 2 - 100 : 84),
+    })
+    const ids = new Map(graph.nodes.map((node) => [node.id, crypto.randomUUID()]))
+    let left = Infinity
+    let top = Infinity
+    for (const node of graph.nodes) {
+      if (node.parentId && ids.has(node.parentId)) continue
+      left = Math.min(left, node.position.x)
+      top = Math.min(top, node.position.y)
+    }
+    const copies = graph.nodes.map((node) => {
+      const parentId = node.parentId ? ids.get(node.parentId) : undefined
+      return {
+        ...node, id: ids.get(node.id)!, parentId, selected: !paste || !parentId,
+        position: parentId ? node.position : {
+          x: origin.x + node.position.x - left,
+          y: origin.y + node.position.y - top,
         },
-      })),
-    )
-    window.setTimeout(() => void reactFlow.fitView({ duration: 250 }), 50)
-  }
-
-  function loadCanvasProject(graphJson: string, id: string) {
-    try {
-      const parsed = JSON.parse(graphJson) as { nodes?: Node[]; edges?: Edge[] }
-      if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
-        setNodes(parsed.nodes)
-      } else {
-        setNodes(DEFAULT_NODES)
       }
-      setEdges(Array.isArray(parsed.edges) ? parsed.edges : DEFAULT_EDGES)
-      setActiveCanvasId(id)
-      setShowListModal(false)
-    } catch {
-      setNodes(DEFAULT_NODES)
-      setEdges(DEFAULT_EDGES)
-      setActiveCanvasId(id)
-      setShowListModal(false)
+    })
+    const additions = paste && copies.length > 1 && copies.every(node => !node.parentId && isCanvasImageNode(node))
+      ? createCanvasGroup(copies) : copies
+    setNodes((current) => [
+      ...current.map((node) => ({ ...node, selected: false })),
+      ...additions,
+    ])
+    setEdges((current) => [...current, ...graph.edges.map((edge) => ({
+      ...edge, id: crypto.randomUUID(), source: ids.get(edge.source)!, target: ids.get(edge.target)!,
+    }))])
+  }
+
+  function handleCanvasKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || event.defaultPrevented) return
+    if (event.key === 'Escape') {
+      if (imageSelection) setImageSelection(undefined)
+      else if (picker) setPicker(null)
+      else if (showShortcuts) {
+        closeShortcuts()
+        return
+      } else if (showFavorites) {
+        closeFavorites()
+        return
+      } else if (showWorkflows) setShowWorkflows(false)
+      else return
+      stageRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (imageSelection) {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element && event.target.matches('.canvas-image-pick-candidate')) {
+        event.preventDefault()
+        toggleImageSelection(event.target)
+      }
+      return
+    }
+    if (event.altKey) return
+    const key = event.key.toLowerCase()
+    if (!event.ctrlKey && !event.metaKey) {
+      if (isTextInput(event.target) || event.repeat || event.shiftKey) return
+      if (key === 'a') {
+        event.preventDefault()
+        toggleFavorites()
+      } else if (key === 'z') {
+        event.preventDefault()
+        void reactFlow.zoomOut({ duration: 180 })
+      }
+      return
+    }
+    if (event.key === 'Enter' && directlySelected.length === 1) {
+      const node = directlySelected[0]
+      if (node.type === 'paintNode' || node.type === 'generatorNode') void runPaintNode(node.id)
+      else if (node.type === 'chatNode') void runChatNode(node.id)
+      else return
+      event.preventDefault()
+      return
+    }
+    if (isTextInput(event.target)) return
+    if (key === 'a' && !event.shiftKey) {
+      event.preventDefault()
+      window.getSelection()?.removeAllRanges()
+      setNodes((current) => current.map((node) => ({
+        ...node, selected: !node.hidden && node.selectable !== false,
+      })))
+    } else if (key === 'g') {
+      event.preventDefault()
+      if (event.shiftKey) ungroupImages()
+      else groupImages()
+    } else if (key === 'z' || key === 'y') {
+      event.preventDefault()
+      if (key === 'y' || event.shiftKey) redo()
+      else undo()
+    } else if (key === '5') {
+      event.preventDefault()
+      void reactFlow.fitView({ duration: 180, maxZoom: 1 })
     }
   }
 
-  async function handleCreateCanvas(e: React.FormEvent) {
-    e.preventDefault()
-    if (!newTitle.trim()) return
-    const created = await createCanvas(newTitle.trim())
-    if (created) {
-      setNewTitle('')
-      loadCanvasProject(created.graphJson, created.id)
+  const closeShortcuts = useCallback(() => {
+    setShowShortcuts(false)
+    if (shortcutRef.current?.contains(document.activeElement)) {
+      shortcutTrigger.current?.focus({ preventScroll: true })
     }
+  }, [])
+
+  function openCanvasDialog(dialog: HTMLDialogElement | null) {
+    setShowShortcuts(false)
+    setShowWorkflows(false)
+    closeFavorites()
+    setPicker(null)
+    dialog?.showModal()
+  }
+
+  const closeFavorites = useCallback(() => {
+    setShowFavorites(false)
+    if (favoritesRef.current?.contains(document.activeElement)) favoritesTrigger.current?.focus({ preventScroll: true })
+  }, [])
+
+  function toggleFavorites() {
+    setShowShortcuts(false)
+    setShowWorkflows(false)
+    setPicker(null)
+    if (showFavorites) closeFavorites()
+    else setShowFavorites(true)
+  }
+
+  const insertAsset = useCallback((path: string, point?: XYPosition) => {
+    const bounds = stageRef.current?.getBoundingClientRect()
+    if (!bounds) return
+    addCanvasFiles([path], reactFlow.screenToFlowPosition(point ?? {
+      x: bounds.left + Math.max(20, (bounds.width - 300) / 2 - 100),
+      y: bounds.top + bounds.height / 2 - 90,
+    }))
+  }, [addCanvasFiles, reactFlow])
+
+  function groupImages(collapsed = false) {
+    if (groupMembers.length < 2) return
+    recordEdit()
+    const group = createCanvasGroup(groupMembers, collapsed)
+    const members = new Set(groupMembers.map(node => node.id))
+    setNodes((current) => [
+      ...current.filter(node => !members.has(node.id)).map(node => ({ ...node, selected: false })),
+      ...group,
+    ])
+    pushToast({
+      title: collapsed ? `已折叠 ${selectionImagePaths.length || groupMembers.length} 张图片` : '已合并为分组',
+      body: '',
+      tone: 'success',
+    })
+  }
+
+  const findHoveredGroup = useCallback((node: Node, current: Node[]) => {
+    if (node.type === 'group') return undefined
+    const position = canvasNodePosition(node, current)
+    const size = canvasNodeFrameSize(node)
+    const center = { x: position.x + size.width / 2, y: position.y + size.height / 2 }
+    return current.findLast(item => item.type === 'group' && !item.data.collapsed && item.id !== node.id &&
+      center.x >= item.position.x && center.y >= item.position.y &&
+      center.x <= item.position.x + Number(item.style?.width ?? EMPTY_GROUP_SIZE.width) &&
+      center.y <= item.position.y + Number(item.style?.height ?? EMPTY_GROUP_SIZE.height))
+  }, [])
+
+  const dropInGroup = useCallback((node: Node) => {
+    if (node.type === 'group') return
+    const current = graphRef.current.nodes
+    const position = canvasNodePosition(node, current)
+    const group = findHoveredGroup(node, current)
+    if (group?.id === node.parentId) return
+    setNodes(items => {
+      const original = items.find(item => item.id === node.id)
+      if (!original) return items
+      const member = {
+        ...original,
+        parentId: group?.id,
+        extent: undefined,
+        dragging: false,
+        selected: !group,
+        position: group ? { x: position.x - group.position.x, y: position.y - group.position.y } : position,
+      }
+      const rest = items.filter(item => item.id !== member.id)
+      if (!group) return [...rest, member]
+      const nextMembers = [...rest.filter(item => item.parentId === group.id), member]
+      const { positions, size } = canvasGroupGrid(nextMembers)
+      return [
+        ...rest.map(item => {
+          if (item.id === group.id) return { ...item, selected: true, style: { ...item.style, ...size } }
+          const nextPos = positions.get(item.id)
+          return nextPos ? { ...item, position: nextPos } : item
+        }),
+        { ...member, position: positions.get(member.id) ?? member.position },
+      ]
+    })
+    if (group) pushToast({ title: '已收入分组', body: '', tone: 'success' })
+  }, [findHoveredGroup, pushToast, setNodes])
+
+  const handleNodeDrag = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+    if (draggedNodes.length > 1 || node.type === 'group') {
+      setDropHoverGroupId(prev => (prev ? null : prev))
+      return
+    }
+    const hovered = findHoveredGroup(node, graphRef.current.nodes)
+    const nextId = hovered && hovered.id !== node.parentId ? hovered.id : null
+    setDropHoverGroupId(prev => (prev === nextId ? prev : nextId))
+  }, [findHoveredGroup])
+
+  const isValidCanvasConnection = useCallback(
+    (connection: Connection | Edge) => canConnectCanvasNodes(connection, graphRef.current.edges),
+    [],
+  )
+  const handleBeforeDelete = useCallback(async () => { recordEdit(); return true }, [recordEdit])
+  const handleNodeDragStart = useCallback((_: unknown, node: Node) => {
+    if (node) {
+      recordEdit()
+      dragOriginRef.current = { id: node.id, x: node.position.x, y: node.position.y }
+    }
+  }, [recordEdit])
+  const handleNodeDragStop = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+    const origin = dragOriginRef.current
+    dragOriginRef.current = null
+    if (followDownstream && origin && origin.id === node.id && draggedNodes.length <= 1) {
+      const dx = node.position.x - origin.x
+      const dy = node.position.y - origin.y
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        const downstream = new Set<string>()
+        const queue = [node.id]
+        const currentEdges = graphRef.current.edges
+        while (queue.length > 0) {
+          const cur = queue.shift()!
+          for (const edge of currentEdges) {
+            if (edge.source === cur && edge.target !== node.id && !downstream.has(edge.target)) {
+              downstream.add(edge.target)
+              queue.push(edge.target)
+            }
+          }
+        }
+        if (downstream.size > 0) {
+          setNodes((curr) =>
+            curr.map((item) =>
+              downstream.has(item.id)
+                ? { ...item, position: { x: item.position.x + dx, y: item.position.y + dy } }
+                : item,
+            ),
+          )
+        }
+      }
+    }
+    setDropHoverGroupId(null)
+    if (draggedNodes.length <= 1) dropInGroup(node)
+  }, [dropInGroup, followDownstream, setNodes])
+  const handleSelectionDragStart = useCallback(() => { recordEdit() }, [recordEdit])
+  const handlePaneClick = useCallback(() => {
+    setPicker(null)
+    stageRef.current?.focus({ preventScroll: true })
+  }, [])
+  const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
+    event.preventDefault()
+    if (!event.ctrlKey) showNodePicker({ x: event.clientX, y: event.clientY })
+  }, [showNodePicker])
+
+  function ungroupImages() {
+    ungroupByIds(selectedGroups.map(node => node.id))
+  }
+
+  function traceEraser(x: number, y: number) {
+    const trace = eraser.current
+    if (!trace) return
+    const count = Math.max(1, Math.ceil(Math.hypot(x - trace.x, y - trace.y) / 8))
+    for (let step = 1; step <= count; step++) {
+      for (const element of document.elementsFromPoint(
+        trace.x + (x - trace.x) * step / count, trace.y + (y - trace.y) * step / count,
+      )) {
+        const edge = element.closest('.react-flow__edge')
+        const id = edge?.getAttribute('data-id') ?? element.closest('.edge-remove-btn')?.getAttribute('data-edge-id')
+        if (id) trace.ids.add(id)
+      }
+    }
+    trace.x = x
+    trace.y = y
+  }
+
+  function startEraser(event: PointerEvent<HTMLDivElement>) {
+    if (!event.ctrlKey || event.button !== 2 || !(event.target instanceof Element) ||
+      !event.target.closest('.react-flow')) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    eraser.current = { x: event.clientX, y: event.clientY, ids: new Set() }
+    traceEraser(event.clientX, event.clientY)
+  }
+
+  function startCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary) return
+    if (imageSelection && event.target instanceof Element && event.target.closest('.canvas-image-pick-candidate')) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    suppressCopyContextMenu.current = false
+    startEraser(event)
+    if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return
+    const leftButton = event.button === 0
+    const rightButton = event.button === 2
+    if (!leftButton && !(rightButton && event.altKey)) return
+    const start = { x: event.clientX, y: event.clientY }
+    const asset = event.target.closest<HTMLElement>('[data-canvas-image], [data-library-image]')
+    const imagePath = asset?.dataset.canvasImage || asset?.dataset.libraryImage
+    if (showFavorites && imagePath && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      const source = asset?.dataset.canvasImage ? 'canvas' : 'library'
+      const capturesPointer = source === 'library' || Boolean(asset?.closest('.nodrag'))
+      imageDrag.current = {
+        start, path: imagePath, source, active: false, capturesPointer,
+        dropRect: null, flowRect: null, overLibrary: false,
+      }
+      return
+    }
+    if (leftButton && (event.shiftKey || event.ctrlKey) && event.target.classList.contains('react-flow__pane')) {
+      boxSelection.current = { start, subtract: event.ctrlKey }
+    } else if (event.altKey && !event.target.closest('button, input, textarea, select, .nodrag, .react-flow__handle')) {
+      const id = event.target.closest<HTMLElement>('.react-flow__node')?.dataset.id
+      if (!id) return
+      const currentGraph = graphRef.current
+      const picked = selectedCanvasGraph(currentGraph.nodes, currentGraph.edges)
+      const selectedIds = new Set(picked.nodes.map((node) => node.id))
+      const ids = selectedIds.has(id) ? selectedIds : canvasSelectionIds(currentGraph.nodes, [id])
+      const nodesToCopy = currentGraph.nodes.filter((node) => ids.has(node.id))
+      if (!nodesToCopy.length) return
+      altDrag.current = { nodes: nodesToCopy, start, includeInputs: leftButton }
+      suppressCopyContextMenu.current = rightButton
+    } else {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.focus({ preventScroll: true })
+    setPicker(null)
+  }
+
+  function toggleImageSelection(target: Element) {
+    const id = target.closest<HTMLElement>('.canvas-image-pick-candidate')?.dataset.id
+    const node = id && imageSelection ? nodes.find(item => item.id === id) : undefined
+    if (!node || !imageSelection) return false
+    const paths = selectableCanvasPaths(node, imagePathsByNode, imageSelection.media)
+    const hit = target.closest<HTMLElement>('[data-canvas-image], [data-canvas-media]')
+    const hitPath = hit?.dataset.canvasImage ?? hit?.dataset.canvasMedia
+    const path = hitPath && paths.includes(hitPath) ? hitPath : paths[0]
+    if (!path) return false
+    setImageSelection(current => {
+      if (!current) return current
+      if (current.paths.includes(path)) return { ...current, paths: current.paths.filter(item => item !== path) }
+      if (current.limit === 1) return { ...current, paths: [path] }
+      if (current.paths.length >= current.limit) return current
+      return { ...current, paths: [...current.paths, path] }
+    })
+    return true
+  }
+
+  async function selectReferenceFiles() {
+    if (!imageSelection || selectingLocalFiles) return
+    const selection = imageSelection
+    setSelectingLocalFiles(true)
+    try {
+      const paths = selection.media === 'image'
+        ? await api.pickImageFiles(selection.limit > 1) : await api.pickCanvasFiles(selection.limit > 1)
+      const current = imageSelectionRef.current
+      if (!current || current.apply !== selection.apply || !paths.length) return
+      const invalid = paths.find(path => !acceptsReferenceFile(path, selection.media))
+      if (invalid) throw new Error(`当前选择不支持 ${fileName(invalid)}`)
+      const next = selection.media === 'media' ? [...new Set([...current.paths, ...paths])] : paths
+      if (next.length > selection.limit) {
+        pushToast({ title: `最多选择 ${selection.limit} ${selection.media === 'image' ? '张图片' : '个文件'}`,
+          body: '请减少选择数量后重试', tone: 'error' })
+      } else {
+        selection.apply(next)
+        setImageSelection(undefined)
+      }
+    } catch (error) {
+      if (imageSelectionRef.current?.apply === selection.apply) {
+        pushToast({ title: selection.media === 'image' ? '无法选择本地图片' : '无法选择参考素材', body: String(error), tone: 'error' })
+      }
+    } finally {
+      setSelectingLocalFiles(false)
+    }
+  }
+
+  function moveCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary) return
+    if (event.target instanceof Element && event.target.closest('.react-flow')) {
+      lastCanvasPointer.current = { x: event.clientX, y: event.clientY }
+    }
+    const image = imageDrag.current
+    if (image && (image.active || Math.hypot(event.clientX - image.start.x, event.clientY - image.start.y) >= 5)) {
+      if (!image.active) {
+        if (image.capturesPointer) event.currentTarget.setPointerCapture(event.pointerId)
+        image.active = true
+        image.dropRect = favoritesRef.current?.querySelector('.canvas-assets-drop')?.getBoundingClientRect() ?? null
+        image.flowRect = stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect() ?? null
+      }
+      const rect = image.dropRect
+      const overLibrary = image.source === 'canvas' && Boolean(
+        rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
+      )
+      if (image.overLibrary !== overLibrary) {
+        image.overLibrary = overLibrary
+        setDragOverLibrary(overLibrary)
+      }
+      const preview = dragPreviewRef.current
+      if (preview) {
+        const showPreview = image.capturesPointer || overLibrary
+        preview.hidden = !showPreview
+        if (showPreview) {
+          preview.style.transform = `translate3d(${event.clientX + 10}px, ${event.clientY + 8}px, 0)`
+        }
+      }
+      return
+    }
+    traceEraser(event.clientX, event.clientY)
+    const selection = boxSelection.current
+    if (selection) {
+      const bounds = event.currentTarget.getBoundingClientRect()
+      setSelectionBox({
+        x: Math.min(selection.start.x, event.clientX) - bounds.left,
+        y: Math.min(selection.start.y, event.clientY) - bounds.top,
+        width: Math.abs(event.clientX - selection.start.x),
+        height: Math.abs(event.clientY - selection.start.y),
+      })
+    }
+    const copy = altDrag.current
+    if (!copy) return
+    const dx = event.clientX - copy.start.x
+    const dy = event.clientY - copy.start.y
+    const currentZoom = reactFlow.getZoom()
+    const offset = (position: XYPosition) => ({ x: position.x + dx / currentZoom, y: position.y + dy / currentZoom })
+    const origins = copy.copyOrigins
+    if (origins) {
+      setNodes((current) => current.map((node) => {
+        const origin = origins.get(node.id)
+        return origin ? { ...node, position: offset(origin) } : node
+      }))
+    } else if (Math.hypot(dx, dy) >= 4) {
+      const ids = new Map(copy.nodes.map((node) => [node.id, crypto.randomUUID()]))
+      const copyOrigins = new Map<string, XYPosition>()
+      const copies = copy.nodes.map((node) => {
+        const id = ids.get(node.id)!
+        const copiedParentId = node.parentId && ids.get(node.parentId)
+        if (!copiedParentId) copyOrigins.set(id, node.position)
+        return {
+          ...node,
+          id,
+          parentId: copiedParentId || node.parentId,
+          position: copiedParentId ? node.position : offset(node.position),
+          selected: true,
+          dragging: false,
+          data: { ...node.data, running: false },
+        }
+      })
+      copy.copyOrigins = copyOrigins
+      recordEdit()
+      setNodes((current) => [
+        ...current.map((node) => ({ ...node, selected: false })),
+        ...copies,
+      ])
+      setEdges((current) => {
+        const deselected = current.map((edge) => ({ ...edge, selected: false }))
+        if (!copy.includeInputs) return deselected
+        const inputs = current.filter((edge) => ids.has(edge.target)).map((edge) => ({
+          ...edge, id: crypto.randomUUID(), source: ids.get(edge.source) ?? edge.source,
+          target: ids.get(edge.target)!, selected: false,
+        }))
+        return [...deselected, ...inputs]
+      })
+    }
+  }
+
+  function finishCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary) return
+    const image = imageDrag.current
+    if (image?.active) {
+      if (image.source === 'canvas') {
+        const rect = image.dropRect
+        const insideDrop = Boolean(
+          rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
+        )
+        if (insideDrop || document.elementFromPoint(event.clientX, event.clientY)?.closest('.canvas-assets-drop')) {
+          void favoritesActions.current?.saveImage(image.path)
+        }
+      } else if (image.source === 'library') {
+        const target = document.elementFromPoint(event.clientX, event.clientY)
+        if (target?.closest('.react-flow')) {
+          insertAsset(image.path, { x: event.clientX, y: event.clientY })
+        }
+      }
+    }
+    stopEraser(event)
+    const selection = boxSelection.current
+    if (selection && Math.hypot(event.clientX - selection.start.x, event.clientY - selection.start.y) >= 4) {
+      const left = Math.min(selection.start.x, event.clientX)
+      const right = Math.max(selection.start.x, event.clientX)
+      const top = Math.min(selection.start.y, event.clientY)
+      const bottom = Math.max(selection.start.y, event.clientY)
+      const selectedIds = new Set(Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.react-flow__node'))
+        .filter((element) => {
+          const rect = element.getBoundingClientRect()
+          return rect.right > left && rect.left < right && rect.bottom > top && rect.top < bottom
+        }).map((element) => element.dataset.id))
+      setNodes((current) => current.map((node) => selectedIds.has(node.id)
+        ? { ...node, selected: !selection.subtract } : node))
+    }
+    cancelCanvasPointer()
+  }
+
+  function cancelCanvasPointer() {
+    boxSelection.current = null
+    altDrag.current = null
+    eraser.current = null
+    imageDrag.current = null
+    if (dragPreviewRef.current) dragPreviewRef.current.hidden = true
+    setDragOverLibrary(false)
+    setSelectionBox(null)
+  }
+
+  function stopEraser(event: PointerEvent<HTMLDivElement>) {
+    if (!eraser.current) return
+    traceEraser(event.clientX, event.clientY)
+    const { ids } = eraser.current
+    eraser.current = null
+    if (ids.size === 0) return
+    recordEdit()
+    setEdges((current) => current.filter((edge) => !ids.has(edge.id)))
+  }
+
+  function copyNodes(event: ClipboardEvent<HTMLDivElement>) {
+    if (isTextInput(event.target) || window.getSelection()?.toString()) return
+    const picked = selectedCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+    if (!picked.nodes.length) return
+    event.preventDefault()
+    event.clipboardData.setData(GRAPH_CLIPBOARD_TYPE, serializeCanvasGraph(picked.nodes, picked.edges))
+  }
+
+  function pasteIntoCanvas(event: ClipboardEvent<HTMLDivElement>) {
+    if (isTextInput(event.target)) return
+    const encodedGraph = event.clipboardData.getData(GRAPH_CLIPBOARD_TYPE)
+    if (encodedGraph) {
+      event.preventDefault()
+      try {
+        insertWorkflow(readCanvasGraph(encodedGraph), true)
+      } catch (error) {
+        pushToast({ title: '无法粘贴节点', body: String(error), tone: 'error' })
+      }
+      return
+    }
+    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+    if (!images.length) return
+    event.preventDefault()
+    const stage = stageRef.current
+    if (!stage) return
+    const bounds = stage.getBoundingClientRect()
+    const selected = directlySelected.length === 1 ? directlySelected[0] : undefined
+    const upload = selected?.type === 'uploadNode' && !selected.data.importedMedia
+      && (!selected.data.path || canvasFileKind(String(selected.data.path)) === 'image') ? selected : undefined
+    const center = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
+    const galleryPosition = reactFlow.screenToFlowPosition(center)
+    const position = upload ? canvasNodePosition(upload, nodes)
+      : reactFlow.screenToFlowPosition({ x: center.x - 130, y: center.y - 100 })
+    void Promise.allSettled(images.map(async (file) => {
+      if (file.size > 50 * 1024 * 1024) throw new Error('图片超过 50 MB')
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('无法读取剪贴板图片'))
+        reader.readAsDataURL(file)
+      })
+      return api.saveCanvasClipboardImage(data)
+    })).then((results) => {
+      if (!stage.isConnected) return
+      const saved = results.flatMap((result, index) => result.status === 'fulfilled'
+        ? [{ path: result.value, label: images[index].name || fileName(result.value) }] : [])
+      const owner = graphRef.current.nodes.find(node => node.id === upload?.id)
+      const replaceId = owner && (!owner.data.path || canvasFileKind(String(owner.data.path)) === 'image') ? owner.id : undefined
+      const center = !replaceId && saved.length > 1
+      addCanvasFiles(saved.map(asset => asset.path), center ? galleryPosition : position, {
+        replaceId, labels: saved.map(asset => asset.label), groupUploads: true, center,
+      })
+      const failure = results.find((result) => result.status === 'rejected')
+      if (failure) pushToast({ title: '无法粘贴图片', body: String(failure.reason), tone: 'error' })
+    })
   }
 
   return (
-    <div className="canvas-fullscreen">
-      {/* 顶部悬浮工具栏：左侧「← 返回画布列表」，右侧「工作流 / 快捷键 / 日志 / 收藏库」 */}
-      <div className="canvas-floating-top">
+    <div className="canvas-fullscreen" ref={stageRef} inert={returning} tabIndex={0} aria-label="画布编辑器"
+      onKeyDown={handleCanvasKey} onCopy={copyNodes} onPaste={pasteIntoCanvas}
+      onPointerDownCapture={startCanvasPointer}
+      onClickCapture={event => {
+        if (imageSelection && event.target instanceof Element && toggleImageSelection(event.target)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
+      onPointerMove={moveCanvasPointer}
+      onPointerUp={finishCanvasPointer} onPointerCancel={cancelCanvasPointer}
+      onLostPointerCapture={(event) => {
+        if (event.target === event.currentTarget) altDrag.current = null
+      }}
+      onContextMenuCapture={(event) => {
+        if (event.button === 2 && suppressCopyContextMenu.current) {
+          suppressCopyContextMenu.current = false
+          event.preventDefault()
+          event.stopPropagation()
+        } else if (event.ctrlKey) {
+          event.preventDefault()
+        }
+      }}>
+      {imageSelection && <div className="canvas-image-pick-toolbar">
+        <span role="status">已选 {imageSelection.paths.length} {imageSelection.media === 'image' ? '张' : '项'}</span>
+        <small>点击{imageSelection.media === 'image' ? '图片' : '素材'}添加 · 再次点击取消</small>
+        <button type="button" className="btn small" disabled={selectingLocalFiles} onClick={() => void selectReferenceFiles()}>
+          {imageSelection.media === 'image' ? '从本机选图' : imageSelection.media === 'video' ? '从本机选视频' : '从本机选素材'}
+        </button>
+        <button type="button" className="btn small primary" onClick={() => {
+          imageSelection.apply(imageSelection.paths)
+          setImageSelection(undefined)
+        }}>完成选择</button>
+        <button type="button" className="canvas-image-pick-close" aria-label={imageSelection.media === 'image' ? '取消选择图片' : '取消选择素材'}
+          title={imageSelection.media === 'image' ? '取消选择图片' : '取消选择素材'}
+          onClick={() => setImageSelection(undefined)}>×</button>
+      </div>}
+      {groupCutout?.single ? <CanvasSingleCutoutStatus startedAt={groupCutout.startedAt} preparing={groupCutout.processed === undefined} /> : groupCutout && <div className="canvas-group-cutout-status" role="status">
+        <div>
+          <strong>{groupCutout.processed === undefined ? '准备本地抠图模型' : '正在批量去背景'}</strong>
+          <small>共 {groupCutout.total} 张图片 · 保留原图</small>
+        </div>
+        <progress aria-label="去背景处理进度" max={groupCutout.total} value={groupCutout.processed} />
+      </div>}
+      {/* 顶部悬浮工具栏：左侧「← 返回画布列表」，右侧「提示词 / 工作流 / 快捷键 / 日志 / 收藏库」及下方「协作」 */}
+      <div className="canvas-floating-top" ref={topToolbar}>
         <div className="row">
           <button
             type="button"
             className="top-pill-btn"
-            onClick={() => {
-              void refreshCanvases()
-              setShowListModal(true)
-            }}
+            onClick={() => void returnToWorkspace()}
           >
             ← 返回画布列表
           </button>
-          <button
-            type="button"
-            className="top-pill-btn primary-tint"
-            onClick={() => setShowPickerModal(true)}
-          >
-            ＋ 添加节点（20 种）
-          </button>
         </div>
 
-        <div className="row">
+        <div className="canvas-top-right-stack">
+          <div className="row canvas-toolbar-actions" role="group" aria-label="画布工具">
+            <button
+              type="button"
+              className={`top-pill-btn ${showPromptQuick ? 'primary-tint' : ''}`}
+              aria-expanded={showPromptQuick}
+              onClick={() => {
+                setPicker(null)
+                setCollabOpen(false)
+                setShowWorkflows(false)
+                setShowShortcuts(false)
+                closeFavorites()
+                setShowPromptQuick((open) => !open)
+              }}
+            >
+              <IconDoc size={15} /> 提示词
+            </button>
+            <button
+              type="button"
+              className={`top-pill-btn ${showWorkflows ? 'primary-tint' : ''}`}
+              aria-expanded={showWorkflows}
+              onClick={() => {
+                setCollabOpen(false)
+                setShowPromptQuick(false)
+                setShowShortcuts(false)
+                closeFavorites()
+                setShowWorkflows((open) => !open)
+              }}
+            >
+              <IconCube size={16} /> 工作流
+            </button>
+            <button
+              type="button"
+              ref={shortcutTrigger}
+              className={`top-pill-btn ${showShortcuts ? 'primary-tint' : ''}`}
+              aria-expanded={showShortcuts}
+              aria-controls={showShortcuts ? shortcutId : undefined}
+              onClick={() => {
+                setPicker(null)
+                setCollabOpen(false)
+                setShowPromptQuick(false)
+                setShowWorkflows(false)
+                closeFavorites()
+                setShowShortcuts((open) => !open)
+              }}
+            >
+              <IconKeyboard /> 快捷键
+            </button>
+            <button
+              type="button"
+              className="top-pill-btn"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setCollabOpen(false)
+                setShowPromptQuick(false)
+                openCanvasDialog(logDialog.current)
+              }}
+            >
+              <IconLog /> 日志
+            </button>
+            <button
+              type="button"
+              ref={favoritesTrigger}
+              className={`top-pill-btn ${showFavorites ? 'canvas-library-active' : ''}`}
+              aria-expanded={showFavorites}
+              aria-controls={showFavorites ? favoritesId : undefined}
+              onClick={() => {
+                setCollabOpen(false)
+                setShowPromptQuick(false)
+                toggleFavorites()
+              }}
+            >
+              <IconLibrary /> 收藏库
+            </button>
+          </div>
           <button
             type="button"
-            className="top-pill-btn"
+            className={`top-pill-btn canvas-collab-btn ${collabOpen ? 'primary-tint' : ''}`}
+            aria-expanded={collabOpen}
             onClick={() => {
-              void refreshCanvases()
-              setShowListModal(true)
+              setShowPromptQuick(false)
+              setShowWorkflows(false)
+              setShowShortcuts(false)
+              closeFavorites()
+              setCollabOpen((open) => !open)
             }}
           >
-            📦 工作流
+            <IconUsers size={14} />
+            <span className="canvas-collab-count">1</span>
+            <span>协作</span>
           </button>
-          <button
-            type="button"
-            className="top-pill-btn"
-            onClick={() => setShowShortcutsModal(true)}
-          >
-            ⌨️ 快捷键
-          </button>
-          <button
-            type="button"
-            className="top-pill-btn"
-            onClick={() => setShowLogsModal(true)}
-          >
-            ☷ 日志
-          </button>
-          <button
-            type="button"
-            className="top-pill-btn"
-            onClick={() => setShowFavoritesModal(true)}
-          >
-            📚 收藏库
-          </button>
+          {collabOpen && (
+            <CanvasCollabPopover
+              onClose={() => setCollabOpen(false)}
+              onOpenShareModal={() => {
+                setCollabOpen(false)
+                setCollabModalOpen(true)
+              }}
+            />
+          )}
         </div>
+        {showPromptQuick && (
+          <CanvasPromptQuickPanel
+            onClose={() => setShowPromptQuick(false)}
+            onInsertPromptNode={(title, body) => {
+              const center = reactFlow.screenToFlowPosition({
+                x: window.innerWidth * 0.5,
+                y: window.innerHeight * 0.45,
+              })
+              recordEdit()
+              const id = `prompt-${Date.now()}`
+              setNodes((curr) => [
+                ...curr.map((n) => (n.selected ? { ...n, selected: false } : n)),
+                {
+                  id,
+                  type: 'promptNode',
+                  position: center,
+                  selected: true,
+                  data: { text: body, title },
+                },
+              ])
+            }}
+          />
+        )}
+        {showShortcuts && (
+          <CanvasShortcuts panelRef={shortcutRef} id={shortcutId} onClose={closeShortcuts} />
+        )}
+        {showFavorites && <CanvasAssetLibrary panelRef={favoritesRef} actionsRef={favoritesActions} id={favoritesId}
+          onClose={closeFavorites} onInsert={insertAsset} dragOver={dragOverLibrary} />}
       </div>
+      {saveError && <div className="canvas-save-error workspace-error" role="alert">
+        画布保存失败。{saveError}
+        <button type="button" className="btn small"
+          onClick={() => {
+            const json = serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+            void saveGraph(json).then(() => setSaveError(''), (err) => setSaveError(String(err)))
+          }}>
+          重试保存
+        </button>
+      </div>}
+      {showWorkflows && workflowSelection && <CanvasWorkflowPanel
+        selectedGraph={workflowSelection.graphJson}
+        selectedCount={workflowSelection.count}
+        onInsert={insertWorkflow}
+        onClose={() => setShowWorkflows(false)}
+      />}
 
       {/* 主画布舞台（双击空白处直接弹出图1 的 20 种节点选择器） */}
       <div
         className="canvas-stage-full"
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).classList.contains('react-flow__pane')) {
-            setShowPickerModal(true)
+            showNodePicker({ x: e.clientX, y: e.clientY })
           }
         }}
       >
         <ReactFlow
           nodes={decoratedNodes}
           edges={decoratedEdges}
-          onNodesChange={onNodesChange}
+          onNodesChange={measureNewNodes}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onConnectStart={onConnectStart}
+          onConnectEnd={onConnectEnd}
+          isValidConnection={isValidCanvasConnection}
+          onBeforeDelete={handleBeforeDelete}
+          onNodeDragStart={handleNodeDragStart}
+          onNodeDrag={handleNodeDrag}
+          onNodeDragStop={handleNodeDragStop}
+          onSelectionDragStart={handleSelectionDragStart}
+          onPaneClick={handlePaneClick}
+          onPaneContextMenu={handlePaneContextMenu}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
+          selectionKeyCode={null}
+          multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
+          deleteKeyCode={['Delete', 'Backspace']}
+          edgesReconnectable={false}
+          proOptions={{ hideAttribution: true }}
+          minZoom={MIN_CANVAS_ZOOM}
+          maxZoom={MAX_CANVAS_ZOOM}
+          snapToGrid={snapGrid}
+          snapGrid={[16, 16]}
           zoomOnDoubleClick={false}
-          onMove={(_, viewport) => setZoomPercent(Math.round(viewport.zoom * 100))}
-          fitView
+          fitView={initialGraph.nodes.length > 0}
+          fitViewOptions={{ maxZoom: 1 }}
         >
-          <Background gap={22} size={1.2} color="#d8dee4" />
-          <MiniMap
-            zoomable
-            pannable
-            position="bottom-left"
-            style={{
-              marginBottom: 58,
-              marginLeft: 18,
-              borderRadius: 14,
-              border: '1px solid #dfe4e8',
-            }}
+          <Background
+            gap={22}
+            size={1}
+            variant={canvasGridStyle === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots}
+            color="var(--canvas-grid-color, #dedede)"
           />
+          {showMap && <MiniMap className="canvas-editor-minimap" zoomable pannable position="bottom-left" />}
+          {groupMembers.length >= 2 && !selectionBox && (
+            <CanvasSelectionOverlay
+              nodes={groupMembers}
+              imagePaths={selectionImagePaths}
+              canFold={groupMembers.every(isCanvasImageNode)}
+              onArrange={tidyNodes}
+              onGroup={() => groupImages(false)}
+              onFold={() => groupImages(true)}
+              onRetouch={addSelectionRetouch}
+              onDownload={() => { if (selectionImagePaths.length) void api.saveCanvasFiles(selectionImagePaths) }}
+              onAddDownstream={(left, top) => {
+                const firstImageNode = groupMembers.find(node => (
+                  node.type === 'uploadNode' || node.type === 'assetNode'
+                    ? canvasUploadImages(node.data).length > 0
+                    : Boolean(imagePathsByNode.get(node.id)?.length)
+                ))
+                if (firstImageNode) addFromPaintResult(firstImageNode.id, left, top, 'image')
+                else showNodePicker({ x: left, y: top })
+              }}
+            />
+          )}
         </ReactFlow>
 
         {/* 左下角：整理选中 + 缩放控制条 */}
-        <div className="minimap-dock">
-          <button type="button" className="tidy-btn" onClick={tidyNodes}>
-            ⊞ 整理选中
-          </button>
+        <div className="minimap-dock" ref={bottomToolbar}>
           <div className="dock-bar">
             <button
               type="button"
-              title="重置默认三节点工作流"
-              onClick={() => {
-                setNodes(DEFAULT_NODES)
-                setEdges(DEFAULT_EDGES)
-              }}
+              title="撤销"
+              aria-label="撤销"
+              disabled={!canUndo}
+              onClick={undo}
             >
               ↶
             </button>
+            <button type="button" title="重做" aria-label="重做" disabled={!canRedo} onClick={redo}>↷</button>
+            {groupMembers.length >= 2 && <button type="button" title="组合选中节点" aria-label="组合选中节点" onClick={() => groupImages(false)}>⊞</button>}
+            {selectedGroups.length > 0 && <button type="button" title="解散选中分组" aria-label="解散选中分组" onClick={ungroupImages}>⊟</button>}
             <button
               type="button"
-              title="打开节点库"
-              onClick={() => setShowPickerModal(true)}
+              aria-label="添加节点"
+              title="添加节点"
+              onClick={() => showNodePicker()}
             >
               ☰
             </button>
             <button
               type="button"
-              title="自动排列"
-              onClick={tidyNodes}
+              aria-label="跟随下游节点"
+              aria-pressed={followDownstream}
+              className={followDownstream ? 'is-toggle-on' : ''}
+              title="跟随：拖动节点时下游连线节点同步移动"
+              onClick={() => setFollowDownstream((v) => !v)}
             >
-              🔗
+              <IconLink size={14} />
             </button>
             <button
               type="button"
+              aria-label="网格吸附"
+              aria-pressed={snapGrid}
+              className={snapGrid ? 'is-toggle-on' : ''}
+              title="吸附：拖动节点时自动对齐 16px 网格"
+              onClick={() => setSnapGrid((v) => !v)}
+            >
+              <IconTarget size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label="整理节点"
+              title="整理节点"
+              onClick={tidyNodes}
+            >
+              <IconLayers size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label="适配屏幕"
               title="适配屏幕"
-              onClick={() => void reactFlow.fitView({ duration: 250 })}
+              onClick={() => void reactFlow.fitView({ duration: 250, maxZoom: 1 })}
             >
               ⛶
             </button>
+            <CanvasZoomControls />
+            <button type="button" aria-label="显示小地图" aria-pressed={showMap}
+              onClick={() => setShowMap((visible) => !visible)}>◉</button>
             <button
               type="button"
-              onClick={() => void reactFlow.zoomOut({ duration: 150 })}
+              aria-label="服务状态监测"
+              aria-expanded={networkOpen}
+              className={networkOpen ? 'is-toggle-on' : ''}
+              title="查看已配置 API 与模型健康状态"
+              onClick={() => setNetworkOpen((v) => !v)}
             >
-              −
-            </button>
-            <input
-              type="range"
-              min={25}
-              max={200}
-              value={zoomPercent}
-              onChange={(e) => {
-                const z = Number(e.target.value)
-                setZoomPercent(z)
-                void reactFlow.zoomTo(z / 100, { duration: 100 })
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => void reactFlow.zoomIn({ duration: 150 })}
-            >
-              +
+              <IconSparkle size={14} />
             </button>
           </div>
         </div>
+        {networkOpen && <CanvasNetworkPopover onClose={() => setNetworkOpen(false)} />}
 
-        {/* 右下角：图2 同款绿色小美精灵悬浮球 */}
+        {/* 右下角：绿色小美精灵悬浮球（打开画布 Agent 助手） */}
         <button
           type="button"
           className="xiaomei-mascot-orb"
-          title="点击添加画布节点"
-          onClick={() => setShowPickerModal(true)}
+          ref={addNodeOrb}
+          title="打开画布 Agent 助手（或双击空白处添加节点）"
+          aria-label="打开画布 Agent 助手"
+          aria-expanded={agentOpen}
+          onClick={() => setAgentOpen((open) => !open)}
         >
           <span className="orb-eyes">
             <i />
             <i />
           </span>
         </button>
+        {agentOpen && (
+          <CanvasAgentDrawer
+            canvasTitle={canvas.title}
+            selectedContext={{
+              texts: nodes
+                .filter((n) => n.selected)
+                .map((n) => String(n.data.text ?? n.data.outputText ?? n.data.prompt ?? '').trim())
+                .filter(Boolean),
+              images: nodes
+                .filter((n) => n.selected)
+                .flatMap((n) => imagePathsByNode.get(n.id) ?? []),
+            }}
+            onOpenNodePicker={() => showNodePicker()}
+            onInsertPromptNode={(title, body) => {
+              const center = reactFlow.screenToFlowPosition({
+                x: window.innerWidth * 0.45,
+                y: window.innerHeight * 0.45,
+              })
+              recordEdit()
+              setNodes((curr) => [
+                ...curr.map((n) => (n.selected ? { ...n, selected: false } : n)),
+                {
+                  id: `prompt-${Date.now()}`,
+                  type: 'promptNode',
+                  position: center,
+                  selected: true,
+                  data: { text: body, title },
+                },
+              ])
+            }}
+            onInsertPaintNode={(prompt) => {
+              const center = reactFlow.screenToFlowPosition({
+                x: window.innerWidth * 0.48,
+                y: window.innerHeight * 0.48,
+              })
+              const imgProvider = providers.find(supportsImageTasks)
+              recordEdit()
+              setNodes((curr) => [
+                ...curr.map((n) => (n.selected ? { ...n, selected: false } : n)),
+                {
+                  id: `paint-${Date.now()}`,
+                  type: 'paintNode',
+                  position: center,
+                  selected: true,
+                  data: {
+                    prompt,
+                    providerId: imgProvider?.id ?? '',
+                    model: imgProvider?.models[0] ?? '',
+                    size: '1024x1024',
+                    n: 1,
+                    refPaths: [],
+                  },
+                },
+              ])
+            }}
+            onClose={() => setAgentOpen(false)}
+          />
+        )}
+      </div>
+      {selectionBox && <div className="canvas-gesture-selection" style={{
+        left: selectionBox.x, top: selectionBox.y, width: selectionBox.width, height: selectionBox.height,
+      }} />}
+      <div ref={dragPreviewRef} className="canvas-asset-drag-preview" style={{ left: 0, top: 0 }} hidden>
+        <IconImage size={16} /> 图片
       </div>
 
+      {ocrSource && nodes.some(node => node.id === ocrSource.id && !node.hidden) && <CanvasImageOcr
+        key={`${ocrSource.id}:${ocrSource.path}`} id={ocrSource.id} path={ocrSource.path}
+        preferred={nodes.find(node => node.id === ocrSource.id)?.data as PaintNodeData | undefined}
+        onClose={() => { setOcrSource(current => current === ocrSource ? undefined : current); stageRef.current?.focus({ preventScroll: true }) }}
+        onGenerate={input => generateEditedImage(ocrSource, input)} />}
+      {smartEditSource && <CanvasSmartEdit key={`${smartEditSource.id}:${smartEditSource.path}`} path={smartEditSource.path}
+        preferred={nodes.find(node => node.id === smartEditSource.id)?.data as PaintNodeData | undefined}
+        onClose={() => setSmartEditSource(undefined)} onSubmit={input => generateEditedImage(smartEditSource, input)} />}
+      {layerDialog && <CanvasImageLayers source={layerDialog.source} jobId={layerDialog.jobId}
+        onAccepted={attachLayerOutput} onClose={() => setLayerDialog(undefined)} />}
+      {sliceSource && <CanvasLongSlices path={sliceSource.path} onClose={() => setSliceSource(undefined)}
+        onOutput={(paths, grouped) => outputLongSlices(sliceSource.id, paths, grouped)} />}
+
       {/* 图1 同款：3×7 节点九宫格面板 */}
-      {showPickerModal && (
-        <div className="lightbox" onClick={() => setShowPickerModal(false)}>
+      {picker && (
+        <div className="canvas-picker-layer" onPointerDown={(event) => {
+          if (event.target === event.currentTarget) setPicker(null)
+        }}>
           <div
-            className="node-picker-panel"
-            onClick={(e) => e.stopPropagation()}
+            className="node-picker-panel nowheel"
+            role="dialog"
+            aria-label="添加节点"
+            tabIndex={-1}
+            style={pickerPlacement}
+            ref={(panel) => {
+              pickerPanel.current = panel
+              if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+            }}
           >
             <div className="node-picker-grid">
-              {NODE_CATALOG.map((item) => (
+              {catalog.map((item) => (
                 <button
                   key={item.kind}
                   type="button"
                   className="catalog-card"
-                  onClick={() => spawnFromCatalog(item)}
+                  onClick={(event) => spawnFromCatalog(item, { x: event.clientX, y: event.clientY })}
                 >
                   <div
                     className="catalog-icon"
                     style={{ color: item.accent }}
                   >
-                    {item.icon}
+                    {renderCatalogIcon(item.kind)}
                   </div>
                   <strong>{item.title}</strong>
                   <span>{item.subtitle}</span>
@@ -1888,229 +5911,80 @@ function CanvasStageInner() {
         </div>
       )}
 
-      {/* 画布列表 / 工作流弹窗 */}
-      {showListModal && (
-        <div className="lightbox" onClick={() => setShowListModal(false)}>
-          <div
-            className="lightbox-inner canvas-list-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row between">
-              <h2>画布与工作流列表（{canvases.length}）</h2>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setShowListModal(false)}
-              >
-                关闭
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateCanvas} className="row">
-              <input
-                style={{ flex: 1 }}
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="输入新画布或工作流名称…"
-                required
-              />
-              <button type="submit" className="btn primary">
-                保存当前为新画布
-              </button>
-            </form>
-
-            {canvases.length === 0 ? (
-              <p className="muted">暂无已存画布，在上方输入名称即可保存。</p>
-            ) : (
-              <ul className="task-list">
-                {canvases.map((c) => (
-                  <li key={c.id} className="task-item">
-                    <div className="row between">
-                      <div>
-                        <strong>{c.title}</strong>
-                        <div className="muted mono">
-                          更新于 {new Date(c.updatedAt * 1000).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn small primary"
-                          onClick={() => loadCanvasProject(c.graphJson, c.id)}
-                        >
-                          载入
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small"
-                          onClick={async () => {
-                            const next = window.prompt('重命名画布：', c.title)
-                            if (next?.trim()) {
-                              await renameCanvas(c.id, next.trim())
-                            }
-                          }}
-                        >
-                          重命名
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small danger"
-                          onClick={() => deleteCanvas(c.id)}
-                        >
-                          删除
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 快捷键弹窗 */}
-      {showShortcutsModal && (
-        <div className="lightbox" onClick={() => setShowShortcutsModal(false)}>
-          <div
-            className="lightbox-inner"
-            style={{ width: 460 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row between">
-              <h2>⌨️ 画布快捷键</h2>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setShowShortcutsModal(false)}
-              >
-                关闭
-              </button>
-            </div>
-            <ul className="task-list">
-              <li className="task-item row between">
-                <span>双击画布空白区域</span>
-                <span className="chip">打开 20 种节点面板</span>
-              </li>
-              <li className="task-item row between">
-                <span>鼠标滚轮 / 触控板捏合</span>
-                <span className="chip">自由缩放画布</span>
-              </li>
-              <li className="task-item row between">
-                <span>按住左键拖拽空白处</span>
-                <span className="chip">平移画布</span>
-              </li>
-              <li className="task-item row between">
-                <span>点击连线中央的 ×</span>
-                <span className="chip">一键断开节点连线</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {/* 日志弹窗 */}
-      {showLogsModal && (
-        <div className="lightbox" onClick={() => setShowLogsModal(false)}>
-          <div
-            className="lightbox-inner canvas-list-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row between">
-              <h2>☷ 画布执行日志（最近 {tasks.length} 条任务）</h2>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setShowLogsModal(false)}
-              >
-                关闭
-              </button>
-            </div>
-            {tasks.length === 0 ? (
-              <p className="muted">暂无执行日志。</p>
-            ) : (
-              <ul className="task-list">
-                {tasks.slice(0, 12).map((t) => (
-                  <li key={t.id} className="task-item">
-                    <div className="row between">
-                      <span className={`badge status-${t.status}`}>
-                        {STATUS_LABEL[t.status]}
-                      </span>
-                      <span className="mono muted">
-                        {t.model} · {new Date(t.createdAt * 1000).toLocaleTimeString()}
-                      </span>
-                    </div>
-                    <div className="prompt-line">{t.prompt}</div>
-                    {t.error && <div className="error-line">{t.error}</div>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 收藏库弹窗 */}
-      {showFavoritesModal && (
-        <div className="lightbox" onClick={() => setShowFavoritesModal(false)}>
-          <div
-            className="lightbox-inner canvas-list-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row between">
-              <h2>📚 收藏库（提示词模板 {prompts.length} 项）</h2>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setShowFavoritesModal(false)}
-              >
-                关闭
-              </button>
-            </div>
-            {prompts.length === 0 ? (
-              <p className="muted">还没有收藏的提示词模板，可在「资产管理 → 提示词库」中添加。</p>
-            ) : (
-              <ul className="task-list">
-                {prompts.map((p) => (
-                  <li key={p.id} className="task-item">
-                    <div className="row between">
-                      <strong>{p.title}</strong>
-                      <button
-                        type="button"
-                        className="btn small primary"
-                        onClick={() => {
-                          const id = `prompt-${Date.now().toString(36)}`
-                          setNodes((curr) => [
-                            ...curr,
-                            {
-                              id,
-                              type: 'promptNode',
-                              position: { x: 140, y: 140 },
-                              data: { text: p.body },
-                            },
-                          ])
-                          setShowFavoritesModal(false)
-                        }}
-                      >
-                        插入到画布
-                      </button>
-                    </div>
-                    <div className="prompt-line">{p.body}</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+      <CanvasLogs dialogRef={logDialog} tasks={canvasTasks} providers={providers} statusLabels={STATUS_LABEL} />
+      {collabModalOpen && (
+        <CanvasCollabDialog
+          open
+          mode="share"
+          currentCanvas={{
+            title: canvas.title,
+            graphJson: serializeCanvasGraph(nodes, edges),
+          }}
+          onClose={() => setCollabModalOpen(false)}
+        />
       )}
     </div>
   )
 }
 
 export function CanvasView() {
+  const requestedCanvas = useWorkbench((state) => state.requestedCanvas)
+  const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)
+  const [folderId, setFolderId] = useState<string | null>(requestedCanvas?.folderId ?? null)
+  const [active, setActive] = useState<{ canvas: CanvasProject; graph: CanvasGraph } | null>(() => {
+    if (!requestedCanvas) return null
+    try {
+      return { canvas: requestedCanvas, graph: readCanvasGraph(requestedCanvas.graphJson) }
+    } catch {
+      return null
+    }
+  })
+  const [openError, setOpenError] = useState('')
+  const [creatingComfyCanvas, setCreatingComfyCanvas] = useState(false)
+  useEffect(() => {
+    if (requestedCanvas) useWorkbench.setState({ requestedCanvas: undefined })
+  }, [requestedCanvas])
+
+  useEffect(() => {
+    if (!requestedComfyWorkflow || active) return
+    const timer = window.setTimeout(() => {
+      if (useWorkbench.getState().requestedComfyWorkflow !== requestedComfyWorkflow) return
+      useWorkbench.setState({ requestedComfyWorkflow: undefined })
+      setCreatingComfyCanvas(true)
+      const node = comfyCanvasNode(requestedComfyWorkflow, { x: 180, y: 140 })
+      const folder = folderId ? { folderId } : {}
+      void api.createCanvas({
+        title: requestedComfyWorkflow.title, ...folder, graphJson: serializeCanvasGraph([node], []),
+      }).then(canvas => {
+        setFolderId(canvas.folderId)
+        setOpenError('')
+        setActive({ canvas, graph: { nodes: [{ ...node, selected: true }], edges: [] } })
+      }).catch(error => setOpenError(`无法创建 ComfyUI 工作流画布。 ${String(error)}`))
+        .finally(() => setCreatingComfyCanvas(false))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [requestedComfyWorkflow, active, folderId])
+
+  function openCanvas(canvas: CanvasProject) {
+    try {
+      const graph = canvas.graphJson === '{}' ? { nodes: [], edges: [] } : readCanvasGraph(canvas.graphJson)
+      setFolderId(canvas.folderId)
+      setOpenError('')
+      setActive({ canvas, graph })
+    } catch {
+      setOpenError(`无法读取画布「${canvas.title}」的节点和连线。`)
+    }
+  }
+
+  if (!active) return <>
+    {openError && <div className="workspace-error" role="alert">{openError}</div>}
+    {creatingComfyCanvas ? <p role="status">正在创建 ComfyUI 工作流画布…</p>
+      : <CanvasWorkspace folderId={folderId} onFolderChange={setFolderId} onOpen={openCanvas} />}
+  </>
+
   return (
-    <ReactFlowProvider>
-      <CanvasStageInner />
+    <ReactFlowProvider key={active.canvas.id}>
+      <CanvasStageInner canvas={active.canvas} initialGraph={active.graph} onBack={() => setActive(null)} />
     </ReactFlowProvider>
   )
 }

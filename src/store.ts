@@ -14,6 +14,7 @@ import type {
   ProviderInput,
   Skill,
   SkillInput,
+  SkillUpdate,
   Task,
   TaskInput,
   TaskKind,
@@ -24,12 +25,13 @@ export type NavTab =
   | 'deepseek'
   | 'canvas'
   | 'commerce'
+  | 'ecommerce'
   | 'assets'
   | 'prompts'
   | 'history'
-  | 'inspiration'
   | 'brain'
   | 'ps'
+  | 'video_workbench'
   | 'generate'
   | 'settings'
   | 'asset_settings'
@@ -52,20 +54,36 @@ export interface Toast {
   tone: 'success' | 'error'
 }
 
+type AssetScanStatus =
+  | { state: 'idle' | 'scanning' }
+  | { state: 'complete'; added: number; skipped: number }
+  | { state: 'failed'; message: string }
+
+export interface CanvasImagePreview {
+  url: string
+  width?: number
+  height?: number
+}
+
 interface WorkbenchStore {
   canvasGridStyle: AppearancePreferences['canvasGridStyle']
   historyOpen: boolean
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
+  requestedComfyWorkflow?: { id: string; title: string }
+  requestedRetouchImage?: string
+  requestedBrainContext?: { brief: string; references: string[] }
   tab: NavTab
   providers: Provider[]
   tasks: Task[]
   prompts: PromptTemplate[]
   assets: Asset[]
+  assetScan: AssetScanStatus
   skills: Skill[]
   bannerError: string | null
   draft: DraftTask
   imageCache: Record<string, string>
+  canvasPreviewCache: Record<string, CanvasImagePreview>
   toasts: Toast[]
 
   pushToast: (toast: Omit<Toast, 'id'>) => void
@@ -82,9 +100,11 @@ interface WorkbenchStore {
   refreshTasks: () => Promise<void>
   refreshPrompts: () => Promise<void>
   refreshAssets: () => Promise<void>
+  scanAssets: (afterCurrent?: boolean) => Promise<void>
   refreshSkills: () => Promise<void>
 
   createSkill: (input: SkillInput) => Promise<Skill | null>
+  updateSkill: (id: string, input: SkillUpdate) => Promise<Skill | null>
   deleteSkill: (id: string) => Promise<void>
   runMultimodalChat: (input: ChatRequest) => Promise<ChatResponse | null>
 
@@ -92,8 +112,10 @@ interface WorkbenchStore {
   updateProvider: (id: string, input: ProviderInput) => Promise<Provider | null>
   deleteProvider: (id: string) => Promise<boolean>
   setProviderKey: (id: string, key: string) => Promise<Provider | null>
+  addProviderKey: (id: string, key: string, label: string) => Promise<Provider | null>
+  activateProviderKey: (id: string, keyId: string) => Promise<Provider | null>
+  deleteProviderKey: (id: string, keyId: string) => Promise<Provider | null>
   clearProviderKey: (id: string) => Promise<Provider | null>
-  fetchProviderModels: (id: string) => Promise<Provider | null>
 
   submitDraftTask: () => Promise<Task | null>
   cancelTask: (id: string) => Promise<void>
@@ -112,6 +134,7 @@ interface WorkbenchStore {
   pickImageFiles: (multiple: boolean) => Promise<string[]>
 
   ensureImageUrl: (path: string) => Promise<void>
+  ensureCanvasPreview: (path: string, kind?: 'image' | 'video') => Promise<void>
 }
 
 function formatErr(err: unknown): string {
@@ -148,6 +171,27 @@ export function resolveFontBase(value: number): number {
   return 20
 }
 
+let activeAssetScan: Promise<void> | undefined
+const inFlightImageUrls = new Map<string, Promise<void>>()
+const inFlightCanvasPreviews = new Map<string, Promise<void>>()
+
+function dataUrlToBlobUrl(dataUrl: string): string {
+  if (!dataUrl.startsWith('data:') || typeof URL.createObjectURL !== 'function') return dataUrl
+  const comma = dataUrl.indexOf(',')
+  if (comma < 0) return dataUrl
+  const header = dataUrl.slice(5, comma)
+  if (!header.includes(';base64')) return dataUrl
+  try {
+    const mime = header.split(';')[0] || 'image/jpeg'
+    const binary = atob(dataUrl.slice(comma + 1))
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    return URL.createObjectURL(new Blob([bytes], { type: mime }))
+  } catch {
+    return dataUrl
+  }
+}
+
 export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   canvasGridStyle: 'dots',
   tab: 'canvas',
@@ -157,9 +201,11 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   tasks: [],
   prompts: [],
   assets: [],
+  assetScan: { state: 'idle' },
   skills: [],
   bannerError: null,
   imageCache: {},
+  canvasPreviewCache: {},
   toasts: [],
 
   pushToast: (toast) =>
@@ -279,11 +325,6 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
           })
         }
       }
-      for (const t of tasks) {
-        for (const p of t.resultPaths) {
-          void get().ensureImageUrl(p)
-        }
-      }
     } catch (err) {
       set({ bannerError: formatErr(err) })
     }
@@ -302,14 +343,28 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     try {
       const assets = await api.listAssets(true)
       set({ assets })
-      for (const a of assets) {
-        if (!a.deletedAt) {
-          void get().ensureImageUrl(a.path)
-        }
-      }
     } catch (err) {
       set({ bannerError: formatErr(err) })
     }
+  },
+
+  scanAssets: (afterCurrent = false) => {
+    if (activeAssetScan) {
+      return afterCurrent ? activeAssetScan.then(() => get().scanAssets()) : activeAssetScan
+    }
+    set({ assetScan: { state: 'scanning' } })
+    activeAssetScan = (async () => {
+      try {
+        const result = await api.scanAssetDirectory()
+        const assets = await api.listAssets(true)
+        set({ assets, assetScan: { state: 'complete', ...result } })
+      } catch (err) {
+        set({ assetScan: { state: 'failed', message: formatErr(err) } })
+      } finally {
+        activeAssetScan = undefined
+      }
+    })()
+    return activeAssetScan
   },
 
   refreshSkills: async () => {
@@ -327,6 +382,18 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
       await get().refreshSkills()
       set({ bannerError: null })
       return created
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  updateSkill: async (id, input) => {
+    try {
+      const updated = await api.updateSkill(id, input)
+      await get().refreshSkills()
+      set({ bannerError: null })
+      return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
       return null
@@ -401,9 +468,9 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     }
   },
 
-  clearProviderKey: async (id) => {
+  addProviderKey: async (id, key, label) => {
     try {
-      const updated = await api.clearProviderKey(id)
+      const updated = await api.addProviderKey(id, key, label)
       await get().refreshProviders()
       set({ bannerError: null })
       return updated
@@ -413,9 +480,33 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     }
   },
 
-  fetchProviderModels: async (id) => {
+  activateProviderKey: async (id, keyId) => {
     try {
-      const updated = await api.fetchProviderModels(id)
+      const updated = await api.activateProviderKey(id, keyId)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  deleteProviderKey: async (id, keyId) => {
+    try {
+      const updated = await api.deleteProviderKey(id, keyId)
+      await get().refreshProviders()
+      set({ bannerError: null })
+      return updated
+    } catch (err) {
+      set({ bannerError: formatErr(err) })
+      return null
+    }
+  },
+
+  clearProviderKey: async (id) => {
+    try {
+      const updated = await api.clearProviderKey(id)
       await get().refreshProviders()
       set({ bannerError: null })
       return updated
@@ -571,13 +662,58 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
 
   ensureImageUrl: async (path) => {
     if (!path || get().imageCache[path]) return
-    try {
-      const dataUrl = await api.readImageDataUrl(path)
-      set((state) => ({
-        imageCache: { ...state.imageCache, [path]: dataUrl },
-      }))
-    } catch {
-      // ignore missing file preview
-    }
+    const existing = inFlightImageUrls.get(path)
+    if (existing) return existing
+    const task = (async () => {
+      try {
+        const dataUrl = await api.readImageDataUrl(path)
+        set((state) => (state.imageCache[path] ? state : {
+          imageCache: { ...state.imageCache, [path]: dataUrl },
+        }))
+      } catch {
+        // ignore missing file preview
+      } finally {
+        inFlightImageUrls.delete(path)
+      }
+    })()
+    inFlightImageUrls.set(path, task)
+    return task
+  },
+
+  ensureCanvasPreview: async (path, kind = 'image') => {
+    if (!path || get().canvasPreviewCache[path]) return
+    const existing = inFlightCanvasPreviews.get(path)
+    if (existing) return existing
+    const task = (async () => {
+      try {
+        const preview = kind === 'video' ? await api.readCanvasVideoPoster(path) : await api.readCanvasImagePreview(path, 1200)
+        const url = dataUrlToBlobUrl(preview.dataUrl)
+        set((state) => (state.canvasPreviewCache[path] ? state : {
+          canvasPreviewCache: {
+            ...state.canvasPreviewCache,
+            [path]: { url, width: preview.width, height: preview.height },
+          },
+        }))
+      } catch {
+        if (kind === 'video') return
+        try {
+          const cached = get().imageCache[path]
+          const dataUrl = cached ?? await api.readImageDataUrl(path)
+          const url = dataUrlToBlobUrl(dataUrl)
+          set((state) => (state.canvasPreviewCache[path] ? state : {
+            canvasPreviewCache: {
+              ...state.canvasPreviewCache,
+              [path]: { url },
+            },
+          }))
+        } catch {
+          // ignore missing file preview
+        }
+      } finally {
+        inFlightCanvasPreviews.delete(path)
+      }
+    })()
+    inFlightCanvasPreviews.set(path, task)
+    return task
   },
 }))

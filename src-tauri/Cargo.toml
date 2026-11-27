@@ -21,7 +21,7 @@ tauri-build = { version = "2.7.4", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.12.5", features = [] }
+tauri = { version = "2.12.5", features = ["unstable"] }
 tauri-plugin-log = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
@@ -30,4 +30,17 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 base64 = "0.22"
 rfd = "0.15"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+vtracer = "0.6.5"
+ag-psd = "0.3.0"
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.42"
+calamine = "0.38"
+lopdf = { version = "0.47", default-features = false }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "download-binaries", "tls-native", "api-24"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Registry"] }
+dunce = "1"
 

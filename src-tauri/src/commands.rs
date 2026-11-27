@@ -1,20 +1,25 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::Connection;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::assets::{self, Asset, AssetImportInput, AssetUpdateInput};
 use crate::canvases::{self, CanvasAction, CanvasCreateInput, CanvasProject, CanvasWorkflow, CanvasWorkspace, FolderAction};
 use crate::chat_client::{self, ChatRequest, ChatResponse};
+use crate::chat_sessions::{self, ChatMessage, ChatSession, ChatUsage};
+use crate::chat_stream;
+use crate::comfy_workflows;
 use crate::error::{AppError, AppResult};
-use crate::image_client;
+use crate::image_client::{self, DiscoveredModel};
 use crate::local_cli;
 use crate::prompts::{self, PromptTemplate, PromptTemplateInput};
 use crate::providers::{self, Provider, ProviderInput, Transport};
 use crate::secrets;
-use crate::skills::{self, Skill, SkillInput};
+use crate::skills::{self, Skill, SkillInput, SkillUpdate};
 use crate::tasks::{self, Task, TaskInput, TaskStatus};
 
 pub struct SharedState {
@@ -22,19 +27,50 @@ pub struct SharedState {
     pub wake: Condvar,
     pub output_dir: Mutex<PathBuf>,
     pub data_dir: PathBuf,
+    pub chat_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[derive(Clone)]
 pub struct AppState(pub Arc<SharedState>);
 
 impl AppState {
-    pub fn new(conn: Connection, output_dir: PathBuf, data_dir: PathBuf) -> Self {
-        Self(Arc::new(SharedState {
+    pub fn new(conn: Connection, default_output_dir: PathBuf, data_dir: PathBuf) -> AppResult<Self> {
+        let prefs = read_app_preferences(&conn, &default_output_dir)?;
+        let saved_dir = prefs.output_dir.trim();
+        let output_dir = if saved_dir.is_empty() {
+            default_output_dir
+        } else {
+            std::path::absolute(saved_dir)?
+        };
+        Ok(Self(Arc::new(SharedState {
             db: Mutex::new(conn),
             wake: Condvar::new(),
             output_dir: Mutex::new(output_dir),
             data_dir,
-        }))
+            chat_cancels: Mutex::new(HashMap::new()),
+        })))
+    }
+
+    pub fn register_chat_cancel(&self, message_id: &str, flag: Arc<AtomicBool>) {
+        if let Ok(mut map) = self.0.chat_cancels.lock() {
+            map.insert(message_id.to_string(), flag);
+        }
+    }
+
+    pub fn request_chat_cancel(&self, message_id: &str) -> bool {
+        if let Ok(map) = self.0.chat_cancels.lock()
+            && let Some(flag) = map.get(message_id)
+        {
+            flag.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+
+    pub fn release_chat_cancel(&self, message_id: &str) {
+        if let Ok(mut map) = self.0.chat_cancels.lock() {
+            map.remove(message_id);
+        }
     }
 
     pub fn notify(&self) {
@@ -50,7 +86,7 @@ impl AppState {
     }
 }
 
-fn lock(state: &AppState) -> AppResult<MutexGuard<'_, Connection>> {
+pub(crate) fn lock(state: &AppState) -> AppResult<MutexGuard<'_, Connection>> {
     state
         .0
         .db
@@ -71,7 +107,12 @@ pub fn spawn_worker(state: AppState) {
             match tasks::claim_next(&guard) {
                 Ok(Some(task)) => {
                     let provider = providers::get(&guard, &task.provider_id);
-                    Some((task, provider))
+                    let key = if provider.as_ref().is_ok_and(|p| p.transport == Transport::Http) {
+                        providers::read_active_key(&guard, &task.provider_id).ok().flatten()
+                    } else {
+                        None
+                    };
+                    Some((task, provider, key))
                 }
                 Ok(None) => {
                     let _ = state.0.wake.wait_timeout(guard, Duration::from_secs(2));
@@ -85,7 +126,7 @@ pub fn spawn_worker(state: AppState) {
             }
         };
 
-        let Some((task, provider)) = claimed else {
+        let Some((task, provider, key)) = claimed else {
             continue;
         };
 
@@ -101,9 +142,17 @@ pub fn spawn_worker(state: AppState) {
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
-            Ok(provider) if provider.transport == Transport::Http => match secrets::read_key(&task.provider_id) {
-                Ok(key) => image_client::execute(&provider.base_url, &key, &task, &out_dir),
-                Err(_) => Err("未配置该平台的密钥".into()),
+            Ok(provider) if provider.transport == Transport::Http => match key {
+                Some(key) if task.params.get("canvasExpansion").is_some() => {
+                    crate::canvas_nodes::run_expansion_task(&provider.base_url, &key, &task, &out_dir)
+                        .map_err(|error| error.to_string())
+                }
+                Some(key) if task.params.get("canvasSmartEdit").is_some() => {
+                    crate::canvas_nodes::run_smart_edit_task(&provider.base_url, &key, &task, &out_dir)
+                        .map_err(|error| error.to_string())
+                }
+                Some(key) => image_client::execute(&provider.base_url, &key, &task, &out_dir),
+                None => Err("未配置该平台的密钥".into()),
             },
             Ok(_) => Err("此平台不支持生图".into()),
         };
@@ -120,13 +169,62 @@ pub fn spawn_worker(state: AppState) {
 pub fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     let conn = lock(&state)?;
     providers::ensure_default_providers(&conn)?;
-    providers::list(&conn)
+    let mut rows = providers::list(&conn)?;
+    for provider in &mut rows {
+        if provider.transport == Transport::Http {
+            provider.keys = providers::ensure_keys(&conn, &provider.id)?;
+            let has_key = provider
+                .keys
+                .iter()
+                .find(|key| key.active)
+                .is_some_and(|key| secrets::read_key_for(&provider.id, &key.id).is_ok());
+            provider.has_key = has_key;
+        }
+    }
+    Ok(rows)
+}
+
+/// 返回给前端的平台始终带上 Key 列表与当前可用状态。
+fn provider_with_keys(conn: &Connection, id: &str) -> AppResult<Provider> {
+    let mut provider = providers::get(conn, id)?;
+    if provider.transport == Transport::Http {
+        provider.keys = providers::ensure_keys(conn, id)?;
+        let has_key = provider
+            .keys
+            .iter()
+            .find(|key| key.active)
+            .is_some_and(|key| secrets::read_key_for(id, &key.id).is_ok());
+        provider.has_key = has_key;
+    }
+    Ok(provider)
+}
+
+fn http_provider(conn: &Connection, id: &str) -> AppResult<Provider> {
+    let provider = providers::get(conn, id)?;
+    if provider.transport != Transport::Http {
+        return Err(AppError::Invalid("CLI 使用本机登录状态".into()));
+    }
+    Ok(provider)
+}
+
+fn validate_key(label: &str, key: &str) -> AppResult<()> {
+    if key.trim().is_empty() {
+        return Err(AppError::Invalid("密钥不能为空".into()));
+    }
+    if key.chars().count() > 4096 {
+        return Err(AppError::Invalid("密钥长度超出限制".into()));
+    }
+    if label.chars().count() > 40 {
+        return Err(AppError::Invalid("Key 名称不能超过 40 个字".into()));
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn create_provider(state: State<'_, AppState>, input: ProviderInput) -> AppResult<Provider> {
     let conn = lock(&state)?;
-    providers::create(&conn, &new_id(), input)
+    let provider = providers::create(&conn, &new_id(), input)?;
+    provider_with_keys(&conn, &provider.id)
 }
 
 #[tauri::command]
@@ -136,35 +234,126 @@ pub fn update_provider(
     input: ProviderInput,
 ) -> AppResult<Provider> {
     let conn = lock(&state)?;
-    providers::update(&conn, &id, input)
+    let provider = providers::update(&conn, &id, input)?;
+    provider_with_keys(&conn, &provider.id)
 }
 
 #[tauri::command]
 pub fn delete_provider(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let conn = lock(&state)?;
+    let keys = providers::list_keys(&conn, &id)?;
     providers::delete(&conn, &id)?;
-    secrets::delete_key(&id)
+    for key in keys {
+        let _ = secrets::delete_key_for(&id, &key.id);
+    }
+    // 兼容升级前保存的单 Key 凭据。
+    let _ = secrets::delete_key(&id);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn set_provider_key(state: State<'_, AppState>, id: String, key: String) -> AppResult<Provider> {
-    if key.trim().is_empty() {
-        return Err(AppError::Invalid("密钥不能为空".into()));
-    }
+    let key = key.trim();
+    validate_key("", key)?;
     let conn = lock(&state)?;
-    if providers::get(&conn, &id)?.transport != Transport::Http {
-        return Err(AppError::Invalid("CLI 使用本机登录状态".into()));
+    http_provider(&conn, &id)?;
+    let keys = providers::ensure_keys(&conn, &id)?;
+    match keys.iter().find(|item| item.active) {
+        Some(active) => secrets::save_key_for(&id, &active.id, key)?,
+        None => {
+            let key_id = new_id();
+            secrets::save_key_for(&id, &key_id, key)?;
+            if let Err(err) = providers::insert_key(&conn, &id, &key_id, "Key 1", &secrets::hint(key)) {
+                let _ = secrets::delete_key_for(&id, &key_id);
+                return Err(err);
+            }
+        }
     }
-    secrets::save_key(&id, key.trim())?;
-    providers::set_has_key(&conn, &id, true)
+    providers::set_has_key(&conn, &id, true)?;
+    provider_with_keys(&conn, &id)
+}
+
+#[tauri::command]
+pub fn add_provider_key(
+    state: State<'_, AppState>,
+    id: String,
+    key: String,
+    label: String,
+) -> AppResult<Provider> {
+    let key = key.trim();
+    let label = label.trim();
+    validate_key(label, key)?;
+    let conn = lock(&state)?;
+    http_provider(&conn, &id)?;
+    let keys = providers::ensure_keys(&conn, &id)?;
+    if keys.len() >= 20 {
+        return Err(AppError::Invalid("每个平台最多保存 20 个 Key".into()));
+    }
+    let label = if label.is_empty() {
+        format!("Key {}", keys.len() + 1)
+    } else {
+        label.to_string()
+    };
+    let key_id = new_id();
+    secrets::save_key_for(&id, &key_id, key)?;
+    if let Err(err) = providers::insert_key(&conn, &id, &key_id, &label, &secrets::hint(key)) {
+        let _ = secrets::delete_key_for(&id, &key_id);
+        return Err(err);
+    }
+    providers::set_has_key(&conn, &id, true)?;
+    provider_with_keys(&conn, &id)
+}
+
+#[tauri::command]
+pub fn activate_provider_key(
+    state: State<'_, AppState>,
+    id: String,
+    key_id: String,
+) -> AppResult<Provider> {
+    let conn = lock(&state)?;
+    http_provider(&conn, &id)?;
+    secrets::read_key_for(&id, &key_id)
+        .map_err(|_| AppError::Invalid("该 Key 已失效，请删除后重新添加".into()))?;
+    providers::set_active_key(&conn, &id, &key_id)?;
+    providers::set_has_key(&conn, &id, true)?;
+    provider_with_keys(&conn, &id)
+}
+
+#[tauri::command]
+pub fn delete_provider_key(
+    state: State<'_, AppState>,
+    id: String,
+    key_id: String,
+) -> AppResult<Provider> {
+    let conn = lock(&state)?;
+    http_provider(&conn, &id)?;
+    secrets::delete_key_for(&id, &key_id)?;
+    let was_active = providers::delete_key(&conn, &id, &key_id)?;
+    if was_active
+        && let Some(next) = providers::list_keys(&conn, &id)?.last().map(|key| key.id.clone())
+    {
+        providers::set_active_key(&conn, &id, &next)?;
+    }
+    let has_key = providers::read_active_key(&conn, &id)?.is_some();
+    providers::set_has_key(&conn, &id, has_key)?;
+    provider_with_keys(&conn, &id)
 }
 
 #[tauri::command]
 pub fn clear_provider_key(state: State<'_, AppState>, id: String) -> AppResult<Provider> {
     let conn = lock(&state)?;
-    providers::get(&conn, &id)?;
-    secrets::delete_key(&id)?;
-    providers::set_has_key(&conn, &id, false)
+    http_provider(&conn, &id)?;
+    let key_ids: Vec<String> = providers::list_keys(&conn, &id)?
+        .into_iter()
+        .map(|key| key.id)
+        .collect();
+    for key_id in &key_ids {
+        secrets::delete_key_for(&id, key_id)?;
+    }
+    providers::delete_keys(&conn, &id)?;
+    let _ = secrets::delete_key(&id);
+    providers::set_has_key(&conn, &id, false)?;
+    provider_with_keys(&conn, &id)
 }
 
 #[tauri::command]
@@ -206,43 +395,49 @@ pub fn delete_task(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn fetch_provider_models(state: State<'_, AppState>, id: String) -> AppResult<Provider> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || fetch_models(&state, &id))
-        .await.map_err(|err| AppError::State(err.to_string()))?
+pub fn remove_canvas_log(state: State<'_, AppState>, id: String, clean_media: bool) -> AppResult<()> {
+    let conn = lock(&state)?;
+    tasks::remove_canvas_log(&conn, &id, clean_media)
 }
 
-fn fetch_models(state: &AppState, id: &str) -> AppResult<Provider> {
-    let current = {
-        let conn = lock(state)?;
-        providers::get(&conn, id)?
-    };
-    let fetched = if current.transport == Transport::Http {
-        let key = secrets::read_key(id).map_err(|_| AppError::Invalid("请先保存该平台的密钥".into()))?;
-        image_client::fetch_models(&current.base_url, &key)
-    } else {
-        local_cli::models(current.transport)
-    }.map_err(AppError::Invalid)?;
-    let conn = lock(state)?;
-    let latest = providers::get(&conn, id)?;
-    if latest.base_url != current.base_url {
-        return Err(AppError::State("平台地址已改变，请重新拉取模型".into()));
-    }
-    let mut merged = latest.models;
-    for m in fetched {
-        if !merged.contains(&m) {
-            merged.push(m);
+#[tauri::command]
+pub async fn discover_provider_models(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<Vec<DiscoveredModel>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = {
+            let conn = lock(&state)?;
+            providers::get(&conn, &id)?
+        };
+        if provider.transport != Transport::Http {
+            let models = local_cli::models(provider.transport).map_err(AppError::Invalid)?;
+            return Ok(models
+                .into_iter()
+                .map(|id| DiscoveredModel {
+                    kind: providers::default_model_kind(provider.transport, &id),
+                    id,
+                })
+                .collect::<Vec<_>>());
         }
-    }
-    providers::update(
-        &conn,
-        id,
-        ProviderInput {
-            name: latest.name,
-            base_url: latest.base_url,
-            models: merged,
-        },
-    )
+        let (base_url, key) = {
+            let conn = lock(&state)?;
+            let key = providers::read_active_key(&conn, &id)?
+                .ok_or_else(|| AppError::Invalid("请先保存该平台的 API Key。".into()))?;
+            (provider.base_url, key)
+        };
+        let models = image_client::fetch_models(&base_url, &key).map_err(AppError::Invalid)?;
+        let conn = lock(&state)?;
+        if providers::get(&conn, &id)?.base_url != base_url
+            || !providers::read_active_key(&conn, &id).is_ok_and(|current| current.as_deref() == Some(key.as_str()))
+        {
+            return Err(AppError::State("平台配置已改变，请重新拉取模型。".into()));
+        }
+        Ok(models)
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -330,21 +525,48 @@ pub async fn search_web(query: String, key: Option<String>) -> AppResult<Vec<Web
 }
 
 #[tauri::command]
-pub fn read_image_data_url(path: String) -> AppResult<String> {
-    use base64::Engine;
-    let bytes = std::fs::read(&path)?;
-    let mime = match std::path::Path::new(&path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        _ => "image/png",
-    };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{mime};base64,{encoded}"))
+pub async fn read_image_data_url(path: String) -> AppResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let bytes = std::fs::read(&path)?;
+        let mime = match std::path::Path::new(&path)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            _ => "image/png",
+        };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(format!("data:{mime};base64,{encoded}"))
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn read_canvas_image_preview(
+    state: State<'_, AppState>,
+    path: String,
+    max_edge: Option<u32>,
+) -> AppResult<assets::AssetPreview> {
+    let cache_dir = state.0.data_dir.join("preview-cache");
+    let max_edge = max_edge.unwrap_or(1200);
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::canvas_preview(std::path::Path::new(&path), &cache_dir, max_edge)
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn read_canvas_video_poster(path: String) -> AppResult<assets::AssetPreview> {
+    tauri::async_runtime::spawn_blocking(move || assets::canvas_video_poster(Path::new(&path)))
+        .await
+        .map_err(|error| AppError::Invalid(error.to_string()))?
 }
 
 #[tauri::command]
@@ -385,6 +607,79 @@ pub fn list_assets(state: State<'_, AppState>, include_deleted: bool) -> AppResu
 }
 
 #[tauri::command]
+pub fn list_asset_folders(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    let conn = lock(&state)?;
+    assets::list_folders(&conn)
+}
+
+#[tauri::command]
+pub fn save_asset_folder(state: State<'_, AppState>, name: String, previous: Option<String>) -> AppResult<()> {
+    let conn = lock(&state)?;
+    assets::save_folder(&conn, &name, previous.as_deref())
+}
+
+#[tauri::command]
+pub async fn save_canvas_asset(state: State<'_, AppState>, path: String, folder: String) -> AppResult<Asset> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock(&state)?;
+        assets::save_canvas_image(
+            &conn,
+            &state.0.data_dir.join("canvas-favorites"),
+            std::path::Path::new(&path),
+            folder,
+        )
+    }).await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[derive(serde::Serialize)]
+pub struct AssetScan {
+    added: usize,
+    skipped: usize,
+}
+
+#[tauri::command]
+pub async fn scan_asset_directory(state: State<'_, AppState>) -> AppResult<AssetScan> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, indexed) = {
+            let conn = lock(&state)?;
+            (state.current_output_dir(), assets::indexed_paths(&conn)?)
+        };
+        if root == state.0.data_dir.join("outputs") {
+            std::fs::create_dir_all(&root)?;
+        }
+        let (images, skipped) = assets::scan_directory(&root, &indexed)?;
+        let conn = lock(&state)?;
+        if root != state.current_output_dir() {
+            return Err(AppError::State("素材目录已更改，请重新刷新素材库".into()));
+        }
+        let added = assets::register_discovered(&conn, images)?;
+        Ok(AssetScan { added, skipped })
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn read_asset_preview(
+    state: State<'_, AppState>,
+    id: String,
+    thumbnail: bool,
+) -> AppResult<assets::AssetPreview> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = {
+            let conn = lock(&state)?;
+            assets::get(&conn, &id)?.path
+        };
+        assets::preview(std::path::Path::new(&path), thumbnail)
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
 pub fn import_asset(state: State<'_, AppState>, input: AssetImportInput) -> AppResult<Asset> {
     let conn = lock(&state)?;
     assets::import(&conn, &new_id(), input)
@@ -416,6 +711,55 @@ pub fn restore_asset(state: State<'_, AppState>, id: String) -> AppResult<Asset>
 pub fn purge_asset(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let conn = lock(&state)?;
     assets::purge(&conn, &id)
+}
+
+#[tauri::command]
+pub async fn save_canvas_clipboard_image(state: State<'_, AppState>, data: String) -> AppResult<String> {
+    let directory = state.0.data_dir.join("canvas-imports");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (extension, bytes) = decode_canvas_clipboard_image(&data)?;
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("{}.{}", new_id(), extension));
+        std::fs::write(&path, bytes)?;
+        Ok(path.to_string_lossy().into_owned())
+    }).await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+fn decode_canvas_clipboard_image(data: &str) -> AppResult<(&'static str, Vec<u8>)> {
+    use base64::Engine;
+    const MAX_BYTES: usize = 50 * 1024 * 1024;
+    let (mime, encoded) = data.split_once(";base64,")
+        .ok_or_else(|| AppError::Invalid("无法读取剪贴板图片".into()))?;
+    if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err(AppError::Invalid("图片超过 50 MB".into()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)
+        .map_err(|_| AppError::Invalid("无法读取剪贴板图片".into()))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(AppError::Invalid("图片超过 50 MB".into()));
+    }
+    let extension = match mime {
+        "data:image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
+        "data:image/jpeg" if bytes.starts_with(b"\xff\xd8\xff") => "jpg",
+        "data:image/webp" if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") => "webp",
+        _ => return Err(AppError::Invalid("请选择 PNG、JPEG 或 WebP 图片".into())),
+    };
+    Ok((extension, bytes))
+}
+
+#[cfg(test)]
+mod canvas_clipboard_tests {
+    use super::decode_canvas_clipboard_image;
+
+    #[test]
+    fn identifies_png_and_rejects_invalid_or_mislabeled_images() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=";
+        let (extension, bytes) = decode_canvas_clipboard_image(&format!("data:image/png;base64,{png}")).unwrap();
+        assert_eq!(extension, "png");
+        assert!(bytes.starts_with(b"\x89PNG"));
+        assert!(decode_canvas_clipboard_image(&format!("data:image/jpeg;base64,{png}")).is_err());
+        assert!(decode_canvas_clipboard_image("data:image/png;base64,@@@").is_err());
+    }
 }
 
 #[tauri::command]
@@ -550,6 +894,12 @@ pub fn create_skill(state: State<'_, AppState>, input: SkillInput) -> AppResult<
 }
 
 #[tauri::command]
+pub fn update_skill(state: State<'_, AppState>, id: String, input: SkillUpdate) -> AppResult<Skill> {
+    let conn = lock(&state)?;
+    skills::update(&conn, &id, input)
+}
+
+#[tauri::command]
 pub fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let conn = lock(&state)?;
     skills::delete(&conn, &id)
@@ -560,20 +910,34 @@ pub async fn run_multimodal_chat(
     state: State<'_, AppState>,
     input: ChatRequest,
 ) -> AppResult<ChatResponse> {
-    let provider = {
-        let conn = lock(&state)?;
-        providers::get(&conn, &input.provider_id)?
-    };
-    tauri::async_runtime::spawn_blocking(move || complete_chat(provider, input))
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || request_chat(&state, input))
         .await.map_err(|err| AppError::State(err.to_string()))?
 }
 
-fn complete_chat(provider: Provider, input: ChatRequest) -> AppResult<ChatResponse> {
+pub(crate) fn request_chat(state: &AppState, input: ChatRequest) -> AppResult<ChatResponse> {
+    let (provider, key) = {
+        let conn = lock(state)?;
+        let provider = providers::get(&conn, &input.provider_id)?;
+        let key = if provider.transport == Transport::Http {
+            Some(
+                providers::read_active_key(&conn, &input.provider_id)?
+                    .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?,
+            )
+        } else {
+            None
+        };
+        (provider, key)
+    };
+    complete_chat(provider, input, key)
+}
+
+fn complete_chat(provider: Provider, input: ChatRequest, key: Option<String>) -> AppResult<ChatResponse> {
     if provider.transport != Transport::Http {
         return local_cli::chat(provider.transport, &input).map_err(AppError::Invalid);
     }
-    let api_key = secrets::read_key(&input.provider_id)
-        .map_err(|_| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
+    let api_key = key
+        .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
     chat_client::complete(
         &provider.base_url,
         &api_key,
@@ -594,8 +958,59 @@ pub struct AppPreferences {
     pub comfy_install_dir: String,
     pub comfy_timeout_secs: u64,
     pub theme_mode: String,
+    #[serde(default)]
+    pub ui_font: UiFont,
     pub ui_scale: u32,
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: u32,
+    #[serde(default)]
+    pub accent_color: AccentColor,
     pub canvas_grid_style: String,
+    #[serde(default = "default_asset_storage_mode")]
+    pub asset_storage_mode: String,
+    #[serde(default)]
+    pub reverse_prompt_template: String,
+    #[serde(default)]
+    pub smart_classify_prompt: String,
+    #[serde(default)]
+    pub video_asset_public_base_url: String,
+    #[serde(default)]
+    pub video_asset_dir: String,
+    #[serde(default)]
+    pub video_output_dir: String,
+    #[serde(default)]
+    pub comfy_backends: Vec<String>,
+    #[serde(default)]
+    pub active_skill_id: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiFont {
+    #[default]
+    System,
+    Sans,
+    Rounded,
+    Serif,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccentColor {
+    Ink,
+    #[default]
+    Teal,
+    Green,
+    Purple,
+    Orange,
+}
+
+fn default_interface_scale() -> u32 {
+    100
+}
+
+fn default_asset_storage_mode() -> String {
+    "local".into()
 }
 
 impl AppPreferences {
@@ -607,17 +1022,31 @@ impl AppPreferences {
             comfy_install_dir: String::new(),
             comfy_timeout_secs: 180,
             theme_mode: "light".into(),
-            ui_scale: 100,
+            ui_font: UiFont::default(),
+            ui_scale: 16,
+            interface_scale: default_interface_scale(),
+            accent_color: AccentColor::default(),
             canvas_grid_style: "dots".into(),
+            asset_storage_mode: default_asset_storage_mode(),
+            reverse_prompt_template: String::new(),
+            smart_classify_prompt: String::new(),
+            video_asset_public_base_url: String::new(),
+            video_asset_dir: dir.join("video_workbench").join("assets").to_string_lossy().into_owned(),
+            video_output_dir: dir.join("video_workbench").join("outputs").to_string_lossy().into_owned(),
+            comfy_backends: vec!["http://127.0.0.1:8188".into()],
+            active_skill_id: String::new(),
         }
     }
 }
 
 #[tauri::command]
 pub fn get_app_preferences(state: State<'_, AppState>) -> AppResult<AppPreferences> {
-    use rusqlite::OptionalExtension;
-    let fallback_dir = state.current_output_dir();
     let conn = lock(&state)?;
+    read_app_preferences(&conn, &state.current_output_dir())
+}
+
+fn read_app_preferences(conn: &Connection, fallback_dir: &std::path::Path) -> AppResult<AppPreferences> {
+    use rusqlite::OptionalExtension;
     let raw = conn
         .query_row(
             "SELECT value FROM kv_store WHERE key = 'app_preferences'",
@@ -630,33 +1059,114 @@ pub fn get_app_preferences(state: State<'_, AppState>) -> AppResult<AppPreferenc
     {
         return Ok(prefs);
     }
-    Ok(AppPreferences::default_with_dir(&fallback_dir))
+    Ok(AppPreferences::default_with_dir(fallback_dir))
 }
 
 #[tauri::command]
 pub fn save_app_preferences(
     state: State<'_, AppState>,
-    prefs: AppPreferences,
+    prefs: serde_json::Map<String, serde_json::Value>,
 ) -> AppResult<AppPreferences> {
-    let trimmed_dir = prefs.output_dir.trim();
-    if trimmed_dir.is_empty() {
-        return Err(AppError::Invalid("资产输出目录不能为空".into()));
-    }
-    let path_buf = PathBuf::from(trimmed_dir);
-    std::fs::create_dir_all(&path_buf)?;
-    if let Ok(mut guard) = state.0.output_dir.lock() {
-        *guard = path_buf;
-    }
+    let conn = lock(&state)?;
+    let current = read_app_preferences(&conn, &state.current_output_dir())?;
+    let update_output_dir = prefs.contains_key("outputDir");
+    let mut prefs = merge_app_preferences(current, prefs)?;
+    let output_dir = if update_output_dir {
+        let trimmed = prefs.output_dir.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Invalid("资产输出目录不能为空".into()));
+        }
+        let path = std::path::absolute(trimmed)?;
+        std::fs::create_dir_all(&path).map_err(|err| {
+            AppError::Invalid(format!("无法打开或创建素材目录（{}）：{err}", path.display()))
+        })?;
+        prefs.output_dir = path.to_string_lossy().into_owned();
+        Some(path)
+    } else {
+        None
+    };
     let serialized =
         serde_json::to_string(&prefs).map_err(|e| AppError::Invalid(e.to_string()))?;
-    let conn = lock(&state)?;
     conn.execute(
         "INSERT INTO kv_store (key, value, updated_at)
          VALUES ('app_preferences', ?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         rusqlite::params![serialized, crate::db::now()],
     )?;
+    if let Some(path) = output_dir
+        && let Ok(mut guard) = state.0.output_dir.lock()
+    {
+        *guard = path;
+    }
     Ok(prefs)
+}
+
+fn merge_app_preferences(
+    current: AppPreferences,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> AppResult<AppPreferences> {
+    let mut fields = serde_json::to_value(current)
+        .map_err(|e| AppError::Invalid(e.to_string()))?;
+    if let serde_json::Value::Object(fields) = &mut fields {
+        fields.extend(patch);
+    }
+    serde_json::from_value(fields).map_err(|e| AppError::Invalid(e.to_string()))
+}
+
+#[cfg(test)]
+mod app_preferences_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_accept_appearance_updates_without_changing_other_settings() {
+        let legacy = serde_json::json!({
+            "outputDir": "custom-output",
+            "autoIndexOutputs": false,
+            "comfyServerUrl": "http://localhost:8189",
+            "comfyInstallDir": "custom-comfy",
+            "comfyTimeoutSecs": 240,
+            "themeMode": "dark",
+            "uiScale": 110,
+            "canvasGridStyle": "lines"
+        });
+        let current: AppPreferences = serde_json::from_value(legacy).unwrap();
+        assert!(matches!(current.ui_font, UiFont::System));
+        assert!(matches!(current.accent_color, AccentColor::Teal));
+        assert_eq!(current.interface_scale, 100);
+        let patch = serde_json::json!({
+            "themeMode": "paper",
+            "accentColor": "purple",
+            "uiFont": "rounded",
+            "interfaceScale": 90,
+            "assetStorageMode": "local",
+            "reversePromptTemplate": "主体材质与布光拆解"
+        });
+        let updated = merge_app_preferences(current, serde_json::from_value(patch).unwrap()).unwrap();
+        assert_eq!(updated.theme_mode, "paper");
+        assert!(matches!(updated.accent_color, AccentColor::Purple));
+        assert!(matches!(updated.ui_font, UiFont::Rounded));
+        assert_eq!(updated.ui_scale, 110);
+        assert_eq!(updated.interface_scale, 90);
+        assert_eq!(updated.canvas_grid_style, "lines");
+        assert_eq!(updated.output_dir, "custom-output");
+        assert_eq!(updated.comfy_server_url, "http://localhost:8189");
+        assert_eq!(updated.asset_storage_mode, "local");
+        assert_eq!(updated.reverse_prompt_template, "主体材质与布光拆解");
+    }
+}
+
+#[tauri::command]
+pub fn open_folder(path: String) -> AppResult<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Invalid("目录路径不能为空".into()));
+    }
+    let dir = std::path::Path::new(trimmed);
+    if !dir.exists() {
+        std::fs::create_dir_all(dir)
+            .map_err(|err| AppError::Invalid(format!("无法创建目录（{}）：{err}", dir.display())))?;
+    }
+    crate::comfy_manager::open_in_explorer(trimmed)
 }
 
 #[tauri::command]
@@ -748,6 +1258,138 @@ pub async fn probe_comfy(url: String) -> AppResult<ComfyProbe> {
     tauri::async_runtime::spawn_blocking(move || probe_comfy_blocking(&url))
         .await
         .map_err(|e| AppError::State(format!("检测任务失败：{e}")))
+}
+
+#[tauri::command]
+pub fn list_comfy_workflows(state: State<'_, AppState>) -> AppResult<Vec<comfy_workflows::Workflow>> {
+    let conn = lock(&state)?;
+    comfy_workflows::list(&conn)
+}
+
+#[tauri::command]
+pub fn import_comfy_workflow(state: State<'_, AppState>, title: String, source: String) -> AppResult<comfy_workflows::Workflow> {
+    let conn = lock(&state)?;
+    comfy_workflows::save(&conn, &title, &source)
+}
+
+#[tauri::command]
+pub fn update_comfy_workflow_form(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+    fields: Vec<comfy_workflows::FormField>,
+) -> AppResult<comfy_workflows::Workflow> {
+    let conn = lock(&state)?;
+    comfy_workflows::update_form(&conn, &id, &title, fields)
+}
+
+#[tauri::command]
+pub fn delete_comfy_workflow(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    comfy_workflows::delete(&conn, &id)
+}
+
+#[tauri::command]
+pub async fn queue_comfy_workflow(url: String, graph: serde_json::Value, images: Vec<comfy_workflows::ImageInput>) -> AppResult<String> {
+    tauri::async_runtime::spawn_blocking(move || comfy_workflows::queue(&url, graph, images))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn comfy_workflow_status(url: String, id: String) -> AppResult<comfy_workflows::RunState> {
+    tauri::async_runtime::spawn_blocking(move || comfy_workflows::status(&url, &id))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn save_comfy_output(state: State<'_, AppState>, url: String, image: comfy_workflows::OutputImage) -> AppResult<String> {
+    let directory = state.current_output_dir().join("comfyui");
+    tauri::async_runtime::spawn_blocking(move || comfy_workflows::save_image(&url, image, &directory))
+        .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub fn send_commerce_to_canvas(
+    state: State<'_, AppState>, canvas_id: String, report: String, image_paths: Vec<String>,
+) -> AppResult<CanvasProject> {
+    if report.trim().is_empty() {
+        return Err(AppError::Invalid("请先填写或生成商品分析报告".into()));
+    }
+    let conn = lock(&state)?;
+    append_canvas_nodes(
+        &conn,
+        &canvas_id,
+        image_paths.into_iter().map(|path| (path, "商品图".into())),
+        Some(report),
+    )
+}
+
+#[tauri::command]
+pub fn save_retouch_to_canvas(state: State<'_, AppState>, canvas_id: String, name: String, png: String) -> AppResult<CanvasProject> {
+    append_canvas_png(&state, canvas_id, name, png, "retouch", None)
+}
+
+fn append_canvas_png(
+    state: &AppState, canvas_id: String, name: String, png: String,
+    output_folder: &str, prompt: Option<String>,
+) -> AppResult<CanvasProject> {
+    use base64::Engine;
+    if png.len() > 68 * 1024 * 1024 {
+        return Err(AppError::Invalid("PNG 文件超过 50 MB".into()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png)
+        .map_err(|_| AppError::Invalid("无法读取 PNG".into()))?;
+    if bytes.len() > 50 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(AppError::Invalid("请选择小于 50 MB 的 PNG".into()));
+    }
+    let directory = state.current_output_dir().join(output_folder);
+    std::fs::create_dir_all(&directory)?;
+    let path = directory.join(format!("{}.png", new_id()));
+    std::fs::write(&path, bytes)?;
+    let result = lock(state).and_then(|conn| {
+        append_canvas_nodes(
+            &conn, &canvas_id,
+            [(path.to_string_lossy().into_owned(), name.trim().chars().take(120).collect())],
+            prompt,
+        )
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+    result
+}
+
+fn append_canvas_nodes(
+    conn: &Connection, canvas_id: &str, images: impl IntoIterator<Item = (String, String)>, prompt: Option<String>,
+) -> AppResult<CanvasProject> {
+    let canvas = canvases::get(conn, canvas_id)?;
+    let mut graph: serde_json::Value = serde_json::from_str(&canvas.graph_json)
+        .map_err(|_| AppError::Invalid("无法读取画布，请选择其他画布".into()))?;
+    if graph == serde_json::json!({}) {
+        graph = serde_json::json!({"nodes": [], "edges": []});
+    }
+    if !graph["edges"].is_array() {
+        return Err(AppError::Invalid("画布连线格式无效".into()));
+    }
+    let nodes = graph["nodes"].as_array_mut()
+        .ok_or_else(|| AppError::Invalid("画布节点格式无效".into()))?;
+    let right = nodes.iter().filter_map(|node| node["position"]["x"].as_f64())
+        .filter(|x| x.is_finite()).reduce(f64::max).map_or(80.0, |x| x + 480.0);
+    let mut x = right;
+    for (path, label) in images {
+        nodes.push(serde_json::json!({
+            "id": new_id(), "type": "uploadNode", "position": { "x": x, "y": 80 },
+            "data": { "path": path, "label": label }
+        }));
+        x += 320.0;
+    }
+    if let Some(text) = prompt.filter(|text| !text.trim().is_empty()) {
+        nodes.push(serde_json::json!({
+            "id": new_id(), "type": "promptNode", "position": { "x": x, "y": 80 },
+            "data": { "text": text }
+        }));
+    }
+    canvases::save_graph(conn, canvas_id, &graph.to_string())
 }
 
 #[tauri::command]
@@ -863,4 +1505,623 @@ pub fn read_comfy_log(path: String, max_lines: Option<usize>) -> AppResult<Strin
 #[tauri::command]
 pub fn open_comfy_folder(path: String) -> AppResult<()> {
     crate::comfy_manager::open_in_explorer(&path)
+}
+
+// ---------------------------------------------------------------------------
+// DeepSeek 对话工作台：多会话、流式回复、停止与重试
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSendInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub image_paths: Vec<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStreamEvent {
+    pub session_id: String,
+    pub message_id: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<ChatMessage>,
+}
+
+fn emit_chat_event(app: &tauri::AppHandle, event: ChatStreamEvent) {
+    if let Err(err) = app.emit("chat-stream", event) {
+        log::warn!("推送对话事件失败：{err}");
+    }
+}
+
+#[tauri::command]
+pub fn list_chat_sessions(state: State<'_, AppState>) -> AppResult<Vec<ChatSession>> {
+    let conn = lock(&state)?;
+    chat_sessions::list(&conn)
+}
+
+#[tauri::command]
+pub fn create_chat_session(
+    state: State<'_, AppState>,
+    provider_id: Option<String>,
+    model: Option<String>,
+) -> AppResult<ChatSession> {
+    let conn = lock(&state)?;
+    let mut provider_id = provider_id.unwrap_or_default();
+    let mut model = model.unwrap_or_default();
+    if provider_id.trim().is_empty() || model.trim().is_empty() {
+        let sessions = chat_sessions::list(&conn)?;
+        if let Some(last) = sessions.first() {
+            provider_id = last.provider_id.clone();
+            model = last.model.clone();
+        }
+    }
+    if provider_id.trim().is_empty() {
+        return Err(AppError::Invalid("请先在 API 设置中配置对话平台".into()));
+    }
+    providers::get(&conn, &provider_id)?;
+    if model.trim().is_empty() {
+        return Err(AppError::Invalid("请选择对话模型".into()));
+    }
+    chat_sessions::create(&conn, provider_id.trim(), model.trim())
+}
+
+#[tauri::command]
+pub fn rename_chat_session(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+) -> AppResult<ChatSession> {
+    let conn = lock(&state)?;
+    chat_sessions::rename(&conn, &id, &title)
+}
+
+#[tauri::command]
+pub fn delete_chat_session(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    chat_sessions::delete(&conn, &id)
+}
+
+#[tauri::command]
+pub fn update_chat_session(
+    state: State<'_, AppState>,
+    id: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+    system_prompt: Option<String>,
+) -> AppResult<ChatSession> {
+    let conn = lock(&state)?;
+    let mut session = chat_sessions::get(&conn, &id)?;
+    if let Some(prompt) = system_prompt {
+        session = chat_sessions::update_system_prompt(&conn, &session.id, &prompt)?;
+    }
+    if let (Some(provider), Some(model)) = (provider_id, model) {
+        session = chat_sessions::update_model(&conn, &session.id, &provider, &model)?;
+    }
+    Ok(session)
+}
+
+#[tauri::command]
+pub fn list_chat_messages(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<Vec<ChatMessage>> {
+    let conn = lock(&state)?;
+    chat_sessions::messages(&conn, &session_id)
+}
+
+#[tauri::command]
+pub fn chat_session_usage(state: State<'_, AppState>, session_id: String) -> AppResult<ChatUsage> {
+    let conn = lock(&state)?;
+    chat_sessions::usage_totals(&conn, &session_id)
+}
+
+#[tauri::command]
+pub fn cancel_chat_message(state: State<'_, AppState>, message_id: String) -> AppResult<bool> {
+    if state.request_chat_cancel(&message_id) {
+        return Ok(true);
+    }
+    let conn = lock(&state)?;
+    if let Ok(message) = chat_sessions::message(&conn, &message_id)
+        && message.status == "streaming"
+    {
+        chat_sessions::set_status(&conn, &message_id, "cancelled", None)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn send_chat_message(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: ChatSendInput,
+) -> AppResult<ChatMessage> {
+    let (session, assistant, history, provider) = {
+        let conn = lock(&state)?;
+        let mut session = chat_sessions::get(&conn, &input.session_id)?;
+
+        let provider_id = input
+            .provider_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&session.provider_id)
+            .to_string();
+        let model = input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&session.model)
+            .to_string();
+        if provider_id != session.provider_id || model != session.model {
+            session = chat_sessions::update_model(&conn, &session.id, &provider_id, &model)?;
+        }
+        if let Some(prompt) = input.system_prompt.as_deref() {
+            session = chat_sessions::update_system_prompt(&conn, &session.id, prompt)?;
+        }
+
+        let content = input.content.trim().to_string();
+        let mut paths = Vec::new();
+        for path in &input.image_paths {
+            let trimmed = path.trim();
+            if trimmed.is_empty() || paths.iter().any(|p: &String| p == trimmed) {
+                continue;
+            }
+            if !std::path::Path::new(trimmed).exists() {
+                return Err(AppError::Invalid(format!("参考图不存在：{trimmed}")));
+            }
+            paths.push(trimmed.to_string());
+        }
+        if content.is_empty() && paths.is_empty() {
+            return Err(AppError::Invalid("请输入内容或添加参考图".into()));
+        }
+
+        let provider = providers::get(&conn, &provider_id)?;
+        chat_sessions::append(
+            &conn,
+            &session.id,
+            "user",
+            &content,
+            &provider_id,
+            &model,
+            &paths,
+            "done",
+        )?;
+        if content.is_empty() {
+            chat_sessions::auto_title(&conn, &session.id, &paths.join(" "));
+        } else {
+            chat_sessions::auto_title(&conn, &session.id, &content);
+        }
+        let assistant = chat_sessions::append(
+            &conn,
+            &session.id,
+            "assistant",
+            "",
+            &provider_id,
+            &model,
+            &[],
+            "streaming",
+        )?;
+        let history = chat_sessions::history_before(&conn, &session.id, assistant.seq)?;
+        chat_sessions::touch(&conn, &session.id)?;
+        (session, assistant, history, provider)
+    };
+
+    Ok(run_chat_turn_later(
+        app,
+        state.inner().clone(),
+        session,
+        assistant.clone(),
+        history,
+        provider,
+    ))
+    .map(|_| assistant)
+}
+
+#[tauri::command]
+pub async fn retry_chat_message(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    message_id: String,
+) -> AppResult<ChatMessage> {
+    let (session, assistant, history, provider) = {
+        let conn = lock(&state)?;
+        let mut assistant = chat_sessions::reset_for_retry(&conn, &message_id)?;
+        let session = chat_sessions::get(&conn, &assistant.session_id)?;
+        if assistant.provider_id != session.provider_id || assistant.model != session.model {
+            chat_sessions::update_target(&conn, &assistant.id, &session.provider_id, &session.model)?;
+            assistant = chat_sessions::message(&conn, &assistant.id)?;
+        }
+        let provider = providers::get(&conn, &assistant.provider_id)?;
+        let history = chat_sessions::history_before(&conn, &session.id, assistant.seq)?;
+        chat_sessions::touch(&conn, &session.id)?;
+        (session, assistant, history, provider)
+    };
+    Ok(run_chat_turn_later(
+        app,
+        state.inner().clone(),
+        session,
+        assistant.clone(),
+        history,
+        provider,
+    ))
+    .map(|_| assistant)
+}
+
+fn run_chat_turn_later(
+    app: tauri::AppHandle,
+    state: AppState,
+    session: ChatSession,
+    assistant: ChatMessage,
+    history: Vec<chat_sessions::HistoryMessage>,
+    provider: Provider,
+) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.register_chat_cancel(&assistant.id, cancel.clone());
+    tauri::async_runtime::spawn(async move {
+        let _ = run_chat_turn(app, state, session, assistant, history, provider, cancel).await;
+    });
+}
+
+async fn run_chat_turn(
+    app: tauri::AppHandle,
+    state: AppState,
+    session: ChatSession,
+    assistant: ChatMessage,
+    history: Vec<chat_sessions::HistoryMessage>,
+    provider: Provider,
+    cancel: Arc<AtomicBool>,
+) -> ChatMessage {
+    let outcome: Result<chat_stream::StreamOutcome, String> =
+        if provider.transport != Transport::Http {
+            let last_user = history.iter().rev().find(|item| item.role == "user");
+            let request = ChatRequest {
+                provider_id: provider.id.clone(),
+                model: session.model.clone(),
+                system_prompt: session.system_prompt.clone(),
+                user_prompt: last_user.map(|item| item.content.clone()).unwrap_or_default(),
+                image_paths: last_user
+                    .map(|item| item.attachments.clone())
+                    .unwrap_or_default(),
+            };
+            match tauri::async_runtime::spawn_blocking(move || {
+                local_cli::chat(provider.transport, &request)
+            })
+            .await
+            {
+                Ok(Ok(resp)) => Ok(chat_stream::StreamOutcome {
+                    content: resp.reply,
+                    usage: ChatUsage::default(),
+                    cancelled: false,
+                    error: None,
+                }),
+                Ok(Err(err)) => Err(err),
+                Err(err) => Err(err.to_string()),
+            }
+        } else {
+            let key = state
+                .0
+                .db
+                .lock()
+                .ok()
+                .and_then(|conn| providers::read_active_key(&conn, &provider.id).ok().flatten());
+            match key {
+                Some(key) => match chat_stream::build_messages(&session.system_prompt, &history) {
+                    Ok(messages) => {
+                        let emit_app = app.clone();
+                        let emit_session = session.id.clone();
+                        let emit_message = assistant.id.clone();
+                        let model = session.model.clone();
+                        let base_url = provider.base_url.clone();
+                        let join = tauri::async_runtime::spawn_blocking(move || {
+                            let mut on_delta = |piece: &str| {
+                                emit_chat_event(
+                                    &emit_app,
+                                    ChatStreamEvent {
+                                        session_id: emit_session.clone(),
+                                        message_id: emit_message.clone(),
+                                        kind: "delta".into(),
+                                        delta: Some(piece.to_string()),
+                                        error: None,
+                                        message: None,
+                                    },
+                                );
+                                true
+                            };
+                            chat_stream::stream_completion(
+                                &base_url,
+                                &key,
+                                &model,
+                                messages,
+                                &cancel,
+                                &mut on_delta,
+                            )
+                        })
+                        .await;
+                        match join {
+                            Ok(result) => result,
+                            Err(err) => Err(err.to_string()),
+                        }
+                    }
+                    Err(err) => Err(err),
+                },
+                None => Err("未配置该平台的密钥，请先在 API 设置中填写".into()),
+            }
+        };
+
+    let (status, content, error, usage) = match outcome {
+        Ok(out) if out.error.is_some() => {
+            ("failed", out.content, out.error, out.usage)
+        }
+        Ok(out) if out.cancelled => ("cancelled", out.content, None, out.usage),
+        Ok(out) => ("done", out.content, None, out.usage),
+        Err(err) => ("failed", String::new(), Some(err), ChatUsage::default()),
+    };
+
+    let final_message = {
+        let conn = match state.0.db.lock() {
+            Ok(conn) => conn,
+            Err(_) => {
+                state.release_chat_cancel(&assistant.id);
+                log::error!("对话写回失败：数据库连接不可用");
+                return assistant;
+            }
+        };
+        let result = chat_sessions::finish(
+            &conn,
+            &assistant.id,
+            &content,
+            status,
+            error.as_deref(),
+            &usage,
+        );
+        let _ = chat_sessions::touch(&conn, &session.id);
+        match result {
+            Ok(message) => message,
+            Err(err) => {
+                log::error!("对话写回失败：{err}");
+                assistant.clone()
+            }
+        }
+    };
+
+    state.release_chat_cancel(&assistant.id);
+    emit_chat_event(
+        &app,
+        ChatStreamEvent {
+            session_id: session.id.clone(),
+            message_id: final_message.id.clone(),
+            kind: if status == "done" {
+                "done".into()
+            } else {
+                "stop".into()
+            },
+            delta: None,
+            error: final_message.error.clone(),
+            message: Some(final_message.clone()),
+        },
+    );
+    final_message
+}
+
+#[tauri::command]
+pub fn list_ecommerce_presets(
+    state: State<'_, AppState>,
+    workflow: Option<String>,
+) -> AppResult<Vec<crate::ecommerce::EcommercePreset>> {
+    let conn = lock(&state)?;
+    crate::ecommerce::list_presets(&conn, workflow.as_deref())
+}
+
+#[tauri::command]
+pub fn save_ecommerce_preset(
+    state: State<'_, AppState>,
+    input: crate::ecommerce::SaveEcommercePresetInput,
+) -> AppResult<crate::ecommerce::EcommercePreset> {
+    let conn = lock(&state)?;
+    crate::ecommerce::save_preset(&conn, &new_id(), input)
+}
+
+#[tauri::command]
+pub fn delete_ecommerce_preset(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    crate::ecommerce::delete_preset(&conn, &id)
+}
+
+#[tauri::command]
+pub fn list_video_groups(state: State<'_, AppState>) -> AppResult<Vec<crate::video_workbench::VideoAssetGroup>> {
+    let conn = lock(&state)?;
+    crate::video_workbench::list_groups(&conn)
+}
+
+#[tauri::command]
+pub fn create_video_group(
+    state: State<'_, AppState>,
+    input: crate::video_workbench::VideoAssetGroupInput,
+) -> AppResult<crate::video_workbench::VideoAssetGroup> {
+    let conn = lock(&state)?;
+    crate::video_workbench::create_group(&conn, &new_id(), input)
+}
+
+#[tauri::command]
+pub fn update_video_group(
+    state: State<'_, AppState>,
+    id: String,
+    input: crate::video_workbench::VideoAssetGroupInput,
+) -> AppResult<crate::video_workbench::VideoAssetGroup> {
+    let conn = lock(&state)?;
+    crate::video_workbench::update_group(&conn, &id, input)
+}
+
+#[tauri::command]
+pub fn delete_video_group(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    crate::video_workbench::delete_group(&conn, &id)
+}
+
+#[tauri::command]
+pub fn scan_video_groups(state: State<'_, AppState>) -> AppResult<usize> {
+    let conn = lock(&state)?;
+    let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
+    let dir = if prefs.video_asset_dir.trim().is_empty() {
+        state.current_output_dir().join("video_workbench").join("assets")
+    } else {
+        PathBuf::from(prefs.video_asset_dir.trim())
+    };
+    crate::video_workbench::scan_directory_groups(&conn, &dir)
+}
+
+#[tauri::command]
+pub fn list_video_jobs(state: State<'_, AppState>) -> AppResult<Vec<crate::video_workbench::VideoWorkbenchJob>> {
+    let conn = lock(&state)?;
+    crate::video_workbench::list_jobs(&conn)
+}
+
+#[tauri::command]
+pub async fn submit_video_workbench_job(
+    state: State<'_, AppState>,
+    input: crate::video_workbench::CreateVideoJobInput,
+) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
+    let state = state.inner().clone();
+    let job_id = new_id();
+    let (job, base_url, api_key, public_base_url, output_dir) = {
+        let conn = lock(&state)?;
+        let provider = providers::get(&conn, &input.provider_id)?;
+        let key = providers::read_active_key(&conn, &provider.id)?
+            .ok_or_else(|| AppError::Invalid("请先在 API 设置为所选视频平台配置密钥".into()))?;
+        let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
+        let out_dir = if prefs.video_output_dir.trim().is_empty() {
+            state.current_output_dir().join("video_workbench").join("outputs")
+        } else {
+            PathBuf::from(prefs.video_output_dir.trim())
+        };
+        let created = crate::video_workbench::create_job(&conn, &job_id, input)?;
+        (created, provider.base_url, key, prefs.video_asset_public_base_url, out_dir)
+    };
+
+    let job_clone = job.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        crate::video_workbench::submit_remote_video_job(
+            &base_url,
+            &api_key,
+            &job_clone,
+            &public_base_url,
+            &output_dir,
+        )
+    })
+    .await
+    .map_err(|e| AppError::State(e.to_string()))?;
+
+    let conn = lock(&state)?;
+    match outcome {
+        Ok((remote_id, Some(result_path))) => crate::video_workbench::update_job_state(
+            &conn,
+            &job.id,
+            "succeeded",
+            remote_id.as_deref(),
+            Some(&result_path),
+            None,
+        ),
+        Ok((remote_id, None)) => crate::video_workbench::update_job_state(
+            &conn,
+            &job.id,
+            "running",
+            remote_id.as_deref(),
+            None,
+            None,
+        ),
+        Err(err) => crate::video_workbench::update_job_state(
+            &conn,
+            &job.id,
+            "failed",
+            None,
+            None,
+            Some(&err),
+        ),
+    }
+}
+
+#[tauri::command]
+pub async fn poll_video_workbench_job(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
+    let state = state.inner().clone();
+    let (job, base_url, api_key, output_dir) = {
+        let conn = lock(&state)?;
+        let job = crate::video_workbench::get_job(&conn, &id)?;
+        let provider = providers::get(&conn, &job.provider_id)?;
+        let key = providers::read_active_key(&conn, &provider.id)?
+            .ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?;
+        let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
+        let out_dir = if prefs.video_output_dir.trim().is_empty() {
+            state.current_output_dir().join("video_workbench").join("outputs")
+        } else {
+            PathBuf::from(prefs.video_output_dir.trim())
+        };
+        (job, provider.base_url, key, out_dir)
+    };
+
+    let job_clone = job.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        crate::video_workbench::poll_remote_video_job(&base_url, &api_key, &job_clone, &output_dir)
+    })
+    .await
+    .map_err(|e| AppError::State(e.to_string()))?;
+
+    let conn = lock(&state)?;
+    match outcome {
+        Ok((status, result_path, error)) => crate::video_workbench::update_job_state(
+            &conn,
+            &job.id,
+            &status,
+            None,
+            result_path.as_deref(),
+            error.as_deref(),
+        ),
+        Err(err) => crate::video_workbench::update_job_state(
+            &conn,
+            &job.id,
+            "failed",
+            None,
+            None,
+            Some(&err),
+        ),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_video_workbench_job(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
+    let conn = lock(&state)?;
+    crate::video_workbench::update_job_state(&conn, &id, "cancelled", None, None, None)
+}
+
+#[tauri::command]
+pub fn delete_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    crate::video_workbench::delete_job(&conn, &id)
+}
+
+#[tauri::command]
+pub fn clear_finished_video_jobs(state: State<'_, AppState>) -> AppResult<usize> {
+    let conn = lock(&state)?;
+    crate::video_workbench::clear_finished_jobs(&conn)
 }

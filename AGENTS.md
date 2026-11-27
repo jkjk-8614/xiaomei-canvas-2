@@ -1,4 +1,4 @@
-# 小美画布 Next (`D:\小美画布-next`) —— AI 开发者最高准则
+# 小美画布 Next (`D:\小美画布2.0`) —— AI 开发者最高准则
 
 > **警告（最高优先级红线）**：本仓库是「小美画布」下一代干净室（Clean-room）独立重制版，技术栈为 **React 19 + TypeScript + React Flow (`@xyflow/react`) + Rust + Tauri 2**，采用专有商业许可证（`LICENSE`）。  
 > 任何进入本仓库工作的 AI Agent（Codex / OpenCode / Claude / Cursor）在执行任何任务前，**必须无条件遵守以下版权隔离铁律**。

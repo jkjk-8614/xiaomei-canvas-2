@@ -1,11 +1,25 @@
-# HTTP 平台模型拉取
+# 平台模型拉取
 
-在「API 设置」选中 HTTP 平台，保存请求地址与 API Key 后，点击「拉取模型」。应用使用平台配置请求 OpenAI 兼容的模型列表接口。域名根地址使用 `/v1/models`，已有路径的地址在该路径后追加 `/models`。
+规格来源：运行中的旧版 v1.21「API 设置 → 拉取模型 / 选择模型」黑盒操作与截图记录，以及各平台公开模型列表 API 文档。
 
-「选择模型」按生图、聊天、视频和其他分组展示候选项，支持按模型 ID 搜索。优先使用上游提供的输出类型，缺少类型时根据模型 ID 推断。已在表单里的模型标为「已添加」。勾选模型并确认后，将模型 ID 去重加入表单，点击「保存」后写入该平台的模型列表。
+## 1. 用户操作与可见行为
+- 在「API 设置」选中已保存地址与 API Key 的 HTTP 平台后，点击「拉取模型」向目标平台获取可用模型清单；拉取期间按钮显示「拉取中…」。
+- 选中 CLI 平台时，「拉取模型」读取对应本机 CLI 支持的模型列表（对提供模型查询能力的本机 CLI 读取实时结果，其余 CLI 使用应用内置清单并按能力自动归类：生图或聊天）。
+- 拉取成功后状态区显示「已拉取 N 个模型」，并启用「选择模型」弹窗：
+  - 按 `生图`、`聊天`、`视频`、`其他` 分组展示候选项，支持按模型 ID 实时搜索；
+  - 已存在于表单中的模型标记为「已添加」；
+  - 勾选所需模型并确认后，去重追加到当前表单的模型分组列表中，点击顶部「保存」持久化写入。
+- 平台详情按能力分组展示模型卡片，每组支持手动「添加模型」、修改模型 ID、切换所属类型与删除，HTTP 与 CLI 平台使用一致的分组管理体验。
 
-取消选择、拉取失败或上游返回空列表时，保留表单里的模型。缺少 Key、超时或接口异常时显示反馈。更改已保存的地址或 Key 后，重新拉取对应配置的模型。
+## 2. 边界条件与错误反馈
+- 拉取动作仅生成候选项，不会直接修改已保存的平台配置，也不会覆盖表单中尚未保存的手动编辑。
+- 修改了请求地址但尚未点击「保存」时，「拉取模型」与「验证连接」禁用，并提示「请先保存新地址。」。
+- 失败与空结果反馈展示在模型列表上方（`role="alert"` / `role="status"`）：
+  - 未保存 Key：「请先保存该平台的 API Key。」
+  - 上游返回空列表：「平台未返回可用模型。」或「CLI 未返回可用模型。」
+  - 网络错误、鉴权失败、超时或 CLI 未安装：展示具体 HTTP 状态码、超时说明或本机 CLI 检测原因，并完整保留表单内已有模型。
+- 历史配置升级时，若 CLI 平台仍为旧版默认种子模型列表则更新为最新内置列表；用户已手动改动过的列表保持不变。
 
-平台详情按类型显示模型卡片。每组支持添加、编辑、删除模型，也可以调整模型类型。点击「保存」同时保存模型 ID 和分组。已有模型缺少分组时根据模型 ID 推断。
-
-接口格式见 [OpenAI List models](https://developers.openai.com/api/reference/resources/models/methods/list)、[New API 模型列表](https://docs.newapi.ai/zh/docs/api/ai-model/models/list/listmodels)和 [OpenRouter List models](https://openrouter.ai/docs/api/api-reference/models/get-models)。
+## 3. 接口依据
+- HTTP 模型清单获取规则：遵循 OpenAI 兼容列表接口规范（域名根地址请求 `/v1/models`，已带路径前缀的地址在其后追加 `/models`），参考 [OpenAI List models](https://developers.openai.com/api/reference/resources/models/methods/list)、[New API 模型列表](https://docs.newapi.ai/zh/docs/api/ai-model/models/list/listmodels) 与 [OpenRouter List models](https://openrouter.ai/docs/api/api-reference/models/get-models)。
+- 本机 CLI 查询命令依据公开命令行帮助（如 `agy models`）。

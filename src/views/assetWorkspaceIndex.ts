@@ -1,0 +1,299 @@
+import type { Asset, CanvasProject, CanvasWorkspace } from '../types'
+
+export type MediaKind = 'image' | 'video' | 'audio'
+export type OrientationKind = 'landscape' | 'portrait' | 'square' | 'unknown'
+export type AssetBucket = 'uploaded' | 'generated' | 'local'
+
+export interface CanvasPathLink {
+  folderId: string
+  folderTitle: string
+  canvasId: string
+  canvasTitle: string
+  canvas: CanvasProject
+}
+
+export interface ProjectCanvasEntry {
+  id: string
+  title: string
+  canvas: CanvasProject
+  paths: Set<string>
+}
+
+export interface WorkspaceProjectGroup {
+  id: string
+  title: string
+  canvases: ProjectCanvasEntry[]
+  paths: Set<string>
+}
+
+export interface WorkspaceReferenceIndex {
+  projects: WorkspaceProjectGroup[]
+  pathToCanvases: Map<string, CanvasPathLink[]>
+  allReferencedPaths: Set<string>
+}
+
+export interface FolderTreeNode {
+  key: string
+  label: string
+  fullPath: string
+  directCount: number
+  totalCount: number
+  children: FolderTreeNode[]
+}
+
+const VIDEO_EXT = /\.(mp4|mov|webm|mkv|avi|m4v)$/i
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i
+const MEDIA_EXT = /\.(png|jpe?g|webp|gif|bmp|avif|svg|mp4|mov|webm|mkv|avi|m4v|mp3|wav|m4a|aac|ogg|flac|opus)$/i
+
+export function normalizeFsPath(raw: string): string {
+  return raw.trim().replaceAll('/', '\\').toLowerCase()
+}
+
+export function detectMediaKind(pathOrName: string): MediaKind {
+  if (VIDEO_EXT.test(pathOrName)) return 'video'
+  if (AUDIO_EXT.test(pathOrName)) return 'audio'
+  return 'image'
+}
+
+export function mediaKindLabel(kind: MediaKind): string {
+  if (kind === 'video') return '视频'
+  if (kind === 'audio') return '音频'
+  return '图片'
+}
+
+export function detectOrientation(
+  width: number | null | undefined,
+  height: number | null | undefined,
+): OrientationKind {
+  if (!width || !height || width <= 0 || height <= 0) return 'unknown'
+  const ratio = width / height
+  if (ratio > 1.08) return 'landscape'
+  if (ratio < 0.92) return 'portrait'
+  return 'square'
+}
+
+export function classifyAssetBucket(asset: Pick<Asset, 'folder' | 'path'>): AssetBucket {
+  const f = asset.folder.replaceAll('/', '\\').toLowerCase()
+  const p = asset.path.replaceAll('/', '\\').toLowerCase()
+  if (
+    f === '本地素材'
+    || f.startsWith('本地素材\\')
+    || p.includes('\\本地素材\\')
+    || f.startsWith('local\\')
+    || f === 'local'
+  ) {
+    return 'local'
+  }
+  if (
+    f === '上传素材'
+    || f.startsWith('上传素材\\')
+    || p.includes('\\上传素材\\')
+    || p.includes('\\upload\\')
+    || p.includes('\\uploads\\')
+    || f.startsWith('upload')
+  ) {
+    return 'uploaded'
+  }
+  if (
+    f === '生成素材'
+    || f.startsWith('生成素材\\')
+    || p.includes('\\生成素材\\')
+    || p.includes('\\generated\\')
+    || p.includes('\\outputs\\')
+    || p.includes('\\output\\')
+  ) {
+    return 'generated'
+  }
+  return 'generated'
+}
+
+export function stripBucketFolderPrefix(folder: string, bucket: AssetBucket): string {
+  const normalized = folder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
+  if (!normalized) return ''
+  const prefixes =
+    bucket === 'uploaded'
+      ? ['上传素材', 'upload', 'uploads']
+      : bucket === 'local'
+        ? ['本地素材', 'local']
+        : ['生成素材', 'generated', 'outputs']
+  const lower = normalized.toLowerCase()
+  for (const prefix of prefixes) {
+    const pLower = prefix.toLowerCase()
+    if (lower === pLower) return ''
+    if (lower.startsWith(`${pLower}\\`)) {
+      return normalized.slice(prefix.length + 1)
+    }
+  }
+  return normalized
+}
+
+export function buildFolderTree(
+  rawCounts: Map<string, number>,
+  bucket: AssetBucket,
+): FolderTreeNode[] {
+  interface MutableNode {
+    key: string
+    label: string
+    fullPath: string
+    directCount: number
+    totalCount: number
+    children: Map<string, MutableNode>
+  }
+
+  const roots = new Map<string, MutableNode>()
+
+  for (const [rawFolder, count] of rawCounts.entries()) {
+    const relative = stripBucketFolderPrefix(rawFolder, bucket)
+    if (!relative) continue
+    const segments = relative.split('\\').map((s) => s.trim()).filter(Boolean)
+    if (segments.length === 0) continue
+
+    let cursor = roots
+    let accRel = ''
+    segments.forEach((seg, idx) => {
+      accRel = accRel ? `${accRel}\\${seg}` : seg
+      let node = cursor.get(seg)
+      if (!node) {
+        node = {
+          key: accRel,
+          label: seg,
+          fullPath: idx === segments.length - 1 ? rawFolder : accRel,
+          directCount: 0,
+          totalCount: 0,
+          children: new Map(),
+        }
+        cursor.set(seg, node)
+      }
+      if (idx === segments.length - 1) {
+        node.directCount += count
+        node.fullPath = rawFolder
+      }
+      cursor = node.children
+    })
+  }
+
+  function finalize(map: Map<string, MutableNode>): FolderTreeNode[] {
+    const list: FolderTreeNode[] = []
+    for (const item of map.values()) {
+      const children = finalize(item.children)
+      const childSum = children.reduce((acc, c) => acc + c.totalCount, 0)
+      list.push({
+        key: item.key,
+        label: item.label,
+        fullPath: item.fullPath,
+        directCount: item.directCount,
+        totalCount: item.directCount + childSum,
+        children,
+      })
+    }
+    return list.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  }
+
+  return finalize(roots)
+}
+
+function collectMediaStrings(value: unknown, out: Set<string>, depth = 0) {
+  if (depth > 8 || value == null) return
+  if (typeof value === 'string') {
+    if (value.length >= 5 && value.length < 520 && (value.includes('\\') || value.includes('/')) && MEDIA_EXT.test(value)) {
+      out.add(normalizeFsPath(value))
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectMediaStrings(item, out, depth + 1)
+    return
+  }
+  if (typeof value === 'object') {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      collectMediaStrings(v, out, depth + 1)
+    }
+  }
+}
+
+export function buildCanvasWorkspaceIndex(workspace: CanvasWorkspace | null): WorkspaceReferenceIndex {
+  const pathToCanvases = new Map<string, CanvasPathLink[]>()
+  const allReferencedPaths = new Set<string>()
+  if (!workspace) {
+    return { projects: [], pathToCanvases, allReferencedPaths }
+  }
+
+  const activeFolders = workspace.folders.filter((f) => f.deletedAt === null)
+  const folderById = new Map(activeFolders.map((f) => [f.id, f]))
+  const projectMap = new Map<string, WorkspaceProjectGroup>()
+
+  for (const f of activeFolders) {
+    projectMap.set(f.id, { id: f.id, title: f.title, canvases: [], paths: new Set() })
+  }
+
+  const activeCanvases = workspace.canvases.filter((c) => c.deletedAt === null)
+  for (const canvas of activeCanvases) {
+    const paths = new Set<string>()
+    try {
+      const parsed = JSON.parse(canvas.graphJson) as unknown
+      collectMediaStrings(parsed, paths)
+    } catch {
+      // ignore malformed graph json
+    }
+
+    const folder = folderById.get(canvas.folderId)
+    const folderId = folder?.id ?? 'default'
+    const folderTitle = folder?.title ?? '默认项目'
+    let group = projectMap.get(folderId)
+    if (!group) {
+      group = { id: folderId, title: folderTitle, canvases: [], paths: new Set() }
+      projectMap.set(folderId, group)
+    }
+
+    group.canvases.push({ id: canvas.id, title: canvas.title, canvas, paths })
+    for (const p of paths) {
+      group.paths.add(p)
+      allReferencedPaths.add(p)
+      const existing = pathToCanvases.get(p) ?? []
+      if (!existing.some((item) => item.canvasId === canvas.id)) {
+        existing.push({
+          folderId,
+          folderTitle,
+          canvasId: canvas.id,
+          canvasTitle: canvas.title,
+          canvas,
+        })
+        pathToCanvases.set(p, existing)
+      }
+    }
+  }
+
+  const projects = [...projectMap.values()].sort((a, b) => b.paths.size - a.paths.size || a.title.localeCompare(b.title, 'zh-CN'))
+  return { projects, pathToCanvases, allReferencedPaths }
+}
+
+export async function copyImageDataUrlToClipboard(dataUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(dataUrl)
+    const blob = await res.blob()
+    const pngBlob =
+      blob.type === 'image/png'
+        ? blob
+        : await new Promise<Blob>((resolve, reject) => {
+            const img = new Image()
+            img.onload = () => {
+              const canvas = document.createElement('canvas')
+              canvas.width = img.naturalWidth || 1
+              canvas.height = img.naturalHeight || 1
+              const ctx = canvas.getContext('2d')
+              if (!ctx) {
+                reject(new Error('无法创建画布上下文'))
+                return
+              }
+              ctx.drawImage(img, 0, 0)
+              canvas.toBlob((out) => (out ? resolve(out) : reject(new Error('PNG 编码失败'))), 'image/png')
+            }
+            img.onerror = () => reject(new Error('图片解码失败'))
+            img.src = dataUrl
+          })
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
+    return true
+  } catch {
+    return false
+  }
+}

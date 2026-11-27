@@ -17,6 +17,14 @@ export interface WebSearchResult {
   content: string
 }
 
+export interface ProviderKey {
+  id: string
+  label: string
+  hint: string
+  active: boolean
+  createdAt: number
+}
+
 export interface Provider {
   id: string
   name: string
@@ -25,6 +33,7 @@ export interface Provider {
   models: string[]
   modelKinds: Record<string, DiscoveredModel['kind']>
   hasKey: boolean
+  keys: ProviderKey[]
   createdAt: number
   updatedAt: number
 }
@@ -44,6 +53,12 @@ export interface DiscoveredModel {
 export interface TaskParams {
   size?: string
   n?: number
+  quality?: 'auto' | 'low' | 'medium' | 'high'
+  canvasExpansion?: {
+    margins: { left: number; right: number; top: number; bottom: number }
+    resolution?: number
+  }
+  canvasSmartEdit?: { regions: Array<{ x: number; y: number; width: number; height: number }> }
 }
 
 export interface Task {
@@ -60,6 +75,8 @@ export interface Task {
   attempts: number
   createdAt: number
   updatedAt: number
+  startedAt?: number | null
+  canvasLogHidden?: boolean
 }
 
 export interface TaskInput {
@@ -75,6 +92,9 @@ export interface PromptTemplate {
   id: string
   title: string
   body: string
+  negativeBody?: string
+  category?: string
+  favorite?: boolean
   tags: string[]
   createdAt: number
   updatedAt: number
@@ -83,6 +103,9 @@ export interface PromptTemplate {
 export interface PromptTemplateInput {
   title: string
   body: string
+  negativeBody?: string
+  category?: string
+  favorite?: boolean
   tags: string[]
 }
 
@@ -94,7 +117,9 @@ export interface Asset {
   width: number | null
   height: number | null
   size: number
+  favorite?: boolean
   importedAt: number
+  updatedAt: number
   deletedAt: number | null
 }
 
@@ -107,6 +132,7 @@ export interface AssetImportInput {
 export interface AssetUpdateInput {
   name: string
   folder: string
+  favorite?: boolean
 }
 
 export interface CanvasProject {
@@ -156,6 +182,9 @@ export interface Skill {
   name: string
   description: string
   systemPrompt: string
+  category?: string
+  favorite: boolean
+  disabled?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -164,6 +193,16 @@ export interface SkillInput {
   name: string
   description?: string
   systemPrompt: string
+  category?: string
+}
+
+export interface SkillUpdate {
+  name?: string
+  description?: string
+  systemPrompt?: string
+  category?: string
+  favorite?: boolean
+  disabled?: boolean
 }
 
 export interface ChatRequest {
@@ -178,6 +217,58 @@ export interface ChatResponse {
   reply: string
   model: string
   imageCount: number
+}
+
+export type ChatMessageStatus = 'streaming' | 'done' | 'failed' | 'cancelled'
+
+export interface ChatUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
+export interface ChatSession {
+  id: string
+  title: string
+  groupName: string
+  providerId: string
+  model: string
+  systemPrompt: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ChatMessage {
+  id: string
+  seq: number
+  sessionId: string
+  role: 'user' | 'assistant'
+  content: string
+  status: ChatMessageStatus
+  error: string | null
+  model: string
+  providerId: string
+  attachments: string[]
+  usage: ChatUsage
+  createdAt: number
+}
+
+export interface ChatSendInput {
+  sessionId: string
+  content: string
+  imagePaths?: string[]
+  providerId?: string
+  model?: string
+  systemPrompt?: string
+}
+
+export interface ChatStreamEvent {
+  sessionId: string
+  messageId: string
+  kind: 'delta' | 'done' | 'stop'
+  delta?: string
+  error?: string
+  message?: ChatMessage
 }
 
 export interface AppearancePreferences {
@@ -195,6 +286,14 @@ export interface AppPreferences extends AppearancePreferences {
   comfyServerUrl: string
   comfyInstallDir: string
   comfyTimeoutSecs: number
+  assetStorageMode?: 'local' | 'cloud'
+  reversePromptTemplate?: string
+  smartClassifyPrompt?: string
+  videoAssetPublicBaseUrl?: string
+  videoAssetDir?: string
+  videoOutputDir?: string
+  comfyBackends?: string[]
+  activeSkillId?: string
 }
 
 export interface ComfyProbe {
@@ -207,6 +306,62 @@ export interface ComfyInstall {
   path: string
   hasLauncher: boolean
   hint: string
+}
+
+export interface EcommercePreset {
+  id: string
+  workflow: string
+  name: string
+  payloadJson: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SaveEcommercePresetInput {
+  id?: string
+  workflow: string
+  name: string
+  payloadJson: string
+}
+
+export interface VideoAssetGroup {
+  id: string
+  name: string
+  imagePaths: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface VideoAssetGroupInput {
+  name: string
+  imagePaths: string[]
+}
+
+export interface VideoWorkbenchJob {
+  id: string
+  groupId: string
+  groupName: string
+  imagePaths: string[]
+  providerId: string
+  model: string
+  prompt: string
+  params: Record<string, unknown>
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  remoteId: string | null
+  resultPath: string | null
+  error: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateVideoJobInput {
+  groupId: string
+  groupName: string
+  imagePaths: string[]
+  providerId: string
+  model: string
+  prompt: string
+  params: Record<string, unknown>
 }
 
 export interface ComfySetup {

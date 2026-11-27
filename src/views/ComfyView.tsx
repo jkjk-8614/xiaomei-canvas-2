@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useWorkbench } from '../store'
+import { ComfyWorkflowLibrary } from './ComfyWorkflowLibrary'
+import { IconComfy } from '../components/NavIcons'
 import type { ComfyInstall } from '../types'
 
 type ConnState = 'idle' | 'checking' | 'ok' | 'fail'
@@ -15,6 +17,9 @@ export function ComfyView() {
   const [scanning, setScanning] = useState(false)
   const [launching, setLaunching] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [advanced, setAdvanced] = useState(false)
+  const [showConnection, setShowConnection] = useState(false)
+  const [importSignal, setImportSignal] = useState(0)
 
   const check = useCallback(
     async (target: string) => {
@@ -60,8 +65,7 @@ export function ComfyView() {
     if (!trimmed) return
     setUrl(trimmed)
     try {
-      const prefs = await api.getAppPreferences()
-      await api.saveAppPreferences({ ...prefs, comfyServerUrl: trimmed })
+      await api.saveAppPreferences({ comfyServerUrl: trimmed })
     } catch {
       // ignore
     }
@@ -124,60 +128,84 @@ export function ComfyView() {
   }
 
   return (
-    <div className="comfy-workspace">
+    <div className="nx-comfy-workspace">
       <header className="comfy-toolbar">
         <div>
           <h1>ComfyUI 工作台</h1>
-          <p className="muted">
-            连接本机或局域网独立运行的 ComfyUI 节点引擎，支持工作流调用与生成结果回传。
-          </p>
+          <span className={`comfy-state ${conn}`} role="status">
+            <i aria-hidden="true" />{conn === 'ok' ? '本地服务已连接' : conn === 'checking' ? '正在检查服务' : '本地服务未连接'}
+          </span>
         </div>
 
-        <div className="row">
-          <span
-            className={`conn-dot ${conn}`}
-            title={detail || '连接状态'}
-            aria-label={detail || '连接状态'}
-          />
-          <input
-            className="comfy-url-input"
-            value={draftUrl}
-            onChange={(e) => setDraftUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void applyUrl(draftUrl)
-            }}
-            placeholder="http://127.0.0.1:8188"
-          />
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => void applyUrl(draftUrl)}
-          >
-            连接
-          </button>
-          <a
-            className="btn small primary"
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            style={{ textDecoration: 'none' }}
-          >
-            新窗口打开
-          </a>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => setTab('comfy_settings')}
-          >
-            设置
-          </button>
+        <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+          <button type="button" className={`btn small ${!advanced ? 'primary' : ''}`} aria-pressed={!advanced} onClick={() => setAdvanced(false)}>简化操作</button>
+          <button type="button" className="btn small" onClick={() => void scanInstalls()}
+            disabled={scanning}>{scanning ? '正在检测…' : '本地模型'}</button>
+          <button type="button" className="btn small" onClick={() => { setAdvanced(false); setImportSignal((n) => n + 1) }}>导入工作流</button>
+          <button type="button" className={`btn small ${advanced ? 'primary' : ''}`} aria-pressed={advanced} onClick={() => setAdvanced(true)}>高级编辑</button>
+          <details className="comfy-manage">
+            <summary className="btn small">更多 ▾</summary>
+            <div className="comfy-manage-actions">
+              <button type="button" className="btn small" onClick={(e) => {
+                e.currentTarget.closest('details')?.removeAttribute('open')
+                setShowConnection((open) => !open)
+              }}>
+                {showConnection ? '收起连接地址' : '连接地址'}
+              </button>
+              <button type="button" className="btn small" onClick={(e) => {
+                e.currentTarget.closest('details')?.removeAttribute('open')
+                void check(url)
+              }}>
+                重新检测服务
+              </button>
+              <button type="button" className="btn small" onClick={(e) => {
+                e.currentTarget.closest('details')?.removeAttribute('open')
+                setTab('comfy_settings')
+              }}>
+                ComfyUI 设置
+              </button>
+            </div>
+          </details>
         </div>
       </header>
-
-      {conn !== 'ok' ? (
+      <div className="comfy-progress" aria-label="工作流步骤">
+        <strong>选择工作流</strong><span>→</span><span>载入图片</span><span>→</span><span>开始生成</span><span>→</span><span>查看结果</span>
+      </div>
+      {showConnection && (
+        <form className="comfy-connect row" onSubmit={(event) => { event.preventDefault(); void applyUrl(draftUrl) }}>
+          <input
+            className="comfy-url-input"
+            aria-label="ComfyUI 服务地址"
+            type="url"
+            value={draftUrl}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            placeholder="http://127.0.0.1:8188"
+            required
+          />
+          <button type="submit" className="btn small primary">连接</button>
+        </form>
+      )}
+      {advanced && conn === 'ok' && (
+        <div className="comfy-frame-wrap">
+          <iframe
+            key={`${url}-${reloadKey}`}
+            className="comfy-frame"
+            src={url}
+            title="ComfyUI 工作台"
+            allow="clipboard-read; clipboard-write; fullscreen"
+          />
+        </div>
+      )}
+      <ComfyWorkflowLibrary
+        url={url}
+        connected={conn === 'ok'}
+        hidden={advanced && conn === 'ok'}
+        importSignal={importSignal}
+        onAdvanced={() => setAdvanced(true)}
+        offline={(
         <div className="comfy-offline">
           <div className="comfy-offline-card">
-            <div className="comfy-offline-icon">☁️</div>
+            <div className="comfy-offline-icon"><IconComfy size={28} /></div>
             <h2>
               {conn === 'checking'
                 ? '正在检测 ComfyUI 服务…'
@@ -246,17 +274,8 @@ export function ComfyView() {
             )}
           </div>
         </div>
-      ) : (
-        <div className="comfy-frame-wrap">
-          <iframe
-            key={`${url}-${reloadKey}`}
-            className="comfy-frame"
-            src={url}
-            title="ComfyUI 工作台"
-            allow="clipboard-read; clipboard-write; fullscreen"
-          />
-        </div>
-      )}
+        )}
+      />
     </div>
   )
 }

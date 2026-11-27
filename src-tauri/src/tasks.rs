@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -6,9 +8,10 @@ use crate::error::{AppError, AppResult};
 use crate::providers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum TaskKind {
+    #[serde(rename = "text2image", alias = "text2_image")]
     Text2Image,
+    #[serde(rename = "image2image", alias = "image2_image")]
     Image2Image,
 }
 
@@ -89,10 +92,13 @@ pub struct Task {
     pub reference_paths: Vec<String>,
     pub result_paths: Vec<String>,
     pub error: Option<String>,
-    pub attempts: i64,
+    #[serde(skip)]
     pub remote_id: Option<String>,
+    pub attempts: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    pub started_at: Option<i64>,
+    pub canvas_log_hidden: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,10 +146,12 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
         reference_paths: json_column(row, 7, "reference_paths")?,
         result_paths: json_column(row, 8, "result_paths")?,
         error: row.get("error")?,
+        remote_id: row.get("remote_id")?,
         attempts: row.get("attempts")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
-        remote_id: row.get("remote_id").ok(),
+        started_at: row.get("started_at")?,
+        canvas_log_hidden: row.get("canvas_log_hidden")?,
     })
 }
 
@@ -164,6 +172,23 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
         _ => {}
     }
     let provider = providers::get(conn, &input.provider_id)?;
+    if input.params.get("canvasExpansion").is_some()
+        && (provider.transport != providers::Transport::Http || input.kind != TaskKind::Image2Image || input.reference_paths.len() != 1)
+    {
+        return Err(AppError::Invalid("扩图需要一张原图和支持图片编辑的 HTTP 模型".into()));
+    }
+    if input.params.get("canvasSmartEdit").is_some()
+        && (provider.transport != providers::Transport::Http || input.kind != TaskKind::Image2Image
+            || input.reference_paths.len() != 1 || input.params.get("canvasExpansion").is_some())
+    {
+        return Err(AppError::Invalid("局部修改需要一张原图和支持遮罩编辑的 HTTP 模型".into()));
+    }
+    if matches!(provider.transport, providers::Transport::Codex | providers::Transport::Antigravity) {
+        return Err(AppError::Invalid("请选择支持生图的平台".into()));
+    }
+    if provider.transport == providers::Transport::Dreamina && input.reference_paths.len() > 10 {
+        return Err(AppError::Invalid("即梦每次最多接收 10 张参考图".into()));
+    }
     if !provider.models.is_empty() && !provider.models.contains(&input.model) {
         return Err(AppError::Invalid("模型不在该平台的模型列表中".into()));
     }
@@ -220,14 +245,6 @@ pub fn list(conn: &Connection, status: Option<TaskStatus>) -> AppResult<Vec<Task
     Ok(rows)
 }
 
-pub fn remember_remote_id(conn: &Connection, id: &str, remote_id: &str) -> AppResult<()> {
-    conn.execute(
-        "UPDATE tasks SET remote_id = ?2, updated_at = ?3 WHERE id = ?1",
-        params![id, remote_id, now()],
-    )?;
-    Ok(())
-}
-
 pub fn next_queued(conn: &Connection) -> AppResult<Option<Task>> {
     Ok(conn
         .query_row(
@@ -259,7 +276,9 @@ pub fn transition(
     };
     let error = if next == TaskStatus::Failed { error } else { None };
     conn.execute(
-        "UPDATE tasks SET status = ?2, attempts = ?3, error = ?4, updated_at = ?5 WHERE id = ?1",
+        "UPDATE tasks SET status = ?2, attempts = ?3, error = ?4, updated_at = ?5,
+            started_at = CASE WHEN ?2 = 'running' THEN ?5 WHEN ?2 = 'queued' THEN NULL ELSE started_at END
+         WHERE id = ?1",
         params![id, next.as_str(), attempts, error, now()],
     )?;
     get(conn, id)
@@ -282,11 +301,66 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub fn remove_canvas_log(conn: &Connection, id: &str, clean_media: bool) -> AppResult<()> {
+    let task = get(conn, id)?;
+    if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+        return Err(AppError::State("请等待任务结束后再删除日志".into()));
+    }
+    if !clean_media {
+        conn.execute("UPDATE tasks SET canvas_log_hidden = 1 WHERE id = ?1", [id])?;
+        return Ok(());
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    for result in &task.result_paths {
+        let path = Path::new(result);
+        let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let http_output = file_name.strip_prefix(id).and_then(|suffix| suffix.strip_prefix('-'))
+            .and_then(|suffix| suffix.strip_suffix(".png"))
+            .is_some_and(|index| index.parse::<usize>().is_ok());
+        let cli_output = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()) == Some(id);
+        if !path.is_absolute() || !(http_output || cli_output) {
+            return Err(AppError::Invalid(format!("无法确认图片属于该任务（{result}）")));
+        }
+    }
+    let mut remaining = task.result_paths.as_slice();
+    while let Some((result, rest)) = remaining.split_first() {
+        match std::fs::remove_file(result) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                tx.execute(
+                    "UPDATE tasks SET result_paths = ?2 WHERE id = ?1",
+                    params![id, serde_json::json!(remaining).to_string()],
+                )?;
+                tx.commit()?;
+                return Err(AppError::Invalid(format!("无法清理图片（{result}）\n{err}")));
+            }
+        }
+        tx.execute("DELETE FROM assets WHERE path = ?1", [result])?;
+        remaining = rest;
+    }
+    tx.execute(
+        "UPDATE tasks SET canvas_log_hidden = 1, result_paths = '[]' WHERE id = ?1",
+        [id],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn claim_next(conn: &Connection) -> AppResult<Option<Task>> {
     let Some(queued) = next_queued(conn)? else {
         return Ok(None);
     };
     transition(conn, &queued.id, TaskStatus::Running, None).map(Some)
+}
+
+pub fn remember_remote_id(conn: &Connection, id: &str, remote_id: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE tasks SET remote_id = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, remote_id, now()],
+    )?;
+    Ok(())
 }
 
 pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>) -> AppResult<Task> {
@@ -343,6 +417,7 @@ mod tests {
                 name: "平台".into(),
                 base_url: "https://api.example.com".into(),
                 models: vec!["img-1".into()],
+                model_kinds: None,
             },
         )
         .unwrap();
@@ -357,6 +432,18 @@ mod tests {
             prompt: prompt.into(),
             params: serde_json::Value::Null,
             reference_paths: vec![],
+        }
+    }
+
+    #[test]
+    fn task_kind_uses_frontend_values_on_the_wire() {
+        for (kind, wire) in [
+            (TaskKind::Text2Image, "text2image"),
+            (TaskKind::Image2Image, "image2image"),
+        ] {
+            let value = serde_json::Value::String(wire.into());
+            assert_eq!(serde_json::to_value(kind).unwrap(), value);
+            assert_eq!(serde_json::from_value::<TaskKind>(value).unwrap(), kind);
         }
     }
 
@@ -389,7 +476,62 @@ mod tests {
         assert_eq!(done.status, TaskStatus::Succeeded);
         assert_eq!(done.result_paths, vec!["C:/out/1.png"]);
         assert_eq!(done.attempts, 1);
+        assert!(done.started_at.is_some());
         assert!(run_once(&conn, &Ok1).unwrap().is_none());
+    }
+
+    #[test]
+    fn canvas_log_hides_records_and_cleans_only_task_outputs() {
+        let conn = setup();
+        create(&conn, "task", text_input("a")).unwrap();
+        assert!(remove_canvas_log(&conn, "task", false).is_err());
+        claim_next(&conn).unwrap();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = dir.join("task-0.png");
+        let unrelated = dir.join("other.png");
+        std::fs::write(&result, b"result").unwrap();
+        std::fs::write(&unrelated, b"unrelated").unwrap();
+        let paths = vec![result.to_string_lossy().into_owned()];
+        finish(&conn, "task", Ok(paths.clone())).unwrap();
+
+        remove_canvas_log(&conn, "task", false).unwrap();
+        let hidden = get(&conn, "task").unwrap();
+        assert!(hidden.canvas_log_hidden);
+        assert_eq!(hidden.result_paths, paths);
+        assert!(result.is_file());
+
+        remove_canvas_log(&conn, "task", true).unwrap();
+        assert!(get(&conn, "task").unwrap().result_paths.is_empty());
+        assert!(!result.exists());
+        assert!(unrelated.is_file());
+        std::fs::remove_file(unrelated).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn canvas_log_cleanup_retries_remaining_files_after_partial_failure() {
+        let conn = setup();
+        create(&conn, "task", text_input("a")).unwrap();
+        claim_next(&conn).unwrap();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let first = dir.join("task-0.png");
+        let blocked = dir.join("task-1.png");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(&first, b"result").unwrap();
+        let paths = [&first, &blocked].map(|path| path.to_string_lossy().into_owned());
+        finish(&conn, "task", Ok(paths.to_vec())).unwrap();
+
+        assert!(remove_canvas_log(&conn, "task", true).is_err());
+        let remaining = get(&conn, "task").unwrap();
+        assert!(!remaining.canvas_log_hidden);
+        assert_eq!(remaining.result_paths, paths[1..]);
+        assert!(!first.exists());
+
+        std::fs::remove_dir(&blocked).unwrap();
+        remove_canvas_log(&conn, "task", true).unwrap();
+        assert!(get(&conn, "task").unwrap().canvas_log_hidden);
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

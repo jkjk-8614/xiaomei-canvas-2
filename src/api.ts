@@ -1,8 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfyTypes'
 import type {
   AppPreferences,
   CliStatus,
   CliTransport,
+  DiscoveredModel,
   ComfyInstall,
   ComfyProbe,
   ComfySetup,
@@ -18,16 +20,107 @@ import type {
   CanvasWorkspace,
   ChatRequest,
   ChatResponse,
+  ChatMessage,
+  ChatSendInput,
+  ChatSession,
+  ChatUsage,
   PromptTemplate,
   PromptTemplateInput,
   Provider,
   ProviderInput,
   Skill,
   SkillInput,
+  SkillUpdate,
   Task,
   TaskInput,
   TaskStatus,
 } from './types'
+
+export interface CommerceBounds { x: number; y: number; width: number; height: number }
+type AssetPreview = { dataUrl: string; width: number; height: number }
+export type CanvasDocumentPreview = { text: string; truncated: boolean }
+
+export type CanvasRegion = { x: number; y: number; width: number; height: number }
+export type CanvasPerspectivePoint = readonly [number, number]
+export type CanvasPerspectiveQuad = readonly [CanvasPerspectivePoint, CanvasPerspectivePoint, CanvasPerspectivePoint, CanvasPerspectivePoint]
+export type CanvasPerspectiveRepair = { region: CanvasRegion; reference: string; corners: CanvasPerspectiveQuad }
+export type CanvasFusionAdjustment = {
+  offsetX?: number; offsetY?: number; scale?: number; rotation?: number; stretch?: boolean; changedOnly?: boolean
+}
+export type CanvasFusionPatch = { path: string; region?: CanvasRegion; adjustment?: CanvasFusionAdjustment; mask?: CanvasMaskStroke[] }
+export type CanvasFusionOverlap = 'reject' | 'ordered'
+export type CanvasFusionBlend = 'feather' | 'poisson'
+export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
+export type CanvasExpansion = {
+  providerId: string; model: string
+  margins: { left: number; right: number; top: number; bottom: number }
+  resolution?: 1024 | 2048 | 3840; count: number
+  quality: 'auto' | 'low' | 'medium' | 'high'; prompt: string; size: string
+}
+export type CanvasGridLayout = {
+  columns: number; rows?: number; cellWidth?: number; cellHeight?: number; gap?: number; longEdge?: 1024 | 2048 | 4096; automatic?: boolean
+  whiteCanvas?: boolean
+}
+export type CanvasVectorSettings = {
+  imageType: 'logo' | 'illustration'
+  detail: 'simple' | 'balanced' | 'detailed'
+  colorMode: 'color' | 'monochrome'
+}
+export type CanvasImageRotation = { quarterTurns: number; flipHorizontal: boolean; flipVertical: boolean }
+export type CanvasLayerModel = { providerId: string; model: string }
+export type CanvasLayerResolution = 'auto' | '1K' | '2K' | '4K'
+export type CanvasLayerSettings = {
+  analysis: CanvasLayerModel; image: CanvasLayerModel; layerCount: number | null
+  resolution: CanvasLayerResolution; concurrency: number; maxRetries: number
+}
+export type CanvasLayerSource = { canvasId: string; sourceNodeId: string; sourcePath: string }
+export type CanvasLayerJob = {
+  id: string; settings: CanvasLayerSettings; status: 'analyzing' | 'generating' | 'complete' | 'partial' | 'failed' | 'interrupted'
+  updatedAt: number; size?: [number, number] | null; compositePath?: string | null; error?: string | null
+  retryLayer?: number
+  layers: { name: string; path?: string | null; warning?: string | null; attempts: number }[]
+}
+export type CanvasLongSliceInput = {
+  source: string
+  width: number
+  format: 'png' | 'jpeg'
+  slices: { number: number; top: number; bottom: number }[]
+}
+export type CanvasImageEdit =
+  | { operation: 'color'; source: string; reference: string; strength: number; preserve_light: boolean }
+  | { operation: 'fusion'; source: string; patch: string; region: CanvasRegion; feather: number }
+  | { operation: 'fusion_patches'; source: string; patches: CanvasFusionPatch[]; featherPixels?: number; feather?: number
+      overlap?: CanvasFusionOverlap; blendMode?: CanvasFusionBlend }
+  | { operation: 'crop'; source: string; region: CanvasRegion }
+  | ({ operation: 'rotate'; source: string } & CanvasImageRotation)
+  | { operation: 'protect'; source: string; strokes: CanvasMaskStroke[] }
+  | { operation: 'protection_mask'; source: string; strokes: CanvasMaskStroke[] }
+  | ({ operation: 'grid'; sources: string[] } & CanvasGridLayout)
+export interface CanvasTimelineInput {
+  clips: { path: string; seconds?: number; sourceIn?: number }[]
+  audio: string[]
+  audioSettings?: Record<string, CanvasTimelineAudioSettings>
+  subtitle: string
+  width: number
+  height: number
+}
+export interface CanvasTimelineAudioSettings {
+  seconds: number
+  sourceIn: number
+  timelineAt: number
+  volume: number
+}
+export interface CanvasVideoInput {
+  providerId: string
+  mode: 'text' | 'image' | 'reference'
+  model: string
+  prompt: string
+  ratio: string
+  duration: number
+  reference?: string
+  references?: string[]
+  lastFrame?: string
+}
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) {
@@ -44,8 +137,15 @@ export const api = {
   deleteProvider: (id: string) => call<void>('delete_provider', { id }),
   setProviderKey: (id: string, key: string) =>
     call<Provider>('set_provider_key', { id, key }),
+  addProviderKey: (id: string, key: string, label: string) =>
+    call<Provider>('add_provider_key', { id, key, label }),
+  activateProviderKey: (id: string, keyId: string) =>
+    call<Provider>('activate_provider_key', { id, keyId }),
+  deleteProviderKey: (id: string, keyId: string) =>
+    call<Provider>('delete_provider_key', { id, keyId }),
   clearProviderKey: (id: string) => call<Provider>('clear_provider_key', { id }),
-  fetchProviderModels: (id: string) => call<Provider>('fetch_provider_models', { id }),
+  discoverProviderModels: (id: string) =>
+    call<DiscoveredModel[]>('discover_provider_models', { id }),
   enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
   detectCli: (transport: CliTransport) => call<CliStatus>('detect_cli', { transport }),
   openCliLogin: (transport: CliTransport) => call<void>('open_cli_login', { transport }),
@@ -60,8 +160,49 @@ export const api = {
   cancelTask: (id: string) => call<Task>('cancel_task', { id }),
   retryTask: (id: string) => call<Task>('retry_task', { id }),
   deleteTask: (id: string) => call<void>('delete_task', { id }),
+  removeCanvasLog: (id: string, cleanMedia: boolean) =>
+    call<void>('remove_canvas_log', { id, cleanMedia }),
 
   readImageDataUrl: (path: string) => call<string>('read_image_data_url', { path }),
+  readCanvasImagePreview: (path: string, maxEdge?: number) =>
+    call<AssetPreview>('read_canvas_image_preview', maxEdge ? { path, maxEdge } : { path }),
+  readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
+  saveCanvasClipboardImage: (data: string) => call<string>('save_canvas_clipboard_image', { data }),
+  pickCanvasFiles: (multiple: boolean) => call<string[]>('pick_canvas_files', { multiple }),
+  saveCanvasFiles: (paths: string[]) => call<number>('save_canvas_files', { paths }),
+  openCanvasFile: (path: string) => call<void>('open_canvas_file', { path }),
+  readCanvasMedia: (path: string) => call<ArrayBuffer>('read_canvas_media', { path }),
+  readCanvasTableFile: (path: string) => call<string>('read_canvas_table_file', { path }),
+  inspectCanvasDocument: (path: string) => call<CanvasDocumentPreview>('inspect_canvas_document', { path }),
+  editCanvasImage: (input: CanvasImageEdit, jobId?: string) => call<string>('edit_canvas_image', jobId ? { input, jobId } : { input }),
+  eraseCanvasRegion: (input: { source: string; strokes: CanvasMaskStroke[]; providerId: string; model: string; prompt?: string }) =>
+    call<string>('erase_canvas_region', { input }),
+  prepareCanvasPerspective: (source: string, input: CanvasPerspectiveRepair) =>
+    call<{ crop: string; reference: string }>('prepare_canvas_perspective', { source, ...input }),
+  splitCanvasGrid: (source: string, horizontal: number[], vertical: number[], gap: number) =>
+    call<string[]>('split_canvas_grid', { source, horizontal, vertical, gap }),
+  downloadCanvasLongSlices: (input: CanvasLongSliceInput, archive: boolean) =>
+    call<ArrayBuffer>('download_canvas_long_slices', { input, archive }),
+  splitCanvasLongImage: (input: CanvasLongSliceInput) => call<string[]>('split_canvas_long_image', { input }),
+  prepareCanvasFusion: () => call<string>('prepare_canvas_fusion'),
+  cancelCanvasFusion: (jobId: string) => call<boolean>('cancel_canvas_fusion', { jobId }),
+  prepareCanvasBackground: () => call<void>('prepare_canvas_background'),
+  removeCanvasBackground: (source: string) => call<string>('remove_canvas_background', { source }),
+  vectorizeCanvasImage: (source: string, settings: CanvasVectorSettings) => call<string>('vectorize_canvas_image', { source, settings }),
+  getCanvasLayerJobs: (source: CanvasLayerSource) => call<CanvasLayerJob[]>('get_canvas_layer_jobs', { source }),
+  startCanvasLayerJob: (source: CanvasLayerSource, requestId: string, settings: CanvasLayerSettings) =>
+    call<CanvasLayerJob>('start_canvas_layer_job', { source, requestId, settings }),
+  retryCanvasLayer: (source: CanvasLayerSource, jobId: string, index: number) =>
+    call<CanvasLayerJob>('retry_canvas_layer', { source, jobId, index }),
+  exportCanvasLayerPsd: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
+    call<boolean>('export_canvas_layer_psd', { source, jobId, selected }),
+  openCanvasLayerPhotoshop: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
+    call<void>('open_canvas_layer_photoshop', { source, jobId, selected }),
+  canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
+  exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
+  startCanvasVideo: (input: CanvasVideoInput) => call<string>('start_canvas_video', { input }),
+  canvasVideoStatus: (providerId: string, taskId: string) =>
+    call<{ status: string; path: string | null; error: string | null }>('canvas_video_status', { providerId, taskId }),
 
   listPromptTemplates: () => call<PromptTemplate[]>('list_prompt_templates'),
   createPromptTemplate: (input: PromptTemplateInput) =>
@@ -73,6 +214,13 @@ export const api = {
 
   listAssets: (includeDeleted: boolean) =>
     call<Asset[]>('list_assets', { includeDeleted }),
+  listAssetFolders: () => call<string[]>('list_asset_folders'),
+  saveAssetFolder: (name: string, previous?: string) =>
+    call<void>('save_asset_folder', { name, previous }),
+  saveCanvasAsset: (path: string, folder: string) => call<Asset>('save_canvas_asset', { path, folder }),
+  scanAssetDirectory: () => call<{ added: number; skipped: number }>('scan_asset_directory'),
+  readAssetPreview: (id: string, thumbnail: boolean) =>
+    call<AssetPreview>('read_asset_preview', { id, thumbnail }),
   importAsset: (input: AssetImportInput) =>
     call<Asset>('import_asset', { input }),
   updateAsset: (id: string, input: AssetUpdateInput) =>
@@ -101,18 +249,79 @@ export const api = {
 
   listSkills: () => call<Skill[]>('list_skills'),
   createSkill: (input: SkillInput) => call<Skill>('create_skill', { input }),
+  updateSkill: (id: string, input: SkillUpdate) => call<Skill>('update_skill', { id, input }),
   deleteSkill: (id: string) => call<void>('delete_skill', { id }),
 
   runMultimodalChat: (input: ChatRequest) =>
     call<ChatResponse>('run_multimodal_chat', { input }),
 
+  listChatSessions: () => call<ChatSession[]>('list_chat_sessions'),
+  createChatSession: (providerId?: string, model?: string) =>
+    call<ChatSession>('create_chat_session', { providerId, model }),
+  renameChatSession: (id: string, title: string) =>
+    call<ChatSession>('rename_chat_session', { id, title }),
+  deleteChatSession: (id: string) => call<void>('delete_chat_session', { id }),
+  updateChatSession: (
+    id: string,
+    patch: { providerId?: string; model?: string; systemPrompt?: string },
+  ) => call<ChatSession>('update_chat_session', { id, ...patch }),
+  listChatMessages: (sessionId: string) =>
+    call<ChatMessage[]>('list_chat_messages', { sessionId }),
+  chatSessionUsage: (sessionId: string) =>
+    call<ChatUsage>('chat_session_usage', { sessionId }),
+  sendChatMessage: (input: ChatSendInput) =>
+    call<ChatMessage>('send_chat_message', { input }),
+  retryChatMessage: (messageId: string) =>
+    call<ChatMessage>('retry_chat_message', { messageId }),
+  cancelChatMessage: (messageId: string) =>
+    call<boolean>('cancel_chat_message', { messageId }),
+
   getAppPreferences: () => call<AppPreferences>('get_app_preferences'),
-  saveAppPreferences: (prefs: AppPreferences) =>
+  saveAppPreferences: (prefs: Partial<AppPreferences>) =>
     call<AppPreferences>('save_app_preferences', { prefs }),
   pickFolder: () => call<string | null>('pick_folder'),
+  openFolder: (path: string) => call<void>('open_folder', { path }),
   hideToTray: () => call<void>('hide_to_tray'),
 
   probeComfy: (url: string) => call<ComfyProbe>('probe_comfy', { url }),
+  listComfyWorkflows: () => call<ComfyWorkflow[]>('list_comfy_workflows'),
+  importComfyWorkflow: (title: string, source: string) => call<ComfyWorkflow>('import_comfy_workflow', { title, source }),
+  updateComfyWorkflowForm: (id: string, title: string, fields: ComfyFormField[]) =>
+    call<ComfyWorkflow>('update_comfy_workflow_form', { id, title, fields }),
+  deleteComfyWorkflow: (id: string) => call<void>('delete_comfy_workflow', { id }),
+  queueComfyWorkflow: (url: string, graph: ComfyGraph, images: { nodeId: string; path: string }[]) =>
+    call<string>('queue_comfy_workflow', { url, graph, images }),
+  comfyWorkflowStatus: (url: string, id: string) => call<ComfyRunStatus>('comfy_workflow_status', { url, id }),
+  saveComfyOutput: (url: string, image: ComfyImage) => call<string>('save_comfy_output', { url, image }),
+  openCommercePage: (url: string, bounds: CommerceBounds) => call<void>('commerce_browser_open', { url, bounds }),
+  setCommercePageBounds: (bounds: CommerceBounds | null) => call<void>('commerce_browser_bounds', { bounds }),
+  navigateCommercePage: (direction: 'back' | 'forward' | 'reload') =>
+    call<void>('commerce_browser_navigate', { direction }),
+  sendCommerceToCanvas: (canvasId: string, report: string, imagePaths: string[]) =>
+    call<CanvasProject>('send_commerce_to_canvas', { canvasId, report, imagePaths }),
+  listEcommercePresets: (workflow?: string) =>
+    call<import('./types').EcommercePreset[]>('list_ecommerce_presets', workflow ? { workflow } : {}),
+  saveEcommercePreset: (input: import('./types').SaveEcommercePresetInput) =>
+    call<import('./types').EcommercePreset>('save_ecommerce_preset', { input }),
+  deleteEcommercePreset: (id: string) => call<void>('delete_ecommerce_preset', { id }),
+  listVideoGroups: () => call<import('./types').VideoAssetGroup[]>('list_video_groups'),
+  createVideoGroup: (input: import('./types').VideoAssetGroupInput) =>
+    call<import('./types').VideoAssetGroup>('create_video_group', { input }),
+  updateVideoGroup: (id: string, input: import('./types').VideoAssetGroupInput) =>
+    call<import('./types').VideoAssetGroup>('update_video_group', { id, input }),
+  deleteVideoGroup: (id: string) => call<void>('delete_video_group', { id }),
+  scanVideoGroups: () => call<number>('scan_video_groups'),
+  listVideoJobs: () => call<import('./types').VideoWorkbenchJob[]>('list_video_jobs'),
+  submitVideoWorkbenchJob: (input: import('./types').CreateVideoJobInput) =>
+    call<import('./types').VideoWorkbenchJob>('submit_video_workbench_job', { input }),
+  pollVideoWorkbenchJob: (id: string) =>
+    call<import('./types').VideoWorkbenchJob>('poll_video_workbench_job', { id }),
+  cancelVideoWorkbenchJob: (id: string) =>
+    call<import('./types').VideoWorkbenchJob>('cancel_video_workbench_job', { id }),
+  deleteVideoWorkbenchJob: (id: string) => call<void>('delete_video_workbench_job', { id }),
+  clearFinishedVideoJobs: () => call<number>('clear_finished_video_jobs'),
+  saveRetouchToCanvas: (canvasId: string, name: string, png: string) =>
+    call<CanvasProject>('save_retouch_to_canvas', { canvasId, name, png }),
   detectComfyInstalls: () => call<ComfyInstall[]>('detect_comfy_installs'),
   launchComfy: (dir: string) => call<string>('launch_comfy', { dir }),
 

@@ -11,6 +11,9 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub system_prompt: String,
+    pub category: String,
+    pub favorite: bool,
+    pub disabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -22,6 +25,19 @@ pub struct SkillInput {
     #[serde(default)]
     pub description: String,
     pub system_prompt: String,
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdate {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub system_prompt: Option<String>,
+    pub category: Option<String>,
+    pub favorite: Option<bool>,
+    pub disabled: Option<bool>,
 }
 
 fn row_to_skill(row: &Row) -> rusqlite::Result<Skill> {
@@ -30,6 +46,9 @@ fn row_to_skill(row: &Row) -> rusqlite::Result<Skill> {
         name: row.get("name")?,
         description: row.get("description")?,
         system_prompt: row.get("system_prompt")?,
+        category: row.get::<_, Option<String>>("category")?.unwrap_or_else(|| "自定义".into()),
+        favorite: row.get("favorite")?,
+        disabled: row.get::<_, Option<bool>>("disabled")?.unwrap_or(false),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -92,17 +111,53 @@ pub fn create(conn: &Connection, id: &str, input: SkillInput) -> AppResult<Skill
         return Err(AppError::Invalid("Skill 系统提示词不能为空".into()));
     }
     let ts = now();
+    let category = input
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("自定义");
     conn.execute(
-        "INSERT INTO skills (id, name, description, system_prompt, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO skills (id, name, description, system_prompt, category, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
         params![
             id,
             input.name.trim(),
             input.description.trim(),
             input.system_prompt.trim(),
+            category,
             ts
         ],
     )?;
+    get(conn, id)
+}
+
+pub fn update(conn: &Connection, id: &str, input: SkillUpdate) -> AppResult<Skill> {
+    let name = input.name.as_deref().map(str::trim);
+    if name == Some("") {
+        return Err(AppError::Invalid("Skill 名称不能为空".into()));
+    }
+    let description = input.description.as_deref().map(str::trim);
+    let system_prompt = input.system_prompt.as_deref().map(str::trim);
+    if system_prompt == Some("") {
+        return Err(AppError::Invalid("Skill 系统提示词不能为空".into()));
+    }
+    let category = input.category.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let changed = conn.execute(
+        "UPDATE skills
+         SET name = COALESCE(?2, name),
+             description = COALESCE(?3, description),
+             system_prompt = COALESCE(?4, system_prompt),
+             category = COALESCE(?5, category),
+             favorite = COALESCE(?6, favorite),
+             disabled = COALESCE(?7, disabled),
+             updated_at = ?8
+         WHERE id = ?1",
+        params![id, name, description, system_prompt, category, input.favorite, input.disabled, now()],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(format!("Skill {id}")));
+    }
     get(conn, id)
 }
 
@@ -132,11 +187,48 @@ mod tests {
                 name: "珠宝微距布光".into(),
                 description: "钻石火彩与金属反光控制".into(),
                 system_prompt: "输出微距珠宝摄影提示词".into(),
+                category: Some("视觉内容".into()),
             },
         )
         .unwrap();
         assert_eq!(created.name, "珠宝微距布光");
+        assert_eq!(created.category, "视觉内容");
+        assert!(!created.disabled);
         assert_eq!(list(&conn).unwrap().len(), 4);
+        assert!(!created.favorite);
+
+        let renamed = update(
+            &conn,
+            &created.id,
+            SkillUpdate {
+                name: Some(" 微距摄影 ".into()),
+                description: None,
+                system_prompt: None,
+                category: None,
+                favorite: None,
+                disabled: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(renamed.name, "微距摄影");
+        assert!(renamed.disabled);
+        assert_eq!(renamed.system_prompt, created.system_prompt);
+        let pinned = update(
+            &conn,
+            &created.id,
+            SkillUpdate {
+                name: None,
+                description: None,
+                system_prompt: None,
+                category: None,
+                favorite: Some(true),
+                disabled: Some(false),
+            },
+        )
+        .unwrap();
+        assert!(pinned.favorite);
+        assert!(!pinned.disabled);
+        assert_eq!(pinned.name, renamed.name);
 
         delete(&conn, "s-custom").unwrap();
         assert_eq!(list(&conn).unwrap().len(), 3);

@@ -26,15 +26,10 @@ pub struct ChatResponse {
 }
 
 pub fn chat_endpoint(base_url: &str) -> String {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.ends_with("/v1") {
-        format!("{base}/chat/completions")
-    } else {
-        format!("{base}/v1/chat/completions")
-    }
+    format!("{}/chat/completions", crate::image_client::api_prefix(base_url))
 }
 
-fn file_to_data_url(path: &str) -> Result<String, String> {
+pub(crate) fn file_to_data_url(path: &str) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("无法读取参考图（{path}）：{e}"))?;
     let mime = match Path::new(path)
         .extension()
