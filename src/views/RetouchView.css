@@ -72,13 +72,18 @@ html[data-theme='dark'] .retouch-bridge-banner {
 }
 .retouch-save-btn:hover:not(:disabled) { background: #1f2430; }
 .retouch-save-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+html[data-theme='dark'] .retouch-save-btn {
+  background: #edf1f6;
+  color: #111827;
+}
+html[data-theme='dark'] .retouch-save-btn:hover:not(:disabled) { background: #ffffff; }
 
 .retouch-photocraft-host {
   position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
-  background: #d4d6d9;
+  background: var(--desktop-bg);
 }
 
 .retouch-photocraft-frame {

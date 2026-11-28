@@ -5,7 +5,6 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconBookmark,
-  IconBrain,
   IconCalendar,
   IconCanvas,
   IconChat,
@@ -581,27 +580,6 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     })
   }
 
-  function handleRefineToBrain() {
-    const chosen = unified.filter((u) => selectedIds.includes(u.id))
-    if (!chosen.length) return
-    const refs = chosen
-      .map((u) => u.thumbPath)
-      .filter((p): p is string => Boolean(p))
-      .slice(0, 6)
-    const promptLines = chosen
-      .slice(0, 6)
-      .map((u, i) => `${i + 1}. [${sourceLabel(u.source)} · ${u.model}] ${u.title}`)
-      .join('\n')
-    const brief = `请基于以下 ${chosen.length} 条历史生成记录，提炼可复用的视觉风格、构图要点与高转化提示词经验：\n${promptLines}`
-    useWorkbench.setState({
-      requestedBrainContext: { brief, references: refs },
-      tab: 'brain',
-    })
-    setManageOpen(false)
-    onClose()
-    pushToast({ title: '已发送到设计大脑', body: `携带 ${chosen.length} 条历史记录作为提炼证据`, tone: 'success' })
-  }
-
   function openLightboxFor(item: UnifiedHistoryItem, listSource: UnifiedHistoryItem[]) {
     if (!item.thumbPath) return
     const previewables = listSource
@@ -811,8 +789,8 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className={`history-icon-act ${isBookmarked ? 'is-marked' : ''}`}
-            title="收藏到设计大脑灵感库"
-            aria-label="收藏到设计大脑灵感库"
+            title="收藏到灵感库"
+            aria-label="收藏到灵感库"
             onClick={() => void handleBookmarkItem(item)}
           >
             <IconBookmark size={13} filled={isBookmarked} />
@@ -1176,15 +1154,6 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                       onClick={() => void handleBulkDelete()}
                     >
                       <IconTrash size={12} /> 删除所选
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      disabled={!selectedIds.length}
-                      title="把所选记录作为证据，在设计大脑中提炼项目经验"
-                      onClick={handleRefineToBrain}
-                    >
-                      <IconBrain size={12} /> 提炼到设计大脑
                     </button>
                     <button
                       type="button"

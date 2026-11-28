@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.1.0"
+version = "2.0.1"
 description = "小美画布 (Xiaomei Canvas Next)"
 authors = ["Xiaomei Studio"]
 license = "LicenseRef-Proprietary"
@@ -42,5 +42,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Registry"] }
+windows-core = "0.62"
+webview2-com = "0.39"
 dunce = "1"
 

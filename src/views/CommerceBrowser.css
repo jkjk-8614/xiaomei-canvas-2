@@ -49,63 +49,53 @@
   background: var(--desktop-neutral);
   color: var(--desktop-fg);
 }
+.desktop-page-commerce:has(.commerce-page-layout) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.desktop-page-commerce:has(.commerce-page-layout) > .commerce-view-host:not([hidden]),
+.desktop-page-commerce:has(.commerce-page-layout) > .commerce-view-host:not([hidden]) > .commerce-research-host:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.research-desktop:has(.commerce-page-layout) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
 .commerce-page-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
   align-items: stretch;
-  padding: 14px 16px 16px;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
 }
 .commerce-page-surface {
   position: relative;
   min-width: 0;
-  height: clamp(20rem, calc(100dvh - 8rem), 60rem);
+  height: 100%;
   overflow: hidden;
-  border: 1px solid var(--desktop-line);
-  border-radius: var(--c-radius);
-  background: var(--c-soft-2);
-}
-.commerce-page-surface [role=alert] { padding: 1rem; }
-.commerce-page-materials {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--desktop-line);
-  border-radius: var(--c-radius);
+  border: 0;
+  border-radius: 0;
   background: var(--desktop-panel);
 }
-.commerce-page-materials-head { display: grid; gap: 2px; }
-.commerce-page-materials-head strong { font-size: 0.9375rem; }
-.commerce-page-materials-head small { color: var(--desktop-muted); font-size: var(--c-font-caption); }
-.commerce-resource-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.commerce-resource {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 999px;
-  background: var(--desktop-neutral);
+.commerce-page-fallback {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
   color: var(--desktop-muted);
-  font: inherit;
-  font-size: var(--c-font-small);
-  cursor: pointer;
-}
-.commerce-resource:hover { color: var(--desktop-fg); }
-.commerce-resource[aria-pressed='true'] {
-  border-color: var(--research-accent-line);
-  background: var(--desktop-tint);
-  color: var(--desktop-fg);
-  font-weight: 600;
-}
-.commerce-resource svg { color: var(--desktop-accent); }
-.commerce-page-materials .field textarea { min-height: 9rem; resize: vertical; }
-@container research-desk (max-width: 960px) {
-  .commerce-page-layout { grid-template-columns: minmax(0, 1fr); }
-  .commerce-page-surface { height: clamp(16rem, 60dvh, 40rem); }
+  text-align: center;
 }
 
 /* 商品分析扩展：更多菜单、文件系统弹窗、添加来源弹窗、任务管理子视图 */

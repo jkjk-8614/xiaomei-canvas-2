@@ -76,6 +76,125 @@
   let pendingCanvasCapture = false;
   let readyNotified = false;
   let queuedOpenImage = null;
+  let desiredHostTheme = 'light';
+  let lastAppliedBrightness = 0; // PhotoCraft Web 启动时默认处于 BRIGHTNESSES[0] (Pro)
+  let themeSyncToken = 0;
+
+  function readInitialHostTheme() {
+    try {
+      const param = new URLSearchParams(window.location.search).get('theme');
+      if (param === 'dark' || param === 'soft' || param === 'paper' || param === 'light') {
+        return param;
+      }
+      if (window.parent && window.parent !== window && window.parent.document) {
+        const parentTheme = window.parent.document.documentElement.dataset.theme;
+        if (parentTheme === 'dark' || parentTheme === 'soft' || parentTheme === 'paper' || parentTheme === 'light') {
+          return parentTheme;
+        }
+      }
+    } catch {
+      // 忽略跨域读取
+    }
+    return 'light';
+  }
+
+  desiredHostTheme = readInitialHostTheme();
+  try {
+    document.documentElement.dataset.xmTheme = desiredHostTheme;
+  } catch {
+    // ignore
+  }
+
+  // 小美皮肤映射到 PhotoCraft 原生 4 档亮度 (0=Pro深色, 1=ProMedium, 2=ProLightGray柔和灰, 3=ProLight纯净浅白)
+  function targetBrightnessFor(themeMode) {
+    if (themeMode === 'dark') return 0;
+    if (themeMode === 'soft') return 2;
+    return 3; // light / paper -> ProLight 浅白主题
+  }
+
+  function dispatchBrightnessStep(lighter) {
+    const canvas = document.getElementById('photocraft_canvas');
+    if (!canvas) return;
+    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+    const key = lighter ? 'F2' : 'F1';
+    const keyCode = lighter ? 113 : 112;
+    const init = {
+      key: key,
+      code: key,
+      keyCode: keyCode,
+      which: keyCode,
+      shiftKey: true,
+      ctrlKey: !isMac,
+      metaKey: isMac,
+      altKey: false,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    };
+    const active = document.activeElement;
+    const typingInInput =
+      active &&
+      active !== canvas &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+    if (!typingInInput) {
+      try {
+        canvas.focus({ preventScroll: true });
+      } catch {
+        // ignore focus error
+      }
+    }
+    const target = typingInInput ? window : canvas;
+    target.dispatchEvent(new KeyboardEvent('keydown', init));
+    window.setTimeout(function () {
+      target.dispatchEvent(new KeyboardEvent('keyup', init));
+    }, 18);
+  }
+
+  function syncPhotoCraftTheme(themeMode, forceConverge) {
+    if (themeMode === 'dark' || themeMode === 'soft' || themeMode === 'paper' || themeMode === 'light') {
+      desiredHostTheme = themeMode;
+    }
+    try {
+      document.documentElement.dataset.xmTheme = desiredHostTheme;
+    } catch {
+      // ignore
+    }
+    if (!readyNotified) return;
+
+    const targetLevel = targetBrightnessFor(desiredHostTheme);
+    const steps = [];
+    if (forceConverge) {
+      if (targetLevel === 0) {
+        steps.push(false, false, false);
+      } else if (targetLevel === 3) {
+        steps.push(true, true, true);
+      } else {
+        // 目标为 2 (ProLightGray)：先升到顶 (3) 再降 1 级确保严格收敛
+        steps.push(true, true, true, false);
+      }
+    } else if (targetLevel !== lastAppliedBrightness) {
+      if (targetLevel === 0) {
+        steps.push(false, false, false);
+      } else if (targetLevel === 3) {
+        steps.push(true, true, true);
+      } else {
+        steps.push(true, true, true, false);
+      }
+    }
+
+    lastAppliedBrightness = targetLevel;
+    if (steps.length === 0) return;
+
+    const myToken = ++themeSyncToken;
+    function runStep(index) {
+      if (myToken !== themeSyncToken || index >= steps.length) return;
+      dispatchBrightnessStep(steps[index]);
+      window.setTimeout(function () {
+        runStep(index + 1);
+      }, 65);
+    }
+    runStep(0);
+  }
 
   function postToParent(payload) {
     try {
@@ -208,12 +327,14 @@
       readyNotified = true;
       window.setTimeout(function () {
         postToParent({ type: 'xm-photocraft-ready' });
+        // 首帧稳定后立即同步小美画布当前外观主题（覆盖上游 web 入口默认的深色初始化）
+        syncPhotoCraftTheme(desiredHostTheme, true);
         if (queuedOpenImage) {
           const pending = queuedOpenImage;
           queuedOpenImage = null;
           dispatchImageDrop(pending.name, pending.mime, pending.bytes);
         }
-      }, 450);
+      }, 180);
     }
   }
 
@@ -270,6 +391,11 @@
           pngBase64: lastExported.pngBase64,
         });
       }
+      return;
+    }
+
+    if (msg.type === 'xm-photocraft-sync-theme' && typeof msg.themeMode === 'string') {
+      syncPhotoCraftTheme(msg.themeMode, false);
       return;
     }
 

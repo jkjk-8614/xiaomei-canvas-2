@@ -134,7 +134,7 @@ export function CanvasBotDrawer({
   onInsertPaintNode: (prompt: string) => void
   onClose: () => void
 }) {
-  const { providers, skills, pickImageFiles, runMultimodalChat, setTab, pushToast } = useWorkbench()
+  const { providers, skills, pickImageFiles, runMultimodalChat, pushToast } = useWorkbench()
   const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
   const imageProviders = useMemo(() => providers.filter(supportsImageTasks), [providers])
 
@@ -166,7 +166,7 @@ export function CanvasBotDrawer({
   const abortFlagRef = useRef(false)
 
   // 经典画布 Agent 模式状态
-  const [classicSubView, setClassicSubView] = useState<'chat' | 'dispatch' | 'brain' | 'memory' | 'settings' | 'skills' | 'history'>('chat')
+  const [classicSubView, setClassicSubView] = useState<'chat' | 'dispatch' | 'memory' | 'settings' | 'skills' | 'history'>('chat')
   const [classicPopover, setClassicPopover] = useState<'none' | 'add' | 'prefs' | 'model'>('none')
   const [autoFollow, setAutoFollow] = useState(true)
   const [prefMode, setPrefMode] = useState<'skill' | 'agent'>('agent')
@@ -413,14 +413,6 @@ export function CanvasBotDrawer({
             </div>
             <button
               type="button"
-              className={`cca-icon-btn ${classicSubView === 'brain' ? 'active' : ''}`}
-              title="设计大脑方案"
-              onClick={() => setClassicSubView((v) => (v === 'brain' ? 'chat' : 'brain'))}
-            >
-              💡
-            </button>
-            <button
-              type="button"
               className={`cca-icon-btn ${classicSubView === 'settings' ? 'active' : ''}`}
               title="Agent 设置"
               onClick={() => setClassicSubView((v) => (v === 'settings' ? 'chat' : 'settings'))}
@@ -514,19 +506,6 @@ export function CanvasBotDrawer({
                 <span>使用智能分工处理输入框中的任务</span>
               </label>
               <p className="muted">开启后，复杂需求会拆解为「策划拆解 → 提示词撰写 → 绘画节点生成」多步骤执行。</p>
-            </div>
-          )}
-
-          {classicSubView === 'brain' && (
-            <div className="cca-subpanel">
-              <div className="cca-subpanel-head">
-                <strong>设计大脑方案</strong>
-                <div className="row" style={{ gap: '6px' }}>
-                  <button type="button" className="btn small primary" onClick={() => { onClose(); setTab('brain') }}>进入设计大脑</button>
-                  <button type="button" className="btn small" onClick={() => setClassicSubView('chat')}>返回</button>
-                </div>
-              </div>
-              <p className="muted">可将当前画布选中的产品图直接送往「设计大脑」多专家工作室生成全案视觉规划。</p>
             </div>
           )}
 

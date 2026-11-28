@@ -98,6 +98,7 @@ function dataUrlToBytes(dataUrl: string): { mime: string; bytes: Uint8Array } {
 
 export function RetouchView({ active = true }: { active?: boolean }) {
   const requestedImage = useWorkbench((state) => state.requestedRetouchImage)
+  const themeMode = useWorkbench((state) => state.themeMode)
   const pushToast = useWorkbench((state) => state.pushToast)
 
   const [mounted, setMounted] = useState(active || Boolean(requestedImage))
@@ -112,6 +113,10 @@ export function RetouchView({ active = true }: { active?: boolean }) {
 
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const pendingImageRef = useRef<{ name: string; mime: string; bytes: Uint8Array } | null>(null)
+  const [initialIframeSrc] = useState(() => {
+    const initialTheme = document.documentElement.dataset.theme || useWorkbench.getState().themeMode || 'light'
+    return `/photocraft/index.html?theme=${encodeURIComponent(initialTheme)}`
+  })
 
   if ((active || requestedImage) && !mounted) {
     setMounted(true)
@@ -199,6 +204,15 @@ export function RetouchView({ active = true }: { active?: boolean }) {
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
   }, [openCanvasPicker, pushToast, sendImageToIframe])
+
+  // 将小美画布当前外观主题实时同步给同源 PhotoCraft iframe
+  useEffect(() => {
+    if (!mounted || !engineReady) return
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'xm-photocraft-sync-theme', themeMode },
+      window.location.origin,
+    )
+  }, [mounted, engineReady, themeMode])
 
   // 从画布图片节点发送图片到 PhotoCraft 打开
   useEffect(() => {
@@ -305,7 +319,7 @@ export function RetouchView({ active = true }: { active?: boolean }) {
           <iframe
             ref={iframeRef}
             className="retouch-photocraft-frame"
-            src="/photocraft/index.html"
+            src={initialIframeSrc}
             title="PS 修图"
             allow="fullscreen; clipboard-read; clipboard-write"
             allowFullScreen

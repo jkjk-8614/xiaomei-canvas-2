@@ -29,7 +29,6 @@ export type NavTab =
   | 'assets'
   | 'prompts'
   | 'history'
-  | 'brain'
   | 'ps'
   | 'video_workbench'
   | 'generate'
@@ -66,13 +65,13 @@ export interface CanvasImagePreview {
 }
 
 interface WorkbenchStore {
+  themeMode: AppearancePreferences['themeMode']
   canvasGridStyle: AppearancePreferences['canvasGridStyle']
   historyOpen: boolean
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
   requestedComfyWorkflow?: { id: string; title: string }
   requestedRetouchImage?: string
-  requestedBrainContext?: { brief: string; references: string[] }
   tab: NavTab
   providers: Provider[]
   tasks: Task[]
@@ -151,7 +150,7 @@ export function applyPreferencesToDom(prefs: AppearancePreferences) {
   root.dataset.canvasGrid = prefs.canvasGridStyle
   // 字体大小：4 档固定基准字号（小 14 / 标准 16 / 大 18 / 特大 20），与旧版一致
   root.style.fontSize = `${resolveFontBase(prefs.uiScale)}px`
-  useWorkbench.setState({ canvasGridStyle: prefs.canvasGridStyle })
+  useWorkbench.setState({ themeMode: prefs.themeMode, canvasGridStyle: prefs.canvasGridStyle })
 }
 
 const FONT_BASES = [14, 16, 18, 20]
@@ -193,6 +192,7 @@ function dataUrlToBlobUrl(dataUrl: string): string {
 }
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => ({
+  themeMode: 'light',
   canvasGridStyle: 'dots',
   tab: 'canvas',
   historyOpen: false,

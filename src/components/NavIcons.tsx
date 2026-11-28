@@ -178,15 +178,6 @@ export function IconChevronDown({ size = 16 }: IconProps) {
   )
 }
 
-export function IconBrain({ size = 18 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="M12 21V8" />
-      <path d="M12 21a4 4 0 0 1-2.5-7.1A3.5 3.5 0 0 1 8 7.5 3.5 3.5 0 0 1 12 4a3.5 3.5 0 0 1 4 3.5 3.5 3.5 0 0 1-1.5 6.4A4 4 0 0 1 12 21z" />
-    </svg>
-  )
-}
-
 export function IconLayers({ size = 18 }: IconProps) {
   return (
     <svg {...base(size)}>
@@ -583,6 +574,43 @@ export function IconTarget({ size = 16 }: IconProps) {
       <circle cx="12" cy="12" r="7" />
       <circle cx="12" cy="12" r="2" />
       <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+    </svg>
+  )
+}
+
+export function IconListBullets({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+    </svg>
+  )
+}
+
+export function IconImagesStack({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <rect x="6" y="4" width="14" height="12" rx="2" />
+      <circle cx="10.5" cy="8.5" r="1.3" />
+      <path d="m7.5 14 3.5-3.2 2.4 2.2 2.1-1.9 3 2.9" />
+      <path d="M4 9v9a2 2 0 0 0 2 2h10" />
+    </svg>
+  )
+}
+
+export function IconVideoCam({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <rect x="3" y="6" width="13" height="12" rx="2" />
+      <path d="m16 10 5-2.8v9.6L16 14z" />
+    </svg>
+  )
+}
+
+export function IconHelpCircle({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.5a2.6 2.6 0 1 1 3.7 2.4c-.8.4-1.2.9-1.2 1.8m0 3.3h.01" />
     </svg>
   )
 }

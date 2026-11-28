@@ -8,7 +8,7 @@ import { PromptsView } from './PromptsView'
 import { AssetWorkflowsPanel, SkillLibrary } from './AssetWorkflowsAndSkills'
 import { CommerceDesktop, type CommerceMaterials } from './CommerceDesktop'
 import { appendCollectRecord } from './commerceStorage'
-import { IconBrain, IconImage, IconImageTool, IconLayers, IconSparkle } from '../components/NavIcons'
+import { IconImage, IconImageTool, IconSparkle } from '../components/NavIcons'
 
 /* =========================================================================
  * 1. 商品分析台 (原版 1:1 浏览器标签地址栏 + 左中右三栏 + 小美商品研究助手)
@@ -113,13 +113,15 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
   }
 
   return <>
-    <div hidden={!showResearch}><CommerceDesktop visible={visible && showResearch} recentLinks={recentLinks} onAddLink={rememberLink}
+    <div className="commerce-research-host" hidden={!showResearch}><CommerceDesktop visible={visible && showResearch} recentLinks={recentLinks} onAddLink={rememberLink}
       onClearLinks={() => setRecentLinks([])}
       onAssets={() => setTab('assets')}
       onOpenAiAssistant={() => setTab('deepseek')}
-      onAnalyze={(link, collected, existingReport) => {
+      onAnalyze={({ link, title, materials: collected, imagePaths: imgs, report: existingReport }) => {
         if (link) setUrlInput(link)
+        if (title) setProductName(title)
         setMaterials(collected ?? {})
+        if (imgs?.length) setImagePaths(imgs)
         if (existingReport !== undefined) setReport(existingReport)
         setShowResearch(false)
       }} />
@@ -518,243 +520,6 @@ export function AssetManagerHubView() {
       )}
 
       <div className="asset-skill-tab-host" hidden={subTab !== 'skills'}><SkillLibrary /></div>
-    </div>
-  )
-}
-
-export function DesignBrainView() {
-  const {
-    providers,
-    skills,
-    createSkill,
-    runMultimodalChat,
-    setTab,
-    pickImageFiles,
-    ensureImageUrl,
-    imageCache,
-    patchDraft,
-    requestedBrainContext,
-  } = useWorkbench()
-
-  const [brainModule, setBrainModule] = useState<'discuss' | 'assets' | 'records' | 'skills'>('discuss')
-  const [brief, setBrief] = useState('')
-  const [discussionOut, setDiscussionOut] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [sentBrief, setSentBrief] = useState('')
-  const [references, setReferences] = useState<string[]>([])
-  const [sentReferences, setSentReferences] = useState<string[]>([])
-  const [providerId, setProviderId] = useState('')
-  const [model, setModel] = useState('')
-
-  useEffect(() => {
-    if (!requestedBrainContext) return
-    const ctx = requestedBrainContext
-    let cancelled = false
-    void Promise.resolve().then(() => {
-      if (cancelled) return
-      setBrainModule('discuss')
-      setBrief(ctx.brief)
-      setReferences(ctx.references)
-      for (const p of ctx.references) {
-        void ensureImageUrl(p)
-      }
-      useWorkbench.setState({ requestedBrainContext: undefined })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [requestedBrainContext, ensureImageUrl])
-  const chatProviders = providers.filter(supportsChat).map((provider) => ({
-    ...provider,
-    models: provider.transport === 'http'
-      ? provider.models.filter((name) => !/^(?:[^/]+\/)?(?:gpt-image-|dall-e-|flux-)/i.test(name))
-      : provider.models,
-  })).filter((provider) => provider.transport !== 'http' || provider.models.length > 0)
-  const provider = chatProviders.find((item) => item.id === providerId)
-    ?? chatProviders.find((item) => item.transport === 'http' && item.hasKey)
-    ?? chatProviders[0]
-  const activeModel = provider?.models.includes(model) ? model : provider?.models[0] ?? ''
-
-  async function handleStartDesign() {
-    if (!provider) {
-      useWorkbench.setState({ bannerError: '请先在 API 设置中添加模型平台' })
-      return
-    }
-    setBusy(true)
-    setSentBrief(brief)
-    setSentReferences(references)
-    setDiscussionOut('')
-    const res = await runMultimodalChat({
-      providerId: provider.id,
-      model: activeModel,
-      systemPrompt:
-        '你是「设计大脑」多角色视觉工作室（包含：策略总监、美术指导、摄影布光师、文案策划）。请按四位专家的视角依次输出讨论结论，并给出最终成图提示词方案。',
-      userPrompt: brief,
-      imagePaths: references,
-    })
-    setBusy(false)
-    if (res) {
-      setDiscussionOut(res.reply)
-    }
-  }
-
-  return (
-    <div className="brain-layout desktop-brain">
-      <aside className="card brain-sidebar">
-        <div className="row brain-brand">
-          <strong className="row"><IconBrain size={23} /> 设计大脑</strong>
-          <small className="muted">工作室</small>
-        </div>
-
-        <button
-          type="button"
-          className="btn dark-run"
-          disabled={busy}
-          onClick={() => {
-            setBrief('')
-            setDiscussionOut('')
-            setSentBrief('')
-            setReferences([])
-            setSentReferences([])
-            setBrainModule('discuss')
-          }}
-        >
-          ＋ 开始新设计
-        </button>
-
-        <div className="nav-section">
-          <button
-            type="button"
-            className={`side-item ${brainModule === 'discuss' ? 'active' : ''}`}
-            onClick={() => setBrainModule('discuss')}
-          >
-            设计讨论
-          </button>
-          <button
-            type="button"
-            className={`side-item ${brainModule === 'assets' ? 'active' : ''}`}
-            onClick={() => setBrainModule('assets')}
-          >
-            设计资产
-          </button>
-          <button
-            type="button"
-            className={`side-item ${brainModule === 'records' ? 'active' : ''}`}
-            onClick={() => setBrainModule('records')}
-          >
-            项目记录
-          </button>
-        </div>
-
-        <div className="side-divider" />
-        <div className="muted">最近的设计</div>
-        <button className="btn" type="button" onClick={() => setBrainModule('discuss')}>
-          {sentBrief.trim() ? sentBrief.trim().slice(0, 24) : '新设计'}
-        </button>
-      </aside>
-
-      <section className="card brain-main">
-        <div className="row between brain-topbar">
-          <div className="segmented">
-            <button type="button" className={brainModule === 'discuss' ? 'active' : ''} onClick={() => setBrainModule('discuss')}>讨论</button>
-            <button type="button" className={brainModule === 'skills' ? 'active' : ''} onClick={() => setBrainModule('skills')}>设计技能</button>
-          </div>
-          <div className="row">
-            <button type="button" className="btn small" onClick={() => setBrainModule('skills')}>团队 Skill ({skills.length})</button>
-            <button
-              type="button"
-              className="btn small primary"
-              onClick={() => {
-                if (!discussionOut) {
-                  setTab('canvas')
-                  return
-                }
-                patchDraft({
-                  prompt: discussionOut,
-                  kind: sentReferences.length ? 'image2image' : 'text2image',
-                  referencePaths: sentReferences,
-                })
-                setTab('generate')
-              }}
-            >
-              方案与成图 →
-            </button>
-          </div>
-        </div>
-
-        <header className="brain-thread-heading">
-          <h2>{{ discuss: '设计讨论', assets: '设计资产', records: '项目记录', skills: '设计技能' }[brainModule]}</h2>
-        </header>
-        {brainModule === 'skills' ? <div className="brain-skill-library"><SkillLibrary /></div> : brainModule === 'assets' ? <div className="nx-desktop-empty">
-          <IconLayers size={26} />
-          <div className="row">
-            <button type="button" className="btn" onClick={() => setTab('assets')}>打开资产管理</button>
-          </div>
-        </div> : brainModule === 'records' ? <div className="nx-desktop-empty">
-          <IconBrain size={26} />
-          {discussionOut ? <button type="button" className="btn" onClick={() => setBrainModule('discuss')}>查看当前设计方案</button> : <span>暂无设计方案</span>}
-        </div> : <>
-        <div className="brain-conversation" aria-live="polite">
-          {!sentBrief && <div className="nx-desktop-empty"><IconBrain size={28} /><span>描述你想做的设计</span></div>}
-          {sentBrief && <div className="brain-user-message">
-            {sentBrief}
-            {!!sentReferences.length && <div className="thumb-row">
-              {sentReferences.map((path) => imageCache[path] && <img key={path} className="thumb" src={imageCache[path]} alt="设计参考图" />)}
-            </div>}
-          </div>}
-          {busy && <p role="status" className="muted">正在研讨…</p>}
-          {discussionOut && <article className="brain-reply">
-            <h3>设计方案</h3>
-            <div>{discussionOut}</div>
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                await createSkill({
-                  name: '设计大脑全案规范',
-                  description: sentBrief.slice(0, 40),
-                  systemPrompt: discussionOut,
-                })
-              }}
-            >
-              保存为 Skill
-            </button>
-          </article>}
-        </div>
-        <form className="brain-composer" onSubmit={(event) => { event.preventDefault(); if (!busy && brief.trim()) void handleStartDesign() }}>
-          {references.length > 0 && <div className="thumb-row">
-            {references.map((path) => imageCache[path] && <img key={path} className="thumb" src={imageCache[path]} alt="参考图" />)}
-            <button type="button" className="btn small" disabled={busy} onClick={() => setReferences([])}>清空参考图</button>
-          </div>}
-          <textarea
-            rows={3}
-            aria-label="设计需求"
-            value={brief}
-            onChange={(event) => setBrief(event.target.value)}
-            placeholder="说说你想做的设计，也可以添加参考图…"
-          />
-          <div className="row between brain-composer-actions">
-            <div className="row">
-            <button type="button" className="btn small" disabled={busy} onClick={async () => {
-              const paths = await pickImageFiles(true)
-              for (const path of paths) void ensureImageUrl(path)
-              setReferences((current) => [...new Set([...current, ...paths])])
-            }}>＋ 添加图片</button>
-              <select aria-label="对话平台" value={provider?.id ?? ''} disabled={busy} onChange={(event) => { setProviderId(event.target.value); setModel('') }}>
-                {!chatProviders.length && <option value="">请选择平台</option>}
-                {chatProviders.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-              <select aria-label="对话模型" value={activeModel} disabled={busy || !provider?.models.length} onChange={(event) => setModel(event.target.value)}>
-                {!provider?.models.length && <option value="">暂无模型</option>}
-                {provider?.models.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-            </div>
-            <button type="submit" className="btn dark-run" aria-label="开始研讨" title="开始研讨"
-              disabled={busy || !brief.trim() || !provider}>{busy ? '…' : '↑'}</button>
-          </div>
-        </form>
-        </>}
-      </section>
     </div>
   )
 }

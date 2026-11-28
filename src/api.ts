@@ -37,6 +37,38 @@ import type {
 } from './types'
 
 export interface CommerceBounds { x: number; y: number; width: number; height: number }
+
+export interface CommerceProductSnapshot {
+  url: string
+  itemId: string
+  category: string
+  title: string
+  price: string
+  sales: string
+  description: string
+  skus: string[]
+  skuImages: string[]
+  mainImages: string[]
+  detailImages: string[]
+  reviews: string[]
+  qa: string[]
+  videos: string[]
+  params: string[]
+}
+
+export interface CommerceExportInput {
+  folderName: string
+  kind: 'info' | 'sku_list' | 'images' | 'detail_long' | 'video'
+  prefix?: string
+  urls?: string[]
+  textContent?: string
+}
+
+export interface CommerceExportResult {
+  dirPath: string
+  files: string[]
+  count: number
+}
 type AssetPreview = { dataUrl: string; width: number; height: number }
 export type CanvasDocumentPreview = { text: string; truncated: boolean }
 
@@ -293,10 +325,25 @@ export const api = {
     call<string>('queue_comfy_workflow', { url, graph, images }),
   comfyWorkflowStatus: (url: string, id: string) => call<ComfyRunStatus>('comfy_workflow_status', { url, id }),
   saveComfyOutput: (url: string, image: ComfyImage) => call<string>('save_comfy_output', { url, image }),
-  openCommercePage: (url: string, bounds: CommerceBounds) => call<void>('commerce_browser_open', { url, bounds }),
-  setCommercePageBounds: (bounds: CommerceBounds | null) => call<void>('commerce_browser_bounds', { bounds }),
-  navigateCommercePage: (direction: 'back' | 'forward' | 'reload') =>
-    call<void>('commerce_browser_navigate', { direction }),
+  openCommercePage: (tabId: string, url: string, bounds: CommerceBounds, navigateIfExists = false) =>
+    call<void>('commerce_browser_open', { tabId, url, bounds, navigateIfExists }),
+  setCommercePageBounds: (tabId: string | null, bounds: CommerceBounds | null) =>
+    call<void>('commerce_browser_bounds', { tabId, bounds }),
+  closeCommercePage: (tabId: string) => call<void>('commerce_browser_close', { tabId }),
+  navigateCommercePage: (tabId: string, direction: 'back' | 'forward' | 'reload') =>
+    call<void>('commerce_browser_navigate', { tabId, direction }),
+  zoomCommercePage: (tabId: string, zoomPercent: number) =>
+    call<void>('commerce_browser_zoom', { tabId, zoomPercent }),
+  snapshotCommercePage: (tabId: string) =>
+    call<CommerceProductSnapshot>('commerce_browser_snapshot', { tabId }),
+  collectCommerceFeedback: (tabId: string, kind: 'reviews' | 'qa') =>
+    call<string[]>('commerce_collect_feedback', { tabId, kind }),
+  exportCommerceMaterials: (input: CommerceExportInput) =>
+    call<CommerceExportResult>('commerce_export_materials', { input }),
+  prepareCommerceReferenceImages: (urls: string[], stitchLong = false) =>
+    call<string[]>('commerce_prepare_reference_images', { urls, stitchLong }),
+  fetchCommercePageMeta: (url: string) =>
+    call<{ url: string; title: string; description: string; images: string[] }>('commerce_fetch_page_meta', { url }),
   sendCommerceToCanvas: (canvasId: string, report: string, imagePaths: string[]) =>
     call<CanvasProject>('send_commerce_to_canvas', { canvasId, report, imagePaths }),
   listEcommercePresets: (workflow?: string) =>

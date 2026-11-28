@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { version } from '../package.json'
 import './App.css'
 import './DesktopLayout.css'
 import { api } from './api'
 import { useWorkbench, type NavTab } from './store'
 import {
   IconBag,
-  IconBrain,
   IconCanvas,
   IconTrend,
   IconChat,
@@ -28,7 +28,6 @@ import { CanvasView } from './views/CanvasView'
 import {
   AssetManagerHubView,
   CommerceAnalysisView,
-  DesignBrainView,
 } from './views/CommerceView'
 import { ComfyView } from './views/ComfyView'
 import { DeepSeekView } from './views/DeepSeekView'
@@ -60,9 +59,10 @@ const NAV_ITEMS: Array<{
   { key: 'history', icon: <IconHistory />, label: '历史记录' },
   { key: 'ps', icon: <IconLayers />, label: 'PS 修图' },
   { key: 'video_workbench', icon: <IconPlay />, label: '视频工作台' },
-  { key: 'brain', icon: <IconBrain />, label: '设计大脑' },
 ]
 
+const [major, minor, patch] = version.split('.')
+const displayVersion = minor === '0' ? `v${major}.${patch.padStart(2, '0')}` : `v${version}`
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
 function formatLunarDay(date: Date): string {
@@ -205,12 +205,12 @@ export function App() {
           <button
             type="button"
             className="footer-action"
-            title="当前版本：Next v0.1.0 · 检查更新"
+            title={`当前版本 ${displayVersion}`}
             aria-label="检查更新"
             onClick={() =>
               pushToast({
-                title: '当前已是小美画布 Next 最新版本',
-                body: '版本号 v0.1.0（干净室架构版），后续接入发布源后支持在线检测升级。',
+                title: `当前版本 ${displayVersion}`,
+                body: '可在 GitHub Releases 查看可下载版本。',
                 tone: 'success',
               })
             }
@@ -298,11 +298,10 @@ export function App() {
         {(tab === 'canvas' || tab === 'comfyui') &&
           <div className="canvas-view-host" hidden={tab !== 'canvas'}><CanvasView /></div>}
         {tab === 'deepseek' && <DeepSeekView />}
-        <div hidden={tab !== 'commerce'}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></div>
+        <div className="commerce-view-host" hidden={tab !== 'commerce'}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></div>
         {tab === 'ecommerce' && <EcommerceWorkbenchView />}
         {tab === 'assets' && <AssetManagerHubView />}
         {tab === 'prompts' && <PromptsView />}
-        <div className="brain-view-host" hidden={tab !== 'brain'}><DesignBrainView /></div>
         {tab === 'comfyui' && <ComfyView />}
         <div
           className="ps-view-host"
