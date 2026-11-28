@@ -1,34 +1,39 @@
-# 小美画布 (Xiaomei Canvas Next)
+# 小美画布2.0
 
-基于 **React 19 + TypeScript + React Flow (`@xyflow/react`) + Rust + Tauri 2** 从零构建的独立桌面端视觉工作台。
+小美画布2.0 是一款在电脑上运行的 AI 电商视觉工作台。做一套商品图时，可以先整理参考图和卖点，再把生图、修图和成品放在同一个画布项目里，方便下次接着做。
 
-## 核心模块
+## 核心功能
 
-- **节点画布 (`src/views/CanvasView.tsx`)**：可视化串联「提示词节点」、「参考图节点」与「生图执行节点」，画布布局自动持久化到 SQLite。
-- **生图工作台 (`src/views/GenerateView.tsx`)**：支持文生图与图生图，后台 FIFO 任务队列执行、取消与失败重试。
-- **素材库 (`src/views/AssetsView.tsx`)**：本地图片文件选择器导入、尺寸嗅探、分类筛选与回收站。
-- **提示词库 (`src/views/PromptsView.tsx`)**：提示词模板管理、标签过滤与一键套用。
-- **历史记录 (`src/views/HistoryView.tsx`)**：按状态筛选、大图灯箱预览与参数一键复用。
-- **API 平台设置 (`src/views/SettingsView.tsx`)**：OpenAI 兼容接口管理、`/v1/models` 模型自动拉取，API 密钥存储于操作系统凭据库。
+- **节点画布**　把参考图、提示词、生图和图像处理连起来。一个项目可以建多张画布，适合分别做主图、详情页和不同 SKU。
+- **商品分析和电商工作台**　整理商品资料，把分析结果带入画布，再生成主图、详情页或批量制作 SKU 图。
+- **修图和视频**　支持图层编辑、抠图和局部重绘。视频工作台可以按素材组批量提交生成任务。
+- **素材、提示词和历史记录**　集中管理本地素材和常用提示词，从历史记录里找回生成结果和参数。
+- **ComfyUI 和模型接入**　可以连接 ComfyUI 运行工作流，也可以在 API 设置里配置兼容 OpenAI 接口的服务和模型。API 密钥保存在操作系统凭据库中。
 
-## 开发与启动
+## 下载安装
 
-日常使用双击 **`启动小美画布.vbs`**，直接打开已构建的程序。首次构建或需要更新程序时，先关闭小美画布，再在项目目录运行以下命令。
+登录有仓库权限的 GitHub 账号，根据系统选择安装包。[下载最新版](https://github.com/jkjk-8614/xiaomei-canvas-2/releases/latest)
+
+- **Windows x64**　下载 `.exe`，双击安装。
+- **macOS（Apple 芯片）**　下载 `.zip`，解压后打开 `.app`。
+
+首次使用在线生图或对话功能时，先到 **API 设置** 配置对应的服务和模型。
+
+## 从源码运行
+
+项目使用 React、TypeScript、React Flow、Rust 和 Tauri。准备好 Node.js、Rust 和 Tauri 的构建环境后，在项目根目录运行：
 
 ```powershell
-$env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
-npm.cmd run tauri build -- --no-bundle
+npm.cmd ci
+npm.cmd run tauri dev
 ```
 
-开发调试时在项目目录运行以下命令。
+如果想在 Windows 上构建本机运行版，先关闭正在运行的小美画布，再执行下面的命令。构建完成后，双击项目目录里的 `启动小美画布.vbs`。
 
 ```powershell
-$env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
-npm.cmd run tauri dev
+npm.cmd run tauri build -- --no-bundle
 ```
 
 ## 版权与许可
 
-- 本项目业务代码为专有软件，详见 [`LICENSE`](./LICENSE)。
-- 第三方开源依赖声明详见 [`THIRD-PARTY-NOTICES.md`](./THIRD-PARTY-NOTICES.md)。
-- 干净室（Clean-room）开发规范详见 [`docs/clean-room.md`](./docs/clean-room.md)。
+小美画布2.0 的业务代码采用专有许可。[软件许可证](https://github.com/jkjk-8614/xiaomei-canvas-2/blob/master/LICENSE) · [第三方依赖声明](https://github.com/jkjk-8614/xiaomei-canvas-2/blob/master/THIRD-PARTY-NOTICES.md) · [独立开发规范](https://github.com/jkjk-8614/xiaomei-canvas-2/blob/master/docs/clean-room.md)
