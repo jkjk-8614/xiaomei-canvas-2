@@ -1,0 +1,92 @@
+name: Verify Windows upgrade to v2.02
+
+on:
+  push:
+    branches: [release/verify-v2.02]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Install both versions and verify local data
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'xiaomei-upgrade'
+          $older = Join-Path $root 'old'
+          $newer = Join-Path $root 'new'
+          $installDir = Join-Path $root 'installation'
+          $dbDir = Join-Path $env:APPDATA 'com.xiaomei.canvas'
+          $env:TEST_CANVAS_DB = Join-Path $dbDir 'xiaomei-canvas.sqlite'
+          $oldName = 'xiaomei-canvas-v2.01-Windows-x64.exe'
+          $newName = 'xiaomei-canvas-v2.02-Windows-x64.exe'
+          gh release download v2.01 --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $older
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
+          gh run download 46611576812 --repo $env:GITHUB_REPOSITORY --name verified-release-assets --dir $newer
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.02 installer' }
+          $manifest = Get-Content -LiteralPath (Join-Path $newer 'update.json') -Raw | ConvertFrom-Json
+          $windows = @($manifest.releases | Where-Object { $_.platform -eq 'win32' -and $_.arch -eq 'x64' })
+          if ($manifest.displayVersion -ne '2.02' -or $manifest.version -ne '2.0.2' -or $windows.Count -ne 1) {
+            throw 'The verified artifact does not match v2.02'
+          }
+
+          function Install-Canvas($path, $sha, $tag, $build) {
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+              throw "Installer checksum failed for $tag"
+            }
+            $installer = Start-Process -FilePath $path -ArgumentList @('/S', "/D=$installDir") -WindowStyle Hidden -Wait -PassThru
+            if ($installer.ExitCode -ne 0) { throw "Installer $tag returned $($installer.ExitCode)" }
+            $metadata = @(Get-ChildItem -LiteralPath $installDir -Filter 'release-build.json' -File -Recurse)
+            if ($metadata.Count -ne 1) { throw "Expected one installed build record for $tag" }
+            $actual = Get-Content -LiteralPath $metadata[0].FullName -Raw | ConvertFrom-Json
+            if ($actual.tag -ne $tag -or $actual.buildRevision -ne $build) { throw "Installed build does not match $tag" }
+            Write-Output "Installed $tag build $build"
+          }
+
+          function Start-CanvasAndCheckDatabase($phase) {
+            $app = Start-Process -FilePath (Join-Path $installDir 'app.exe') -WorkingDirectory $installDir -WindowStyle Hidden -PassThru
+            try {
+              $deadline = (Get-Date).AddSeconds(45)
+              while (-not (Test-Path -LiteralPath $env:TEST_CANVAS_DB) -and -not $app.HasExited -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 1
+              }
+              Start-Sleep -Seconds 2
+              if ($app.HasExited -or -not (Test-Path -LiteralPath $env:TEST_CANVAS_DB)) { throw 'Installed application failed to initialize its database' }
+              $env:TEST_CANVAS_PHASE = $phase
+              @'
+          import os
+          import sqlite3
+
+          conn = sqlite3.connect(os.environ['TEST_CANVAS_DB'], timeout=10)
+          with conn:
+              if os.environ['TEST_CANVAS_PHASE'] == 'seed':
+                  conn.execute('INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)', ('__upgrade_probe__', '"release-check"', 0))
+              else:
+                  row = conn.execute('SELECT value FROM kv_store WHERE key = ?', ('__upgrade_probe__',)).fetchone()
+                  assert row == ('"release-check"',), 'Existing database data was lost'
+          conn.close()
+          '@ | python -
+              if ($LASTEXITCODE -ne 0) { throw "Database check failed in $phase" }
+            } finally {
+              if (-not $app.HasExited) {
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
+              }
+            }
+          }
+
+          if (Test-Path -LiteralPath $dbDir) { throw 'The Windows test profile is not empty' }
+          Install-Canvas (Join-Path $older $oldName) '512a5fe4af0e201e44688747c822e589f1b2938a6659204f0bbda770198f80e6' 'v2.01' 3
+          Start-CanvasAndCheckDatabase 'seed'
+          $sample = Join-Path $dbDir 'upgrade-test-file.txt'
+          Set-Content -LiteralPath $sample -Value 'existing local asset'
+          Install-Canvas (Join-Path $newer $newName) $windows[0].sha256 'v2.02' $manifest.buildRevision
+          Start-CanvasAndCheckDatabase 'verify'
+          if ((Get-Content -LiteralPath $sample -Raw).Trim() -ne 'existing local asset') { throw 'Existing data file was lost' }
+          Write-Output 'Windows overwrite installation preserved the database and local data file'
