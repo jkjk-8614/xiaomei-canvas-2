@@ -529,13 +529,36 @@ pub fn save_folder(conn: &Connection, name: &str, previous: Option<&str>) -> App
     if list_folders(&tx)?.iter().any(|folder| folder == name) {
         return Err(AppError::Invalid("已有同名文件夹".into()));
     }
-    tx.execute("INSERT INTO asset_folders (name) VALUES (?1)", [name])?;
+    tx.execute("INSERT OR IGNORE INTO asset_folders (name) VALUES (?1)", [name])?;
     if let Some(previous) = previous {
-        tx.execute("DELETE FROM asset_folders WHERE name = ?1", [previous])?;
+        let prev_norm = previous.trim().replace('/', "\\");
+        let next_norm = name.replace('/', "\\");
+        tx.execute("DELETE FROM asset_folders WHERE name = ?1 OR name = ?2", params![previous, prev_norm])?;
+        let now_ts = now();
         tx.execute(
-            "UPDATE assets SET folder = ?2, updated_at = ?3 WHERE folder = ?1",
-            params![previous, name, now()],
+            "UPDATE assets SET folder = ?2, updated_at = ?3 WHERE folder = ?1 OR folder = ?4",
+            params![previous, name, now_ts, prev_norm],
         )?;
+        // 同步重命名嵌套子目录（例如 `本地素材\ps相框\图片` → `本地素材\新名称\图片`）
+        let prefix_bs = format!("{prev_norm}\\");
+        let prefix_fs = format!("{}/", prev_norm.replace('\\', "/"));
+        let mut stmt = tx.prepare("SELECT id, folder FROM assets WHERE folder LIKE ?1 OR folder LIKE ?2")?;
+        let children: Vec<(String, String)> = stmt
+            .query_map(params![format!("{prefix_bs}%"), format!("{prefix_fs}%")], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        for (asset_id, old_folder) in children {
+            let normalized_old = old_folder.replace('/', "\\");
+            if let Some(suffix) = normalized_old.strip_prefix(&prefix_bs) {
+                let updated_folder = format!("{next_norm}\\{suffix}");
+                tx.execute(
+                    "UPDATE assets SET folder = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![asset_id, updated_folder, now_ts],
+                )?;
+            }
+        }
     }
     tx.commit()?;
     Ok(())
@@ -728,6 +751,17 @@ mod tests {
         assert_eq!(get(&conn, &asset.id).unwrap().folder, "精选");
         assert_eq!(list_folders(&conn).unwrap(), vec!["精选"]);
         assert!(save_folder(&conn, "精选", None).is_err());
+
+        let nested_file = root.join("嵌套.png");
+        fs::write(&nested_file, tiny_png()).unwrap();
+        let nested = import(&conn, "nested-1", AssetImportInput {
+            path: nested_file.to_string_lossy().into_owned(),
+            name: None,
+            folder: "本地素材\\ps相框\\图片".into(),
+        }).unwrap();
+        save_folder(&conn, "本地素材\\PS精选相框", Some("本地素材\\ps相框")).unwrap();
+        assert_eq!(get(&conn, &nested.id).unwrap().folder, "本地素材\\PS精选相框\\图片");
+        fs::remove_file(nested_file).unwrap();
         fs::remove_file(original).unwrap();
         assert!(Path::new(&asset.path).is_file());
         fs::remove_file(&asset.path).unwrap();

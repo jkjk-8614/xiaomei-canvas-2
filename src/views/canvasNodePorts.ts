@@ -71,6 +71,7 @@ const imageSlots: Record<string, [string, string][]> = {
   product_guard: [['image', '商品原图']],
   local_fusion: [['image', '原图'], ['image:patch', '修改图']],
   batch_gen: [['image', '产品图'], ['image:reference', '参考图']],
+  batch_gen_sku: [['image', '产品图'], ['image:gift', '赠品图'], ['image:style', '风格参考图']],
 }
 
 export function canvasImageSlots(kind: unknown) {
@@ -116,7 +117,12 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
         case 'product_retouch': return { inputs: ['image'], outputs: ['image'] }
         case 'batch_gen': {
           const loopActive = Boolean((node.data.batchLoop as { active?: boolean } | undefined)?.active)
-          return { inputs: loopActive ? ['paint-input'] : [...slots, 'prompt'], outputs: ['image'] }
+          const isSku = node.data.generationType === 'SKU' || node.data.generationType === '批量 SKU'
+          const skuSlots = canvasImageSlots('batch_gen_sku').map(([id]) => id)
+          return {
+            inputs: loopActive ? ['paint-input'] : isSku ? [...skuSlots, 'prompt'] : [...slots, 'prompt'],
+            outputs: ['image'],
+          }
         }
         default: return { inputs: [...slots, 'prompt'], outputs: ['image'] }
       }

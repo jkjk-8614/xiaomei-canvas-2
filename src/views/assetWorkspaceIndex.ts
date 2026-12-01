@@ -107,6 +107,108 @@ export function classifyAssetBucket(asset: Pick<Asset, 'folder' | 'path'>): Asse
   return 'generated'
 }
 
+const SYSTEM_INTERNAL_ROOTS = new Set([
+  '6789studio',
+  'accounts',
+  'commerce_cache',
+  'commerce_exports',
+  'canvas-preview',
+  'canvas-favorites',
+  'temp',
+  'tmp',
+  '.trash',
+  'trash',
+])
+
+const CONTAINER_ONLY_FOLDERS = new Set([
+  '本地素材',
+  'local',
+  '上传素材',
+  'upload',
+  'uploads',
+  '生成素材',
+  'generated',
+  'outputs',
+  'output',
+  '图片',
+  'images',
+])
+
+/** 判断文件夹路径是否属于应用内部缓存、账号数据或工作流自动导入临时目录 */
+export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean {
+  const normFolder = rawFolder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
+  const normPath = rawPath.trim().replaceAll('/', '\\').toLowerCase()
+  if (
+    normPath.includes('\\6789studio\\')
+    || normPath.includes('\\commerce_cache\\')
+    || normPath.includes('\\commerce_exports\\')
+    || normPath.includes('\\canvas-preview\\')
+    || normPath.includes('\\workflow_import_')
+  ) {
+    return true
+  }
+  if (!normFolder) return false
+  const segments = normFolder.split('\\').map((s) => s.trim()).filter(Boolean)
+  if (segments.length === 0) return false
+  if (SYSTEM_INTERNAL_ROOTS.has(segments[0].toLowerCase())) return true
+  return segments.some((seg) => {
+    const low = seg.toLowerCase()
+    return low.startsWith('workflow_import_') || low === 'originals' || /^[0-9a-f]{32,}$/.test(low)
+  })
+}
+
+/**
+ * 将原始嵌套目录路径归并为画布「收藏库」下拉框中的干净一级分类名称：
+ * - 过滤掉 6789studio / workflow_import_* / 哈希缓存目录等系统路径
+ * - 在「本地素材」模式下，将 `本地素材\ps相框`、`本地素材\ps相框\图片` 统一提取为 `ps相框`
+ * - 过滤掉纯容器目录名（本地素材 / 上传素材 / 生成素材）
+ * 返回 `null` 表示该目录不属于当前来源分类；返回 `""` 表示属于当前来源的根级（「全部上传」）。
+ */
+export function resolveFavoriteFolderCategory(
+  rawFolder: string,
+  source: 'local' | 'generated',
+  rawPath = '',
+): string | null {
+  if (isInternalAssetFolder(rawFolder, rawPath)) return null
+  const norm = rawFolder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
+  if (!norm) return ''
+  const segments = norm.split('\\').map((s) => s.trim()).filter(Boolean)
+  if (segments.length === 0) return ''
+  const headLow = segments[0].toLowerCase()
+
+  if (source === 'local') {
+    if (headLow === '本地素材' || headLow === 'local') {
+      if (segments.length === 1) return ''
+      const firstCat = segments[1]
+      return CONTAINER_ONLY_FOLDERS.has(firstCat.toLowerCase()) ? '' : firstCat
+    }
+    if (
+      headLow === '上传素材'
+      || headLow === 'upload'
+      || headLow === 'uploads'
+      || headLow === '生成素材'
+      || headLow === 'generated'
+      || headLow === 'outputs'
+      || headLow === 'output'
+    ) {
+      return null
+    }
+    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
+    return segments[0]
+  }
+
+  if (headLow === '生成素材' || headLow === 'generated' || headLow === 'outputs' || headLow === 'output') {
+    if (segments.length === 1) return ''
+    const firstCat = segments[1]
+    return CONTAINER_ONLY_FOLDERS.has(firstCat.toLowerCase()) ? '' : firstCat
+  }
+  if (headLow === '本地素材' || headLow === 'local' || headLow === '上传素材' || headLow === 'upload' || headLow === 'uploads') {
+    return null
+  }
+  if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
+  return segments[0]
+}
+
 export function stripBucketFolderPrefix(folder: string, bucket: AssetBucket): string {
   const normalized = folder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
   if (!normalized) return ''

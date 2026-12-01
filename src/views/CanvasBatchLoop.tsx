@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { IconImageTool, IconImage } from '../components/NavIcons'
 import type { Task } from '../types'
 import { BATCH_IMAGE_NUMBER, type BatchLoopSettings, type BatchLoopTask, type planBatchLoop } from './batchLoopPlan'
@@ -6,6 +6,8 @@ import { NodeChoices, NodeError, NodeImage } from './CanvasNodeTools'
 import { fileName } from './canvasNodePorts'
 
 type PromptEditorHandle = { insertNumber: () => void }
+
+const LOOP_COUNT_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10]
 
 function imageNumberChip() {
   const chip = document.createElement('span')
@@ -131,19 +133,113 @@ function LoopPromptEditor({ ref, index, value, locked, onChange, onFocus }: {
   />
 }
 
-function LoopCount({ label, before, after, value, maximum, disabled, onChange }: {
-  label: string; before: string; after: string; value: number; maximum: number; disabled: boolean; onChange: (value: number) => void
+function LoopCount({ label, before, after, value, maximum, disabled, fullWidth, onChange }: {
+  label: string
+  before: string
+  after: string
+  value: number
+  maximum: number
+  disabled: boolean
+  fullWidth?: boolean
+  onChange: (value: number) => void
 }) {
-  return <label className="canvas-loop-count">
-    <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(Number(event.target.value))}>
-      {Array.from({ length: maximum }, (_, index) => <option key={index} value={index + 1}>{`${before} ${index + 1} ${after}`}</option>)}
-    </select>
-  </label>
+  const [open, setOpen] = useState(false)
+  const [customDraft, setCustomDraft] = useState(String(value))
+  const hostRef = useRef<HTMLDivElement>(null)
+  const safeMax = Math.max(1, maximum)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (hostRef.current && !hostRef.current.contains(event.target as globalThis.Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  function pick(next: number) {
+    const clamped = Math.min(safeMax, Math.max(1, Math.round(next)))
+    onChange(clamped)
+    setCustomDraft(String(clamped))
+    setOpen(false)
+  }
+
+  return (
+    <div ref={hostRef} className={`canvas-loop-count-picker${fullWidth ? ' is-full' : ''}`}>
+      <button
+        type="button"
+        className="canvas-loop-count-trigger"
+        aria-label={label}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          setCustomDraft(String(value))
+          setOpen(prev => !prev)
+        }}
+      >
+        <span className="canvas-loop-count-prefix">{before}</span>
+        <strong>{value}</strong>
+        <span className="canvas-loop-count-suffix">{after}</span>
+        <span className="canvas-loop-count-caret" aria-hidden="true">⌄</span>
+      </button>
+      {open && (
+        <div className="canvas-loop-count-popover nodrag nopan" role="dialog" aria-label={`选择${label}`}>
+          <div className="canvas-loop-count-presets">
+            {LOOP_COUNT_PRESETS.map(preset => (
+              <button
+                key={preset}
+                type="button"
+                className={preset === value ? 'is-active' : undefined}
+                disabled={preset > safeMax}
+                onClick={() => pick(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="canvas-loop-count-custom">
+            <input
+              type="number"
+              min={1}
+              max={safeMax}
+              aria-label={`自定义${label}`}
+              value={customDraft}
+              onChange={event => setCustomDraft(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  const parsed = Number(customDraft)
+                  if (Number.isFinite(parsed)) pick(parsed)
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const parsed = Number(customDraft)
+                if (Number.isFinite(parsed)) pick(parsed)
+              }}
+            >
+              确定
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function CanvasBatchLoop({
-  settings, imagePaths, jobs, tasks, runs, sequential, locked, running, error,
-  onChange, onOrderChange, onRun, onStop,
+  settings, imagePaths, jobs, tasks, runs, sequential, locked, running, error, hasLoopTarget,
+  onChange, onOrderChange, onRun, onStop, onEnsureLoopPaint,
 }: {
   settings: BatchLoopSettings
   imagePaths: string[]
@@ -154,10 +250,12 @@ export function CanvasBatchLoop({
   locked: boolean
   running: boolean
   error: string
+  hasLoopTarget?: boolean
   onChange: (change: Partial<BatchLoopSettings>) => void
   onOrderChange: (order: '同时生成' | '按顺序生成') => void
   onRun: () => void
   onStop: () => void
+  onEnsureLoopPaint?: () => void
 }) {
   const fields = useRef(new Map<number, PromptEditorHandle>())
   const [activePrompt, setActivePrompt] = useState(0)
@@ -192,8 +290,16 @@ export function CanvasBatchLoop({
           <NodeImage path={path} label={`循环图片 ${index + 1}`} /><span>{`图${index + 1}`}</span>
         </div>)}
       </div>}
-      <LoopCount label="每次使用图片数" before="每次用" after="张图" value={Math.min(imagePaths.length || 1, settings.imagesPerRun ?? 1)}
-        maximum={imagePaths.length || 1} disabled={locked || !imagePaths.length} onChange={imagesPerRun => onChange({ imagesPerRun })} />
+      <LoopCount
+        label="每次使用图片数"
+        before="每次用"
+        after="张图"
+        value={Math.min(imagePaths.length || 1, settings.imagesPerRun ?? 1)}
+        maximum={Math.max(10, imagePaths.length || 1)}
+        disabled={locked}
+        fullWidth
+        onChange={imagesPerRun => onChange({ imagesPerRun })}
+      />
     </div>}
     {rotate && <div className="canvas-node-tools canvas-loop-panel">
       <strong>每张图使用的提示词</strong>
@@ -218,14 +324,43 @@ export function CanvasBatchLoop({
       {jobs.length ? swap ? `将依次处理图${first}${first === last ? '' : `至图${last}`}，共提交 ${jobs.length} 次生成`
         : `将依次运行 ${jobs.length} 次` : swap ? '把图片连到左侧后，这里会显示处理顺序' : '请选择每轮需要切换的内容'}
     </div>
+    {!hasLoopTarget && onEnsureLoopPaint && (
+      <div className="canvas-loop-target-hint">
+        <span>未连接下游绘画节点</span>
+        <button type="button" disabled={locked} onClick={onEnsureLoopPaint}>+ 自动创建并连接</button>
+      </div>
+    )}
     <div className="canvas-tool-row canvas-loop-run">
       {swap ? <>
-        <LoopCount label="起始图片" before="从图" after="开始" value={start} maximum={imagePaths.length || 1}
-          disabled={locked || !imagePaths.length} onChange={startImage => onChange({ startImage })} />
-        <LoopCount label="处理图片数" before="处理" after="张图" value={effectiveCount} maximum={range}
-          disabled={locked || !imagePaths.length} onChange={imageCount => onChange({ imageCount })} />
-      </> : rotate && <LoopCount label="运行次数" before="运行" after="次" value={settings.repetitions ?? 1} maximum={20}
-        disabled={locked} onChange={repetitions => onChange({ repetitions })} />}
+        <LoopCount
+          label="起始图片"
+          before="从图"
+          after="开始"
+          value={start}
+          maximum={Math.max(10, imagePaths.length || 1)}
+          disabled={locked}
+          onChange={startImage => onChange({ startImage })}
+        />
+        <LoopCount
+          label="处理图片数"
+          before="处理"
+          after="张图"
+          value={effectiveCount}
+          maximum={Math.max(10, range)}
+          disabled={locked}
+          onChange={imageCount => onChange({ imageCount })}
+        />
+      </> : rotate && (
+        <LoopCount
+          label="运行次数"
+          before="运行"
+          after="次"
+          value={settings.repetitions ?? 1}
+          maximum={20}
+          disabled={locked}
+          onChange={repetitions => onChange({ repetitions })}
+        />
+      )}
       <button type="button" disabled={locked} className="primary" onClick={onRun}>
         <IconImageTool tool="flow" size={14} />{running ? '正在生成' : '开始生成'}
       </button>

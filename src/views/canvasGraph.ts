@@ -194,7 +194,7 @@ const minimumNodeSizes: Partial<Record<string, readonly [number, number]>> = {
   reverse_prompt: [320, 180],
   video: [300, 300],
   video_timeline: [420, 360],
-  product_retouch: [380, 520],
+  product_retouch: [356, 400],
   comfy_flow: [340, 320],
   compare_slider: [320, 240],
   sketch_board: [340, 0],

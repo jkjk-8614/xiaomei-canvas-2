@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from '@xyflow/react'
 import { api } from '../api'
 import { IconGear, IconImage, IconImageTool, IconRefresh, IconTrash } from '../components/NavIcons'
 import { canvasChatOptions } from '../providerCapabilities'
@@ -102,6 +103,9 @@ export function CanvasReversePromptNode({ id, data, selected }: {
     }
   }
 
+  const zoom = useStore(state => state.transform[2])
+  const safeZoom = Math.max(0.25, zoom)
+
   return (
     <div className={`nx-node specialist-node-card canvas-reverse-prompt-card${selected ? ' is-selected' : ''}`}
       aria-label="反推提示词节点">
@@ -116,7 +120,17 @@ export function CanvasReversePromptNode({ id, data, selected }: {
       <span className="canvas-reverse-top-label">{data.title || '反推提示词'}</span>
 
       {selected && !settingsOpen && (
-        <div className="canvas-reverse-floating-bar nodrag nopan" role="toolbar" aria-label="反推提示词操作">
+        <div
+          className="canvas-reverse-floating-bar nodrag nopan"
+          role="toolbar"
+          aria-label="反推提示词操作"
+          style={{
+            left: '50%',
+            bottom: `calc(100% + ${26 / safeZoom}px)`,
+            transform: `translateX(-50%) scale(${1 / safeZoom})`,
+            transformOrigin: 'bottom center',
+          }}
+        >
           <button type="button" onClick={() => { textareaRef.current?.focus(); textareaRef.current?.select() }}>
             <IconImageTool tool="promptCursor" size={13} />编辑文本
           </button>

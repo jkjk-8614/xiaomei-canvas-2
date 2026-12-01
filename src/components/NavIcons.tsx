@@ -614,3 +614,44 @@ export function IconHelpCircle({ size = 16 }: IconProps) {
     </svg>
   )
 }
+
+export function IconFollowArrow({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M5 6v6a3 3 0 0 0 3 3h11" />
+      <path d="m15 11 4 4-4 4" />
+    </svg>
+  )
+}
+
+export function IconAlignGuides({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M4 7h16M7 12h10M4 17h16" />
+    </svg>
+  )
+}
+
+export function IconAutoAvoid({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6" />
+    </svg>
+  )
+}
+
+export function IconFitView({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3" />
+    </svg>
+  )
+}
+
+export function IconWifi({ size = 16 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M5 12.6a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 20 0M12 19.5h.01" />
+    </svg>
+  )
+}

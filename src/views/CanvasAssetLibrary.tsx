@@ -1,8 +1,9 @@
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react'
 import { api } from '../api'
-import { IconEdit, IconFolderAdd, IconImage, IconLibrary, IconTrash, IconX } from '../components/NavIcons'
+import { IconChevronRight, IconEdit, IconFolderAdd, IconImage, IconLibrary, IconTrash } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import type { Asset } from '../types'
+import { classifyAssetBucket, isInternalAssetFolder, resolveFavoriteFolderCategory } from './assetWorkspaceIndex'
 import { CanvasToolDialog } from './CanvasToolbarPanels'
 
 const AssetThumbnail = memo(function AssetThumbnail({ asset, onInsert }: { asset: Asset; onInsert: (path: string) => void }) {
@@ -49,7 +50,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
   const assetScan = useWorkbench((state) => state.assetScan)
   const [folders, setFolders] = useState<string[]>([])
   const [folder, setFolder] = useState('')
-  const [source, setSource] = useState('local')
+  const [source, setSource] = useState<'local' | 'generated'>('local')
   const [newest, setNewest] = useState(true)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -59,18 +60,63 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
   const [editError, setEditError] = useState('')
   const editDialog = useRef<HTMLDialogElement>(null)
   const generatedPaths = useMemo(() => new Set(tasks.flatMap((task) => task.resultPaths)), [tasks])
-  const active = useMemo(() => assets.filter(({ deletedAt }) => deletedAt === null), [assets])
-  const folderNames = useMemo(
-    () => Array.from(new Set([...folders, ...active.flatMap((asset) => asset.folder ? [asset.folder] : [])]))
-      .sort((left, right) => left.localeCompare(right, 'zh-CN')),
+  const active = useMemo(
+    () => assets.filter((asset) => asset.deletedAt === null && !isInternalAssetFolder(asset.folder, asset.path)),
+    [assets],
+  )
+  const hasLocalBucketPrefix = useMemo(
+    () =>
+      [...folders, ...active.map((a) => a.folder)].some((raw) => {
+        const norm = raw.trim().replaceAll('/', '\\').toLowerCase()
+        return norm === '本地素材' || norm.startsWith('本地素材\\')
+      }),
     [folders, active],
   )
+  const sourceAssets = useMemo(() => {
+    if (source === 'generated') {
+      return active.filter(
+        (asset) => generatedPaths.has(asset.path) || classifyAssetBucket(asset) === 'generated',
+      )
+    }
+    const localStrict = active.filter((asset) => {
+      if (generatedPaths.has(asset.path)) return false
+      const bucket = classifyAssetBucket(asset)
+      if (bucket === 'local') return true
+      const normPath = asset.path.replaceAll('/', '\\').toLowerCase()
+      if (normPath.includes('\\canvas-favorites\\')) return true
+      if (resolveFavoriteFolderCategory(asset.folder, 'local', asset.path) !== null && bucket !== 'generated') {
+        return true
+      }
+      return false
+    })
+    return localStrict.length > 0 ? localStrict : active.filter((asset) => !generatedPaths.has(asset.path))
+  }, [active, source, generatedPaths])
+  const folderNames = useMemo(() => {
+    const set = new Set<string>()
+    for (const raw of folders) {
+      const cat = resolveFavoriteFolderCategory(raw, source)
+      if (cat) set.add(cat)
+    }
+    for (const asset of sourceAssets) {
+      const cat = resolveFavoriteFolderCategory(asset.folder, source, asset.path)
+      if (cat) set.add(cat)
+    }
+    return Array.from(set).sort((left, right) => left.localeCompare(right, 'zh-CN'))
+  }, [folders, sourceAssets, source])
+  const effectiveFolder = folder && folderNames.includes(folder) ? folder : ''
   const visible = useMemo(
-    () => active.filter((asset) => (!folder || asset.folder === folder)
-      && (source === 'local' || generatedPaths.has(asset.path)))
-      .sort((left, right) => (newest ? -1 : 1) * ((left.updatedAt ?? left.importedAt) - (right.updatedAt ?? right.importedAt))
-        || left.name.localeCompare(right.name, 'zh-CN')),
-    [active, folder, source, generatedPaths, newest],
+    () =>
+      sourceAssets
+        .filter((asset) => {
+          if (!effectiveFolder) return true
+          return resolveFavoriteFolderCategory(asset.folder, source, asset.path) === effectiveFolder
+        })
+        .sort(
+          (left, right) =>
+            (newest ? -1 : 1) * ((left.updatedAt ?? left.importedAt) - (right.updatedAt ?? right.importedAt))
+            || left.name.localeCompare(right.name, 'zh-CN'),
+        ),
+    [sourceAssets, effectiveFolder, source, newest],
   )
 
   useEffect(() => {
@@ -83,13 +129,22 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
     return () => { active = false }
   }, [scanAssets])
 
+  function toStoredFolder(category: string): string {
+    const clean = category.trim()
+    if (!clean) return hasLocalBucketPrefix ? '本地素材' : ''
+    if (source === 'local' && hasLocalBucketPrefix && !clean.includes('\\') && !clean.includes('/')) {
+      return `本地素材\\${clean}`
+    }
+    return clean
+  }
+
   async function saveImage(path: string) {
     if (busy) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const saved = await api.saveCanvasAsset(path, folder)
+      const saved = await api.saveCanvasAsset(path, toStoredFolder(effectiveFolder))
       setSource('local')
       await refreshAssets()
       setNotice(`已保存「${saved.name}」`)
@@ -115,9 +170,13 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
     setEditError('')
     try {
       if (edit.kind === 'folder') {
-        const next = name.trim()
-        await api.saveAssetFolder(next, edit.previous)
-        setFolders((items) => [...items.filter((item) => item !== edit.previous), next])
+        const next = name.trim().replaceAll(/[\\/]/g, '')
+        if (!next) return
+        const storedNext = toStoredFolder(next)
+        const storedPrev = edit.previous ? toStoredFolder(edit.previous) : undefined
+        await api.saveAssetFolder(storedNext, storedPrev)
+        const updatedFolders = await api.listAssetFolders().catch(() => [...folders, storedNext])
+        setFolders(updatedFolders)
         setFolder(next)
       } else {
         await api.updateAsset(edit.asset.id, { name: name.trim(), folder: edit.asset.folder })
@@ -150,12 +209,18 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
     <aside id={id} ref={panelRef} className="canvas-favorites canvas-toolbar-surface" aria-labelledby={`${id}-title`}>
       <header className="canvas-panel-header">
         <h2 id={`${id}-title`}><IconLibrary /> 收藏库</h2>
-        <button type="button" className="btn small canvas-panel-close" aria-label="关闭收藏库" onClick={onClose}><IconX size={15} /></button>
+        <button type="button" className="btn small canvas-panel-close" aria-label="收起收藏库" title="收起收藏库" onClick={onClose}><IconChevronRight size={15} /></button>
       </header>
-      <div className="canvas-assets-tab">图片资产</div>
+      <div className="canvas-assets-tab-wrap">
+        <div className="canvas-assets-tab">图片资产</div>
+      </div>
       <div className="canvas-assets-controls">
         <div>
-          <select aria-label="图片来源" value={source} onChange={(event) => setSource(event.target.value)}>
+          <select aria-label="图片来源" value={source} onChange={(event) => {
+            const nextSource = event.target.value === 'generated' ? 'generated' : 'local'
+            setSource(nextSource)
+            setFolder('')
+          }}>
             <option value="local">本地素材</option>
             <option value="generated">生成图片</option>
           </select>
@@ -163,14 +228,18 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
             onClick={() => setNewest((value) => !value)}>⇅ 修改日期 {newest ? '↓' : '↑'}</button>
         </div>
         <div>
-          <select aria-label="素材文件夹" value={folder} onChange={(event) => setFolder(event.target.value)}>
-            <option value="">全部上传</option>
-            {folderNames.map((item) => <option key={item} value={item}>{item}</option>)}
+          <select aria-label="素材文件夹" value={effectiveFolder} onChange={(event) => setFolder(event.target.value)}>
+            <option value="">{source === 'generated' ? '全部生成' : '全部上传'}</option>
+            {folderNames.map((item) => (
+              <option key={item} value={item} title={item}>
+                {item.length > 22 ? `${item.slice(0, 21)}…` : item}
+              </option>
+            ))}
           </select>
-          <button type="button" className="btn small canvas-asset-icon" aria-label="新建素材文件夹" disabled={busy}
+          <button type="button" className="btn small canvas-asset-icon" aria-label="新建素材文件夹" title="新建文件夹" disabled={busy}
             onClick={() => beginEdit({ kind: 'folder' })}><IconFolderAdd /></button>
-          <button type="button" className="btn small canvas-asset-icon" aria-label="重命名素材文件夹" disabled={busy || !folder}
-            onClick={() => beginEdit({ kind: 'folder', previous: folder })}><IconEdit /></button>
+          <button type="button" className="btn small canvas-asset-icon" aria-label="重命名素材文件夹" title="重命名文件夹" disabled={busy || !effectiveFolder}
+            onClick={() => beginEdit({ kind: 'folder', previous: effectiveFolder })}><IconEdit /></button>
         </div>
       </div>
       <div className="canvas-assets-drop" data-drag-over={dragOver}>
@@ -190,7 +259,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({ panelRef, a
                   <strong title={asset.name}>{asset.name}</strong>
                   <button type="button" className="btn small canvas-asset-icon" aria-label={`重命名 ${asset.name}`}
                     disabled={busy} onClick={() => beginEdit({ kind: 'asset', asset })}><IconEdit size={13} /></button>
-                  <button type="button" className="btn small canvas-asset-icon" aria-label={`移入回收站 ${asset.name}`}
+                  <button type="button" className="btn small canvas-asset-icon is-danger" aria-label={`移入回收站 ${asset.name}`}
                     disabled={busy} onClick={() => void trash(asset)}><IconTrash size={13} /></button>
                 </div>
               </li>

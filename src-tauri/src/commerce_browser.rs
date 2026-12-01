@@ -343,35 +343,153 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = r#"
     }
   }
 
-  // 用户评价摘录
+  // 用户评价摘录（只读：兼容新版混淆类名，优先以评价日期为锚点提取正文）
   var reviews = [];
+  var reviewDateRe = /(?:^|[^\d])(20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])日?)(?:[^\d]|$)/;
+  var relDateRe = /^\s*\d+\s*(?:天前|个月前|周前|小时前)\s*$/;
+  var badDateCtxRe = /预售|发货|尾款|活动|截止|定金|出货日期|预计|保质期|生产日期/;
+  var noiseLineRe = /^(匿名买家|88VIP|VIP\d*|超级会员|回头客|有用|回复|举报|分享|点赞|展开|收起|默认排序|按时间|查看全部评价|查看全部|全部评价|好评|中评|差评|追评|有图|视频|商家回复[:：]?|此用户没有填写评价[。.]?|系统默认好评[。.]?)$/i;
+  function extractReviewsFromRoot(root, maxCount) {
+    var found = [];
+    if (!root) return found;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var seenCards = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (found.length >= maxCount) break;
+      var raw = cleanText(node.nodeValue, 120);
+      if (!raw || raw.length > 90) continue;
+      var dm = raw.match(reviewDateRe);
+      if (!dm && !relDateRe.test(raw)) continue;
+      var parentEl = node.parentElement;
+      if (!parentEl) continue;
+      var tag = parentEl.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+      var ps = window.getComputedStyle(parentEl);
+      if (!ps || ps.display === 'none' || ps.visibility === 'hidden') continue;
+      var pr = parentEl.getBoundingClientRect();
+      if (pr.width === 0 && pr.height === 0) continue;
+      var pText = cleanText(parentEl.textContent, 160);
+      if (badDateCtxRe.test(pText)) continue;
+      var card = null;
+      var cur = parentEl;
+      for (var up = 0; up < 5 && cur && cur !== document.body; up++) {
+        cur = cur.parentElement;
+        if (!cur) break;
+        var ct = String(cur.innerText || cur.textContent || '').trim();
+        if (ct.length < 10 || ct.length > 1400) continue;
+        if (/查看全部评价/.test(ct) && /用户评价\s*[·•]/.test(ct)) break;
+        if (/图文详情/.test(ct) && /参数信息/.test(ct)) break;
+        var dateMatches = ct.match(/20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])/g);
+        if (dateMatches && dateMatches.length > 2) break;
+        card = cur;
+        if (ct.length >= 24) break;
+      }
+      if (!card || seenCards.indexOf(card) !== -1) continue;
+      seenCards.push(card);
+      var lines = String(card.innerText || card.textContent || '')
+        .split(/\r?\n+/)
+        .map(function (l) { return cleanText(l, 260); })
+        .filter(Boolean);
+      var dateStr = dm ? dm[1] : raw;
+      var bodyLines = [];
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li];
+        if (noiseLineRe.test(line)) continue;
+        if (line === dateStr) continue;
+        if (/^(?:已购[:：]?|颜色分类[:：]?|尺码[:：]?|尺寸[:：]?|规格[:：]?)/.test(line) && line.length < 60) continue;
+        if (reviewDateRe.test(line) && line.length < 48) continue;
+        if (relDateRe.test(line)) continue;
+        if (/^\d+$/.test(line)) continue;
+        if (li === 0 && line.length <= 16 && !/[，。！？,.!?:：]/.test(line) && lines.length >= 3) continue;
+        if (line.length >= 3) bodyLines.push(line);
+      }
+      var body = cleanText(bodyLines.join(' '), 240);
+      if (body.length >= 4 && !noiseLineRe.test(body)) {
+        var entry = dateStr ? ('[' + dateStr + '] ' + body) : body;
+        pushUnique(found, entry, maxCount);
+      }
+    }
+    return found;
+  }
+  var anchorReviews = extractReviewsFromRoot(document.body, 12);
+  for (var ari = 0; ari < anchorReviews.length; ari++) pushUnique(reviews, anchorReviews[ari], 12);
   var reviewSelectors = [
-    '[class*="Comment--content"]',
-    '[class*="comment-content"]',
-    '[class*="review-content"]',
-    '[class*="RateContent"]',
-    '[class*="tagItem"]'
+    '[class*="Comment--content" i]',
+    '[class*="comment-content" i]',
+    '[class*="comment-con" i]',
+    '[class*="review-content" i]',
+    '[class*="RateContent" i]',
+    '[class*="rate-fulltxt" i]',
+    '[data-hook="review-body"]'
   ];
   for (var ri = 0; ri < reviewSelectors.length; ri++) {
     var rNodes = document.querySelectorAll(reviewSelectors[ri]);
     for (var rj = 0; rj < rNodes.length; rj++) {
       var rt = cleanText(rNodes[rj].textContent, 160);
-      if (rt.length >= 4) pushUnique(reviews, rt, 12);
+      if (rt.length >= 4 && !noiseLineRe.test(rt)) pushUnique(reviews, rt, 12);
     }
   }
 
-  // 问大家摘录
+  // 问大家摘录（只读：兼容新版混淆类名，优先以「问大家」标题区块提取）
   var qa = [];
+  var qaHeadingRe = /^(问大家|商品问答|大家都在问|买前问问)(?:\s*[·•・(（]?\s*\d+\+?\s*[)）]?)?$/;
+  var qaNoiseRe = /^(问大家|商品问答|查看全部|查看全部问答|查看全部问题|更多问答|我要提问|自己提问|去提问|展开|收起|共\s*\d+\s*个?回答)$/i;
+  var qaHeadEl = null;
+  var allHeads = document.querySelectorAll('h1,h2,h3,h4,div,span,p,a');
+  for (var qhi = 0; qhi < allHeads.length; qhi++) {
+    var el = allHeads[qhi];
+    if (el.children.length > 3) continue;
+    var ht = cleanText(el.textContent, 30);
+    if (qaHeadingRe.test(ht)) {
+      qaHeadEl = el;
+      break;
+    }
+  }
+  if (qaHeadEl) {
+    var qaBox = qaHeadEl.parentElement;
+    for (var qup = 0; qup < 4 && qaBox && qaBox !== document.body; qup++) {
+      var qbt = String(qaBox.innerText || qaBox.textContent || '');
+      if (qbt.length >= 25 && qbt.length <= 6000 && !/用户评价\s*[·•]/.test(qbt)) break;
+      qaBox = qaBox.parentElement;
+    }
+    if (qaBox && qaBox !== document.body) {
+      var qLines = String(qaBox.innerText || qaBox.textContent || '')
+        .split(/\r?\n+/)
+        .map(function (l) { return cleanText(l, 160); })
+        .filter(Boolean);
+      for (var qli = 0; qli < qLines.length; qli++) {
+        var ql = qLines[qli];
+        if (qaHeadingRe.test(ql) || qaNoiseRe.test(ql) || ql.length < 4) continue;
+        if (/^[问Q]\s*$/.test(ql) && qli + 1 < qLines.length) {
+          var qNext = qLines[++qli];
+          if (qNext && !qaNoiseRe.test(qNext)) pushUnique(qa, '问：' + qNext, 10);
+          continue;
+        }
+        if (/[？?]|吗|呢|怎么样|好不好|适合|能不能|会不会/.test(ql)) {
+          var combined = ql;
+          if (qli + 1 < qLines.length) {
+            var ans = qLines[qli + 1];
+            if (ans && !qaNoiseRe.test(ans) && !/[？?]$/.test(ans) && ans.length >= 2 && ans.length <= 140) {
+              combined = ql + '｜' + ans;
+              qli++;
+            }
+          }
+          pushUnique(qa, combined, 10);
+        }
+      }
+    }
+  }
   var qaSelectors = [
-    '[class*="AskAll"] [class*="item"]',
-    '[class*="ask-item"]',
-    '[class*="Question"]'
+    '[class*="AskAll" i] [class*="item" i]',
+    '[class*="ask-item" i]',
+    '[class*="Question" i]'
   ];
   for (var qi = 0; qi < qaSelectors.length; qi++) {
     var qNodes = document.querySelectorAll(qaSelectors[qi]);
     for (var qj = 0; qj < qNodes.length; qj++) {
       var qt = cleanText(qNodes[qj].textContent, 120);
-      if (qt.length >= 4) pushUnique(qa, qt, 10);
+      if (qt.length >= 4 && !qaNoiseRe.test(qt)) pushUnique(qa, qt, 10);
     }
   }
 
@@ -423,7 +541,7 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = r#"
 })();
 "#;
 
-/// 专用深度采集脚本：用户评价正文采集（只读并滚动唤醒懒加载评价区）
+/// 专用深度采集脚本（阶段 1）：用户评价正文采集 + 自动展开「查看全部评价」抽屉
 #[cfg(windows)]
 const COLLECT_REVIEWS_SCRIPT: &str = r#"
 (function () {
@@ -435,36 +553,308 @@ const COLLECT_REVIEWS_SCRIPT: &str = r#"
     if (!val || arr.length >= max) return;
     if (arr.indexOf(val) === -1) arr.push(val);
   }
-  // 尝试定位评价区并滚入视野（不触发跳转）
-  var anchor = document.querySelector('[class*="Comments--"], [class*="Comment--"], #reviews, #comment, [id*="rate"]');
-  if (anchor && typeof anchor.scrollIntoView === 'function') {
-    try { anchor.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    var rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   }
-  var out = [];
-  var selectors = [
-    '[class*="Comment--content"]',
-    '[class*="Comment--text"]',
-    '[class*="comment-con"]',
-    '[class*="comment-content"]',
-    '[class*="review-content"]',
-    '[class*="RateContent"]',
-    '[class*="rate-fulltxt"]',
-    '[class*="tagItem"]'
-  ];
-  for (var i = 0; i < selectors.length; i++) {
-    var nodes = document.querySelectorAll(selectors[i]);
-    for (var j = 0; j < nodes.length; j++) {
-      var t = cleanText(nodes[j].textContent, 240);
-      if (t.length >= 4 && !/^(全部评价|好评|中评|差评|追评|有图|默认排序)$/.test(t)) {
-        pushUnique(out, t, 30);
+
+  var dateRe = /(?:^|[^\d])(20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])日?)(?:[^\d]|$)/;
+  var relDateRe = /^\s*\d+\s*(?:天前|个月前|周前|小时前)\s*$/;
+  var badDateCtxRe = /预售|发货|尾款|活动|截止|定金|出货日期|预计|保质期|生产日期|营业执照/;
+  var noiseRe = /^(匿名买家|88VIP|VIP\d*|超级会员|回头客|有用|有用\s*\d*|回复|举报|分享|点赞|展开|收起|展开全文|默认排序|按时间|时间排序|查看全部评价|查看全部|全部评价|全部|好评|中评|差评|追评|有图|视频|有图\/视频|商家回复[:：]?|此用户没有填写评价[。.]?|系统默认好评[。.]?)$/i;
+
+  function findReviewDialog() {
+    var candidates = document.querySelectorAll('[role="dialog"], [class*="Drawer" i], [class*="drawer" i], [class*="Modal" i], [class*="modal" i], [class*="Dialog" i], [class*="popup" i]');
+    for (var i = candidates.length - 1; i >= 0; i--) {
+      var el = candidates[i];
+      if (!isVisible(el)) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.width < 260 || rect.height < 220) continue;
+      var txt = String(el.innerText || '');
+      if ((dateRe.test(txt) || /好评|差评|追评|全部评价|用户评价/.test(txt)) && txt.length >= 30) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function extractFrom(root, out, maxCount) {
+    if (!root) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var seenCards = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (out.length >= maxCount) break;
+      var raw = cleanText(node.nodeValue, 140);
+      if (!raw || raw.length > 100) continue;
+      var dm = raw.match(dateRe);
+      if (!dm && !relDateRe.test(raw)) continue;
+      var parentEl = node.parentElement;
+      if (!parentEl) continue;
+      var tag = parentEl.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+      if (!isVisible(parentEl)) continue;
+      var pText = cleanText(parentEl.textContent, 160);
+      if (badDateCtxRe.test(pText)) continue;
+
+      var card = null;
+      var cur = parentEl;
+      for (var up = 0; up < 6 && cur && cur !== document.body; up++) {
+        cur = cur.parentElement;
+        if (!cur) break;
+        var ct = String(cur.innerText || cur.textContent || '').trim();
+        if (ct.length < 10 || ct.length > 1600) continue;
+        if (/查看全部评价/.test(ct) && /用户评价\s*[·•]/.test(ct)) break;
+        if (/图文详情/.test(ct) && /参数信息/.test(ct)) break;
+        var allDates = ct.match(/20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])/g);
+        if (allDates && allDates.length > 2) break;
+        card = cur;
+        if (ct.length >= 26) break;
+      }
+      if (!card || seenCards.indexOf(card) !== -1) continue;
+      seenCards.push(card);
+
+      var lines = String(card.innerText || card.textContent || '')
+        .split(/\r?\n+/)
+        .map(function (l) { return cleanText(l, 280); })
+        .filter(Boolean);
+      var dateStr = dm ? dm[1] : raw;
+      var specText = '';
+      var bodyLines = [];
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li];
+        if (noiseRe.test(line)) continue;
+        if (line === dateStr) continue;
+        if (relDateRe.test(line)) continue;
+        if (/^\d+$/.test(line)) continue;
+        if (/^已购[:：]/.test(line) && line.length < 64) {
+          specText = line;
+          continue;
+        }
+        if (dateRe.test(line)) {
+          var afterDate = cleanText(line.replace(dateRe, ' ').replace(/^[·•|\-\s]+/, ''), 120);
+          if (afterDate && afterDate.length >= 4 && !noiseRe.test(afterDate)) {
+            if (/^已购|颜色|尺码|尺寸|规格/.test(afterDate)) specText = afterDate;
+            else bodyLines.push(afterDate);
+          }
+          continue;
+        }
+        if (li === 0 && line.length <= 18 && !/[，。！？,.!?:：]/.test(line) && lines.length >= 3) continue;
+        if (li === 1 && /^(?:88VIP|VIP\d*|超级会员|匿名买家|回头客)/.test(line) && line.length <= 16) continue;
+        if (line.length >= 2) bodyLines.push(line);
+      }
+      var body = cleanText(bodyLines.join(' '), 280);
+      if (body.length >= 4 && !noiseRe.test(body)) {
+        var prefix = '[' + dateStr + (specText ? ' · ' + specText : '') + '] ';
+        pushUnique(out, prefix + body, maxCount);
+      }
+    }
+
+    var selectors = [
+      '[class*="Comment--content" i]',
+      '[class*="Comment--text" i]',
+      '[class*="comment-con" i]',
+      '[class*="comment-content" i]',
+      '[class*="review-content" i]',
+      '[class*="RateContent" i]',
+      '[class*="rate-fulltxt" i]',
+      '[data-hook="review-body"]'
+    ];
+    for (var si = 0; si < selectors.length; si++) {
+      var nodes = root.querySelectorAll(selectors[si]);
+      for (var sj = 0; sj < nodes.length; sj++) {
+        if (!isVisible(nodes[sj])) continue;
+        var st = cleanText(nodes[sj].textContent, 260);
+        if (st.length >= 4 && !noiseRe.test(st)) pushUnique(out, st, maxCount);
       }
     }
   }
-  return out;
+
+  // 定位并滚入用户评价标题区
+  var reviewAnchor = document.querySelector('[class*="Comments--" i], [class*="Comment--" i], #reviews, #comment, [id*="rate" i]');
+  if (!reviewAnchor) {
+    var heads = document.querySelectorAll('h1,h2,h3,h4,div,span,p');
+    for (var hi = 0; hi < heads.length; hi++) {
+      if (heads[hi].children.length > 3) continue;
+      var ht = cleanText(heads[hi].textContent, 32);
+      if (/^(用户评价|宝贝评价|商品评价|买家评价)(?:\s*[·•・(（]?\s*[\d万+]+\s*[)）]?)?$/.test(ht)) {
+        reviewAnchor = heads[hi];
+        break;
+      }
+    }
+  }
+  if (reviewAnchor && typeof reviewAnchor.scrollIntoView === 'function') {
+    try { reviewAnchor.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
+  }
+
+  var out = [];
+  var dialog = findReviewDialog();
+  if (dialog) extractFrom(dialog, out, 60);
+  extractFrom(document.body, out, 60);
+
+  // 若尚未打开全部评价弹层，尝试点击「查看全部评价」或评价标签页以加载更多正文
+  var clicked = false;
+  if (!dialog) {
+    var btns = document.querySelectorAll('button, a, div, span');
+    var exactRe = /^(查看全部评价|全部评价|查看更多评价|查看全部评论|全部评论)$/;
+    for (var bi = 0; bi < btns.length; bi++) {
+      var b = btns[bi];
+      if (b.children.length > 2 || !isVisible(b)) continue;
+      var bt = cleanText(b.textContent, 24);
+      if (exactRe.test(bt)) {
+        try {
+          b.scrollIntoView({ behavior: 'instant', block: 'center' });
+          b.click();
+          clicked = true;
+        } catch (_) {}
+        break;
+      }
+    }
+    if (!clicked && out.length === 0) {
+      for (var ti = 0; ti < btns.length; ti++) {
+        var tb = btns[ti];
+        if (tb.children.length > 2 || !isVisible(tb)) continue;
+        var tbt = cleanText(tb.textContent, 20);
+        if (/^(用户评价|宝贝评价|商品评价|累计评价)(?:\s*[\d万+()（）]+)?$/.test(tbt)) {
+          try {
+            tb.click();
+            clicked = true;
+          } catch (_) {}
+          break;
+        }
+      }
+    }
+  }
+
+  return { clicked: clicked, items: out };
 })();
 "#;
 
-/// 专用深度采集脚本：问大家正文采集
+/// 专用深度采集脚本（阶段 2）：在评价抽屉/页面中温和向下滚动加载并二次采集
+#[cfg(windows)]
+const SCROLL_COLLECT_REVIEWS_SCRIPT: &str = r#"
+(function () {
+  function cleanText(s, limit) {
+    var t = String(s || '').replace(/\s+/g, ' ').trim();
+    return limit && t.length > limit ? t.slice(0, limit) : t;
+  }
+  function pushUnique(arr, val, max) {
+    if (!val || arr.length >= max) return;
+    if (arr.indexOf(val) === -1) arr.push(val);
+  }
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    var rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  var dateRe = /(?:^|[^\d])(20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])日?)(?:[^\d]|$)/;
+  var relDateRe = /^\s*\d+\s*(?:天前|个月前|周前|小时前)\s*$/;
+  var badDateCtxRe = /预售|发货|尾款|活动|截止|定金|出货日期|预计|保质期|生产日期|营业执照/;
+  var noiseRe = /^(匿名买家|88VIP|VIP\d*|超级会员|回头客|有用|有用\s*\d*|回复|举报|分享|点赞|展开|收起|展开全文|默认排序|按时间|时间排序|查看全部评价|查看全部|全部评价|全部|好评|中评|差评|追评|有图|视频|有图\/视频|商家回复[:：]?|此用户没有填写评价[。.]?|系统默认好评[。.]?)$/i;
+
+  var dialog = null;
+  var candidates = document.querySelectorAll('[role="dialog"], [class*="Drawer" i], [class*="drawer" i], [class*="Modal" i], [class*="modal" i], [class*="Dialog" i], [class*="popup" i]');
+  for (var i = candidates.length - 1; i >= 0; i--) {
+    var el = candidates[i];
+    if (!isVisible(el)) continue;
+    var rect = el.getBoundingClientRect();
+    if (rect.width < 260 || rect.height < 220) continue;
+    var txt = String(el.innerText || '');
+    if ((dateRe.test(txt) || /好评|差评|追评|全部评价|用户评价/.test(txt)) && txt.length >= 30) {
+      dialog = el;
+      break;
+    }
+  }
+
+  var root = dialog || document.body;
+  var out = [];
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  var seenCards = [];
+  var node;
+  while ((node = walker.nextNode())) {
+    if (out.length >= 60) break;
+    var raw = cleanText(node.nodeValue, 140);
+    if (!raw || raw.length > 100) continue;
+    var dm = raw.match(dateRe);
+    if (!dm && !relDateRe.test(raw)) continue;
+    var parentEl = node.parentElement;
+    if (!parentEl || !isVisible(parentEl)) continue;
+    var tag = parentEl.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+    if (badDateCtxRe.test(cleanText(parentEl.textContent, 160))) continue;
+
+    var card = null;
+    var cur = parentEl;
+    for (var up = 0; up < 6 && cur && cur !== document.body; up++) {
+      cur = cur.parentElement;
+      if (!cur) break;
+      var ct = String(cur.innerText || cur.textContent || '').trim();
+      if (ct.length < 10 || ct.length > 1600) continue;
+      if (/查看全部评价/.test(ct) && /用户评价\s*[·•]/.test(ct)) break;
+      if (/图文详情/.test(ct) && /参数信息/.test(ct)) break;
+      var allDates = ct.match(/20[12]\d[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])/g);
+      if (allDates && allDates.length > 2) break;
+      card = cur;
+      if (ct.length >= 26) break;
+    }
+    if (!card || seenCards.indexOf(card) !== -1) continue;
+    seenCards.push(card);
+
+    var lines = String(card.innerText || card.textContent || '')
+      .split(/\r?\n+/)
+      .map(function (l) { return cleanText(l, 280); })
+      .filter(Boolean);
+    var dateStr = dm ? dm[1] : raw;
+    var specText = '';
+    var bodyLines = [];
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li];
+      if (noiseRe.test(line) || line === dateStr || relDateRe.test(line) || /^\d+$/.test(line)) continue;
+      if (/^已购[:：]/.test(line) && line.length < 64) { specText = line; continue; }
+      if (dateRe.test(line)) {
+        var afterDate = cleanText(line.replace(dateRe, ' ').replace(/^[·•|\-\s]+/, ''), 120);
+        if (afterDate && afterDate.length >= 4 && !noiseRe.test(afterDate)) {
+          if (/^已购|颜色|尺码|尺寸|规格/.test(afterDate)) specText = afterDate;
+          else bodyLines.push(afterDate);
+        }
+        continue;
+      }
+      if (li === 0 && line.length <= 18 && !/[，。！？,.!?:：]/.test(line) && lines.length >= 3) continue;
+      if (li === 1 && /^(?:88VIP|VIP\d*|超级会员|匿名买家|回头客)/.test(line) && line.length <= 16) continue;
+      if (line.length >= 2) bodyLines.push(line);
+    }
+    var body = cleanText(bodyLines.join(' '), 280);
+    if (body.length >= 4 && !noiseRe.test(body)) {
+      pushUnique(out, '[' + dateStr + (specText ? ' · ' + specText : '') + '] ' + body, 60);
+    }
+  }
+
+  // 在抽屉内查找可滚动列表并温和下滚一屏，触发更多评价加载
+  var scrolled = false;
+  if (dialog) {
+    var scrollables = [dialog].concat(Array.prototype.slice.call(dialog.querySelectorAll('div, ul, section')));
+    for (var si = 0; si < scrollables.length; si++) {
+      var box = scrollables[si];
+      if (box.scrollHeight > box.clientHeight + 80 && box.scrollTop + box.clientHeight < box.scrollHeight - 20) {
+        var cs = window.getComputedStyle(box);
+        if (cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || box === dialog)) {
+          box.scrollTop = Math.min(box.scrollHeight, box.scrollTop + Math.max(480, box.clientHeight * 0.85));
+          scrolled = true;
+          break;
+        }
+      }
+    }
+  }
+  return { clicked: scrolled, items: out };
+})();
+"#;
+
+/// 专用深度采集脚本（阶段 1）：问大家正文采集 + 自动展开「查看全部」问答
 #[cfg(windows)]
 const COLLECT_QA_SCRIPT: &str = r#"
 (function () {
@@ -476,30 +866,144 @@ const COLLECT_QA_SCRIPT: &str = r#"
     if (!val || arr.length >= max) return;
     if (arr.indexOf(val) === -1) arr.push(val);
   }
-  var anchor = document.querySelector('[class*="AskAll"], [class*="ask-"], [class*="Question"], #askAnswer');
-  if (anchor && typeof anchor.scrollIntoView === 'function') {
-    try { anchor.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    var rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   }
-  var out = [];
-  var selectors = [
-    '[class*="AskAll"] [class*="item"]',
-    '[class*="AskAll"] [class*="question"]',
-    '[class*="AskAll"] [class*="answer"]',
-    '[class*="ask-item"]',
-    '[class*="Question--"]',
-    '[class*="question-item"]',
-    '#askAnswer li'
-  ];
-  for (var i = 0; i < selectors.length; i++) {
-    var nodes = document.querySelectorAll(selectors[i]);
-    for (var j = 0; j < nodes.length; j++) {
-      var t = cleanText(nodes[j].textContent, 200);
-      if (t.length >= 4 && !/^(问大家|查看全部|我要提问|自己提问)$/.test(t)) {
-        pushUnique(out, t, 24);
+
+  var headingRe = /^(问大家|商品问答|大家都在问|买前问问)(?:\s*[·•・(（]?\s*\d+\+?\s*[)）]?)?$/;
+  var noiseRe = /^(问大家|商品问答|大家都在问|查看全部|查看全部问答|查看全部问题|更多问答|我要提问|自己提问|去提问|展开|收起|共\s*\d+\s*个?回答|\d+\s*个?回答)$/i;
+
+  function findQaDialog() {
+    var candidates = document.querySelectorAll('[role="dialog"], [class*="Drawer" i], [class*="drawer" i], [class*="Modal" i], [class*="modal" i], [class*="Dialog" i]');
+    for (var i = candidates.length - 1; i >= 0; i--) {
+      var el = candidates[i];
+      if (!isVisible(el)) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.width < 240 || rect.height < 180) continue;
+      var txt = String(el.innerText || '');
+      if (/问大家|商品问答|个回答/.test(txt) && txt.length >= 20) return el;
+    }
+    return null;
+  }
+
+  function extractQaFromBox(box, out, maxCount) {
+    if (!box) return;
+    var lines = String(box.innerText || box.textContent || '')
+      .split(/\r?\n+/)
+      .map(function (l) { return cleanText(l, 200); })
+      .filter(Boolean);
+    for (var i = 0; i < lines.length; i++) {
+      if (out.length >= maxCount) break;
+      var line = lines[i];
+      if (headingRe.test(line) || noiseRe.test(line)) continue;
+      if (/^[问Q]$/.test(line) && i + 1 < lines.length) {
+        var q = lines[++i];
+        if (!q || noiseRe.test(q)) continue;
+        var entry = '问：' + q;
+        if (i + 1 < lines.length && /^[答A]$/.test(lines[i + 1]) && i + 2 < lines.length) {
+          entry += '｜答：' + lines[i + 2];
+          i += 2;
+        } else if (i + 1 < lines.length && !/^[问Q]$/.test(lines[i + 1]) && !noiseRe.test(lines[i + 1]) && !/[？?]$/.test(lines[i + 1])) {
+          entry += '｜答：' + lines[++i];
+        }
+        pushUnique(out, entry, maxCount);
+        continue;
+      }
+      if (/^问[:：]/.test(line)) {
+        var item = line;
+        if (i + 1 < lines.length && /^答[:：]/.test(lines[i + 1])) {
+          item += '｜' + lines[++i];
+        }
+        pushUnique(out, item, maxCount);
+        continue;
+      }
+      if (line.length >= 5 && (/[？?]/.test(line) || /(?:吗|呢|怎么样|好不好|适合|能不能|会不会|多久|多大|尺寸|材质|色差|包邮|怎么用)/.test(line))) {
+        var qaLine = line;
+        if (i + 1 < lines.length) {
+          var next = lines[i + 1];
+          if (next && !noiseRe.test(next) && !headingRe.test(next) && !/[？?]$/.test(next) && !/^[问Q]$/.test(next) && next.length >= 2) {
+            qaLine += '｜答：' + next.replace(/^答[:：]?\s*/, '');
+            i++;
+          }
+        }
+        pushUnique(out, qaLine, maxCount);
       }
     }
   }
-  return out;
+
+  var qaHead = null;
+  var allEls = document.querySelectorAll('h1,h2,h3,h4,div,span,p,a');
+  for (var hi = 0; hi < allEls.length; hi++) {
+    var el = allEls[hi];
+    if (el.children.length > 3 || !isVisible(el)) continue;
+    var ht = cleanText(el.textContent, 30);
+    if (headingRe.test(ht)) {
+      qaHead = el;
+      break;
+    }
+  }
+
+  var qaSection = null;
+  if (qaHead) {
+    try { qaHead.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
+    var cur = qaHead.parentElement;
+    for (var up = 0; up < 5 && cur && cur !== document.body; up++) {
+      var ct = String(cur.innerText || '');
+      if (ct.length >= 16 && ct.length <= 7000 && !/用户评价\s*[·•]/.test(ct)) {
+        qaSection = cur;
+        if (ct.length >= 40) break;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
+  var out = [];
+  var dialog = findQaDialog();
+  if (dialog) extractQaFromBox(dialog, out, 36);
+  if (qaSection) extractQaFromBox(qaSection, out, 36);
+
+  var selectors = [
+    '[class*="AskAll" i] [class*="item" i]',
+    '[class*="AskAll" i] [class*="question" i]',
+    '[class*="ask-item" i]',
+    '[class*="Question--" i]',
+    '[class*="question-item" i]',
+    '#askAnswer li'
+  ];
+  for (var si = 0; si < selectors.length; si++) {
+    var nodes = document.querySelectorAll(selectors[si]);
+    for (var sj = 0; sj < nodes.length; sj++) {
+      if (!isVisible(nodes[sj])) continue;
+      var t = cleanText(nodes[sj].textContent, 200);
+      if (t.length >= 4 && !noiseRe.test(t) && !headingRe.test(t)) {
+        pushUnique(out, t, 36);
+      }
+    }
+  }
+
+  // 若问大家抽屉未打开，尝试点击区块内的「查看全部」按钮展开（绝不点击「我要提问」）
+  var clicked = false;
+  if (!dialog && qaSection) {
+    var btns = qaSection.querySelectorAll('button, a, div, span');
+    for (var bi = 0; bi < btns.length; bi++) {
+      var b = btns[bi];
+      if (b.children.length > 2 || !isVisible(b)) continue;
+      var bt = cleanText(b.textContent, 20);
+      if (/^(查看全部|查看全部问答|查看全部问题|更多问答|全部问答)$/.test(bt)) {
+        try {
+          b.scrollIntoView({ behavior: 'instant', block: 'center' });
+          b.click();
+          clicked = true;
+        } catch (_) {}
+        break;
+      }
+    }
+  }
+  return { clicked: clicked, items: out };
 })();
 "#;
 
@@ -675,6 +1179,7 @@ pub enum CommerceExportKind {
     Images,
     DetailLong,
     Video,
+    Feedback,
 }
 
 #[derive(Clone, Deserialize)]
@@ -925,23 +1430,71 @@ pub async fn commerce_browser_snapshot(
     }
 }
 
-fn parse_string_array_json(raw_json: &str) -> AppResult<Vec<String>> {
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+struct FeedbackStagePayload {
+    clicked: bool,
+    items: Vec<String>,
+}
+
+fn parse_feedback_stage_json(raw_json: &str) -> AppResult<FeedbackStagePayload> {
     let trimmed = raw_json.trim();
     if trimmed.is_empty() || trimmed == "null" {
-        return Ok(Vec::new());
+        return Ok(FeedbackStagePayload::default());
     }
-    if let Ok(parsed) = serde_json::from_str::<Vec<String>>(trimmed) {
-        return Ok(parsed);
+    if let Ok(stage) = serde_json::from_str::<FeedbackStagePayload>(trimmed) {
+        return Ok(stage);
+    }
+    if let Ok(items) = serde_json::from_str::<Vec<String>>(trimmed) {
+        return Ok(FeedbackStagePayload {
+            clicked: false,
+            items,
+        });
     }
     if let Ok(inner) = serde_json::from_str::<String>(trimmed) {
-        if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&inner) {
-            return Ok(parsed);
+        if let Ok(stage) = serde_json::from_str::<FeedbackStagePayload>(&inner) {
+            return Ok(stage);
+        }
+        if let Ok(items) = serde_json::from_str::<Vec<String>>(&inner) {
+            return Ok(FeedbackStagePayload {
+                clicked: false,
+                items,
+            });
         }
     }
     Err(AppError::State("用户反馈数据解析失败".into()))
 }
 
-/// 采集当前商品页的「用户评价」或「问大家」正文内容。
+fn merge_feedback_items(batches: &[Vec<String>], limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for batch in batches {
+        for raw in batch {
+            let trimmed = raw.trim();
+            if trimmed.len() < 4 {
+                continue;
+            }
+            let normalized = trimmed.to_string();
+            if seen.insert(normalized.clone()) {
+                out.push(normalized);
+                if out.len() >= limit {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+async fn async_delay_ms(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+    })
+    .await;
+}
+
+/// 采集当前商品页的「用户评价」或「问大家」正文内容（支持自动展开「查看全部评价/问答」并多轮滚屏加载）。
 #[tauri::command]
 pub async fn commerce_collect_feedback(
     app: AppHandle,
@@ -955,12 +1508,48 @@ pub async fn commerce_collect_feedback(
 
     #[cfg(windows)]
     {
-        let script = match kind {
-            FeedbackKind::Reviews => COLLECT_REVIEWS_SCRIPT,
-            FeedbackKind::Qa => COLLECT_QA_SCRIPT,
-        };
-        let raw_json = eval_webview_json(page, script).await?;
-        return parse_string_array_json(&raw_json);
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        match kind {
+            FeedbackKind::Reviews => {
+                let first_raw = eval_webview_json(page.clone(), COLLECT_REVIEWS_SCRIPT).await?;
+                let first = parse_feedback_stage_json(&first_raw)?;
+                if !first.items.is_empty() {
+                    batches.push(first.items);
+                }
+                if first.clicked || batches.is_empty() {
+                    async_delay_ms(950).await;
+                    for round in 0..2 {
+                        let raw =
+                            eval_webview_json(page.clone(), SCROLL_COLLECT_REVIEWS_SCRIPT).await?;
+                        let stage = parse_feedback_stage_json(&raw)?;
+                        if !stage.items.is_empty() {
+                            batches.push(stage.items);
+                        }
+                        if !stage.clicked || round == 1 {
+                            break;
+                        }
+                        async_delay_ms(650).await;
+                    }
+                }
+                return Ok(merge_feedback_items(&batches, 60));
+            }
+            FeedbackKind::Qa => {
+                let first_raw = eval_webview_json(page.clone(), COLLECT_QA_SCRIPT).await?;
+                let first = parse_feedback_stage_json(&first_raw)?;
+                if !first.items.is_empty() {
+                    batches.push(first.items);
+                }
+                if first.clicked || batches.is_empty() {
+                    async_delay_ms(950).await;
+                    let second_raw = eval_webview_json(page, COLLECT_QA_SCRIPT).await?;
+                    let second = parse_feedback_stage_json(&second_raw)?;
+                    if !second.items.is_empty() {
+                        batches.push(second.items);
+                    }
+                }
+                return Ok(merge_feedback_items(&batches, 36));
+            }
+        }
     }
 
     #[cfg(not(windows))]
@@ -1011,14 +1600,19 @@ pub async fn commerce_export_materials(
 
         let dir_path = export_dir.to_string_lossy().to_string();
         match input.kind {
-            CommerceExportKind::Info | CommerceExportKind::SkuList => {
+            CommerceExportKind::Info | CommerceExportKind::SkuList | CommerceExportKind::Feedback => {
                 let text = input.text_content.unwrap_or_default();
                 if text.trim().is_empty() {
                     return Err(AppError::Invalid("当前暂无可导出的文本资料".into()));
                 }
+                let feedback_file = format!(
+                    "{}.txt",
+                    sanitize_export_folder(input.prefix.as_deref().unwrap_or("用户反馈"))
+                );
                 let filename = match input.kind {
                     CommerceExportKind::Info => "商品信息.md",
                     CommerceExportKind::SkuList => "SKU规格列表.txt",
+                    CommerceExportKind::Feedback => feedback_file.as_str(),
                     _ => "资料.txt",
                 };
                 let target = export_dir.join(filename);
@@ -1660,12 +2254,27 @@ mod tests {
     }
 
     #[test]
-    fn parse_string_array_json_handles_plain_and_wrapped() {
-        let items = parse_string_array_json(r#"["包装很好","物流很快"]"#).unwrap();
-        assert_eq!(items, vec!["包装很好", "物流很快"]);
-        let wrapped = serde_json::to_string(r#"["便携装适合外出吗？"]"#).unwrap();
-        let items2 = parse_string_array_json(&wrapped).unwrap();
-        assert_eq!(items2, vec!["便携装适合外出吗？"]);
+    fn parse_feedback_stage_json_handles_stage_array_and_wrapped() {
+        let stage = parse_feedback_stage_json(r#"{"clicked":true,"items":["[2026-11-08] 效果特别好"]}"#).unwrap();
+        assert!(stage.clicked);
+        assert_eq!(stage.items, vec!["[2026-11-08] 效果特别好"]);
+
+        let arr = parse_feedback_stage_json(r#"["包装很好","物流很快"]"#).unwrap();
+        assert!(!arr.clicked);
+        assert_eq!(arr.items, vec!["包装很好", "物流很快"]);
+
+        let wrapped = serde_json::to_string(r#"{"clicked":false,"items":["便携装适合外出吗？"]}"#).unwrap();
+        let stage2 = parse_feedback_stage_json(&wrapped).unwrap();
+        assert_eq!(stage2.items, vec!["便携装适合外出吗？"]);
+
+        let merged = merge_feedback_items(
+            &[
+                vec!["包装很好".into(), "短".into()],
+                vec!["包装很好".into(), "物流很快".into()],
+            ],
+            10,
+        );
+        assert_eq!(merged, vec!["包装很好", "物流很快"]);
     }
 
     #[test]

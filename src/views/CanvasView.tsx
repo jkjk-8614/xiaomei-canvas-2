@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ClipboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   Background,
@@ -6,7 +6,6 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   Handle,
-  MiniMap,
   Position,
   ReactFlow,
   addEdge,
@@ -30,18 +29,32 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api } from '../api'
-import { IconChat, IconCheck, IconCube, IconDoc, IconKeyboard, IconImage, IconImageTool, IconLayers, IconLibrary, IconLink, IconLog, IconPalette, IconRefresh, IconSparkle, IconTarget, IconTrash, IconUpload, IconUsers, IconX } from '../components/NavIcons'
+import { IconChat, IconCheck, IconCube, IconDoc, IconKeyboard, IconImage, IconImageTool, IconLayers, IconLibrary, IconLink, IconLog, IconPalette, IconRefresh, IconTrash, IconUpload, IconUsers, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasImageEditProviders, supportsImageTasks } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { CanvasProject, Provider, Skill, Task, TaskInput, TaskParams, TaskStatus } from '../types'
 import { CanvasWorkspace } from './CanvasWorkspace'
 import { CanvasWorkflowPanel } from './CanvasWorkflowPanel'
-import { CanvasLogs, CanvasShortcuts } from './CanvasToolbarPanels'
-import { CanvasAgentDrawer, CanvasCollabDialog, CanvasCollabPopover, CanvasNetworkPopover, CanvasPromptQuickPanel } from './CanvasExtraPanels'
+import { CanvasLogs, CanvasShortcuts, type CanvasShortcutId } from './CanvasToolbarPanels'
+import { CanvasAgentDrawer, CanvasCollabDialog, CanvasCollabPopover, CanvasNetworkPopover, CanvasPromptQuickPanel, type ProviderProbeResult } from './CanvasExtraPanels'
+import { CanvasAlignmentGuides, CanvasNavDock } from './CanvasNavDock'
+import {
+  collectCanvasEdgePolylines,
+  collectDownstreamNodeIds,
+  computeAlignmentGuides,
+  findNonOverlappingPosition,
+  loadCanvasNavPrefs,
+  saveCanvasNavPrefs,
+  segmentHitsPolyline,
+  type AlignmentGuideLine,
+  type CanvasNavPrefs,
+  type EdgePolyline,
+} from './canvasNavHelpers'
 import { CanvasAssetLibrary } from './CanvasAssetLibrary'
 import { CanvasSketchBoard } from './CanvasSketchBoard'
 import { CanvasDocumentCard } from './CanvasDocumentCard'
 import { CanvasUploadGallery } from './CanvasUploadGallery'
+import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { CanvasClonePendingResult, CloneRunBadge } from './CanvasCloneRun'
 import { CanvasComfyNode, type CanvasComfyActions, type CanvasComfyData } from './CanvasComfyNode'
 import { CanvasComfyResult } from './CanvasComfyResult'
@@ -76,6 +89,8 @@ import { useCanvasUndo } from './useCanvasUndo'
 import './CanvasEditor.css'
 
 const GRAPH_CLIPBOARD_TYPE = 'application/x-xiaomei-canvas'
+let lastCopiedCanvasGraph: string | null = null
+let preferInternalGraphPaste = false
 const MIN_CANVAS_ZOOM = 0.01
 const MAX_CANVAS_ZOOM = 4
 const EMPTY_GROUP_SIZE = { width: 340, height: 286 }
@@ -92,7 +107,7 @@ function comfyCanvasNode(workflow: { id: string; title: string }, position: XYPo
     data: { kind: 'comfy_flow', title: workflow.title, workflowId: workflow.id } }
 }
 
-function isTextInput(target: EventTarget) {
+function isTextInput(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable ||
     Boolean(target.closest('textarea, input:not([type=range]), select, [contenteditable=true]')))
 }
@@ -274,6 +289,14 @@ const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodePr
   const gridLayout = data.gridLayout as CanvasGridLayout | undefined
   const grid = typeof data.gridResult === 'string' ? data.gridResult : undefined
   const action = useNodeAction()
+  const zoom = useStore(state => state.transform[2])
+  const safeZoom = Math.max(0.25, zoom)
+  const groupToolbarStyle: CSSProperties = {
+    left: '50%',
+    bottom: `calc(100% + ${12 / safeZoom}px)`,
+    transform: `translateX(-50%) scale(${1 / safeZoom})`,
+    transformOrigin: 'bottom center',
+  }
   const count = Number(data.memberCount) || 0
   const collapsed = Boolean(data.collapsed)
   const isImageGroup = Boolean(data.imageGroup)
@@ -300,7 +323,7 @@ const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodePr
 
   return <div className={`canvas-group-card${modifier ? ` ${modifier}` : ''}`}>
     {selected && (collapsed ? (
-      <div className="canvas-group-toolbar is-folded-toolbar nodrag nopan" role="group" aria-label="折叠图片操作">
+      <div className="canvas-group-toolbar is-folded-toolbar nodrag nopan" role="group" aria-label="折叠图片操作" style={groupToolbarStyle}>
         <button type="button" aria-expanded={false} onClick={toggleCollapsed}>
           <IconLayers size={13} />取消折叠
         </button>
@@ -313,7 +336,7 @@ const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodePr
         </button>
       </div>
     ) : (
-      <div className="canvas-group-toolbar nodrag nopan" role="group" aria-label="分组操作">
+      <div className="canvas-group-toolbar nodrag nopan" role="group" aria-label="分组操作" style={groupToolbarStyle}>
         <button type="button" disabled={!count} onClick={() => onArrange?.(id)}>
           <IconImageTool tool="grid" size={13} />整理排列
         </button>
@@ -377,12 +400,12 @@ const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodePr
     {!collapsed && (
       <Handle type="source" position={Position.Right} id="image" title="输出图片"
         className={selected ? 'xm-handle canvas-output-shortcut' : 'xm-handle canvas-group-hidden-handle'}>
-        {selected && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从分组添加下游节点"
+        {selected && <CanvasMagneticAddButton ariaLabel="从分组添加下游节点"
           onClick={event => {
             event.stopPropagation()
             const point = event.currentTarget.getBoundingClientRect()
             addFromGroup?.(id, point.right + 24, point.top + point.height / 2)
-          }}>+</button>}
+          }} />}
       </Handle>
     )}
     {selected && !collapsed && <span className="canvas-group-corner-grip" aria-hidden="true">⌟</span>}
@@ -472,20 +495,18 @@ function CanvasSelectionOverlay({
       </div>
 
       {imagePaths.length > 0 && (
-        <button
-          type="button"
-          className="canvas-selection-add nodrag nopan"
-          aria-label="从选中节点添加下游节点"
+        <CanvasMagneticAddButton
+          buttonClassName="canvas-selection-add"
+          zoneClassName="canvas-selection-add-zone"
+          ariaLabel="从选中节点添加下游节点"
           title="连接下游节点"
-          style={{ left: left + width + 18, top: top + height / 2 }}
+          zoneStyle={{ left: left + width + 34, top: top + height / 2 }}
           onClick={event => {
             event.stopPropagation()
             const rect = event.currentTarget.getBoundingClientRect()
             onAddDownstream(rect.right + 24, rect.top + rect.height / 2)
           }}
-        >
-          +
-        </button>
+        />
       )}
     </div>
   )
@@ -983,19 +1004,19 @@ function UploadedImageToolsOverlay({ id, path, originalPath, data, dragging, def
   onPreviewRotation: (preview?: RotationPreview) => void
   partialResult?: boolean
 }) {
-  const { viewportX, viewportY, zoom, stageWidth, positionAbsoluteX, positionAbsoluteY, measuredWidth } = useFloatingNodeMetrics(id, dragging)
-  const insets = data.composerInsets ?? DEFAULT_COMPOSER_INSETS
-  const nodeX = positionAbsoluteX * zoom + viewportX
-  const nodeY = positionAbsoluteY * zoom + viewportY
-  const toolbarWidth = Math.max(0, Math.min(partialResult ? 466 : 560, (stageWidth - insets.right - 12) / zoom))
+  const { zoom, measuredWidth } = useFloatingNodeMetrics(id, dragging)
+  const safeZoom = Math.max(0.25, zoom)
   const cardWidth = data.cardSized ? measuredWidth ?? defaultWidth : defaultWidth
-  const desiredLeft = nodeX + (cardWidth - toolbarWidth) * zoom / 2
-  const toolbarLeft = Math.max(12, Math.min(desiredLeft, stageWidth - toolbarWidth * zoom - insets.right))
-  const toolbarTop = Math.max(insets.top, nodeY - (partialResult ? 42 : 48) * zoom)
+  const gapPx = partialResult ? 10 : 12
 
   return <PaintResultTools key={path} id={id} path={path} originalPath={originalPath} data={data} width={cardWidth} tallImage={tallImage}
     onPreviewRotation={onPreviewRotation}
-    style={{ left: (toolbarLeft - nodeX) / zoom, top: (toolbarTop - nodeY) / zoom, maxWidth: toolbarWidth }}
+    style={{
+      left: '50%',
+      bottom: `calc(100% + ${gapPx / safeZoom}px)`,
+      transform: `translateX(-50%) scale(${1 / safeZoom})`,
+      transformOrigin: 'bottom center',
+    }}
     onReplace={onReplace} minimumWidth={UPLOAD_IMAGE_MINIMUM[0]} partialResult={partialResult}
     onWidthChange={next => data.onSizeChange?.(id, next ?? defaultWidth,
       next ? Math.max(UPLOAD_IMAGE_MINIMUM[1], Math.round(next / resizeRatio)) : defaultHeight)} />
@@ -1072,18 +1093,25 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
           <NodeError error={action.error} />
         </div>}
       {selected && dimensions && !inMultiSelection && <span className="canvas-uploaded-size">{dimensions[0]} × {dimensions[1]} px</span>}
+      {picture && onPreviewImage && !inMultiSelection && <button type="button"
+        className={`canvas-uploaded-preview-btn nodrag nopan${selected ? ' has-delete' : ''}`}
+        title="放大预览" aria-label={`放大预览 ${label}`} aria-haspopup="dialog"
+        onClick={event => {
+          event.stopPropagation()
+          onPreviewImage(data.path)
+        }}><IconImageTool tool="expand" size={12} /></button>}
       {selected && !inMultiSelection && <button type="button" className="canvas-uploaded-delete nodrag" aria-label={deleteLabel}
         onClick={() => data.onDelete?.(id)}><IconTrash size={12} /></button>}
     </div>
     {selected && <span className="canvas-uploaded-name" title={label}>{label}</span>}
     {!inGroup && <Handle id="image" type="source" position={Position.Right} title="输出图片"
       className={showSingleChrome ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-      {showSingleChrome && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+      {showSingleChrome && <CanvasMagneticAddButton ariaLabel="从图片添加下游节点"
         onClick={event => {
           event.stopPropagation()
           const point = event.currentTarget.getBoundingClientRect()
           data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
-        }}>+</button>}
+        }} />}
     </Handle>}
     {showSingleChrome && url && !failed && <UploadedImageToolsOverlay id={id} path={data.path} originalPath={originalPath} data={data}
       dragging={dragging} defaultWidth={defaultWidth} defaultHeight={defaultHeight} resizeRatio={resizeRatio}
@@ -1096,12 +1124,19 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
 
 const LayerOutputCard = memo(function LayerOutputCard(props: NodeProps<Node<CanvasLayerOutputData & Partial<UploadNodeData>>>) {
   const { id, data } = props
+  const [previewPath, setPreviewPath] = useState<string>()
   const result = data.resultPath
   const path = result && (data.resultReplacements?.[result] ?? result)
   return <CanvasLayerOutput id={id} data={data}>
-    {result && path && <UploadedImageCard {...props} data={{ ...data, path, label: '分层合成图' }} baseSize={LAYER_OUTPUT_SIZE}
-      originalPath={data.layerSource.sourcePath} deleteLabel="删除分层合成节点"
-      onReplaceImage={replacement => data.onChange?.(id, { resultReplacements: { ...data.resultReplacements, [result]: replacement } })} />}
+    {result && path && <>
+      <UploadedImageCard {...props} data={{ ...data, path, label: '分层合成图' }} baseSize={LAYER_OUTPUT_SIZE}
+        originalPath={data.layerSource.sourcePath} deleteLabel="删除分层合成节点"
+        onPreviewImage={setPreviewPath}
+        onReplaceImage={replacement => data.onChange?.(id, { resultReplacements: { ...data.resultReplacements, [result]: replacement } })} />
+      {previewPath === path && <CanvasNodeImageEditor id={id} data={data} path={path}
+        originalPath={data.layerSource.sourcePath}
+        galleryPreview={{ paths: [path], onSelect: setPreviewPath, onClose: () => setPreviewPath(undefined) }} />}
+    </>}
   </CanvasLayerOutput>
 }, areCanvasNodePropsEqual)
 
@@ -1135,41 +1170,53 @@ const UploadNodeCard = memo(function UploadNodeCard(props: NodeProps<Node<Upload
   const [preview, setPreview] = useState<string>()
   const previewFrom = useRef<string | undefined>(undefined)
   const items = canvasUploadItems(data)
+  const partial = Boolean(data.cloneResult && data.cloneBatch?.finishedAt === undefined)
+  const previewPaths = partial && data.cloneResult
+    ? data.cloneResult.rows.flatMap(row => row.paths)
+    : items.filter(item => canvasFileKind(item.path) === 'image').map(item => item.path)
+
+  function originalOf(path: string) {
+    return Object.entries(data.resultReplacements ?? {}).find(([, replacement]) => replacement === path)?.[0]
+  }
+  function openPreview(path: string) {
+    previewFrom.current = path
+    setPreview(path)
+  }
+  function closePreview() {
+    setPreview(undefined)
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body || !previewFrom.current) return
+      const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+      const path = CSS.escape(previewFrom.current)
+      node?.querySelector<HTMLButtonElement>(`button[data-preview-path="${path}"], button[data-canvas-image="${path}"]`)
+        ?.focus({ preventScroll: true })
+    })
+  }
+
+  const previewModal = preview && previewPaths.includes(preview) ? <CanvasNodeImageEditor id={id} data={data} path={preview}
+    originalPath={originalOf(preview)}
+    galleryPreview={{ paths: previewPaths, onSelect: setPreview, onClose: closePreview }} /> : null
+
   if (data.cloneResult) {
     const run = data.cloneResult
-    const partial = data.cloneBatch?.finishedAt === undefined
-    const paths = partial ? run.rows.flatMap(row => row.paths) : items.filter(item => canvasFileKind(item.path) === 'image').map(item => item.path)
-    function originalOf(path: string) {
-      return Object.entries(data.resultReplacements ?? {}).find(([, replacement]) => replacement === path)?.[0]
-    }
-    function openPreview(path: string) {
-      previewFrom.current = path
-      setPreview(path)
-    }
-    function closePreview() {
-      setPreview(undefined)
-      requestAnimationFrame(() => {
-        if (document.activeElement !== document.body || !previewFrom.current) return
-        const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
-        const path = CSS.escape(previewFrom.current)
-        node?.querySelector<HTMLButtonElement>(`button[data-preview-path="${path}"], button[data-canvas-image="${path}"]`)
-          ?.focus({ preventScroll: true })
-      })
-    }
     return <>
       {partial ? <PendingCloneUpload {...props} run={run} onPreview={openPreview} />
         : items.length > 1 ? <CanvasUploadGallery {...props} items={items} onPreviewImage={openPreview} />
           : <UploadedImageCard {...props} onPreviewImage={openPreview} originalPath={originalOf(data.path)}
             onReplaceImage={replacement => data.onReplaceCloneResult?.(id, originalOf(data.path) ?? data.path, replacement)} />}
-      {preview && paths.includes(preview) && <CanvasNodeImageEditor id={id} data={data} path={preview}
-        originalPath={originalOf(preview)}
-        galleryPreview={{ paths, onSelect: setPreview, onClose: closePreview }} />}
+      {previewModal}
     </>
   }
-  if (items.length > 1) return <CanvasUploadGallery {...props} items={items} />
+  if (items.length > 1) return <>
+    <CanvasUploadGallery {...props} items={items} onPreviewImage={openPreview} />
+    {previewModal}
+  </>
   if (data.path && canvasFileKind(data.path) === 'file') return <CanvasDocumentCard key={data.path} {...props} />
   if (data.path && canvasFileKind(data.path) === 'image' && !data.importedMedia?.length) {
-    return <UploadedImageCard {...props} />
+    return <>
+      <UploadedImageCard {...props} onPreviewImage={openPreview} />
+      {previewModal}
+    </>
   }
   return <UploadPlaceholderCard {...props} />
 }, areCanvasNodePropsEqual)
@@ -1681,7 +1728,6 @@ function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRo
   const showLongSlices = tallImage && !!data.onOpenLongSlices
   const action = useNodeAction()
   const pushToast = useWorkbench(state => state.pushToast)
-  const refreshAssets = useWorkbench(state => state.refreshAssets)
 
   useEffect(() => {
     const bar = toolbar.current
@@ -1764,11 +1810,6 @@ function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRo
       </> : <>
       {gridFold && <button type="button" aria-expanded={!gridFold.folded} onClick={gridFold.toggle}>
         <IconLayers size={14} />{gridFold.folded ? '展开' : '折叠'}</button>}
-      {!partialResult && <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
-        await api.saveCanvasAsset(path, '收藏案例')
-        await refreshAssets()
-        pushToast({ title: '已收藏案例', body: fileName(path), tone: 'success' })
-      })}><IconImageTool tool="favorite" />收藏案例</button>}
       <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
         const [replacement] = await api.pickImageFiles(false)
         if (replacement) onReplace(replacement)
@@ -1889,12 +1930,12 @@ function RenderTaskCard({ id, data, task, selected, width, resizeControl }: {
     </>}
     {(expansion || smart) && <Handle type="source" position={Position.Right} id="image" title="输出图片"
       className={selected ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-      {selected && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+      {selected && <CanvasMagneticAddButton ariaLabel="从图片添加下游节点"
         onClick={event => {
           event.stopPropagation()
           const point = event.currentTarget.getBoundingClientRect()
           data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
-        }}>+</button>}
+        }} />}
     </Handle>}
     {resizeControl}
   </div>
@@ -1974,7 +2015,7 @@ function PaintNodeFloatingOverlays({
   const composerWidth = 664
   const composerLeft = (nodeWidth * safeZoom - composerWidth) / (2 * safeZoom)
   const composerTop = nodeHeight + 20 / safeZoom
-  const toolbarTop = -(sliceGallery ? 48 : 54)
+  const resultToolsGap = sliceGallery ? 12 : 14
 
   return (
     <>
@@ -1982,7 +2023,12 @@ function PaintNodeFloatingOverlays({
         onPreviewRotation={onPreviewRotation} tallImage={tallImage}
         gridFold={sliceGallery ? { folded: !!data.gridSlicesFolded, toggle: () => data.onChange?.(id, { gridSlicesFolded: !data.gridSlicesFolded }) } : undefined}
         downloadPaths={sliceGallery && pickedSlice === undefined ? results : undefined}
-        style={{ left: '50%', top: toolbarTop, transform: 'translateX(-50%)' }}
+        style={{
+          left: '50%',
+          bottom: `calc(100% + ${resultToolsGap / safeZoom}px)`,
+          transform: `translateX(-50%) scale(${1 / safeZoom})`,
+          transformOrigin: 'bottom center',
+        }}
         onReplace={path => data.onChange?.(id, {
           resultReplacements: { ...data.resultReplacements, [originals[resultIndex]]: path },
           ...(sliceGallery ? { referencePaths: refs.map(reference => reference === result ? path : reference) } : {}),
@@ -2146,6 +2192,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
   const busy = Boolean(data.running || linkedTask?.status === 'queued' || linkedTask?.status === 'running')
   const deleteLabel = data.renderResult ? `删除${data.title ?? '结果'}节点` : '删除绘画节点'
   const [activeResult, setActiveResult] = useState(0)
+  const [previewResultPath, setPreviewResultPath] = useState<string>()
   const [rotationPreview, setRotationPreview] = useState<RotationPreview>()
   const [pickedSlice, setPickedSlice] = useState<number>()
   const [imageSize, setImageSize] = useState<{ path: string; width: number; height: number }>()
@@ -2258,7 +2305,14 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
               style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.ceil(Math.sqrt(results.length)))}, minmax(0, 1fr))` }}>
               {results.map((path, index) => <button type="button" key={originals[index]} className="nodrag nopan"
                 aria-label={`选择宫格裁片 ${index + 1}`} aria-pressed={pickedSlice === index && focused}
-                title={fileName(path)} onClick={() => { setActiveResult(index); setPickedSlice(index) }}>
+                aria-haspopup="dialog" title={`${fileName(path)}（双击放大预览）`}
+                onClick={() => { setActiveResult(index); setPickedSlice(index) }}
+                onDoubleClick={event => {
+                  event.stopPropagation()
+                  setActiveResult(index)
+                  setPickedSlice(index)
+                  setPreviewResultPath(path)
+                }}>
                 <NodeImage path={path} label={`宫格裁片 ${index + 1}`} canDrag={data.canDragImage}
                   style={imageRotationStyle(path, ratio, focused ? rotationPreview : undefined)} />
               </button>)}
@@ -2270,11 +2324,21 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
                 className={'paint-result-img' + (data.canDragImage ? ' nodrag nopan' : '')} draggable={false} decoding="async"
                 data-canvas-image={data.canDragImage ? result : undefined}
                 style={imageRotationStyle(result, ratio, focused ? rotationPreview : undefined)}
+                onDoubleClick={event => {
+                  event.stopPropagation()
+                  setPreviewResultPath(result)
+                }}
                 onLoad={event => {
                   if (resultPreview?.width && resultPreview?.height) return
                   const { naturalWidth, naturalHeight } = event.currentTarget
                   if (naturalHeight) setImageSize({ path: result, width: naturalWidth, height: naturalHeight })
                 }} /> : <span>{fileName(result)}</span>}
+              {resultUrl && !inMultiSelection && <button type="button" className="canvas-uploaded-preview-btn nodrag nopan"
+                title="放大预览" aria-label={`放大预览 ${fileName(result)}`} aria-haspopup="dialog"
+                onClick={event => {
+                  event.stopPropagation()
+                  setPreviewResultPath(result)
+                }}><IconImageTool tool="expand" size={12} /></button>}
               {focused && dimensions && !sliceGallery && !inMultiSelection && <small className="canvas-retouch-result-size">
                 {dimensions.width} × {dimensions.height} px
               </small>}
@@ -2312,12 +2376,12 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
 
         {!inGroup && <Handle type="source" position={Position.Right} id="image" title="输出图片"
           className={showSingleOverlays ? 'xm-handle canvas-output-shortcut' : emptyPreview && !result ? 'xm-handle canvas-comfy-unfilled-output' : 'xm-handle'}>
-          {showSingleOverlays && <button type="button" className="canvas-output-add nodrag nopan" aria-label="从图片添加下游节点"
+          {showSingleOverlays && <CanvasMagneticAddButton ariaLabel="从图片添加下游节点"
             onClick={event => {
               event.stopPropagation()
               const point = event.currentTarget.getBoundingClientRect()
               data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2)
-            }}>+</button>}
+            }} />}
         </Handle>}
       </div>}
 
@@ -2329,6 +2393,17 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
         refs={refs} references={references} providers={providers} activeProvider={activeProvider}
         modelName={modelName} inputSize={paintInputSize}
         busy={busy} linkedTaskError={linkedTask?.error ?? undefined} onPreviewRotation={setRotationPreview} />}
+      {previewResultPath && results.includes(previewResultPath) && <CanvasNodeImageEditor id={id} data={data} path={previewResultPath}
+        originalPath={originalPath}
+        galleryPreview={{
+          paths: results,
+          onSelect: nextPath => {
+            setPreviewResultPath(nextPath)
+            const nextIndex = results.indexOf(nextPath)
+            if (nextIndex >= 0) setActiveResult(nextIndex)
+          },
+          onClose: () => setPreviewResultPath(undefined),
+        }} />}
     </div>
   )
 }, areCanvasNodePropsEqual)
@@ -2620,42 +2695,6 @@ function sameStructuralNode(a: Node, b: Node): boolean {
     && a.className === b.className
 }
 
-const CanvasZoomControls = memo(function CanvasZoomControls() {
-  const reactFlow = useReactFlow()
-  const zoom = useStore((state) => state.transform[2])
-  const zoomPercent = Math.round(zoom * 100)
-  return (
-    <>
-      <button
-        type="button"
-        aria-label="缩小"
-        disabled={zoom <= MIN_CANVAS_ZOOM}
-        onClick={() => void reactFlow.zoomOut()}
-      >
-        −
-      </button>
-      <input
-        type="range"
-        aria-label="画布缩放"
-        aria-valuetext={`${zoomPercent}%`}
-        title={`${zoomPercent}%`}
-        min={MIN_CANVAS_ZOOM * 100}
-        max={MAX_CANVAS_ZOOM * 100}
-        value={zoomPercent}
-        onChange={(event) => void reactFlow.zoomTo(event.currentTarget.valueAsNumber / 100)}
-      />
-      <button
-        type="button"
-        aria-label="放大"
-        disabled={zoom >= MAX_CANVAS_ZOOM}
-        onClick={() => void reactFlow.zoomIn()}
-      >
-        +
-      </button>
-    </>
-  )
-})
-
 function CanvasStageInner({ canvas, initialGraph, onBack }: {
   canvas: CanvasProject
   initialGraph: CanvasGraph
@@ -2724,6 +2763,36 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
   }, [setNodes])
   const openSmartEdit = useCallback((id: string, path: string) => setSmartEditSource({ id, path }), [])
   const openLongSlices = useCallback((id: string, path: string) => setSliceSource({ id, path }), [])
+  const [navPrefs, setNavPrefs] = useState<CanvasNavPrefs>(() => loadCanvasNavPrefs())
+  const { followDownstream, alignGuides, snapGrid, autoAvoid, showMap } = navPrefs
+  const toggleNavPref = useCallback((key: keyof CanvasNavPrefs) => {
+    setNavPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      saveCanvasNavPrefs(next)
+      return next
+    })
+  }, [])
+  const autoAvoidRef = useRef(autoAvoid)
+  const snapGridRef = useRef(snapGrid)
+  useEffect(() => {
+    autoAvoidRef.current = autoAvoid
+    snapGridRef.current = snapGrid
+  }, [autoAvoid, snapGrid])
+
+  const resolveAutoAvoid = useCallback((desired: XYPosition, size: { width: number; height: number }, existingNodes: Node[], excludeId?: string): XYPosition => {
+    const step = snapGridRef.current ? 22 : 0
+    if (!autoAvoidRef.current) {
+      return step > 0
+        ? { x: Math.round(desired.x / step) * step, y: Math.round(desired.y / step) * step }
+        : desired
+    }
+    return findNonOverlappingPosition(desired, size, existingNodes, {
+      excludeId,
+      gap: 28,
+      snapStep: step,
+    })
+  }, [])
+
   const nodePlacement = useRef(new Map<string, XYPosition>())
   const lastCanvasPointer = useRef<XYPosition | null>(null)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialGraph.edges)
@@ -2734,7 +2803,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     const fitted = fitCanvasGroups(nodes)
     if (fitted !== nodes) setNodes(fitted)
   }, [nodes, setNodes])
-  const { record, undo, redo, canUndo, canRedo } = useCanvasUndo({ nodes, edges }, (graph) => {
+  const { record, undo, redo } = useCanvasUndo({ nodes, edges }, (graph) => {
     setNodes(graph.nodes.map(({ dragging: _dragging, ...node }) => ({
       ...node, data: { ...node.data, running: false },
     })))
@@ -2798,11 +2867,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
         const x = Math.max(bounds.left + 12, Math.min(center.x - width * zoom / 2, bounds.right - width * zoom - 12))
         const y = Math.max(bounds.top + composerInsets.top,
           Math.min(center.y - height * zoom / 2, bounds.bottom - height * zoom - composerInsets.bottom))
-        positions.push({ id: change.id, type: 'position', position: reactFlow.screenToFlowPosition({ x, y }) })
+        const flowPos = reactFlow.screenToFlowPosition({ x, y })
+        const placed = resolveAutoAvoid(flowPos, { width, height }, graphRef.current.nodes, change.id)
+        positions.push({ id: change.id, type: 'position', position: placed })
       }
     }
     onNodesChange(positions.length ? [...changes, ...positions] : changes)
-  }, [composerInsets, onNodesChange, reactFlow])
+  }, [composerInsets, onNodesChange, reactFlow, resolveAutoAvoid])
 
   const setNodeSize = useCallback((id: string, width: number, height: number) => {
     recordEdit(`${id}:size`)
@@ -2837,19 +2908,66 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     document.addEventListener('pointerdown', dismissOnOutsideClick, true)
     return () => document.removeEventListener('pointerdown', dismissOnOutsideClick, true)
   }, [showShortcuts])
-  const [showMap, setShowMap] = useState(false)
+  const [alignmentLines, setAlignmentLines] = useState<AlignmentGuideLine[]>([])
   const [showPromptQuick, setShowPromptQuick] = useState(false)
   const [collabOpen, setCollabOpen] = useState(false)
   const [collabModalOpen, setCollabModalOpen] = useState(false)
   const [agentOpen, setAgentOpen] = useState(false)
   const [networkOpen, setNetworkOpen] = useState(false)
-  const [snapGrid, setSnapGrid] = useState(false)
-  const [followDownstream, setFollowDownstream] = useState(false)
-  const dragOriginRef = useRef<{ id: string; x: number; y: number } | null>(null)
+  const [networkProbes, setNetworkProbes] = useState<Record<string, ProviderProbeResult>>({})
+  const [networkProbing, setNetworkProbing] = useState(false)
+  const dragFollowRef = useRef<{
+    rootId: string
+    rootOrigin: XYPosition
+    downstreamOrigins: Map<string, XYPosition>
+  } | null>(null)
+
+  const runNetworkProbe = useCallback(async () => {
+    if (networkProbing) return
+    const targets = providers.filter((p) => (p.transport === 'http' && p.hasKey) || p.transport !== 'http')
+    if (targets.length === 0) return
+    setNetworkProbing(true)
+    try {
+      const entries = await Promise.all(
+        targets.map(async (p): Promise<[string, ProviderProbeResult]> => {
+          const started = performance.now()
+          try {
+            if (p.transport === 'http') {
+              const list = await api.discoverProviderModels(p.id)
+              const ms = Math.max(1, Math.round(performance.now() - started))
+              return [p.id, { status: 'ok', latencyMs: ms, detail: `${list.length || p.models.length} 模型` }]
+            }
+            const cli = await api.detectCli(p.transport)
+            const ms = Math.max(1, Math.round(performance.now() - started))
+            return [
+              p.id,
+              cli.loggedIn === false
+                ? { status: 'warn', latencyMs: ms, detail: '未登录' }
+                : { status: 'ok', latencyMs: ms, detail: cli.version || '就绪' },
+            ]
+          } catch {
+            const ms = Math.max(1, Math.round(performance.now() - started))
+            return [p.id, { status: 'warn', latencyMs: ms, detail: '连接异常' }]
+          }
+        }),
+      )
+      setNetworkProbes(Object.fromEntries(entries))
+    } finally {
+      setNetworkProbing(false)
+    }
+  }, [networkProbing, providers])
   const [returning, setReturning] = useState(false)
   const [saveError, setSaveError] = useState('')
   const runningNodes = useRef(new Set<string>())
-  const eraser = useRef<{ x: number; y: number; ids: Set<string> } | null>(null)
+  const eraser = useRef<{
+    x: number
+    y: number
+    bounds: DOMRect
+    points: XYPosition[]
+    polylines: EdgePolyline[]
+    ids: Set<string>
+  } | null>(null)
+  const [eraserTrail, setEraserTrail] = useState<{ points: XYPosition[]; hitIds: string[] } | null>(null)
   const boxSelection = useRef<{ start: XYPosition; subtract: boolean } | null>(null)
   const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const [dropHoverGroupId, setDropHoverGroupId] = useState<string | null>(null)
@@ -2859,6 +2977,8 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     includeInputs: boolean
     copyOrigins?: Map<string, XYPosition>
   } | null>(null)
+  const [altDragging, setAltDragging] = useState(false)
+  const suppressAltClick = useRef(false)
   const suppressCopyContextMenu = useRef(false)
   const imageDrag = useRef<{
     path: string
@@ -2981,8 +3101,9 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     }
     if (node.data.kind === 'batch_gen' || node.type === 'storyboardNode') {
       const screens = (node.data as StoryboardNodeData).screens ?? []
+      const skuItems = (node.data.skuItems as { taskId?: string }[] | undefined) ?? []
       const loop = (node.data.batchLoopTasks as BatchLoopTask[] | undefined) ?? []
-      return [node.id, [...new Set([...screens, ...loop].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
+      return [node.id, [...new Set([...screens, ...skuItems, ...loop].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
     }
     const aiFusion = node.data.kind === 'local_fusion' && node.data.fusionMode === '双图细节修复'
     const localFusion = node.data.kind === 'local_fusion' && !aiFusion
@@ -3024,6 +3145,9 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       if (node.type === 'storyboardNode' || node.data.kind === 'batch_gen') {
         for (const screen of (node.data as StoryboardNodeData).screens ?? []) {
           if (screen.taskId) ids.add(screen.taskId)
+        }
+        for (const sku of (node.data.skuItems as { taskId?: string }[] | undefined) ?? []) {
+          if (sku.taskId) ids.add(sku.taskId)
         }
       }
     }
@@ -3089,17 +3213,26 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           ...(canvasFileKind(paths[0]) !== canvasFileKind(String(node.data.path ?? '')) && { width: undefined, height: undefined }),
         }
       })
-      if (galleryId && galleryData && !target) return [...replacements, {
-        id: galleryId, type: 'uploadNode', position, data: { ...galleryData, uploadSelection: [] }, selected: true,
-      }]
+      if (galleryId && galleryData && !target) {
+        const galleryPos = resolveAutoAvoid(position, { width: 320, height: 260 }, replacements)
+        return [...replacements, {
+          id: galleryId, type: 'uploadNode', position: galleryPos, data: { ...galleryData, uploadSelection: [] }, selected: true,
+        }]
+      }
       const offset = galleryData ? files.length : target ? 1 : 0
-      return [...replacements, ...files.slice(offset).map((data, index): Node => ({
-        id: crypto.randomUUID(),
-        type: 'uploadNode',
-        position: { x: position.x + (index + offset) * 34, y: position.y + (index + offset) * 30 },
-        data,
-        selected: true,
-      }))]
+      const acc = [...replacements]
+      for (const [index, data] of files.slice(offset).entries()) {
+        const desired = { x: position.x + (index + offset) * 34, y: position.y + (index + offset) * 30 }
+        const placed = resolveAutoAvoid(desired, { width: 300, height: 260 }, acc)
+        acc.push({
+          id: crypto.randomUUID(),
+          type: 'uploadNode',
+          position: placed,
+          data,
+          selected: true,
+        })
+      }
+      return acc
     })
     const previous = replaceId && graphRef.current.nodes.find(node => node.id === replaceId)
     if (previous && (!groupUploads || !previous.data.path)) {
@@ -3108,7 +3241,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       const ports = canvasPorts({ type: previous.type, data })
       setEdges(current => pruneUploadEdges(current, previous.id, ports))
     }
-  }, [recordEdit, setNodes, setEdges])
+  }, [recordEdit, resolveAutoAvoid, setNodes, setEdges])
 
   const appendCanvasUploads = useCallback((id: string, paths: string[]) => {
     const { nodes } = graphRef.current
@@ -3366,7 +3499,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           ? (sourcePort === 'mixed' ? 'image' : sourcePort) : edge.targetHandle ?? (sourcePort === 'mixed' ? 'image' : sourcePort)
         if (sourcePort === 'image' || sourcePort === 'mixed') {
           const kind = src.data.kind
-          const gallery = target?.data.batchRetouch && (src.type === 'uploadNode' || src.type === 'assetNode')
+          const gallery = (target?.data.batchRetouch || target?.data.kind === 'batch_gen') && (src.type === 'uploadNode' || src.type === 'assetNode')
             ? canvasUploadImages(src.data) : []
           const forwarded = gallery.length ? gallery.map(item => item.path) : collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
           imagePaths.push(...forwarded)
@@ -3904,6 +4037,77 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     revealCanvasResult(source, current, position, 320)
   }, [imageProviders, recordEdit, revealCanvasResult, setNodes, setEdges])
 
+  const spawnBatchPaint = useCallback(
+    (
+      nodeId: string,
+      payload: { title: string; prompt: string; referencePaths: string[]; size: string; model?: ModelConfig },
+    ) => {
+      const current = graphRef.current.nodes
+      const target = current.find(node => node.id === nodeId)
+      if (!target) return
+      recordEdit()
+      const newId = crypto.randomUUID()
+      const position = canvasResultPosition(target, current, 1020)
+      const providerId = payload.model?.providerId || imageProviders[0]?.id || ''
+      const model = payload.model?.model || imageProviders.find(p => p.id === providerId)?.models[0] || ''
+      setNodes(curr => [
+        ...curr,
+        {
+          id: newId,
+          type: 'paintNode',
+          position,
+          data: {
+            title: payload.title,
+            providerId,
+            model,
+            size: payload.size || '1024x1024',
+            n: 1,
+            extraPrompt: payload.prompt,
+            referencePaths: payload.referencePaths,
+          },
+        },
+      ])
+      revealCanvasResult(target, current, position, 120)
+    },
+    [imageProviders, recordEdit, revealCanvasResult, setNodes],
+  )
+
+  const ensureBatchLoopPaint = useCallback(
+    (batchId: string) => {
+      const current = graphRef.current.nodes
+      const currentEdges = graphRef.current.edges
+      const source = current.find(node => node.id === batchId)
+      if (!source) return
+      const existing = currentEdges
+        .filter(edge => edge.source === batchId && edge.sourceHandle === 'image')
+        .map(edge => current.find(node => node.id === edge.target))
+        .find(node => node && (node.type === 'paintNode' || node.type === 'generatorNode'))
+      if (existing) return
+      const id = crypto.randomUUID()
+      const position = canvasResultPosition(source, current, 420)
+      recordEdit()
+      setNodes(nodes => [
+        ...nodes,
+        {
+          id,
+          type: 'paintNode',
+          position,
+          data: {
+            title: '绘画',
+            providerId: imageProviders[0]?.id ?? '',
+            model: imageProviders[0]?.models[0] ?? '',
+            size: '1024x1024',
+            n: 1,
+            extraPrompt: '',
+          },
+        },
+      ])
+      setEdges(edges => addEdge({ source: batchId, target: id, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable' }, edges))
+      revealCanvasResult(source, current, position, 120)
+    },
+    [imageProviders, recordEdit, revealCanvasResult, setEdges, setNodes],
+  )
+
   const duplicateStoryboardGroup = useCallback(
     (nodeId: string) => {
       const target = graphRef.current.nodes.find((n) => n.id === nodeId)
@@ -3943,7 +4147,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     const target = crypto.randomUUID()
     const outputs = imagePathsByNodeRef.current.get(id)
     const connected = !path || (outputs?.length === 1 && outputs[0] === path && canvasPorts(source).outputs.includes('image'))
-    const position = path ? canvasResultPositionBeside(source, current, { width: 500, height: 520 }, 60)
+    const position = path ? canvasResultPositionBeside(source, current, { width: 400, height: 472 }, 60)
       : { x: origin.x + (source.measured?.width ?? 398) + 62, y: origin.y }
     recordEdit()
     setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), {
@@ -3952,7 +4156,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
         ...(!path && { batchRetouch: true }), ...(path && !connected && { slotPaths: { image: [path] } }) },
     }])
     if (connected) setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges))
-    if (path) revealCanvasResult(source, current, position, 80, 500, 520)
+    if (path) revealCanvasResult(source, current, position, 80, 400, 472)
   }, [recordEdit, revealCanvasResult, setEdges, setNodes])
 
   const editLayerOutput = useCallback((source: CanvasLayerSource, jobId: string) => setLayerDialog({ source, jobId }), [])
@@ -4449,6 +4653,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           onViewRetouch: retouchSource ? () => viewRetouchSource(retouchSource.source) : undefined,
           retouchRun: retouchRuns.get(n.id),
           runBatchLoop: n.data.kind === 'batch_gen' ? (run: Parameters<RunBatchLoop>[0]) => runCanvasBatchLoop(n.id, run) : undefined,
+          hasLoopTarget: n.data.kind === 'batch_gen'
+            ? edges.some(edge => edge.source === n.id && edge.sourceHandle === 'image'
+              && structuralNodes.some(candidate => candidate.id === edge.target && (candidate.type === 'paintNode' || candidate.type === 'generatorNode')))
+            : undefined,
+          onSpawnBatchPaint: n.data.kind === 'batch_gen' ? spawnBatchPaint : undefined,
+          onBatchStitched: n.data.kind === 'batch_gen' ? addEditedResult : undefined,
+          onEnsureLoopPaint: n.data.kind === 'batch_gen' ? ensureBatchLoopPaint : undefined,
           onRunChat: runChatNode,
           onRunScreen: runStoryboardScreen,
           onSpawnPaintFromScreen: spawnPaintFromScreen,
@@ -4521,6 +4732,9 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     viewRetouchSource,
     retouchRuns,
     runCanvasBatchLoop,
+    spawnBatchPaint,
+    addEditedResult,
+    ensureBatchLoopPaint,
     runChatNode,
     runStoryboardScreen,
     spawnPaintFromScreen,
@@ -4573,14 +4787,22 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
 
   const decoratedEdges = useMemo(() => {
     const focusedResults = new Set(focusedPaintResultKey ? focusedPaintResultKey.split('\0') : [])
-    return edges.map(edge => ({
-      ...edge,
-      className: focusedResults.has(edge.source) || focusedResults.has(edge.target) ? 'paint-result-edge' : edge.className,
-      animated: edge.animated || comfyResults.origins.get(edge.target) === edge.source && comfyResults.waiting.has(edge.target),
-      type: 'removable',
-      data: { onRemove: removeEdgeById },
-    }))
-  }, [edges, focusedPaintResultKey, removeEdgeById, comfyResults])
+    const erasingHits = new Set(eraserTrail?.hitIds ?? [])
+    return edges.map(edge => {
+      const classes = [
+        edge.className,
+        focusedResults.has(edge.source) || focusedResults.has(edge.target) ? 'paint-result-edge' : '',
+        erasingHits.has(edge.id) ? 'is-eraser-hit' : '',
+      ].filter(Boolean).join(' ')
+      return {
+        ...edge,
+        className: classes || undefined,
+        animated: edge.animated || comfyResults.origins.get(edge.target) === edge.source && comfyResults.waiting.has(edge.target),
+        type: 'removable',
+        data: { onRemove: removeEdgeById },
+      }
+    })
+  }, [edges, focusedPaintResultKey, eraserTrail, removeEdgeById, comfyResults])
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -4634,11 +4856,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     const bounds = stageRef.current?.getBoundingClientRect()
     const onCanvas = Boolean(pointer && bounds && pointer.x >= bounds.left && pointer.x <= bounds.right &&
       pointer.y >= bounds.top && pointer.y <= bounds.bottom)
-    const position = picker.anchored || !onCanvas
+    const rawPosition = picker.anchored || !onCanvas
       ? picker.position
       : reactFlow.screenToFlowPosition(pointer!)
     const { connection } = picker
-    if (!connection) nodePlacement.current.set(id, position)
+    const estSize = entry.engineType === 'group' ? EMPTY_GROUP_SIZE : { width: 320, height: 260 }
+    const position = resolveAutoAvoid(rawPosition, estSize, graphRef.current.nodes)
+    if (!connection) nodePlacement.current.set(id, rawPosition)
     let node: Node
     if (entry.engineType === 'uploadNode') {
       node = {
@@ -4799,7 +5023,6 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       ? canvasUploadImages(node.data).map(item => item.path)
       : imagePathsByNode.get(node.id) ?? []
   )))], [groupMembers, imagePathsByNode])
-  const selectedGroups = directlySelected.filter((node) => node.type === 'group')
   const catalog = NODE_CATALOG.filter((entry) => {
     const connection = picker?.connection
     if (!connection?.handleId) return true
@@ -4873,8 +5096,99 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     }))])
   }
 
-  function handleCanvasKey(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing || event.defaultPrevented) return
+  function refreshCanvasView() {
+    void refreshTasks()
+    void reactFlow.fitView({ padding: 0.12, duration: 200, maxZoom: 1 })
+    pushToast({ title: '已刷新画布视图', body: '', tone: 'success' })
+  }
+
+  function runSelectedNode(warnWhenMissing = true) {
+    const selected = graphRef.current.nodes.filter((node) => node.selected)
+    if (!selected.length) {
+      if (warnWhenMissing) pushToast({ title: '请先选中要运行的节点', body: '', tone: 'success' })
+      return false
+    }
+    if (selected.length > 1) {
+      if (warnWhenMissing) pushToast({ title: '请只选中 1 个可执行节点后再运行', body: '', tone: 'success' })
+      return false
+    }
+    const node = selected[0]
+    if (node.type === 'paintNode' || node.type === 'generatorNode') {
+      void runPaintNode(node.id)
+      return true
+    }
+    if (node.type === 'chatNode') {
+      void runChatNode(node.id)
+      return true
+    }
+    const host = stageRef.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(node.id)}"]`)
+    const runBtn = host?.querySelector<HTMLButtonElement>(
+      '.canvas-operation-run, .canvas-batch-run, .canvas-timeline-export, .canvas-video-run, .canvas-reverse-run, .canvas-comfy-run, button.primary',
+    )
+    if (runBtn) {
+      if (runBtn.disabled) {
+        pushToast({ title: '当前节点暂不可运行', body: '请先补全所需输入或等待当前任务完成', tone: 'success' })
+        return false
+      }
+      runBtn.click()
+      return true
+    }
+    if (warnWhenMissing) pushToast({ title: '当前选中节点不支持直接运行', body: '', tone: 'success' })
+    return false
+  }
+
+  function deleteSelectedElements(warnWhenEmpty = false) {
+    const currentNodes = graphRef.current.nodes
+    const currentEdges = graphRef.current.edges
+    const selectedNodeIds = currentNodes.filter((node) => node.selected).map((node) => node.id)
+    const idsToDelete = canvasSelectionIds(currentNodes, selectedNodeIds)
+    const selectedEdgeIds = new Set(currentEdges.filter((edge) => edge.selected).map((edge) => edge.id))
+    if (!idsToDelete.size && !selectedEdgeIds.size) {
+      if (warnWhenEmpty) pushToast({ title: '请先选中要删除的节点或连线', body: '', tone: 'success' })
+      return false
+    }
+    recordEdit()
+    if (idsToDelete.size) {
+      setNodes((current) => current.filter((node) => !idsToDelete.has(node.id)))
+    }
+    setEdges((current) => current.filter((edge) =>
+      !selectedEdgeIds.has(edge.id) && !idsToDelete.has(edge.source) && !idsToDelete.has(edge.target),
+    ))
+    if (idsToDelete.size) {
+      pushToast({ title: `已删除 ${idsToDelete.size} 个节点`, body: '可按 Ctrl+Z 撤销', tone: 'success' })
+    } else {
+      pushToast({ title: `已删除 ${selectedEdgeIds.size} 条连线`, body: '可按 Ctrl+Z 撤销', tone: 'success' })
+    }
+    return true
+  }
+
+  function triggerUndo(notifyEmpty = false) {
+    if (undo()) {
+      pushToast({ title: '已撤销上一步操作', body: '', tone: 'success' })
+      return true
+    }
+    if (notifyEmpty) pushToast({ title: '暂无可撤销的操作', body: '', tone: 'success' })
+    return false
+  }
+
+  function triggerRedo(notifyEmpty = false) {
+    if (redo()) {
+      pushToast({ title: '已恢复上一步操作', body: '', tone: 'success' })
+      return true
+    }
+    if (notifyEmpty) pushToast({ title: '暂无可恢复的操作', body: '', tone: 'success' })
+    return false
+  }
+
+  function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
+    if (returning || event.isComposing || event.defaultPrevented) return
+    if (document.querySelector('dialog[open]')) return
+
+    const activeEl = event.target instanceof HTMLElement ? event.target : document.activeElement
+    const inText = isTextInput(activeEl)
+    const inSideDrawer = activeEl instanceof Element
+      && Boolean(activeEl.closest('.canvas-bot-drawer, .canvas-workflow-panel, .canvas-prompt-quick'))
+
     if (event.key === 'Escape') {
       if (imageSelection) setImageSelection(undefined)
       else if (picker) setPicker(null)
@@ -4885,10 +5199,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
         closeFavorites()
         return
       } else if (showWorkflows) setShowWorkflows(false)
+      else if (showPromptQuick) setShowPromptQuick(false)
+      else if (collabOpen) setCollabOpen(false)
       else return
       stageRef.current?.focus({ preventScroll: true })
       return
     }
+
     if (imageSelection) {
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element && event.target.matches('.canvas-image-pick-candidate')) {
         event.preventDefault()
@@ -4896,45 +5213,57 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       }
       return
     }
+
     if (event.altKey) return
     const key = event.key.toLowerCase()
-    if (!event.ctrlKey && !event.metaKey) {
-      if (isTextInput(event.target) || event.repeat || event.shiftKey) return
-      if (key === 'a') {
+    const code = event.code
+    const mod = event.ctrlKey || event.metaKey
+
+    if (!mod) {
+      if (inText || inSideDrawer || event.repeat || event.shiftKey) return
+      if (code === 'KeyA' || key === 'a') {
         event.preventDefault()
         toggleFavorites()
-      } else if (key === 'z') {
+      } else if (code === 'KeyZ' || key === 'z') {
         event.preventDefault()
         void reactFlow.zoomOut({ duration: 180 })
+      } else if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (deleteSelectedElements(false)) event.preventDefault()
       }
       return
     }
-    if (event.key === 'Enter' && directlySelected.length === 1) {
-      const node = directlySelected[0]
-      if (node.type === 'paintNode' || node.type === 'generatorNode') void runPaintNode(node.id)
-      else if (node.type === 'chatNode') void runChatNode(node.id)
-      else return
-      event.preventDefault()
+
+    if (event.key === 'Enter' || code === 'Enter' || code === 'NumpadEnter') {
+      if (inSideDrawer) return
+      if (runSelectedNode(false)) event.preventDefault()
       return
     }
-    if (isTextInput(event.target)) return
-    if (key === 'a' && !event.shiftKey) {
+
+    if (inText || inSideDrawer) return
+
+    if ((code === 'KeyA' || key === 'a') && !event.shiftKey) {
       event.preventDefault()
       window.getSelection()?.removeAllRanges()
       setNodes((current) => current.map((node) => ({
         ...node, selected: !node.hidden && node.selectable !== false,
       })))
-    } else if (key === 'g') {
+    } else if (code === 'KeyG' || key === 'g') {
       event.preventDefault()
-      if (event.shiftKey) ungroupImages()
-      else groupImages()
-    } else if (key === 'z' || key === 'y') {
+      if (event.shiftKey) ungroupImages(true)
+      else groupImages(false, true)
+    } else if (code === 'KeyZ' || key === 'z' || code === 'KeyY' || key === 'y') {
       event.preventDefault()
-      if (key === 'y' || event.shiftKey) redo()
-      else undo()
-    } else if (key === '5') {
+      if (code === 'KeyY' || key === 'y' || event.shiftKey) triggerRedo(true)
+      else triggerUndo(true)
+    } else if (code === 'Digit5' || code === 'Numpad5' || key === '5') {
       event.preventDefault()
-      void reactFlow.fitView({ duration: 180, maxZoom: 1 })
+      refreshCanvasView()
+    } else if ((code === 'KeyS' || key === 's') && !event.shiftKey) {
+      event.preventDefault()
+      refreshCanvasView()
+    } else if ((code === 'KeyC' || key === 'c') && !event.shiftKey) {
+      if (window.getSelection()?.toString()) return
+      if (copySelectedNodes(undefined, true)) event.preventDefault()
     }
   }
 
@@ -4975,8 +5304,11 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     }))
   }, [addCanvasFiles, reactFlow])
 
-  function groupImages(collapsed = false) {
-    if (groupMembers.length < 2) return
+  function groupImages(collapsed = false, warnWhenInsufficient = false) {
+    if (groupMembers.length < 2) {
+      if (warnWhenInsufficient) pushToast({ title: '请先选中至少 2 个未分组节点', body: '', tone: 'success' })
+      return
+    }
     recordEdit()
     const group = createCanvasGroup(groupMembers, collapsed)
     const members = new Set(groupMembers.map(node => node.id))
@@ -5035,7 +5367,73 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     if (group) pushToast({ title: '已收入分组', body: '', tone: 'success' })
   }, [findHoveredGroup, pushToast, setNodes])
 
+  const handleNodeDragStart = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+    if (!node) return
+    recordEdit()
+    setAlignmentLines([])
+    if (followDownstream && draggedNodes.length <= 1 && !node.parentId) {
+      const downstreamIds = collectDownstreamNodeIds(node.id, graphRef.current.edges)
+      if (downstreamIds.size > 0) {
+        const downstreamOrigins = new Map<string, XYPosition>()
+        for (const item of graphRef.current.nodes) {
+          if (downstreamIds.has(item.id) && !item.parentId) {
+            downstreamOrigins.set(item.id, { x: item.position.x, y: item.position.y })
+          }
+        }
+        dragFollowRef.current = {
+          rootId: node.id,
+          rootOrigin: { x: node.position.x, y: node.position.y },
+          downstreamOrigins,
+        }
+        return
+      }
+    }
+    dragFollowRef.current = null
+  }, [followDownstream, recordEdit])
+
   const handleNodeDrag = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+    const isSingleTopLevel = draggedNodes.length <= 1 && !node.parentId
+    const followSession = dragFollowRef.current && dragFollowRef.current.rootId === node.id ? dragFollowRef.current : null
+
+    let effectiveX = node.position.x
+    let effectiveY = node.position.y
+    let snapped = false
+
+    if (alignGuides && isSingleTopLevel) {
+      const ignoreIds = new Set<string>(followSession ? followSession.downstreamOrigins.keys() : [])
+      const alignment = computeAlignmentGuides(node, graphRef.current.nodes, ignoreIds, 8)
+      setAlignmentLines(alignment.lines)
+      if (alignment.snapX !== null) {
+        effectiveX = alignment.snapX
+        snapped = true
+      }
+      if (alignment.snapY !== null) {
+        effectiveY = alignment.snapY
+        snapped = true
+      }
+    } else {
+      setAlignmentLines((prev) => (prev.length ? [] : prev))
+    }
+
+    if (followSession || snapped) {
+      const dx = followSession ? effectiveX - followSession.rootOrigin.x : 0
+      const dy = followSession ? effectiveY - followSession.rootOrigin.y : 0
+      setNodes((curr) =>
+        curr.map((item) => {
+          if (snapped && item.id === node.id) {
+            return { ...item, position: { x: effectiveX, y: effectiveY } }
+          }
+          if (followSession) {
+            const orig = followSession.downstreamOrigins.get(item.id)
+            if (orig) {
+              return { ...item, position: { x: orig.x + dx, y: orig.y + dy } }
+            }
+          }
+          return item
+        }),
+      )
+    }
+
     if (draggedNodes.length > 1 || node.type === 'group') {
       setDropHoverGroupId(prev => (prev ? null : prev))
       return
@@ -5043,52 +5441,20 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     const hovered = findHoveredGroup(node, graphRef.current.nodes)
     const nextId = hovered && hovered.id !== node.parentId ? hovered.id : null
     setDropHoverGroupId(prev => (prev === nextId ? prev : nextId))
-  }, [findHoveredGroup])
+  }, [alignGuides, findHoveredGroup, setNodes])
 
   const isValidCanvasConnection = useCallback(
     (connection: Connection | Edge) => canConnectCanvasNodes(connection, graphRef.current.edges),
     [],
   )
   const handleBeforeDelete = useCallback(async () => { recordEdit(); return true }, [recordEdit])
-  const handleNodeDragStart = useCallback((_: unknown, node: Node) => {
-    if (node) {
-      recordEdit()
-      dragOriginRef.current = { id: node.id, x: node.position.x, y: node.position.y }
-    }
-  }, [recordEdit])
+
   const handleNodeDragStop = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
-    const origin = dragOriginRef.current
-    dragOriginRef.current = null
-    if (followDownstream && origin && origin.id === node.id && draggedNodes.length <= 1) {
-      const dx = node.position.x - origin.x
-      const dy = node.position.y - origin.y
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        const downstream = new Set<string>()
-        const queue = [node.id]
-        const currentEdges = graphRef.current.edges
-        while (queue.length > 0) {
-          const cur = queue.shift()!
-          for (const edge of currentEdges) {
-            if (edge.source === cur && edge.target !== node.id && !downstream.has(edge.target)) {
-              downstream.add(edge.target)
-              queue.push(edge.target)
-            }
-          }
-        }
-        if (downstream.size > 0) {
-          setNodes((curr) =>
-            curr.map((item) =>
-              downstream.has(item.id)
-                ? { ...item, position: { x: item.position.x + dx, y: item.position.y + dy } }
-                : item,
-            ),
-          )
-        }
-      }
-    }
+    dragFollowRef.current = null
+    setAlignmentLines([])
     setDropHoverGroupId(null)
     if (draggedNodes.length <= 1) dropInGroup(node)
-  }, [dropInGroup, followDownstream, setNodes])
+  }, [dropInGroup])
   const handleSelectionDragStart = useCallback(() => { recordEdit() }, [recordEdit])
   const handlePaneClick = useCallback(() => {
     setPicker(null)
@@ -5099,14 +5465,35 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     if (!event.ctrlKey) showNodePicker({ x: event.clientX, y: event.clientY })
   }, [showNodePicker])
 
-  function ungroupImages() {
-    ungroupByIds(selectedGroups.map(node => node.id))
+  function ungroupImages(warnWhenEmpty = false) {
+    const current = graphRef.current.nodes
+    const directIds = new Set<string>()
+    for (const node of current) {
+      if (!node.selected) continue
+      if (node.type === 'group') directIds.add(node.id)
+      else if (node.parentId && current.some((item) => item.id === node.parentId && item.type === 'group')) {
+        directIds.add(node.parentId)
+      }
+    }
+    if (!directIds.size) {
+      if (warnWhenEmpty) pushToast({ title: '请先选中要释放的分组', body: '', tone: 'success' })
+      return
+    }
+    ungroupByIds([...directIds])
   }
 
   function traceEraser(x: number, y: number) {
     const trace = eraser.current
     if (!trace) return
-    const count = Math.max(1, Math.ceil(Math.hypot(x - trace.x, y - trace.y) / 8))
+    const prev = { x: trace.x, y: trace.y }
+    const next = { x, y }
+    for (const poly of trace.polylines) {
+      if (trace.ids.has(poly.id)) continue
+      if (segmentHitsPolyline(prev, next, poly, 7)) {
+        trace.ids.add(poly.id)
+      }
+    }
+    const count = Math.max(1, Math.ceil(Math.hypot(x - trace.x, y - trace.y) / 10))
     for (let step = 1; step <= count; step++) {
       for (const element of document.elementsFromPoint(
         trace.x + (x - trace.x) * step / count, trace.y + (y - trace.y) * step / count,
@@ -5116,18 +5503,80 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
         if (id) trace.ids.add(id)
       }
     }
+    const relX = x - trace.bounds.left
+    const relY = y - trace.bounds.top
+    const lastPt = trace.points[trace.points.length - 1]
+    if (!lastPt || Math.hypot(relX - lastPt.x, relY - lastPt.y) >= 2.5) {
+      trace.points.push({ x: relX, y: relY })
+      if (trace.points.length > 180) trace.points.shift()
+    }
     trace.x = x
     trace.y = y
+    setEraserTrail({ points: [...trace.points], hitIds: [...trace.ids] })
   }
 
   function startEraser(event: PointerEvent<HTMLDivElement>) {
-    if (!event.ctrlKey || event.button !== 2 || !(event.target instanceof Element) ||
+    if (!(event.ctrlKey || event.metaKey) || event.button !== 2 || !(event.target instanceof Element) ||
       !event.target.closest('.react-flow')) return
     event.preventDefault()
     event.stopPropagation()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    eraser.current = { x: event.clientX, y: event.clientY, ids: new Set() }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // 忽略部分环境中 pointer capture 不可用的情况
+    }
+    event.currentTarget.focus({ preventScroll: true })
+    suppressCopyContextMenu.current = true
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const startPt = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+    const polylines = collectCanvasEdgePolylines(event.currentTarget)
+    eraser.current = {
+      x: event.clientX,
+      y: event.clientY,
+      bounds,
+      points: [startPt],
+      polylines,
+      ids: new Set(),
+    }
     traceEraser(event.clientX, event.clientY)
+  }
+
+  const ALT_DRAG_EXCLUDED_SELECTOR = [
+    'input',
+    'textarea',
+    'select',
+    'option',
+    'a[href]',
+    '[contenteditable="true"]',
+    'dialog',
+    '.react-flow__handle',
+    '.canvas-node-resize-control',
+    '.paint-result-resize',
+    '.canvas-magnetic-zone',
+    '.canvas-upload-gallery-bar',
+    '.canvas-upload-stack-bar',
+    '.paint-result-actions',
+    '.paint-composer',
+    '.canvas-reverse-floating-bar',
+    '.canvas-layer-card-tools',
+    '.canvas-document-toolbar',
+    '.canvas-prompt-fold-bar',
+    '.canvas-batch-overview',
+    '.canvas-uploaded-delete',
+    '.canvas-uploaded-preview-btn',
+    '.canvas-clone-tile-replace',
+    '.canvas-upload-tile-play',
+    '.node-close',
+    '.canvas-batch-header-delete',
+    '.canvas-retouch-result-origin',
+    '.paint-result-pages',
+    '.canvas-node-popover',
+    '.paint-popover',
+  ].join(', ')
+
+  function canStartAltDrag(target: Element) {
+    if (target.closest(ALT_DRAG_EXCLUDED_SELECTOR)) return false
+    return Boolean(target.closest('.react-flow__node'))
   }
 
   function startCanvasPointer(event: PointerEvent<HTMLDivElement>) {
@@ -5138,8 +5587,9 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       return
     }
     suppressCopyContextMenu.current = false
+    suppressAltClick.current = false
     startEraser(event)
-    if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return
+    if (event.defaultPrevented || !(event.target instanceof Element)) return
     const leftButton = event.button === 0
     const rightButton = event.button === 2
     if (!leftButton && !(rightButton && event.altKey)) return
@@ -5155,25 +5605,41 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       }
       return
     }
-    if (leftButton && (event.shiftKey || event.ctrlKey) && event.target.classList.contains('react-flow__pane')) {
-      boxSelection.current = { start, subtract: event.ctrlKey }
-    } else if (event.altKey && !event.target.closest('button, input, textarea, select, .nodrag, .react-flow__handle')) {
+    const onCanvasBlank = event.target.classList.contains('react-flow__pane')
+      || event.target.classList.contains('react-flow__selectionpane')
+      || event.target.classList.contains('react-flow__renderer')
+    if (leftButton && (event.shiftKey || event.ctrlKey || event.metaKey) && onCanvasBlank) {
+      boxSelection.current = { start, subtract: event.ctrlKey || event.metaKey }
+    } else if (event.altKey && canStartAltDrag(event.target)) {
       const id = event.target.closest<HTMLElement>('.react-flow__node')?.dataset.id
       if (!id) return
       const currentGraph = graphRef.current
       const picked = selectedCanvasGraph(currentGraph.nodes, currentGraph.edges)
       const selectedIds = new Set(picked.nodes.map((node) => node.id))
       const ids = selectedIds.has(id) ? selectedIds : canvasSelectionIds(currentGraph.nodes, [id])
-      const nodesToCopy = currentGraph.nodes.filter((node) => ids.has(node.id))
-      if (!nodesToCopy.length) return
-      altDrag.current = { nodes: nodesToCopy, start, includeInputs: leftButton }
+      const rawNodes = currentGraph.nodes.filter((node) => ids.has(node.id))
+      if (!rawNodes.length) return
+      const cleanNodes = readCanvasGraph(serializeCanvasGraph(rawNodes, [])).nodes.map((node) => {
+        if (!node.parentId || ids.has(node.parentId)) return node
+        return {
+          ...node,
+          parentId: undefined,
+          extent: undefined,
+          position: canvasNodePosition(node, currentGraph.nodes),
+        }
+      })
+      altDrag.current = { nodes: cleanNodes, start, includeInputs: leftButton }
       suppressCopyContextMenu.current = rightButton
     } else {
       return
     }
     event.preventDefault()
     event.stopPropagation()
-    event.currentTarget.setPointerCapture(event.pointerId)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // 忽略部分环境中 pointer capture 不可用的情况
+    }
     event.currentTarget.focus({ preventScroll: true })
     setPicker(null)
   }
@@ -5269,6 +5735,10 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     }
     const copy = altDrag.current
     if (!copy) return
+    if (event.buttons === 0) {
+      finishCanvasPointer(event)
+      return
+    }
     const dx = event.clientX - copy.start.x
     const dy = event.clientY - copy.start.y
     const currentZoom = reactFlow.getZoom()
@@ -5284,19 +5754,22 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       const copyOrigins = new Map<string, XYPosition>()
       const copies = copy.nodes.map((node) => {
         const id = ids.get(node.id)!
-        const copiedParentId = node.parentId && ids.get(node.parentId)
+        const copiedParentId = node.parentId ? ids.get(node.parentId) : undefined
         if (!copiedParentId) copyOrigins.set(id, node.position)
         return {
           ...node,
           id,
-          parentId: copiedParentId || node.parentId,
+          parentId: copiedParentId,
+          extent: copiedParentId ? node.extent : undefined,
           position: copiedParentId ? node.position : offset(node.position),
-          selected: true,
+          selected: !copiedParentId,
           dragging: false,
           data: { ...node.data, running: false },
         }
       })
       copy.copyOrigins = copyOrigins
+      suppressAltClick.current = true
+      setAltDragging(true)
       recordEdit()
       setNodes((current) => [
         ...current.map((node) => ({ ...node, selected: false })),
@@ -5354,11 +5827,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
   function cancelCanvasPointer() {
     boxSelection.current = null
     altDrag.current = null
+    setAltDragging(false)
     eraser.current = null
     imageDrag.current = null
     if (dragPreviewRef.current) dragPreviewRef.current.hidden = true
     setDragOverLibrary(false)
     setSelectionBox(null)
+    setEraserTrail(null)
   }
 
   function stopEraser(event: PointerEvent<HTMLDivElement>) {
@@ -5366,43 +5841,46 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
     traceEraser(event.clientX, event.clientY)
     const { ids } = eraser.current
     eraser.current = null
+    setEraserTrail(null)
     if (ids.size === 0) return
     recordEdit()
     setEdges((current) => current.filter((edge) => !ids.has(edge.id)))
   }
 
-  function copyNodes(event: ClipboardEvent<HTMLDivElement>) {
-    if (isTextInput(event.target) || window.getSelection()?.toString()) return
+  function copySelectedNodes(event?: globalThis.ClipboardEvent, notifyWhenEmpty = false) {
+    if (event) {
+      const target = event.target instanceof HTMLElement ? event.target : document.activeElement
+      if (isTextInput(target) || window.getSelection()?.toString()) return false
+    }
     const picked = selectedCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
-    if (!picked.nodes.length) return
-    event.preventDefault()
-    event.clipboardData.setData(GRAPH_CLIPBOARD_TYPE, serializeCanvasGraph(picked.nodes, picked.edges))
+    if (!picked.nodes.length) {
+      if (notifyWhenEmpty) pushToast({ title: '请先选中要复制的节点', body: '', tone: 'success' })
+      return false
+    }
+    const encoded = serializeCanvasGraph(picked.nodes, picked.edges)
+    lastCopiedCanvasGraph = encoded
+    preferInternalGraphPaste = true
+    if (event) {
+      event.preventDefault()
+      event.clipboardData?.setData(GRAPH_CLIPBOARD_TYPE, encoded)
+    }
+    pushToast({ title: `已复制 ${picked.nodes.length} 个节点`, body: '可按 Ctrl+V 粘贴到画布', tone: 'success' })
+    return true
   }
 
-  function pasteIntoCanvas(event: ClipboardEvent<HTMLDivElement>) {
-    if (isTextInput(event.target)) return
-    const encodedGraph = event.clipboardData.getData(GRAPH_CLIPBOARD_TYPE)
-    if (encodedGraph) {
-      event.preventDefault()
-      try {
-        insertWorkflow(readCanvasGraph(encodedGraph), true)
-      } catch (error) {
-        pushToast({ title: '无法粘贴节点', body: String(error), tone: 'error' })
-      }
-      return
-    }
-    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+  function pasteImageFiles(images: File[]) {
     if (!images.length) return
-    event.preventDefault()
     const stage = stageRef.current
     if (!stage) return
     const bounds = stage.getBoundingClientRect()
-    const selected = directlySelected.length === 1 ? directlySelected[0] : undefined
+    const currentNodes = graphRef.current.nodes
+    const selectedList = currentNodes.filter((node) => node.selected)
+    const selected = selectedList.length === 1 ? selectedList[0] : undefined
     const upload = selected?.type === 'uploadNode' && !selected.data.importedMedia
       && (!selected.data.path || canvasFileKind(String(selected.data.path)) === 'image') ? selected : undefined
     const center = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
     const galleryPosition = reactFlow.screenToFlowPosition(center)
-    const position = upload ? canvasNodePosition(upload, nodes)
+    const position = upload ? canvasNodePosition(upload, currentNodes)
       : reactFlow.screenToFlowPosition({ x: center.x - 130, y: center.y - 100 })
     void Promise.allSettled(images.map(async (file) => {
       if (file.size > 50 * 1024 * 1024) throw new Error('图片超过 50 MB')
@@ -5419,20 +5897,198 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
         ? [{ path: result.value, label: images[index].name || fileName(result.value) }] : [])
       const owner = graphRef.current.nodes.find(node => node.id === upload?.id)
       const replaceId = owner && (!owner.data.path || canvasFileKind(String(owner.data.path)) === 'image') ? owner.id : undefined
-      const center = !replaceId && saved.length > 1
-      addCanvasFiles(saved.map(asset => asset.path), center ? galleryPosition : position, {
-        replaceId, labels: saved.map(asset => asset.label), groupUploads: true, center,
-      })
+      const centerGroup = !replaceId && saved.length > 1
+      if (saved.length) {
+        addCanvasFiles(saved.map(asset => asset.path), centerGroup ? galleryPosition : position, {
+          replaceId, labels: saved.map(asset => asset.label), groupUploads: true, center: centerGroup,
+        })
+        pushToast({ title: `已粘贴 ${saved.length} 张剪贴板图片`, body: '', tone: 'success' })
+      }
       const failure = results.find((result) => result.status === 'rejected')
       if (failure) pushToast({ title: '无法粘贴图片', body: String(failure.reason), tone: 'error' })
     })
   }
 
+  function pasteGraphPayload(encodedGraph: string) {
+    try {
+      const parsed = readCanvasGraph(encodedGraph)
+      insertWorkflow(parsed, true)
+      pushToast({ title: `已粘贴 ${parsed.nodes.length} 个节点`, body: '', tone: 'success' })
+      return true
+    } catch (error) {
+      pushToast({ title: '无法粘贴节点', body: String(error), tone: 'error' })
+      return false
+    }
+  }
+
+  function handleWindowPaste(event: globalThis.ClipboardEvent) {
+    if (returning || document.querySelector('dialog[open]')) return
+    const target = event.target instanceof HTMLElement ? event.target : document.activeElement
+    if (isTextInput(target)) return
+    const encodedGraph = event.clipboardData?.getData(GRAPH_CLIPBOARD_TYPE)
+    if (encodedGraph) {
+      event.preventDefault()
+      pasteGraphPayload(encodedGraph)
+      return
+    }
+    if (preferInternalGraphPaste && lastCopiedCanvasGraph) {
+      event.preventDefault()
+      pasteGraphPayload(lastCopiedCanvasGraph)
+      return
+    }
+    const images = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
+    if (images.length) {
+      event.preventDefault()
+      pasteImageFiles(images)
+      return
+    }
+    const plainText = event.clipboardData?.getData('text/plain')?.trim()
+    if (!plainText && lastCopiedCanvasGraph) {
+      event.preventDefault()
+      pasteGraphPayload(lastCopiedCanvasGraph)
+    }
+  }
+
+  async function pasteFromShortcutTrigger() {
+    if (preferInternalGraphPaste && lastCopiedCanvasGraph) {
+      pasteGraphPayload(lastCopiedCanvasGraph)
+      return
+    }
+    if (navigator.clipboard && 'read' in navigator.clipboard) {
+      try {
+        const items = await navigator.clipboard.read()
+        const files: File[] = []
+        for (const item of items) {
+          const imageType = item.types.find((type) => type.startsWith('image/'))
+          if (imageType) {
+            const blob = await item.getType(imageType)
+            const ext = imageType.split('/')[1] || 'png'
+            files.push(new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imageType }))
+          }
+        }
+        if (files.length) {
+          pasteImageFiles(files)
+          return
+        }
+      } catch {
+        // 浏览器或 WebView 无读取系统剪贴板权限时自动回退到画布内复制的节点
+      }
+    }
+    if (lastCopiedCanvasGraph) {
+      pasteGraphPayload(lastCopiedCanvasGraph)
+      return
+    }
+    pushToast({ title: '剪贴板暂无可粘贴的节点或图片', body: '请先复制画布节点或截图后再粘贴', tone: 'success' })
+  }
+
+  function triggerShortcutAction(shortcut: CanvasShortcutId) {
+    switch (shortcut) {
+      case 'refresh':
+        refreshCanvasView()
+        break
+      case 'run':
+        runSelectedNode(true)
+        break
+      case 'shift_box':
+        pushToast({ title: 'Shift 框选加选', body: '按住 Shift 键，在画布空白处按住左键拖拽框选即可加选节点', tone: 'success' })
+        break
+      case 'ctrl_box':
+        pushToast({ title: 'Ctrl 框选减选', body: '按住 Ctrl 键，在画布空白处按住左键拖拽框选即可减选节点', tone: 'success' })
+        break
+      case 'erase_edge':
+        pushToast({ title: 'Ctrl + 鼠标右键擦除连线', body: '按住 Ctrl 与鼠标右键滑过任意连线，松手即可断开', tone: 'success' })
+        break
+      case 'group':
+        groupImages(false, true)
+        break
+      case 'ungroup':
+        ungroupImages(true)
+        break
+      case 'undo':
+        triggerUndo(true)
+        break
+      case 'redo':
+        triggerRedo(true)
+        break
+      case 'copy':
+        copySelectedNodes(undefined, true)
+        break
+      case 'paste':
+        void pasteFromShortcutTrigger()
+        break
+      case 'alt_drag':
+        pushToast({ title: 'Alt 拖动复制节点', body: '按住 Alt 拖动节点：左键带输入连线复制，右键不带连线复制', tone: 'success' })
+        break
+      case 'library':
+        toggleFavorites()
+        return
+      case 'zoom_out':
+        void reactFlow.zoomOut({ duration: 180 })
+        break
+      case 'picker':
+        setShowShortcuts(false)
+        showNodePicker()
+        return
+      case 'pan':
+        pushToast({ title: '拖动画布', body: '在画布空白处按住鼠标左键拖动即可平移视野', tone: 'success' })
+        break
+      case 'wheel':
+        pushToast({ title: '滚轮缩放', body: '滚动鼠标滚轮可缩放画布视野或调整图片预览比例', tone: 'success' })
+        break
+      case 'delete':
+        deleteSelectedElements(true)
+        break
+    }
+    stageRef.current?.focus({ preventScroll: true })
+  }
+
+  const globalShortcutHandlersRef = useRef({
+    onKeyDown: handleWindowKeyDown,
+    onCopy: (event: globalThis.ClipboardEvent) => { copySelectedNodes(event, false) },
+    onPaste: handleWindowPaste,
+  })
+  globalShortcutHandlersRef.current = {
+    onKeyDown: handleWindowKeyDown,
+    onCopy: (event: globalThis.ClipboardEvent) => { copySelectedNodes(event, false) },
+    onPaste: handleWindowPaste,
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => globalShortcutHandlersRef.current.onKeyDown(event)
+    const onCopy = (event: globalThis.ClipboardEvent) => globalShortcutHandlersRef.current.onCopy(event)
+    const onPaste = (event: globalThis.ClipboardEvent) => globalShortcutHandlersRef.current.onPaste(event)
+    const onBlur = () => { preferInternalGraphPaste = false }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('copy', onCopy)
+    window.addEventListener('paste', onPaste)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('copy', onCopy)
+      window.removeEventListener('paste', onPaste)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
   return (
     <div className="canvas-fullscreen" ref={stageRef} inert={returning} tabIndex={0} aria-label="画布编辑器"
-      onKeyDown={handleCanvasKey} onCopy={copyNodes} onPaste={pasteIntoCanvas}
+      data-erasing={eraserTrail ? 'true' : undefined}
+      data-alt-dragging={altDragging ? 'true' : undefined}
       onPointerDownCapture={startCanvasPointer}
+      onMouseDownCapture={event => {
+        if (altDrag.current || (event.altKey && (event.button === 0 || event.button === 2)
+          && event.target instanceof Element && canStartAltDrag(event.target))) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
       onClickCapture={event => {
+        if (suppressAltClick.current) {
+          suppressAltClick.current = false
+          event.preventDefault()
+          event.stopPropagation()
+          return
+        }
         if (imageSelection && event.target instanceof Element && toggleImageSelection(event.target)) {
           event.preventDefault()
           event.stopPropagation()
@@ -5441,15 +6097,23 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       onPointerMove={moveCanvasPointer}
       onPointerUp={finishCanvasPointer} onPointerCancel={cancelCanvasPointer}
       onLostPointerCapture={(event) => {
-        if (event.target === event.currentTarget) altDrag.current = null
+        if (event.target === event.currentTarget) {
+          altDrag.current = null
+          setAltDragging(false)
+          if (eraser.current) {
+            eraser.current = null
+            setEraserTrail(null)
+          }
+        }
       }}
       onContextMenuCapture={(event) => {
-        if (event.button === 2 && suppressCopyContextMenu.current) {
+        if (suppressCopyContextMenu.current || eraser.current) {
           suppressCopyContextMenu.current = false
           event.preventDefault()
           event.stopPropagation()
-        } else if (event.ctrlKey) {
+        } else if (event.ctrlKey || event.metaKey) {
           event.preventDefault()
+          event.stopPropagation()
         }
       }}>
       {imageSelection && <div className="canvas-image-pick-toolbar">
@@ -5610,7 +6274,12 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           />
         )}
         {showShortcuts && (
-          <CanvasShortcuts panelRef={shortcutRef} id={shortcutId} onClose={closeShortcuts} />
+          <CanvasShortcuts
+            panelRef={shortcutRef}
+            id={shortcutId}
+            onClose={closeShortcuts}
+            onTrigger={triggerShortcutAction}
+          />
         )}
         {showFavorites && <CanvasAssetLibrary panelRef={favoritesRef} actionsRef={favoritesActions} id={favoritesId}
           onClose={closeFavorites} onInsert={insertAsset} dragOver={dragOverLibrary} />}
@@ -5636,7 +6305,8 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       <div
         className="canvas-stage-full"
         onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).classList.contains('react-flow__pane')) {
+          const target = e.target as HTMLElement
+          if (target.classList.contains('react-flow__pane') || target.classList.contains('react-flow__renderer')) {
             showNodePicker({ x: e.clientX, y: e.clientY })
           }
         }}
@@ -5661,13 +6331,13 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           edgeTypes={edgeTypes}
           selectionKeyCode={null}
           multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
-          deleteKeyCode={['Delete', 'Backspace']}
+          deleteKeyCode={null}
           edgesReconnectable={false}
           proOptions={{ hideAttribution: true }}
           minZoom={MIN_CANVAS_ZOOM}
           maxZoom={MAX_CANVAS_ZOOM}
           snapToGrid={snapGrid}
-          snapGrid={[16, 16]}
+          snapGrid={[22, 22]}
           zoomOnDoubleClick={false}
           fitView={initialGraph.nodes.length > 0}
           fitViewOptions={{ maxZoom: 1 }}
@@ -5678,7 +6348,43 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
             variant={canvasGridStyle === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots}
             color="var(--canvas-grid-color, #dedede)"
           />
-          {showMap && <MiniMap className="canvas-editor-minimap" zoomable pannable position="bottom-left" />}
+          <CanvasAlignmentGuides lines={alignmentLines} />
+          <CanvasNavDock
+            dockRef={bottomToolbar}
+            prefs={navPrefs}
+            minZoom={MIN_CANVAS_ZOOM}
+            maxZoom={MAX_CANVAS_ZOOM}
+            selectedCount={nodes.filter((n) => n.selected && !n.parentId).length}
+            networkOpen={networkOpen}
+            networkTone={
+              (() => {
+                const ready = providers.filter((p) => (p.transport === 'http' && p.hasKey) || p.transport !== 'http')
+                if (ready.length === 0) return 'idle'
+                const vals = Object.values(networkProbes)
+                if (vals.length > 0 && vals.some((v) => v.status === 'warn')) return 'warn'
+                return 'ok'
+              })()
+            }
+            networkTitle={
+              (() => {
+                const ready = providers.filter((p) => (p.transport === 'http' && p.hasKey) || p.transport !== 'http')
+                if (ready.length === 0) return '未配置可用服务（点击打开网络监测）'
+                const vals = Object.values(networkProbes)
+                const warn = vals.some((v) => v.status === 'warn')
+                return `${warn ? '部分服务异常' : '服务正常'} · ${ready[0].name}（点击打开网络监测）`
+              })()
+            }
+            onTogglePref={toggleNavPref}
+            onFitView={() => void reactFlow.fitView({ padding: 0.14, duration: 260, maxZoom: 1 })}
+            onTidySelected={tidyNodes}
+            onToggleNetwork={() => {
+              setNetworkOpen((v) => {
+                const next = !v
+                if (next && Object.keys(networkProbes).length === 0) void runNetworkProbe()
+                return next
+              })
+            }}
+          />
           {groupMembers.length >= 2 && !selectionBox && (
             <CanvasSelectionOverlay
               nodes={groupMembers}
@@ -5702,81 +6408,15 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
           )}
         </ReactFlow>
 
-        {/* 左下角：整理选中 + 缩放控制条 */}
-        <div className="minimap-dock" ref={bottomToolbar}>
-          <div className="dock-bar">
-            <button
-              type="button"
-              title="撤销"
-              aria-label="撤销"
-              disabled={!canUndo}
-              onClick={undo}
-            >
-              ↶
-            </button>
-            <button type="button" title="重做" aria-label="重做" disabled={!canRedo} onClick={redo}>↷</button>
-            {groupMembers.length >= 2 && <button type="button" title="组合选中节点" aria-label="组合选中节点" onClick={() => groupImages(false)}>⊞</button>}
-            {selectedGroups.length > 0 && <button type="button" title="解散选中分组" aria-label="解散选中分组" onClick={ungroupImages}>⊟</button>}
-            <button
-              type="button"
-              aria-label="添加节点"
-              title="添加节点"
-              onClick={() => showNodePicker()}
-            >
-              ☰
-            </button>
-            <button
-              type="button"
-              aria-label="跟随下游节点"
-              aria-pressed={followDownstream}
-              className={followDownstream ? 'is-toggle-on' : ''}
-              title="跟随：拖动节点时下游连线节点同步移动"
-              onClick={() => setFollowDownstream((v) => !v)}
-            >
-              <IconLink size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="网格吸附"
-              aria-pressed={snapGrid}
-              className={snapGrid ? 'is-toggle-on' : ''}
-              title="吸附：拖动节点时自动对齐 16px 网格"
-              onClick={() => setSnapGrid((v) => !v)}
-            >
-              <IconTarget size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="整理节点"
-              title="整理节点"
-              onClick={tidyNodes}
-            >
-              <IconLayers size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="适配屏幕"
-              title="适配屏幕"
-              onClick={() => void reactFlow.fitView({ duration: 250, maxZoom: 1 })}
-            >
-              ⛶
-            </button>
-            <CanvasZoomControls />
-            <button type="button" aria-label="显示小地图" aria-pressed={showMap}
-              onClick={() => setShowMap((visible) => !visible)}>◉</button>
-            <button
-              type="button"
-              aria-label="服务状态监测"
-              aria-expanded={networkOpen}
-              className={networkOpen ? 'is-toggle-on' : ''}
-              title="查看已配置 API 与模型健康状态"
-              onClick={() => setNetworkOpen((v) => !v)}
-            >
-              <IconSparkle size={14} />
-            </button>
-          </div>
-        </div>
-        {networkOpen && <CanvasNetworkPopover onClose={() => setNetworkOpen(false)} />}
+        {networkOpen && (
+          <CanvasNetworkPopover
+            aboveMap={showMap}
+            probes={networkProbes}
+            probing={networkProbing}
+            onProbeAll={() => void runNetworkProbe()}
+            onClose={() => setNetworkOpen(false)}
+          />
+        )}
 
         {/* 右下角：绿色小美精灵悬浮球（打开画布 Agent 助手） */}
         <button
@@ -5811,13 +6451,14 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
                 x: window.innerWidth * 0.45,
                 y: window.innerHeight * 0.45,
               })
+              const pos = resolveAutoAvoid(center, { width: 320, height: 220 }, graphRef.current.nodes)
               recordEdit()
               setNodes((curr) => [
                 ...curr.map((n) => (n.selected ? { ...n, selected: false } : n)),
                 {
                   id: `prompt-${Date.now()}`,
                   type: 'promptNode',
-                  position: center,
+                  position: pos,
                   selected: true,
                   data: { text: body, title },
                 },
@@ -5828,6 +6469,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
                 x: window.innerWidth * 0.48,
                 y: window.innerHeight * 0.48,
               })
+              const pos = resolveAutoAvoid(center, { width: 360, height: 280 }, graphRef.current.nodes)
               const imgProvider = providers.find(supportsImageTasks)
               recordEdit()
               setNodes((curr) => [
@@ -5835,7 +6477,7 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
                 {
                   id: `paint-${Date.now()}`,
                   type: 'paintNode',
-                  position: center,
+                  position: pos,
                   selected: true,
                   data: {
                     prompt,
@@ -5855,6 +6497,32 @@ function CanvasStageInner({ canvas, initialGraph, onBack }: {
       {selectionBox && <div className="canvas-gesture-selection" style={{
         left: selectionBox.x, top: selectionBox.y, width: selectionBox.width, height: selectionBox.height,
       }} />}
+      {eraserTrail && eraserTrail.points.length > 0 && (() => {
+        const polylinePoints = eraserTrail.points.map((pt) => `${pt.x},${pt.y}`).join(' ')
+        const tip = eraserTrail.points[eraserTrail.points.length - 1]
+        const hitCount = eraserTrail.hitIds.length
+        return (
+          <div className="canvas-eraser-layer" aria-hidden="true">
+            <svg className="canvas-eraser-svg">
+              {eraserTrail.points.length >= 2 && (
+                <>
+                  <polyline className="canvas-eraser-glow" points={polylinePoints} />
+                  <polyline className="canvas-eraser-line" points={polylinePoints} />
+                </>
+              )}
+              <circle className="canvas-eraser-tip" cx={tip.x} cy={tip.y} r={4.5} />
+            </svg>
+            {hitCount > 0 && (
+              <span
+                className="canvas-eraser-badge"
+                style={{ transform: `translate3d(${tip.x + 14}px, ${tip.y - 12}px, 0)` }}
+              >
+                断开 {hitCount} 条连线
+              </span>
+            )}
+          </div>
+        )
+      })()}
       <div ref={dragPreviewRef} className="canvas-asset-drag-preview" style={{ left: 0, top: 0 }} hidden>
         <IconImage size={16} /> 图片
       </div>

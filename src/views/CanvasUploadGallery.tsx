@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
+import { Handle, Position, useStore, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
 import { api } from '../api'
 import { IconCanvas, IconFilm, IconImageTool, IconLayers, IconPlus, IconTrash, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
@@ -7,10 +7,11 @@ import { CanvasDocumentIcon, CanvasDocumentText } from './CanvasDocumentCard'
 import { CloneRunBadge } from './CanvasCloneRun'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { CanvasNodeResize } from './CanvasNodeResize'
+import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeDialogFrame, NodeError, NodeImage, NodeMedia } from './CanvasNodeTools'
 import type { UploadNodeData } from './CanvasView'
 import { GROUP_IMAGE_SIZE } from './canvasGraph'
-import { DEFAULT_COMPOSER_INSETS, useFloatingNodeMetrics, useNodeAction } from './canvasNodeData'
+import { useNodeAction } from './canvasNodeData'
 import { canvasFileKind, canvasPorts, fileName, type CanvasUploadItem } from './canvasNodePorts'
 
 const GALLERY_LAYOUTS = { grid: '宫格排列', horizontal: '水平排列', vertical: '垂直排列' } as const
@@ -99,6 +100,14 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
         if (!showVideo) onSelect(false)
         setPlaying(!showVideo)
       }}>{showVideo ? <IconX size={14} /> : <span className="canvas-upload-play-symbol" aria-hidden="true" />}</button>}
+    {onPreview && kind === 'image' && <button type="button"
+      className={`canvas-uploaded-preview-btn nodrag nopan${onRemove ? ' has-delete' : ''}`}
+      title="放大预览" aria-label={`放大预览 ${item.label}`} aria-haspopup="dialog"
+      onClick={event => {
+        event.stopPropagation()
+        onSelect(false)
+        onPreview()
+      }}><IconImageTool tool="expand" size={12} /></button>}
     {onReplace && <button type="button" className="canvas-uploaded-delete canvas-clone-tile-replace nodrag nopan"
       title="替换" aria-label={`替换 ${item.label}`} onClick={event => {
         event.stopPropagation()
@@ -112,12 +121,9 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
   </div>
 })
 
-function GalleryToolbarOverlay({ id, data, dragging, defaultWidth, defaultHeight, layout, paths, action, mixed, hasImages, onAppend, onReplace, onPreview }: {
+function GalleryToolbarOverlay({ id, data, layout, paths, action, mixed, hasImages, onAppend, onReplace, onPreview }: {
   id: string
   data: UploadNodeData
-  dragging?: boolean
-  defaultWidth: number
-  defaultHeight: number
   layout: keyof typeof GALLERY_LAYOUTS
   paths: string[]
   action: ReturnType<typeof useNodeAction>
@@ -128,48 +134,21 @@ function GalleryToolbarOverlay({ id, data, dragging, defaultWidth, defaultHeight
   onPreview?: () => void
 }) {
   const details = useRef<HTMLDetailsElement>(null)
-  const toolbar = useRef<HTMLDivElement>(null)
   const [toolbarFolded, setToolbarFolded] = useState(false)
-  const [toolbarHeight, setToolbarHeight] = useState(34)
+  const zoom = useStore(state => state.transform[2])
+  const safeZoom = Math.max(0.25, zoom)
   const clone = Boolean(data.cloneResult)
   const folded = !!data.uploadFolded
   const showGroupActions = !folded && !toolbarFolded
-  const {
-    viewportX, viewportY, zoom, stageWidth, stageHeight,
-    positionAbsoluteX, positionAbsoluteY, measuredWidth, measuredHeight,
-  } = useFloatingNodeMetrics(id, dragging)
-  const width = data.cardSized && !folded ? measuredWidth ?? defaultWidth : defaultWidth
-  const viewport = data.composerInsets ?? DEFAULT_COMPOSER_INSETS
-  const desiredWidth = folded ? 212 : toolbarFolded ? 30 : clone ? 634 : mixed ? 560 : 520
-  const toolbarWidth = Math.max(0, Math.min(desiredWidth, (stageWidth - viewport.right - 12) / zoom))
-  const x = positionAbsoluteX * zoom + viewportX
-  const y = positionAbsoluteY * zoom + viewportY
-  const toolbarX = Math.max(12, Math.min(x + (width - toolbarWidth) * zoom / 2, stageWidth - viewport.right - toolbarWidth * zoom))
-  let toolbarY = Math.max(viewport.top, y - 64 * zoom)
-  if (clone) {
-    const height = data.cardSized && !folded ? measuredHeight ?? defaultHeight : defaultHeight
-    const barHeight = toolbarHeight * zoom
-    const above = y - (folded ? 12 : 36) * zoom - barHeight
-    const below = y + (height + 8) * zoom
-    const lowerLimit = stageHeight - viewport.bottom
-    const roomAbove = above + barHeight - viewport.top
-    const roomBelow = lowerLimit - below
-    const placeAbove = roomAbove >= barHeight || (roomBelow < barHeight && roomAbove >= roomBelow)
-    toolbarY = Math.max(viewport.top, Math.min(placeAbove ? above : below, lowerLimit - barHeight))
-  }
+  const gapPx = clone && !folded ? 34 : 12
 
-  useLayoutEffect(() => {
-    const element = toolbar.current
-    if (!clone || !element) return
-    const measure = () => setToolbarHeight(element.offsetHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [clone])
-
-  return <div ref={toolbar} className={`canvas-upload-gallery-bar nodrag nopan${toolbarFolded && !folded ? ' is-compact' : ''}`} role="group" aria-label={mixed ? '素材操作' : '多图操作'}
-    style={{ width: toolbarWidth, left: (toolbarX - x) / zoom, top: (toolbarY - y) / zoom }}>
+  return <div className={`canvas-upload-gallery-bar nodrag nopan${toolbarFolded && !folded ? ' is-compact' : ''}`} role="group" aria-label={mixed ? '素材操作' : '多图操作'}
+    style={{
+      left: '50%',
+      bottom: `calc(100% + ${gapPx / safeZoom}px)`,
+      transform: `translateX(-50%) scale(${1 / safeZoom})`,
+      transformOrigin: 'bottom center',
+    }}>
     {showGroupActions && <>
       <details ref={details}>
         <summary><IconCanvas size={14} />整理</summary>
@@ -212,12 +191,14 @@ function GalleryToolbarOverlay({ id, data, dragging, defaultWidth, defaultHeight
   </div>
 }
 
-export function CanvasUploadGallery({ id, data, selected, dragging, items, onPreviewImage }:
+export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage }:
   NodeProps<Node<UploadNodeData>> & { items: CanvasUploadItem[]; onPreviewImage?: (path: string) => void }) {
   const action = useNodeAction()
   const previewDialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState<CanvasUploadItem>()
   const updateNodeInternals = useUpdateNodeInternals()
+  const zoom = useStore(state => state.transform[2])
+  const safeZoom = Math.max(0.25, zoom)
   const paths = items.map(item => item.path)
   const selection = (data.uploadSelection ?? [items[0].path]).filter(path => paths.includes(path))
   const folded = !!data.uploadFolded
@@ -299,7 +280,18 @@ export function CanvasUploadGallery({ id, data, selected, dragging, items, onPre
         </span></div>)}
       <UploadGalleryTile key={cover.path} item={cover} index={0} count={0} showSize={mixed} onSelect={() =>
         data.onManageUploads?.(id, { uploadFolded: false })} />
-      {!clone && <div className="canvas-upload-stack-bar nodrag nopan">
+      {!clone && <div className="canvas-upload-stack-bar nodrag nopan"
+        style={mixed ? {
+          left: '50%',
+          bottom: `calc(100% + ${10 / safeZoom}px)`,
+          transform: `translateX(-50%) scale(${1 / safeZoom})`,
+          transformOrigin: 'bottom center',
+        } : {
+          left: '50%',
+          top: 22 / safeZoom,
+          transform: `translateX(-50%) scale(${1 / safeZoom})`,
+          transformOrigin: 'top center',
+        }}>
         <button type="button" aria-expanded={false} onClick={() => data.onManageUploads?.(id, { uploadFolded: false })}>
           <IconLayers size={13} />取消折叠
         </button>
@@ -324,8 +316,8 @@ export function CanvasUploadGallery({ id, data, selected, dragging, items, onPre
           onReplace={selected && clone && canvasFileKind(item.path) === 'image' ? () => replace(item) : undefined}
           onPreview={canvasFileKind(item.path) === 'image' ? onPreviewImage && (() => onPreviewImage(item.path)) : () => openPreview(item)} />)}
       </div>}
-    {(selected && !folded || Boolean(clone) && folded) && <GalleryToolbarOverlay id={id} data={data} dragging={dragging}
-      defaultWidth={defaultWidth} defaultHeight={defaultHeight} layout={layout} paths={paths} action={action} mixed={mixed} hasImages={outputs.includes('image')}
+    {(selected && !folded || Boolean(clone) && folded) && <GalleryToolbarOverlay id={id} data={data}
+      layout={layout} paths={paths} action={action} mixed={mixed} hasImages={outputs.includes('image')}
       onAppend={append} onReplace={() => replace(active)} onPreview={activeKind === 'file' || activeKind === 'audio' ? () => openPreview(active) : undefined} />}
     {action.error && <div className="canvas-upload-bundle-error"><NodeError error={action.error} /></div>}
     {outputs.map((output, index) => {
@@ -334,12 +326,12 @@ export function CanvasUploadGallery({ id, data, selected, dragging, items, onPre
       return <Handle key={output} id={output} type="source" position={Position.Right} title={`输出${label}`}
         style={outputs.length === 1 ? undefined : { top: `${(index + 1) / (outputs.length + 1) * 100}%` }}
         className={showShortcut ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-        {showShortcut && <button type="button" className="canvas-output-add nodrag nopan" aria-label={`从${label}添加下游节点`}
+        {showShortcut && <CanvasMagneticAddButton ariaLabel={`从${label}添加下游节点`}
           onClick={event => {
             event.stopPropagation()
             const point = event.currentTarget.getBoundingClientRect()
             data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2, output)
-          }}>+</button>}
+          }} />}
       </Handle>
     })}
     {preview && <NodeDialogFrame key={preview.path} dialog={previewDialog} title={preview.label} closeIcon className="canvas-document-dialog"

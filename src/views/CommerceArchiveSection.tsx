@@ -199,7 +199,7 @@ export function CommerceArchiveSection({
       pushToast({
         title: items.length > 0 ? `已采集${label} ${items.length} 条` : `页面暂未加载出更多${label}`,
         body: items.length > 0 ? '点击卡片即可预览正文或一键交给小美诊断' : '可在左侧点开评价/问大家区域后再点一次采集',
-        tone: 'success',
+        tone: items.length > 0 ? 'success' : 'error',
       })
     } catch (err) {
       pushToast({ title: `采集${label}失败`, body: String(err), tone: 'error' })
@@ -646,18 +646,45 @@ export function CommerceArchiveSection({
                     </button>
                   )}
                   {(previewKey === 'reviews' || previewKey === 'qa') && (
-                    <button
-                      type="button"
-                      className="cxm-mini-btn is-accent"
-                      onClick={() =>
-                        onQuickAnalyze(
-                          `请结合当前商品采集到的${previewKey === 'reviews' ? '用户评价' : '问大家'}正文，总结核心买家痛点、关注点和转化优化建议。`,
-                          ['basic', previewKey === 'reviews' ? 'reviews' : 'qa'],
-                        )
-                      }
-                    >
-                      交给小美分析
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="cxm-mini-btn"
+                        disabled={collectingKind === previewKey}
+                        onClick={() => void handleCollectFeedback(previewKey)}
+                      >
+                        {collectingKind === previewKey ? '采集中…' : '重新采集'}
+                      </button>
+                      <button
+                        type="button"
+                        className="cxm-mini-btn"
+                        disabled={downloadingKey !== null || (previewKey === 'reviews' ? reviewCount : qaCount) === 0}
+                        onClick={() => {
+                          const isReviews = previewKey === 'reviews'
+                          const lines = isReviews ? (snap?.reviews ?? []) : (snap?.qa ?? [])
+                          void handleDownload(previewKey, isReviews ? '用户评价' : '问大家', {
+                            folderName: folderLabel,
+                            kind: 'feedback',
+                            prefix: isReviews ? '用户评价' : '问大家',
+                            textContent: lines.map((line, i) => `${i + 1}. ${line}`).join('\n'),
+                          })
+                        }}
+                      >
+                        导出正文
+                      </button>
+                      <button
+                        type="button"
+                        className="cxm-mini-btn is-accent"
+                        onClick={() =>
+                          onQuickAnalyze(
+                            `请结合当前商品采集到的${previewKey === 'reviews' ? '用户评价' : '问大家'}正文，总结核心买家痛点、关注点和转化优化建议。`,
+                            ['basic', previewKey === 'reviews' ? 'reviews' : 'qa'],
+                          )
+                        }
+                      >
+                        交给小美分析
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"

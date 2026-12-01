@@ -541,6 +541,7 @@ function ProviderForm({
   const [verifying, setVerifying] = useState(false)
   const [modelError, setModelError] = useState('')
   const [candidates, setCandidates] = useState<DiscoveredModel[]>([])
+  const [candidateKindOverrides, setCandidateKindOverrides] = useState<Record<string, ModelKind>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
   const isHttp = !provider || provider.transport === 'http'
   const addressChanged = provider && address.trim() !== provider.baseUrl
@@ -576,9 +577,8 @@ function ProviderForm({
     }
   }
 
-  function save(event: FormEvent) {
-    event.preventDefault()
-    if (busy || pickerOpen) return
+  function submitSave(closePickerAfter = false) {
+    if (busy) return
     const modelIds = [...new Set(modelRows.map(({ id }) => id.trim()).filter(Boolean))]
     const modelKinds = Object.fromEntries(modelRows.filter(({ id }) => id.trim()).map(({ id, kind }) => [id.trim(), kind]))
     setSaveStatus('saving')
@@ -597,20 +597,39 @@ function ProviderForm({
         }
         setName(saved.name)
         setAddress(saved.baseUrl)
-        setModelRows(saved.models.map((id, key) => ({ key, id, kind: saved.modelKinds[id] ?? 'other' })))
+        const nextRows = saved.models.map((id, key) => ({ key, id, kind: saved.modelKinds[id] ?? 'other' }))
+        setModelRows(nextRows)
         nextModelKey.current = saved.models.length
+        if (!nextRows.some((row) => row.kind === modelKind)) {
+          const firstPopulated = modelGroups.find(([kind]) => nextRows.some((row) => row.kind === kind))?.[0]
+          if (firstPopulated) setModelKind(firstPopulated)
+        }
+        if (closePickerAfter) {
+          setPickerOpen(false)
+          setFeedback(`已保存 ${saved.models.length} 个模型配置。`)
+        }
       }
     })
   }
 
+  function save(event: FormEvent) {
+    event.preventDefault()
+    submitSave(false)
+  }
+
   function resetDiscovery() {
     setCandidates([])
+    setCandidateKindOverrides({})
+    setPickerOpen(false)
     setModelError('')
   }
 
   async function discover(id: string, verify = false) {
     if (verify) setKeyFeedback('')
-    else resetDiscovery()
+    else {
+      setModelError('')
+      setFeedback('')
+    }
     setDiscovering(!verify)
     setVerifying(verify)
     try {
@@ -621,7 +640,13 @@ function ProviderForm({
           return
         }
         setCandidates(result)
-        if (!result.length) setFeedback(isHttp ? '平台未返回可用模型。' : 'CLI 未返回可用模型。')
+        setCandidateKindOverrides({})
+        if (!result.length) {
+          setPickerOpen(false)
+          setFeedback(isHttp ? '平台未返回可用模型。' : 'CLI 未返回可用模型。')
+        } else {
+          setPickerOpen(true)
+        }
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -676,6 +701,44 @@ function ProviderForm({
 
   function editRow(key: number, changes: Partial<DiscoveredModel>) {
     setModelRows((current) => current.map((row) => row.key === key ? { ...row, ...changes } : row))
+  }
+
+  const effectiveCandidates = candidates.map((entry) => {
+    const existingRow = modelRows.find((row) => row.id.trim() === entry.id)
+    const kind = existingRow?.kind ?? candidateKindOverrides[entry.id] ?? entry.kind
+    return { ...entry, kind }
+  })
+
+  function toggleDiscoveredModel(entry: DiscoveredModel, enabled: boolean) {
+    setModelRows((current) => {
+      if (enabled) {
+        if (current.some((row) => row.id.trim() === entry.id)) return current
+        return [...current, { ...entry, key: nextModelKey.current++ }]
+      }
+      return current.filter((row) => row.id.trim() !== entry.id)
+    })
+  }
+
+  function batchToggleDiscovered(entries: DiscoveredModel[], enabled: boolean) {
+    if (!entries.length) return
+    const idSet = new Set(entries.map((entry) => entry.id))
+    setModelRows((current) => {
+      if (enabled) {
+        const existingIds = new Set(current.map((row) => row.id.trim()))
+        const additions = entries
+          .filter((entry) => !existingIds.has(entry.id))
+          .map((entry) => ({ ...entry, key: nextModelKey.current++ }))
+        return additions.length ? [...current, ...additions] : current
+      }
+      return current.filter((row) => !idSet.has(row.id.trim()))
+    })
+  }
+
+  function changeDiscoveredKind(id: string, kind: ModelKind) {
+    setCandidateKindOverrides((current) => ({ ...current, [id]: kind }))
+    setModelRows((current) =>
+      current.map((row) => (row.id.trim() === id ? { ...row, kind } : row)),
+    )
   }
 
   return (
@@ -849,34 +912,53 @@ function ProviderForm({
           )}
         </section>
 
-        <section>
+        <section className="api-models-card">
           <div className="row between api-model-actions">
-            <h3>模型列表</h3>
+            <div className="api-model-heading-group">
+              <h3>模型列表</h3>
+              <span className="api-model-total-pill">已启用 {modelRows.filter((row) => row.id.trim()).length} 个</span>
+            </div>
             {provider && (
               <div className="row">
                 <button
                   type="button"
-                  className="api-button"
+                  className={`api-button${candidates.length === 0 ? ' api-button-accent' : ''}`}
                   disabled={busy || Boolean(addressChanged) || (isHttp && !provider.hasKey)}
                   onClick={() => void discover(provider.id)}
                 >
-                  <SettingsIcon name="download" /> {discovering ? '拉取中…' : '拉取模型'}
+                  <SettingsIcon name="download" /> {discovering ? '拉取中…' : candidates.length ? '重新拉取' : '拉取模型'}
                 </button>
-                <button
-                  type="button"
-                  className={`api-button${candidates.length && !addressChanged ? ' api-button-accent' : ''}`}
-                  disabled={busy || Boolean(addressChanged) || candidates.length === 0}
-                  onClick={() => setPickerOpen(true)}
-                >
-                  <SettingsIcon name="list" /> 选择模型
-                </button>
+                {candidates.length > 0 && !addressChanged && (
+                  <button
+                    type="button"
+                    className={`api-button${pickerOpen ? ' api-button-accent' : ''}`}
+                    aria-expanded={pickerOpen}
+                    disabled={busy}
+                    onClick={() => setPickerOpen((open) => !open)}
+                  >
+                    <SettingsIcon name="list" /> {pickerOpen ? '收起拉取清单' : `选择模型 (${candidates.length})`}
+                  </button>
+                )}
               </div>
             )}
           </div>
           {modelError && <small className="api-model-error" role="alert">{modelError}</small>}
-          {(feedback || (candidates.length > 0 && !addressChanged)) && (
-            <small role="status">{feedback || `已拉取 ${candidates.length} 个模型`}</small>
+          {feedback && <small className="api-model-feedback" role="status">{feedback}</small>}
+
+          {pickerOpen && candidates.length > 0 && !addressChanged && (
+            <DiscoveredModelDrawer
+              candidates={effectiveCandidates}
+              enabledIds={new Set(modelRows.map(({ id }) => id.trim()).filter(Boolean))}
+              dirty={dirty}
+              busy={busy}
+              onToggle={toggleDiscoveredModel}
+              onBatchToggle={batchToggleDiscovered}
+              onChangeKind={changeDiscoveredKind}
+              onSaveAndClose={() => submitSave(true)}
+              onClose={() => setPickerOpen(false)}
+            />
           )}
+
           <div className="api-model-controls row between">
             <div className="api-model-kinds" role="group" aria-label="按模型类型查看">
               {modelGroups.map(([kind, label]) => (
@@ -894,7 +976,32 @@ function ProviderForm({
             </button>
           </div>
           <div className="api-model-list" role="group" aria-label={modelLabel}>
-            {visibleModels.length === 0 && <p className="api-model-empty">暂无{modelLabel}</p>}
+            {visibleModels.length === 0 && (
+              <div className="api-model-empty-box">
+                <p className="api-model-empty">暂无{modelLabel}</p>
+                {provider && !addressChanged && (
+                  <div className="api-model-empty-actions">
+                    {candidates.length > 0 ? (
+                      <button type="button" className="api-button api-button-accent" disabled={busy}
+                        onClick={() => setPickerOpen(true)}>
+                        <SettingsIcon name="list" /> 从已拉取的 {candidates.length} 个模型中勾选
+                      </button>
+                    ) : (
+                      <button type="button" className="api-button" disabled={busy || (isHttp && !provider.hasKey)}
+                        onClick={() => void discover(provider.id)}>
+                        <SettingsIcon name="download" /> 立即拉取平台模型
+                      </button>
+                    )}
+                    <button type="button" className="api-button" disabled={busy} onClick={() => {
+                      focusModelKey.current = nextModelKey.current
+                      addRows([{ id: '', kind: modelKind }])
+                    }}>
+                      <SettingsIcon name="plus" /> 手动输入模型 ID
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             {visibleModels.map((row, index) => (
               <div className="api-model-row" key={row.key}>
                 <input aria-label={`${modelLabel} ${index + 1} 的模型 ID`} placeholder="输入模型 ID" value={row.id}
@@ -923,22 +1030,6 @@ function ProviderForm({
           </div>
         </section>
       </div>
-      {pickerOpen && (
-        <ModelPicker
-          candidates={candidates}
-          existing={modelRows.map(({ id }) => id.trim())}
-          onClose={() => setPickerOpen(false)}
-          onAdd={(selected) => {
-            const ids = new Set(selected)
-            const added = candidates.filter(({ id }) => ids.has(id))
-            addRows(added)
-            if (added.length && !added.some(({ kind }) => kind === modelKind)) setModelKind(added[0].kind)
-            setFeedback(added.length === 1
-              ? `已添加 ${added[0].id}，请保存更改。`
-              : `已添加 ${added.length} 个模型，请保存更改。`)
-          }}
-        />
-      )}
     </form>
   )
 }
@@ -950,94 +1041,200 @@ const modelGroups = [
   ['other', '其他模型'],
 ] as const
 
-function ModelPicker({
+type PickerFilter = 'all' | 'enabled' | ModelKind
+
+function DiscoveredModelDrawer({
   candidates,
-  existing,
-  onAdd,
+  enabledIds,
+  dirty,
+  busy,
+  onToggle,
+  onBatchToggle,
+  onChangeKind,
+  onSaveAndClose,
   onClose,
 }: {
   candidates: DiscoveredModel[]
-  existing: string[]
-  onAdd: (selected: string[]) => void
+  enabledIds: Set<string>
+  dirty: boolean
+  busy: boolean
+  onToggle: (model: DiscoveredModel, enabled: boolean) => void
+  onBatchToggle: (models: DiscoveredModel[], enabled: boolean) => void
+  onChangeKind: (id: string, kind: ModelKind) => void
+  onSaveAndClose: () => void
   onClose: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState(new Set<string>())
-  const added = new Set(existing)
-  const filtered = candidates.filter((model) => model.id.toLowerCase().includes(query.trim().toLowerCase()))
+  const [kindFilter, setKindFilter] = useState<PickerFilter>('all')
+  const keyword = query.trim().toLowerCase()
 
-  useEffect(() => {
-    dialog.current?.showModal()
-  }, [])
+  const searchMatched = keyword
+    ? candidates.filter((model) => model.id.toLowerCase().includes(keyword))
+    : candidates
 
-  function toggle(id: string, checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (checked) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }
+  const filtered = searchMatched.filter((model) => {
+    if (kindFilter === 'all') return true
+    if (kindFilter === 'enabled') return enabledIds.has(model.id)
+    return model.kind === kindFilter
+  })
+
+  const enabledInCandidates = candidates.filter((model) => enabledIds.has(model.id)).length
+  const visibleEnabledCount = filtered.filter((model) => enabledIds.has(model.id)).length
+  const allVisibleEnabled = filtered.length > 0 && visibleEnabledCount === filtered.length
+
+  const filterTabs: { id: PickerFilter; label: string; count: number }[] = [
+    { id: 'all', label: '全部', count: searchMatched.length },
+    ...modelGroups.map(([kind, label]) => ({
+      id: kind as PickerFilter,
+      label: label.replace('模型', ''),
+      count: searchMatched.filter((model) => model.kind === kind).length,
+    })),
+    { id: 'enabled', label: '已勾选', count: searchMatched.filter((model) => enabledIds.has(model.id)).length },
+  ]
 
   return (
-    <dialog ref={dialog} className="api-model-picker" aria-labelledby="api-model-picker-title" onClose={onClose}>
-      <div className="api-model-picker-content">
-        <h3 id="api-model-picker-title">选择模型</h3>
-        <input
-          autoFocus
-          type="search"
-          aria-label="搜索模型"
-          placeholder="搜索模型 ID"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.preventDefault()
-          }}
-        />
-        <div className="api-model-picker-list">
-          {filtered.length === 0 && <p>没有匹配的模型。</p>}
-          {modelGroups.map(([kind, label]) => {
-            const group = filtered.filter((model) => model.kind === kind)
-            if (!group.length) return null
-            return (
-              <fieldset key={kind}>
-                <legend>{label} · {group.length}</legend>
-                {group.map(({ id }) => (
-                  <label key={id} className="api-model-option">
-                    <input
-                      type="checkbox"
-                      checked={added.has(id) || selected.has(id)}
-                      disabled={added.has(id)}
-                      onChange={(event) => toggle(id, event.target.checked)}
-                    />
-                    <span>{id}</span>
-                    {added.has(id) && <small>已添加</small>}
-                  </label>
-                ))}
-              </fieldset>
-            )
-          })}
+    <div className="api-discovered-panel" role="region" aria-label="平台已拉取模型选择">
+      <div className="api-discovered-head">
+        <div className="api-discovered-title">
+          <strong>已拉取 {candidates.length} 个平台模型</strong>
+          <small>勾选即可启用或移出，右侧可直接调整分类</small>
         </div>
-        <footer className="row between">
-          <small aria-live="polite">已选 {selected.size} 个</small>
-          <div className="row">
-            <button type="button" className="api-button" onClick={onClose}>取消</button>
-            <button
-              type="button"
-              className="api-button api-button-primary"
-              disabled={selected.size === 0}
-              onClick={() => {
-                onAdd(candidates.filter(({ id }) => selected.has(id)).map(({ id }) => id))
-                onClose()
-              }}
-            >
-              添加所选模型
-            </button>
-          </div>
-        </footer>
+        <div className="api-discovered-head-actions">
+          <button
+            type="button"
+            className="api-button api-mini-btn"
+            disabled={busy || filtered.length === 0}
+            onClick={() => onBatchToggle(filtered, !allVisibleEnabled)}
+          >
+            {allVisibleEnabled ? '取消当前全部' : `全选当前 (${filtered.length})`}
+          </button>
+          <button type="button" className="api-button api-mini-btn" disabled={busy} onClick={onClose}>
+            收起
+          </button>
+        </div>
       </div>
-    </dialog>
+
+      <div className="api-discovered-toolbar">
+        <search className="api-discovered-search">
+          <SettingsIcon name="search" />
+          <input
+            autoFocus
+            type="search"
+            aria-label="搜索已拉取模型"
+            placeholder="搜索模型名称，如 gpt-image、claude、seedream…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.preventDefault()
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                if (query) setQuery('')
+                else onClose()
+              }
+            }}
+          />
+          {query && (
+            <button type="button" className="api-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>
+              ×
+            </button>
+          )}
+        </search>
+
+        <div className="api-discovered-tabs" role="group" aria-label="按模型类型筛选">
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={kindFilter === tab.id}
+              onClick={() => setKindFilter(tab.id)}
+            >
+              {tab.label} <span>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="api-discovered-list">
+        {filtered.length === 0 && (
+          <p className="api-discovered-empty">
+            {keyword ? `未找到包含「${query.trim()}」的模型。` : '当前分类下暂无拉取到的模型。'}
+          </p>
+        )}
+        {modelGroups.map(([kind, label]) => {
+          const group = filtered.filter((model) => model.kind === kind)
+          if (!group.length) return null
+          const groupEnabled = group.filter((model) => enabledIds.has(model.id)).length
+          const allGroupEnabled = groupEnabled === group.length
+          return (
+            <div key={kind} className="api-discovered-group">
+              <div className="api-discovered-group-head">
+                <span className="api-discovered-group-name">
+                  <strong>{label}</strong>
+                  <small>{groupEnabled}/{group.length}</small>
+                </span>
+                <button
+                  type="button"
+                  className="api-group-toggle-btn"
+                  disabled={busy}
+                  onClick={() => onBatchToggle(group, !allGroupEnabled)}
+                >
+                  {allGroupEnabled ? '取消本组' : '全选本组'}
+                </button>
+              </div>
+              <div className="api-discovered-items">
+                {group.map((model) => {
+                  const checked = enabledIds.has(model.id)
+                  return (
+                    <div key={model.id} className={`api-discovered-item${checked ? ' is-checked' : ''}`}>
+                      <label className="api-discovered-check">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={busy}
+                          onChange={(event) => onToggle(model, event.target.checked)}
+                        />
+                        <span className="api-discovered-id" title={model.id}>{model.id}</span>
+                      </label>
+                      <select
+                        className="api-discovered-kind-select"
+                        aria-label={`设置 ${model.id} 的模型分类`}
+                        value={model.kind}
+                        disabled={busy}
+                        onChange={(event) => onChangeKind(model.id, event.target.value as ModelKind)}
+                      >
+                        {modelGroups.map(([value, text]) => (
+                          <option key={value} value={value}>{text.replace('模型', '')}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <footer className="api-discovered-footer">
+        <small aria-live="polite">
+          本批已勾选 <strong>{enabledInCandidates}</strong> / {candidates.length} 个模型
+          {dirty ? ' · 有未保存更改' : ''}
+        </small>
+        <div className="row">
+          <button type="button" className="api-button" disabled={busy} onClick={onClose}>
+            仅收起
+          </button>
+          <button
+            type="button"
+            className="api-button api-button-primary"
+            disabled={busy || !dirty}
+            onClick={onSaveAndClose}
+          >
+            保存并收起
+          </button>
+        </div>
+      </footer>
+    </div>
   )
 }
 

@@ -4,47 +4,86 @@ import { IconImage, IconKeyboard, IconTrash, IconX } from '../components/NavIcon
 import { useWorkbench } from '../store'
 import type { Provider, Task, TaskStatus } from '../types'
 
-const shortcuts = [
-  [['Ctrl/Cmd', '5'], '刷新画布'],
-  [['Ctrl/Cmd', 'Enter'], '运行当前节点'],
-  [['Shift'], '按住并拖拽加选节点'],
-  [['Ctrl'], '按住并拖拽减选节点'],
-  [['Ctrl', '鼠标右键'], '按住并拖动擦除连线'],
-  [['Ctrl', 'G'], '合并选中的图片为组'],
-  [['Ctrl', 'Shift', 'G'], '释放选中的分组'],
-  [['Ctrl', 'Z'], '撤销上一步操作'],
-  [['Ctrl', 'Shift', 'Z'], '恢复上一步操作'],
-  [['Ctrl', 'C'], '复制选中的节点'],
-  [['Ctrl', 'V'], '粘贴节点或剪贴板图片'],
-  [['Alt'], 'Alt + 左键拖动：带输入连线复制；Alt + 右键拖动：不带连线复制'],
-  [['A'], '打开/关闭资源库'],
-  [['Z'], '缩小画布视图'],
-  [['双击'], '打开快捷菜单'],
-  [['空白处'], '拖动画布'],
-  [['滚轮'], '缩放画布或预览图片'],
-  [['Del'], '删除选中节点'],
-] as const
+export type CanvasShortcutId =
+  | 'refresh'
+  | 'run'
+  | 'shift_box'
+  | 'ctrl_box'
+  | 'erase_edge'
+  | 'group'
+  | 'ungroup'
+  | 'undo'
+  | 'redo'
+  | 'copy'
+  | 'paste'
+  | 'alt_drag'
+  | 'library'
+  | 'zoom_out'
+  | 'picker'
+  | 'pan'
+  | 'wheel'
+  | 'delete'
 
-export const CanvasShortcuts = memo(function CanvasShortcuts({ panelRef, id, onClose }: {
+type CanvasShortcutItem = {
+  id: CanvasShortcutId
+  keys: readonly string[]
+  action: string
+  gesture?: boolean
+}
+
+const shortcuts: readonly CanvasShortcutItem[] = [
+  { id: 'refresh', keys: ['Ctrl/Cmd', '5'], action: '刷新画布' },
+  { id: 'run', keys: ['Ctrl/Cmd', 'Enter'], action: '运行当前节点' },
+  { id: 'shift_box', keys: ['Shift'], action: '按住并拖拽加选节点', gesture: true },
+  { id: 'ctrl_box', keys: ['Ctrl'], action: '按住并拖拽减选节点', gesture: true },
+  { id: 'erase_edge', keys: ['Ctrl', '鼠标右键'], action: '按住并拖动擦除连线', gesture: true },
+  { id: 'group', keys: ['Ctrl', 'G'], action: '合并选中的图片为组' },
+  { id: 'ungroup', keys: ['Ctrl', 'Shift', 'G'], action: '释放选中的分组' },
+  { id: 'undo', keys: ['Ctrl', 'Z'], action: '撤销上一步操作' },
+  { id: 'redo', keys: ['Ctrl', 'Shift', 'Z'], action: '恢复上一步操作' },
+  { id: 'copy', keys: ['Ctrl', 'C'], action: '复制选中的节点' },
+  { id: 'paste', keys: ['Ctrl', 'V'], action: '粘贴节点或剪贴板图片' },
+  { id: 'alt_drag', keys: ['Alt'], action: 'Alt + 左键拖动：带输入连线复制；Alt + 右键拖动：不带连线复制', gesture: true },
+  { id: 'library', keys: ['A'], action: '打开/关闭资源库' },
+  { id: 'zoom_out', keys: ['Z'], action: '缩小画布视图' },
+  { id: 'picker', keys: ['双击'], action: '打开快捷菜单' },
+  { id: 'pan', keys: ['空白处'], action: '拖动画布', gesture: true },
+  { id: 'wheel', keys: ['滚轮'], action: '缩放画布或预览图片', gesture: true },
+  { id: 'delete', keys: ['Del'], action: '删除选中节点' },
+]
+
+export const CanvasShortcuts = memo(function CanvasShortcuts({ panelRef, id, onClose, onTrigger }: {
   panelRef: RefObject<HTMLElement | null>
   id: string
   onClose: () => void
+  onTrigger?: (shortcut: CanvasShortcutId) => void
 }) {
   return (
     <section ref={panelRef} id={id} className="canvas-shortcuts canvas-toolbar-surface" aria-labelledby={`${id}-title`}>
       <header className="canvas-panel-header">
-        <h2 id={`${id}-title`}><IconKeyboard /> 快捷键</h2>
+        <div className="canvas-shortcuts-heading">
+          <h2 id={`${id}-title`}><IconKeyboard /> 快捷键</h2>
+          <small>点击条目可直接触发或查看操作说明</small>
+        </div>
         <button type="button" className="btn small canvas-panel-close" aria-label="关闭快捷键" onClick={onClose}><IconX size={15} /></button>
       </header>
       <div className="canvas-panel-scroll">
-        <dl className="canvas-shortcut-list">
-          {shortcuts.map(([keys, action]) => (
-            <div key={action}>
-              <dt>{keys.map((key) => <kbd key={key}>{key}</kbd>)}</dt>
-              <dd title={action}>{action}</dd>
-            </div>
+        <ul className="canvas-shortcut-list">
+          {shortcuts.map(({ id: shortcutId, keys, action, gesture }) => (
+            <li key={shortcutId}>
+              <button
+                type="button"
+                className={`canvas-shortcut-item${gesture ? ' is-gesture' : ''}`}
+                title={action}
+                onClick={() => onTrigger?.(shortcutId)}
+              >
+                <span className="canvas-shortcut-keys">{keys.map((key) => <kbd key={key}>{key}</kbd>)}</span>
+                <span className="canvas-shortcut-action">{action}</span>
+                <span className="canvas-shortcut-hint" aria-hidden="true">{gesture ? '手势' : '执行'}</span>
+              </button>
+            </li>
           ))}
-        </dl>
+        </ul>
       </div>
     </section>
   )

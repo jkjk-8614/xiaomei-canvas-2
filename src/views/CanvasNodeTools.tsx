@@ -6,6 +6,7 @@ import { useWorkbench } from '../store'
 import type { PromptTemplate, Provider } from '../types'
 import { canvasFileKind, fileName, portType } from './canvasNodePorts'
 import { DEFAULT_CAMERA, useNodeAction, type Camera, type Table } from './canvasNodeData'
+import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 
 export type NodePatch = (patch: Record<string, unknown>, undoable?: boolean) => void
 export type ConnectedInputs = Record<string, string[]>
@@ -106,12 +107,12 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
         title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
         style={{ top: (id === 'image' || outputs.length === 1 ? imageOutputTop : undefined) ?? `${(index + 1) / (outputs.length + 1) * 100}%` }}
         className={add ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-        {add && <button type="button" className="canvas-output-add nodrag nopan" aria-label="添加下游节点"
+        {add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
           onClick={event => {
             event.stopPropagation()
             const point = event.currentTarget.getBoundingClientRect()
             add(point.right + 24, point.top + point.height / 2, id)
-          }}>+</button>}
+          }} />}
       </Handle>
     })}
   </>

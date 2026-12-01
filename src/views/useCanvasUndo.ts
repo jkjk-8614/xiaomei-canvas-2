@@ -28,11 +28,12 @@ export function useCanvasUndo(graph: CanvasGraph, restore: (graph: CanvasGraph) 
 
   function move(from: CanvasGraph[], to: CanvasGraph[]) {
     const snapshot = from.pop()
-    if (!snapshot) return
+    if (!snapshot) return false
     lastEdit.current = null
     to.push(graph)
     restore(snapshot)
     sync()
+    return true
   }
 
   return {

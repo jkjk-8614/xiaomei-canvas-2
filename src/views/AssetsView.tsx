@@ -46,10 +46,13 @@ import {
 } from './assetWorkspaceIndex'
 import './AssetHubPanels.css'
 
-const ASSETS_PER_PAGE = 24
+const ASSETS_PER_PAGE = 48
 const COLLECTIONS_KEY = 'xiaomei-asset-smart-collections-v2'
 const META_KEY = 'xiaomei-asset-extra-meta-v1'
 const LIBRARY_IDS_KEY = 'xiaomei-asset-image-library-v1'
+const GRID_DENSITY_KEY = 'xiaomei-asset-grid-density-v1'
+
+type GridDensity = 'small' | 'medium' | 'large'
 
 interface SmartCollection {
   id: string
@@ -146,6 +149,7 @@ function saveJsonStorage(key: string, value: unknown) {
 function AssetCardGrid({
   assets,
   bucket,
+  density,
   selectedId,
   manageMode,
   checkedIds,
@@ -161,6 +165,7 @@ function AssetCardGrid({
 }: {
   assets: Asset[]
   bucket: AssetBucket
+  density: GridDensity
   selectedId: string
   manageMode: boolean
   checkedIds: string[]
@@ -178,17 +183,24 @@ function AssetCardGrid({
 
   useEffect(() => {
     let cancelled = false
-    async function loadThumbnails() {
-      for (const asset of assets) {
-        if (cancelled) return
-        if (detectMediaKind(asset.path || asset.name) !== 'image') continue
+    const imageAssets = assets.filter((asset) => detectMediaKind(asset.path || asset.name) === 'image')
+    let cursor = 0
+    const concurrency = 6
+
+    async function worker() {
+      while (!cancelled) {
+        const currentIndex = cursor++
+        if (currentIndex >= imageAssets.length) return
+        const asset = imageAssets[currentIndex]
         const preview = await api.readAssetPreview(asset.id, true).catch(() => null)
         if (!cancelled && preview) {
           setThumbnails((current) => ({ ...current, [asset.id]: preview.dataUrl }))
         }
       }
     }
-    void loadThumbnails()
+
+    const workers = Array.from({ length: Math.min(concurrency, imageAssets.length) }, () => worker())
+    void Promise.all(workers)
     return () => {
       cancelled = true
     }
@@ -197,7 +209,7 @@ function AssetCardGrid({
   const meta = BUCKET_META[bucket]
 
   return (
-    <div className={`am-card-grid ${bucket === 'generated' ? 'is-four-col' : ''}`}>
+    <div className={`am-card-grid density-${density}`}>
       {showUploadSlot && (
         <button
           type="button"
@@ -205,7 +217,7 @@ function AssetCardGrid({
           onClick={onUpload}
         >
           <span className="am-upload-slot-media">
-            <IconUpload size={26} />
+            <IconUpload size={density === 'small' ? 20 : 22} />
           </span>
           <span className="am-upload-slot-body">
             <strong>{meta.uploadTitle}</strong>
@@ -220,7 +232,7 @@ function AssetCardGrid({
         const mediaKind = detectMediaKind(asset.path || asset.name)
         const thumbUrl = thumbnails[asset.id]
         const projectOrFolder = pathToProjectLabel(asset)
-        const deferClass = index >= 8 ? 'am-card-deferred' : ''
+        const deferClass = index >= 18 ? 'am-card-deferred' : ''
 
         return (
           <article
@@ -254,36 +266,11 @@ function AssetCardGrid({
                     onToggleFavorite(asset)
                   }}
                 >
-                  <IconStar size={13} filled={Boolean(asset.favorite)} />
+                  <IconStar size={12} filled={Boolean(asset.favorite)} />
                 </button>
               )}
 
-              {mediaKind === 'image' ? (
-                thumbUrl ? (
-                  <img src={thumbUrl} alt={asset.name} decoding="async" />
-                ) : (
-                  <span className="am-media-placeholder"><IconImage size={24} /></span>
-                )
-              ) : mediaKind === 'video' ? (
-                <span className="am-media-placeholder is-video">
-                  <span className="am-video-play-circle">▶</span>
-                  <small>视频</small>
-                </span>
-              ) : (
-                <span className="am-media-placeholder is-audio">
-                  <IconMusic size={24} />
-                  <small>音频</small>
-                </span>
-              )}
-            </div>
-
-            <div className="am-asset-card-body">
-              <strong title={asset.name}>{asset.name}</strong>
-              <div className="am-asset-card-sub">
-                <span>{mediaKindLabel(mediaKind)} · {formatSize(asset.size)}</span>
-                <span className="am-asset-card-origin" title={projectOrFolder}>{projectOrFolder}</span>
-              </div>
-              <div className="am-asset-card-actions">
+              <div className="am-asset-card-media-actions">
                 <button
                   type="button"
                   className="am-card-mini-btn"
@@ -310,7 +297,35 @@ function AssetCardGrid({
                   <IconDownload size={12} />
                 </button>
               </div>
-              {bucket === 'local' && asset.deletedAt === null && (
+
+              {mediaKind === 'image' ? (
+                thumbUrl ? (
+                  <img src={thumbUrl} alt={asset.name} decoding="async" />
+                ) : (
+                  <span className="am-media-placeholder"><IconImage size={20} /></span>
+                )
+              ) : mediaKind === 'video' ? (
+                <span className="am-media-placeholder is-video">
+                  <span className="am-video-play-circle">▶</span>
+                  <small>视频</small>
+                </span>
+              ) : (
+                <span className="am-media-placeholder is-audio">
+                  <IconMusic size={20} />
+                  <small>音频</small>
+                </span>
+              )}
+            </div>
+
+            <div className="am-asset-card-body">
+              <strong title={asset.name}>{asset.name}</strong>
+              {density !== 'small' && (
+                <div className="am-asset-card-sub">
+                  <span>{formatSize(asset.size)}</span>
+                  <span className="am-asset-card-origin" title={projectOrFolder}>{projectOrFolder}</span>
+                </div>
+              )}
+              {bucket === 'local' && asset.deletedAt === null && density !== 'small' && (
                 <button
                   type="button"
                   className="am-card-move-row"
@@ -319,7 +334,7 @@ function AssetCardGrid({
                     onMove(asset)
                   }}
                 >
-                  <IconFolderMove size={12} /> 移动
+                  <IconFolderMove size={11} /> 移动
                 </button>
               )}
             </div>
@@ -427,6 +442,23 @@ export function AssetsView() {
   const [manageMode, setManageMode] = useState(false)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [customFolders, setCustomFolders] = useState<string[]>([])
+  const [gridDensity, setGridDensity] = useState<GridDensity>(() => {
+    try {
+      const raw = localStorage.getItem(GRID_DENSITY_KEY)
+      if (raw === 'small' || raw === 'medium' || raw === 'large') return raw
+    } catch {
+      // ignore storage error
+    }
+    return 'medium'
+  })
+  const updateGridDensity = (next: GridDensity) => {
+    setGridDensity(next)
+    try {
+      localStorage.setItem(GRID_DENSITY_KEY, next)
+    } catch {
+      // ignore storage error
+    }
+  }
   const [workspace, setWorkspace] = useState<CanvasWorkspace | null>(null)
 
   // 目录树折叠状态
@@ -1632,16 +1664,38 @@ export function AssetsView() {
             </div>
           </header>
 
-          {/* 次行：筛选 + 保存合集 / 按路径导入 */}
+          {/* 次行：筛选 + 视图密度 + 保存合集 / 按路径导入 */}
           <div className="am-sub-action-bar">
-            <button
-              type="button"
-              className={`btn small ${filterOpen ? 'is-active-outline' : ''}`}
-              aria-expanded={filterOpen}
-              onClick={() => setFilterOpen((v) => !v)}
-            >
-              <IconFilter size={13} /> 筛选
-            </button>
+            <div className="row" style={{ gap: '0.45rem' }}>
+              <button
+                type="button"
+                className={`btn small ${filterOpen ? 'is-active-outline' : ''}`}
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((v) => !v)}
+              >
+                <IconFilter size={13} /> 筛选
+              </button>
+              <div className="am-density-switch" role="group" aria-label="素材卡片大小">
+                {(
+                  [
+                    ['small', '小', '紧凑小图（一屏更多素材）'],
+                    ['medium', '中', '标准中图（推荐）'],
+                    ['large', '大', '宽阔大图'],
+                  ] as const
+                ).map(([key, label, title]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    title={title}
+                    aria-pressed={gridDensity === key}
+                    className={gridDensity === key ? 'is-active' : undefined}
+                    onClick={() => updateGridDensity(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="row" style={{ gap: '0.45rem' }}>
               <button
@@ -1923,6 +1977,7 @@ export function AssetsView() {
                 key={pageAssets.map((a) => a.id).join(',')}
                 assets={pageAssets}
                 bucket={bucket}
+                density={gridDensity}
                 selectedId={selected?.id ?? ''}
                 manageMode={manageMode}
                 checkedIds={checkedIds}

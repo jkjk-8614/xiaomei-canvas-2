@@ -7,6 +7,7 @@ import { canvasChatOptions, canvasVideoProviders, isRunwayProvider } from '../pr
 import { useWorkbench } from '../store'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
+import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeError, NodeImage, NodeMedia, NodePorts,
   type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
 import { CanvasModelChoices, PaintPopover } from './CanvasPaintControls'
@@ -422,12 +423,12 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
     <NodePorts inputs={ports.inputs} outputs={[]} labels={{ 'video-input': '提示词、图片、视频或音频' }} />
     <Handle type="source" position={Position.Right} id="video" title="输出视频"
       className={addVideoOutput ? 'xm-handle canvas-output-shortcut' : 'xm-handle canvas-comfy-unfilled-output'}>
-      {addVideoOutput && data.onAddFromResult && <button type="button" className="canvas-output-add nodrag nopan"
-        aria-label="从视频添加下游节点" onClick={event => {
-          event.stopPropagation()
-          const point = event.currentTarget.getBoundingClientRect()
-          data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2, 'video')
-        }}>+</button>}
+        {addVideoOutput && data.onAddFromResult && <CanvasMagneticAddButton
+          ariaLabel="从视频添加下游节点" onClick={event => {
+            event.stopPropagation()
+            const point = event.currentTarget.getBoundingClientRect()
+            data.onAddFromResult?.(id, point.right + 24, point.top + point.height / 2, 'video')
+          }} />}
     </Handle>
 
     {taskCard ? <>

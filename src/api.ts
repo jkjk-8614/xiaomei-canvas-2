@@ -58,7 +58,7 @@ export interface CommerceProductSnapshot {
 
 export interface CommerceExportInput {
   folderName: string
-  kind: 'info' | 'sku_list' | 'images' | 'detail_long' | 'video'
+  kind: 'info' | 'sku_list' | 'images' | 'detail_long' | 'video' | 'feedback'
   prefix?: string
   urls?: string[]
   textContent?: string

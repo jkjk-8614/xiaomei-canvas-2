@@ -1,0 +1,1333 @@
+/* 批量生图节点（简洁态 / 批量 SKU 态 / 右侧伴生结果总览 / 高级循环模式） */
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen {
+  position: relative;
+  width: 420px;
+  padding: 14px 14px 13px;
+  border-radius: 14px;
+  font-size: 0.65rem;
+  overflow: visible !important;
+  box-shadow: 0 8px 24px -12px rgb(15 23 42 / 14%), 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen.is-batch-loop {
+  width: 344px;
+  min-height: 0;
+  padding: 12px 13px;
+  gap: 8px;
+}
+
+.canvas-kind-batch_gen > .nx-node-header {
+  min-height: 44px;
+  padding: 0 0 10px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--desktop-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-kind-batch_gen.is-batch-loop > .nx-node-header {
+  min-height: 30px;
+  padding-bottom: 8px;
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
+.canvas-batch-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.canvas-batch-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  font-size: 0.58rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.canvas-batch-status-pill::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.canvas-batch-status-pill.is-working {
+  color: var(--desktop-accent);
+  border-color: color-mix(in srgb, var(--desktop-accent) 42%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+}
+
+.canvas-batch-status-pill.is-done {
+  color: #15803d;
+  border-color: color-mix(in srgb, #15803d 35%, var(--desktop-line));
+  background: color-mix(in srgb, #15803d 10%, var(--desktop-panel));
+}
+
+.canvas-kind-batch_gen .canvas-batch-header-delete {
+  opacity: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.canvas-kind-batch_gen:hover .canvas-batch-header-delete,
+.canvas-kind-batch_gen:focus-within .canvas-batch-header-delete {
+  opacity: 0.72;
+}
+
+.canvas-kind-batch_gen .canvas-batch-header-delete:hover {
+  opacity: 1;
+  color: #dc2626;
+  background: color-mix(in srgb, #dc2626 10%, var(--desktop-panel));
+}
+
+.canvas-batch-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.canvas-batch-heading > span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 32%, var(--desktop-line));
+  border-radius: 9px;
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+}
+
+.canvas-batch-heading div {
+  display: grid;
+  gap: 2px;
+}
+
+.canvas-batch-heading strong {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--desktop-fg);
+  line-height: 1.15;
+}
+
+.canvas-batch-heading small {
+  color: var(--desktop-muted);
+  font-size: 0.6rem;
+  font-weight: 400;
+}
+
+/* 主表单区块分隔与标题 */
+.canvas-kind-batch_gen .canvas-batch-section {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--desktop-line);
+}
+
+.canvas-kind-batch_gen .canvas-batch-section:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.canvas-batch-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-batch-section-head > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.68rem;
+  font-weight: 650;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-section-head > strong::before {
+  content: '';
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--desktop-accent);
+}
+
+.canvas-batch-section-head > small {
+  font-size: 0.57rem;
+  color: var(--desktop-muted);
+}
+
+/* 素材行与左侧精准对齐圆点 */
+.canvas-batch-slot-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 54px;
+}
+
+.canvas-stage-full .canvas-kind-batch_gen .canvas-batch-inline-port {
+  position: absolute;
+  left: -22px;
+  top: 15px;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--desktop-accent) !important;
+  background: var(--desktop-panel) !important;
+  box-shadow: 0 0 0 2px var(--desktop-panel);
+  opacity: 1;
+}
+
+.canvas-stage-full .canvas-kind-batch_gen .canvas-batch-inline-port.is-prompt-port {
+  top: 38px;
+}
+
+.canvas-stage-full .canvas-kind-batch_gen .canvas-batch-inline-port.is-section-port {
+  top: 16px;
+}
+
+.canvas-batch-slot-label {
+  display: grid;
+  gap: 2px;
+  min-width: 48px;
+  padding-top: 4px;
+  flex-shrink: 0;
+}
+
+.canvas-batch-slot-label strong {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-slot-label small {
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-slot-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-batch-slot-thumb {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  flex-shrink: 0;
+}
+
+.canvas-batch-slot-thumb .canvas-tool-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.canvas-batch-slot-thumb-remove {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(15 23 42 / 72%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.canvas-batch-slot-thumb:hover .canvas-batch-slot-thumb-remove {
+  opacity: 1;
+}
+
+.canvas-node-tools button.canvas-batch-add-tile {
+  width: 52px;
+  height: 52px;
+  min-height: 52px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--desktop-muted) 45%, var(--desktop-line));
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 0.56rem;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.canvas-node-tools button.canvas-batch-add-tile:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 7%, var(--desktop-panel));
+}
+
+.canvas-batch-add-tile-plus {
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+/* 产品保护行 */
+.canvas-batch-protection-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-left: 2px;
+}
+
+.canvas-node-tools .canvas-batch-protection-row > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.6rem;
+}
+
+.canvas-node-tools .canvas-batch-protection-row > button:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  border-color: var(--desktop-line);
+}
+
+.canvas-node-tools .canvas-batch-protection-row > button.has-mask {
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  border-color: color-mix(in srgb, var(--desktop-accent) 30%, var(--desktop-line));
+}
+
+.canvas-batch-protection-row > small {
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+}
+
+/* 文案区控件 */
+.canvas-batch-field-wrap {
+  position: relative;
+  display: grid;
+  gap: 4px;
+}
+
+.canvas-batch-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-batch-field-label-row > span {
+  font-size: 0.62rem;
+  font-weight: 500;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-field-label-row > small {
+  font-size: 0.55rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-sublabel {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--desktop-fg);
+  margin-top: 2px;
+}
+
+.canvas-kind-batch_gen .canvas-batch-section :is(input:not([type='checkbox']), textarea, select) {
+  min-height: 32px;
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+  border: 1px solid var(--desktop-line);
+  font-size: 0.63rem;
+}
+
+.canvas-kind-batch_gen .canvas-batch-section textarea {
+  min-height: 62px;
+  padding: 7px 9px;
+  resize: vertical;
+}
+
+.canvas-node-tools button.canvas-batch-plan-btn {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 28%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 13%, var(--desktop-panel));
+  color: color-mix(in srgb, var(--desktop-accent) 88%, var(--desktop-fg));
+  font-size: 0.66rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.canvas-node-tools button.canvas-batch-plan-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-accent) 20%, var(--desktop-panel));
+}
+
+.canvas-batch-ready-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.58rem;
+  color: #15803d;
+}
+
+.canvas-batch-ready-line > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-batch-ready-line > button {
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-accent);
+  font-size: 0.57rem;
+  cursor: pointer;
+}
+
+.canvas-batch-ready-line > button:hover {
+  text-decoration: underline;
+}
+
+/* 画面 2 列网格与画面细节 3 列 */
+.canvas-batch-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.canvas-batch-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.canvas-batch-hint-note {
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+  line-height: 1.45;
+}
+
+/* SKU 专属区 */
+.canvas-batch-sku-empty-row {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.canvas-batch-sku-empty-row > span {
+  font-size: 0.62rem;
+  color: var(--desktop-fg);
+}
+
+.canvas-node-tools button.canvas-batch-sku-add-btn {
+  justify-self: start;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.6rem;
+  font-weight: 500;
+}
+
+.canvas-node-tools button.canvas-batch-sku-add-btn:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.canvas-batch-sku-template-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.canvas-node-tools .canvas-batch-sku-template-btns > button {
+  min-height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.62rem;
+  font-weight: 500;
+}
+
+.canvas-node-tools .canvas-batch-sku-template-btns > button:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.canvas-batch-sku-template-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+}
+
+.canvas-batch-sku-template-preview .canvas-tool-image {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.canvas-batch-sku-template-preview > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.58rem;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-sku-template-preview > button {
+  min-height: 22px;
+  padding: 2px 7px;
+  font-size: 0.56rem;
+}
+
+/* 更多设置折叠面板 + 分段生成顺序 */
+.canvas-batch-more-box {
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: var(--desktop-neutral);
+  overflow: hidden;
+}
+
+.canvas-batch-more-box > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 7px 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.canvas-batch-more-box > summary::-webkit-details-marker {
+  display: none;
+}
+
+.canvas-batch-more-summary-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.canvas-batch-more-summary-text strong {
+  font-size: 0.63rem;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-more-summary-text small {
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-more-chevron {
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+  transition: transform 0.16s ease;
+}
+
+.canvas-batch-more-box[open] .canvas-batch-more-chevron {
+  transform: rotate(180deg);
+}
+
+.canvas-batch-more-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+}
+
+.canvas-batch-order-segmented {
+  display: grid;
+  gap: 5px;
+}
+
+.canvas-batch-order-segmented > span {
+  font-size: 0.58rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-order-segmented .canvas-node-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+}
+
+.canvas-batch-order-segmented .canvas-node-choices button {
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.6rem;
+  font-weight: 500;
+}
+
+.canvas-batch-order-segmented .canvas-node-choices button[aria-pressed='true'] {
+  background: var(--desktop-panel);
+  border-color: var(--desktop-line);
+  color: var(--desktop-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 7%);
+}
+
+.canvas-batch-order-segmented > small {
+  font-size: 0.55rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-node-tools button.canvas-batch-loop-entry {
+  width: 100%;
+  min-height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font-size: 0.6rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.canvas-node-tools button.canvas-batch-loop-entry:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+/* 底部提醒条、汇总行与主按钮 */
+.canvas-batch-warn-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, #d97706 34%, var(--desktop-panel));
+  background: color-mix(in srgb, #f59e0b 10%, var(--desktop-panel));
+  color: #b45309;
+  font-size: 0.58rem;
+  line-height: 1.35;
+}
+
+.canvas-batch-summary-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.58rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-summary-overview-btn {
+  min-height: 0;
+  padding: 1px 5px;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-accent);
+  font-size: 0.57rem;
+  cursor: pointer;
+}
+
+.canvas-batch-summary-overview-btn:hover {
+  text-decoration: underline;
+}
+
+.canvas-node-tools button.canvas-batch-primary-run {
+  flex: 1;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--desktop-fg);
+  color: var(--desktop-panel);
+  font-size: 0.68rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.canvas-node-tools button.canvas-batch-primary-run:disabled {
+  background: color-mix(in srgb, var(--desktop-muted) 68%, var(--desktop-panel));
+  color: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
+  opacity: 0.85;
+}
+
+.canvas-batch-run-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 22%);
+  font-size: 0.58rem;
+  font-weight: 650;
+  line-height: 1;
+}
+
+/* ==================== 右侧伴生「结果总览」面板 ==================== */
+.canvas-batch-overview {
+  position: absolute;
+  left: calc(100% + 46px);
+  top: 0;
+  width: 540px;
+  border-radius: 14px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  box-shadow: 0 12px 32px -12px rgb(15 23 42 / 18%), 0 2px 6px rgb(15 23 42 / 6%);
+  display: flex;
+  flex-direction: column;
+  z-index: 6;
+}
+
+.canvas-batch-overview-wire {
+  position: absolute;
+  left: -47px;
+  top: 200px;
+  width: 48px;
+  height: 220px;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.canvas-batch-overview-wire path {
+  fill: none;
+  stroke: var(--desktop-accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.canvas-batch-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--desktop-line);
+}
+
+.canvas-batch-overview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.canvas-batch-overview-title strong {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-overview-dot,
+.canvas-batch-overview-count {
+  font-size: 0.6rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.canvas-batch-overview-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.58rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-actions > button:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  border-color: var(--desktop-line);
+}
+
+.canvas-batch-overview-actions > button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.canvas-batch-overview-actions > button.is-danger {
+  color: #dc2626;
+}
+
+.canvas-batch-overview-actions > button.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #dc2626 10%, var(--desktop-panel));
+  border-color: color-mix(in srgb, #dc2626 26%, var(--desktop-line));
+}
+
+.canvas-batch-overview-stage {
+  padding: 12px;
+  max-height: 540px;
+  overflow-y: auto;
+}
+
+.canvas-batch-overview-stage.is-single {
+  display: block;
+}
+
+.canvas-batch-overview-stage.is-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.canvas-batch-overview-empty {
+  min-height: 360px;
+  border-radius: 11px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.62rem;
+  padding: 20px;
+  text-align: center;
+}
+
+.canvas-batch-overview-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  overflow: hidden;
+}
+
+.canvas-batch-overview-preview {
+  position: relative;
+  min-height: 196px;
+  background: color-mix(in srgb, var(--desktop-neutral) 70%, var(--desktop-panel));
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.canvas-batch-overview-stage.is-single .canvas-batch-overview-preview {
+  min-height: 368px;
+}
+
+.canvas-batch-overview-preview > .canvas-tool-image {
+  width: 100%;
+  height: 100%;
+  max-height: 400px;
+  object-fit: contain;
+  display: block;
+}
+
+.canvas-batch-overview-badge {
+  position: absolute;
+  inset: 9px auto auto 9px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(24 28 36 / 78%);
+  color: #fff;
+  font-size: 0.56rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.canvas-batch-overview-card-top-actions {
+  position: absolute;
+  inset: 9px 9px auto auto;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-batch-overview-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 0;
+  background: rgb(24 28 36 / 78%);
+  color: #fff;
+  font-size: 0.55rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-pill.is-icon {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  font-size: 0.72rem;
+}
+
+.canvas-batch-overview-pill:hover:not(:disabled) {
+  background: rgb(15 23 42 / 94%);
+}
+
+.canvas-batch-overview-seq {
+  position: absolute;
+  inset: auto 9px 9px auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-panel) 84%, transparent);
+  border: 1px solid var(--desktop-line);
+  color: var(--desktop-muted);
+  font-size: 0.55rem;
+  display: inline-grid;
+  place-items: center;
+}
+
+.canvas-batch-overview-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--desktop-muted);
+  font-size: 0.6rem;
+  padding: 24px 12px;
+}
+
+.canvas-batch-overview-sku-ref {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-batch-overview-sku-ref .canvas-tool-image {
+  width: 78px;
+  height: 78px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--desktop-line);
+}
+
+.canvas-batch-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--desktop-accent) 25%, transparent);
+  border-top-color: var(--desktop-accent);
+  animation: canvas-batch-spin 0.8s linear infinite;
+}
+
+@keyframes canvas-batch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.canvas-batch-overview-meta {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+}
+
+.canvas-batch-overview-headline {
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.63rem;
+  font-weight: 600;
+}
+
+.canvas-batch-overview-headline:hover,
+.canvas-batch-overview-headline:focus {
+  border-color: var(--desktop-line);
+  background: var(--desktop-neutral);
+  outline: none;
+}
+
+.canvas-batch-overview-prompt-snippet {
+  margin: 0;
+  padding: 0 7px;
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.canvas-batch-overview-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.canvas-batch-overview-card-foot > button {
+  flex: 1;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font-size: 0.57rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-card-foot > button:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.canvas-batch-overview-card-foot > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 内联提示词编辑抽屉 */
+.canvas-batch-overview-editor {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+}
+
+.canvas-batch-overview-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.canvas-batch-overview-editor-head strong {
+  font-size: 0.63rem;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-overview-editor-head button {
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.58rem;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-editor label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.58rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-editor :is(input, textarea) {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.62rem;
+}
+
+.canvas-batch-overview-banner {
+  padding: 6px 12px;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.58rem;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-batch-overview-banner.is-ok {
+  color: #15803d;
+  background: color-mix(in srgb, #15803d 8%, var(--desktop-panel));
+}
+
+.canvas-batch-overview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.57rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-batch-overview-progress > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--desktop-accent);
+}
+
+.canvas-batch-overview-progress > i.is-done {
+  background: #16a34a;
+}
+
+.canvas-batch-overview-tip-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.57rem;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-tip-btn:hover:not(:disabled) {
+  color: var(--desktop-accent);
+  text-decoration: underline;
+}
+
+/* ==================== 高级循环模式数字气泡与底部排版 ==================== */
+.canvas-loop-count-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.canvas-loop-count-picker.is-full {
+  width: 100%;
+}
+
+.canvas-node-tools button.canvas-loop-count-trigger {
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.58rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.canvas-node-tools button.canvas-loop-count-trigger strong {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--desktop-fg);
+}
+
+.canvas-loop-count-caret {
+  font-size: 0.65rem;
+  color: var(--desktop-muted);
+  margin-left: 1px;
+}
+
+.canvas-loop-count-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: 186px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  box-shadow: 0 10px 24px -8px rgb(15 23 42 / 26%);
+  display: grid;
+  gap: 7px;
+}
+
+.canvas-loop-count-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.canvas-loop-count-presets > button {
+  min-height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font-size: 0.6rem;
+  font-weight: 600;
+}
+
+.canvas-loop-count-presets > button.is-active {
+  background: var(--desktop-fg);
+  border-color: var(--desktop-fg);
+  color: var(--desktop-panel);
+}
+
+.canvas-loop-count-custom {
+  display: flex;
+  gap: 4px;
+}
+
+.canvas-loop-count-custom > input {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font-size: 0.6rem;
+}
+
+.canvas-loop-count-custom > button {
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--desktop-fg);
+  color: var(--desktop-panel);
+  font-size: 0.58rem;
+  font-weight: 600;
+}
+
+.canvas-loop-target-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--desktop-accent) 42%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 7%, var(--desktop-panel));
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-loop-target-hint > button {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 40%, var(--desktop-line));
+  background: var(--desktop-panel);
+  color: var(--desktop-accent);
+  font-size: 0.56rem;
+  font-weight: 600;
+}
+
+.canvas-loop-run {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.canvas-loop-run .canvas-loop-count-picker {
+  flex: 0 1 92px;
+}
+
+.canvas-loop-run .canvas-loop-count-trigger {
+  min-height: 38px;
+}
+
+.canvas-loop-run > button.primary {
+  flex: 1 1 auto;
+  min-width: 92px;
+  min-height: 38px;
+  border-radius: 9px;
+}

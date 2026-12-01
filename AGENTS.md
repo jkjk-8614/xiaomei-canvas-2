@@ -68,3 +68,7 @@ cargo check --manifest-path src-tauri/Cargo.toml
   - `views/PromptsView.tsx`：提示词模板库。
   - `views/HistoryView.tsx`：历史记录与大图预览。
   - `views/SettingsView.tsx`：API 平台与密钥配置。
+
+## 四、发版收尾
+
+在 `D:\更新\小美画布2.0-发布工作区` 下创建发版所需的临时 Git 工作树。正式发布并验证下载入口后，核对目录路径和未提交内容，用 `git worktree remove` 删除本次打包和验收工作树。确认目录里的未跟踪内容均为本次生成的临时产物后，可加 `--force` 一并清理。发布工作区为空时，删除该目录。

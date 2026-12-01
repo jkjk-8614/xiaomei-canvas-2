@@ -622,18 +622,50 @@ export function CanvasCollabDialog({
   )
 }
 
-export function CanvasNetworkPopover({ onClose }: { onClose: () => void }) {
+export interface ProviderProbeResult {
+  status: 'ok' | 'warn' | 'idle'
+  latencyMs?: number
+  detail: string
+}
+
+export function CanvasNetworkPopover({
+  aboveMap,
+  probes,
+  probing,
+  onProbeAll,
+  onClose,
+}: {
+  aboveMap?: boolean
+  probes: Record<string, ProviderProbeResult>
+  probing: boolean
+  onProbeAll: () => void
+  onClose: () => void
+}) {
   const { providers, setTab } = useWorkbench()
   const readyHttp = providers.filter((p) => p.transport === 'http' && p.hasKey)
   const cliProviders = providers.filter((p) => p.transport !== 'http')
+  const listed = [...readyHttp, ...cliProviders]
 
   return (
-    <section className="canvas-net-popover canvas-toolbar-surface" aria-label="服务与模型状态">
+    <section
+      className={`canvas-net-popover canvas-toolbar-surface ${aboveMap ? 'is-above-map' : ''}`}
+      aria-label="网络监测"
+    >
       <header className="canvas-panel-header">
-        <h2>服务与接口状态</h2>
-        <button type="button" className="btn small canvas-panel-close" aria-label="关闭网络监测" onClick={onClose}>
-          <IconX size={14} />
-        </button>
+        <h2>网络监测与服务状态</h2>
+        <div className="canvas-net-head-ops">
+          <button
+            type="button"
+            className="btn small"
+            disabled={probing || listed.length === 0}
+            onClick={onProbeAll}
+          >
+            {probing ? '检测中…' : '立即测速'}
+          </button>
+          <button type="button" className="btn small canvas-panel-close" aria-label="关闭网络监测" onClick={onClose}>
+            <IconX size={14} />
+          </button>
+        </div>
       </header>
       <div className="canvas-net-body">
         <div className="canvas-net-row">
@@ -645,14 +677,25 @@ export function CanvasNetworkPopover({ onClose }: { onClose: () => void }) {
           <strong>{cliProviders.length} 个</strong>
         </div>
         <div className="canvas-net-list">
-          {readyHttp.slice(0, 5).map((p) => (
-            <div key={p.id} className="canvas-net-chip">
-              <i className="ok" /> {p.name} ({p.models.length})
-            </div>
-          ))}
-          {readyHttp.length === 0 && (
+          {listed.slice(0, 6).map((p) => {
+            const probe = probes[p.id]
+            const tone = probe?.status ?? (p.hasKey || p.transport !== 'http' ? 'ok' : 'idle')
+            const latencyText = probe
+              ? (probe.latencyMs !== undefined ? `${probe.latencyMs}ms · ${probe.detail}` : probe.detail)
+              : `${p.models.length} 个模型`
+            return (
+              <div key={p.id} className="canvas-net-item" title={latencyText}>
+                <span className="canvas-net-item-left">
+                  <i className={`canvas-net-dot is-${tone}`} aria-hidden="true" />
+                  <span>{p.name}</span>
+                </span>
+                <span className={`canvas-net-latency is-${tone}`}>{latencyText}</span>
+              </div>
+            )
+          })}
+          {listed.length === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              尚未配置带密钥的 HTTP 平台。
+              尚未配置可用 API 平台或本机 CLI 通道。
             </p>
           )}
         </div>

@@ -303,15 +303,20 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     </button>}
   </div>
 
+  const galleryIndex = galleryPaths ? galleryPaths.indexOf(path) : -1
+  const showGalleryIndex = preview && galleryPaths && galleryPaths.length > 1 && galleryIndex >= 0
+
   return <section className="canvas-image-crop-editor" aria-labelledby={heading} aria-busy={(erasing || expanding || grid) && action.busy} data-mode={mode}>
     <header>
       <div><h2 id={heading}>{grid ? '宫格切分'
-        : expanding ? '扩图' : erasing ? '遮罩编辑' : annotating ? '画笔编辑' : masking ? '保护蒙版' : repairing ? '局部修复' : editing ? '裁剪图片' : '预览图片'}</h2>
+        : expanding ? '扩图' : erasing ? '遮罩编辑' : annotating ? '画笔编辑' : masking ? '保护蒙版' : repairing ? '局部修复' : editing ? '裁剪图片' : '预览图片'}
+        {showGalleryIndex && <span className="canvas-preview-counter">{galleryIndex + 1} / {galleryPaths.length}</span>}</h2>
         <span>{expanding ? '拖动原图定位，拖动四边或四角扩展；按住 Alt 从中心调整'
           : erasing ? '涂抹要清理的位置，生成抹除结果' : masking ? '涂抹要保留的区域，生成后可下载并用于产品保护'
           : repairing ? '选择正确参考图，调整四点透视后生成修复参考'
             : grid ? '按切分线分割图片，间隔会从线两侧扣除'
-              : editing ? '拖动裁剪框移动，拖动控制点调整大小' : annotating ? '直接在图片上绘制标记或草图' : '滚轮缩放，拖动查看，右下角可拉动对比原图'}</span></div>
+              : editing ? '拖动裁剪框移动，拖动控制点调整大小' : annotating ? '直接在图片上绘制标记或草图'
+                : showGalleryIndex ? '滚轮缩放 · 方向键切图' : '滚轮缩放 · 拖动查看'}</span></div>
       <div ref={tabs} className="canvas-image-crop-tabs" role="group" aria-label="图片编辑工具">
         <button type="button" aria-pressed={preview} disabled={action.busy} onClick={() => {
           if (!preview) { setView(initialView); setCopied(false); setPanorama(false); setComparing(false) }
@@ -444,10 +449,15 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
       </div></>}
     </div>}
     <footer>
-      <button type="button" className="canvas-image-crop-zoom" aria-label="恢复预览缩放"
-        title={preview ? '双击重置缩放' : undefined}
-        onClick={event => { if (!preview || event.detail === 0) setView(initialView) }}
-        onDoubleClick={() => { if (preview) setView(initialView) }}>{Math.round(view.zoom * 100)}%</button>
+      <div className="canvas-preview-zoom-controls" role="group" aria-label="缩放预览">
+        {preview && <button type="button" className="canvas-image-crop-zoom-step" aria-label="缩小预览" title="缩小"
+          disabled={view.zoom <= 0.25} onClick={() => setView(current => ({ ...current, zoom: clamp(Math.round(current.zoom * 80) / 100, 0.25, 4) }))}>−</button>}
+        <button type="button" className="canvas-image-crop-zoom" aria-label="恢复预览缩放"
+          title={preview ? '点击重置 100% 缩放' : undefined}
+          onClick={() => { setView(initialView) }}>{Math.round(view.zoom * 100)}%</button>
+        {preview && <button type="button" className="canvas-image-crop-zoom-step" aria-label="放大预览" title="放大"
+          disabled={view.zoom >= 4} onClick={() => setView(current => ({ ...current, zoom: clamp(Math.round(current.zoom * 125) / 100, 0.25, 4) }))}>+</button>}
+      </div>
       <NodeError error={action.error} />
       {repairing && !validCorners && <NodeError error="请调整橙色角点，使四条边不交叉" />}
       <button type="button" disabled={action.busy} onClick={cancel}>取消</button>
@@ -566,6 +576,7 @@ type CanvasImageCropProps = {
 export function CanvasImageCrop({ path, originalPath, editorRef, references, onCrop, onPrepareRepair, onSaveMask, onSaveBrush, onEraseRegion, onExpandImage, onOpenOcr, onOpenSmartEdit,
   gridImages, gridGap, onOutputGrid, preferred, galleryPreview }: CanvasImageCropProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const pointerDownOutside = useRef(false)
   const startInPreview = !!galleryPreview
   const [opened, setOpened] = useState(startInPreview)
   const [initialMode, setInitialMode] = useState<CanvasImageEditorMode>(startInPreview ? 'preview' : 'crop')
@@ -586,15 +597,39 @@ export function CanvasImageCrop({ path, originalPath, editorRef, references, onC
     const index = Math.max(0, paths.indexOf(path))
     onSelect(paths[(index + offset + paths.length) % paths.length])
   }
+  function isOutsideDialog(event: PointerEvent<HTMLDialogElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
+  }
   return <>
     {!startInPreview && <button type="button" aria-haspopup="dialog" onClick={() => open('crop')}><IconImageTool tool="crop" />裁剪</button>}
     <dialog ref={dialog} aria-label={startInPreview ? '图片预览与编辑' : '裁剪图片'}
+      {...({ closedby: 'any' } as Record<string, string>)}
       data-gallery-preview={startInPreview || undefined}
       className="canvas-node-edit-dialog canvas-image-crop-dialog nodrag nopan nowheel"
+      onPointerDown={event => {
+        pointerDownOutside.current = event.target === event.currentTarget && isOutsideDialog(event)
+      }}
+      onPointerUp={event => {
+        if (pointerDownOutside.current && event.target === event.currentTarget && isOutsideDialog(event)) {
+          if (!event.currentTarget.querySelector('.canvas-image-crop-editor[aria-busy="true"]')) {
+            event.currentTarget.close()
+          }
+        }
+        pointerDownOutside.current = false
+      }}
       onCancel={event => {
         if (event.currentTarget.querySelector('.canvas-image-crop-editor[aria-busy="true"]')) event.preventDefault()
       }}
-      onKeyDown={event => event.stopPropagation()} onClose={() => {
+      onKeyDown={event => {
+        event.stopPropagation()
+        if (!galleryPreview || galleryPreview.paths.length < 2) return
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        if (event.target instanceof HTMLElement && (event.target.closest('input, textarea, select') || event.target.classList.contains('canvas-image-crop-picture'))) return
+        if (!event.currentTarget.querySelector('.canvas-image-crop-editor[data-mode="preview"]')) return
+        event.preventDefault()
+        navigate(event.key === 'ArrowLeft' ? -1 : 1)
+      }} onClose={() => {
         setOpened(false)
         galleryPreview?.onClose()
       }}>
