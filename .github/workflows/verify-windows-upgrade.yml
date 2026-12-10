@@ -1,0 +1,160 @@
+name: Verify Windows upgrade to v2.03
+
+on:
+  push:
+    branches: [release/verify-v2.03]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Install both versions and verify local data
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'xiaomei-upgrade'
+          $older = Join-Path $root 'old'
+          $newer = Join-Path $root 'new'
+          $installDir = Join-Path $root 'installation'
+          $dbDir = Join-Path $env:APPDATA 'com.xiaomei.canvas'
+          $env:TEST_CANVAS_DB = Join-Path $dbDir 'xiaomei-canvas.sqlite'
+          $oldName = 'xiaomei-canvas-v2.02-Windows-x64.exe'
+          $newName = 'xiaomei-canvas-v2.03-Windows-x64.exe'
+          gh release download v2.02 --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $older
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
+          gh run download 48564066259 --repo $env:GITHUB_REPOSITORY --name verified-release-assets --dir $newer
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.03 installer' }
+          $manifest = Get-Content -LiteralPath (Join-Path $newer 'update.json') -Raw | ConvertFrom-Json
+          $windows = @($manifest.releases | Where-Object { $_.platform -eq 'win32' -and $_.arch -eq 'x64' })
+          if ($manifest.displayVersion -ne '2.03' -or $manifest.version -ne '2.0.3' -or $windows.Count -ne 1) {
+            throw 'The verified artifact does not match v2.03'
+          }
+
+          function Install-Canvas($path, $sha, $tag, $build) {
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+              throw "Installer checksum failed for $tag"
+            }
+            $installer = Start-Process -FilePath $path -ArgumentList @('/S', "/D=$installDir") -WindowStyle Hidden -Wait -PassThru
+            if ($installer.ExitCode -ne 0) { throw "Installer $tag returned $($installer.ExitCode)" }
+            $metadata = @(Get-ChildItem -LiteralPath $installDir -Filter 'release-build.json' -File -Recurse)
+            if ($metadata.Count -ne 1) { throw "Expected one installed build record for $tag" }
+            $actual = Get-Content -LiteralPath $metadata[0].FullName -Raw | ConvertFrom-Json
+            if ($actual.tag -ne $tag -or $actual.buildRevision -ne $build) { throw "Installed build does not match $tag" }
+            Write-Output "Installed $tag build $build"
+          }
+
+          function Start-CanvasAndCheckDatabase($phase) {
+            if ($phase -eq 'verify') {
+              $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=19203'
+            }
+            $app = Start-Process -FilePath (Join-Path $installDir 'app.exe') -WorkingDirectory $installDir -WindowStyle Hidden -PassThru
+            try {
+              $deadline = (Get-Date).AddSeconds(45)
+              while (-not (Test-Path -LiteralPath $env:TEST_CANVAS_DB) -and -not $app.HasExited -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 1
+              }
+              Start-Sleep -Seconds 2
+              if ($app.HasExited -or -not (Test-Path -LiteralPath $env:TEST_CANVAS_DB)) { throw 'Installed application failed to initialize its database' }
+              $env:TEST_CANVAS_PHASE = $phase
+              @'
+          import os
+          import sqlite3
+
+          conn = sqlite3.connect(os.environ['TEST_CANVAS_DB'], timeout=10)
+          with conn:
+              if os.environ['TEST_CANVAS_PHASE'] == 'seed':
+                  conn.execute('INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)', ('__upgrade_probe__', '"release-check"', 0))
+              else:
+                  row = conn.execute('SELECT value FROM kv_store WHERE key = ?', ('__upgrade_probe__',)).fetchone()
+                  assert row == ('"release-check"',), 'Existing database data was lost'
+          conn.close()
+          '@ | python -
+              if ($LASTEXITCODE -ne 0) { throw "Database check failed in $phase" }
+              if ($phase -eq 'verify') {
+                @'
+          import assert from 'node:assert/strict'
+          import { setTimeout as wait } from 'node:timers/promises'
+
+          let socket
+          for (let attempt = 0; !socket && attempt < 40; attempt++) {
+            try {
+              const response = await fetch('http://127.0.0.1:19203/json/list')
+              const tabs = await response.json()
+              const tab = tabs.find((target) => target.type === 'page' && target.url.startsWith('http://tauri.localhost'))
+              if (tab) socket = new WebSocket(tab.webSocketDebuggerUrl)
+            } catch {}
+            if (!socket) await wait(500)
+          }
+          assert.ok(socket, 'Could not connect to the installed Tauri window')
+          await new Promise((resolve, reject) => {
+            socket.addEventListener('open', resolve, { once: true })
+            socket.addEventListener('error', reject, { once: true })
+          })
+          let id = 0
+          function evaluate(expression) {
+            return new Promise((resolve, reject) => {
+              const requestId = ++id
+              function receive(event) {
+                const result = JSON.parse(event.data)
+                if (result.id !== requestId) return
+                socket.removeEventListener('message', receive)
+                if (result.error || result.result.exceptionDetails) reject(new Error('Could not inspect the installed app'))
+                else resolve(result.result.result.value)
+              }
+              socket.addEventListener('message', receive)
+              socket.send(JSON.stringify({ id: requestId, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }))
+            })
+          }
+          try {
+            let clicked = false
+            for (let attempt = 0; !clicked && attempt < 30; attempt++) {
+              clicked = await evaluate(`(() => {
+                const button = document.querySelector('button[aria-label="检查更新"]')
+                if (!button) return false
+                button.click()
+                return true
+              })()`)
+              if (!clicked) await wait(500)
+            }
+            assert.ok(clicked, 'The installed app is missing its update button')
+            let notice
+            for (let attempt = 0; !notice && attempt < 40; attempt++) {
+              notice = await evaluate(`Array.from(document.querySelectorAll('.toast-card'))
+                .map((element) => element.textContent)
+                .find((message) => /暂无更新|检查更新失败/.test(message))`)
+              if (!notice) await wait(500)
+            }
+            assert.match(notice ?? '', /暂无更新.*v2\.03/, 'The installed app did not report its version after checking the live manifest')
+            console.log('Installed v2.03 Check for Updates queried the live manifest and reported no newer version')
+          } finally {
+            socket.close()
+          }
+          '@ | node --input-type=module -
+                if ($LASTEXITCODE -ne 0) { throw 'Installed update-button check failed' }
+              }
+            } finally {
+              if (-not $app.HasExited) {
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
+              }
+            }
+          }
+
+          if (Test-Path -LiteralPath $dbDir) { throw 'The Windows test profile is not empty' }
+          Install-Canvas (Join-Path $older $oldName) '762bdd797acaa697501342e7cacc90ef53f4d219c35bcdf218a9d1d767d78a37' 'v2.02' 4
+          Start-CanvasAndCheckDatabase 'seed'
+          $sample = Join-Path $dbDir 'upgrade-test-file.txt'
+          Set-Content -LiteralPath $sample -Value 'existing local asset'
+          Install-Canvas (Join-Path $newer $newName) $windows[0].sha256 'v2.03' $manifest.buildRevision
+          Start-CanvasAndCheckDatabase 'verify'
+          if ((Get-Content -LiteralPath $sample -Raw).Trim() -ne 'existing local asset') { throw 'Existing data file was lost' }
+          Write-Output 'Windows overwrite installation preserved the database and local data file'
