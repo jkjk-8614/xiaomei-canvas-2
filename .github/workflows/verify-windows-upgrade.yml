@@ -34,6 +34,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
           gh run download 48564066259 --repo $env:GITHUB_REPOSITORY --name verified-release-assets --dir $newer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.03 installer' }
+          $env:GH_TOKEN = $null
           $manifest = Get-Content -LiteralPath (Join-Path $newer 'update.json') -Raw | ConvertFrom-Json
           $windows = @($manifest.releases | Where-Object { $_.platform -eq 'win32' -and $_.arch -eq 'x64' })
           if ($manifest.displayVersion -ne '2.03' -or $manifest.version -ne '2.0.3' -or $windows.Count -ne 1) {
@@ -55,6 +56,7 @@ jobs:
 
           function Start-CanvasAndCheckDatabase($phase) {
             if ($phase -eq 'verify') {
+              $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview-upgrade-test'
               $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=19203'
             }
             $app = Start-Process -FilePath (Join-Path $installDir 'app.exe') -WorkingDirectory $installDir -WindowStyle Hidden -PassThru
@@ -86,16 +88,18 @@ jobs:
           import { setTimeout as wait } from 'node:timers/promises'
 
           let socket
+          let lastObservation = 'No DevTools response'
           for (let attempt = 0; !socket && attempt < 40; attempt++) {
             try {
-              const response = await fetch('http://127.0.0.1:19203/json/list')
+              const response = await fetch('http://127.0.0.1:19203/json/list', { signal: AbortSignal.timeout(1000) })
               const tabs = await response.json()
-              const tab = tabs.find((target) => target.type === 'page' && target.url.startsWith('http://tauri.localhost'))
+              lastObservation = tabs.map(({ type, url }) => type + ' ' + new URL(url).origin).join(', ')
+              const tab = tabs.find((target) => target.type === 'page' && /^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)(?:\/|$)/.test(target.url))
               if (tab) socket = new WebSocket(tab.webSocketDebuggerUrl)
             } catch {}
             if (!socket) await wait(500)
           }
-          assert.ok(socket, 'Could not connect to the installed Tauri window')
+          assert.ok(socket, 'Could not connect to the installed Tauri window: ' + lastObservation)
           await new Promise((resolve, reject) => {
             socket.addEventListener('open', resolve, { once: true })
             socket.addEventListener('error', reject, { once: true })
