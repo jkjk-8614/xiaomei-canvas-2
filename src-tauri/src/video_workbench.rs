@@ -329,6 +329,7 @@ pub fn submit_remote_video_job(
     job: &VideoWorkbenchJob,
     public_base_url: &str,
     output_dir: &Path,
+    uploader: Option<&crate::media_storage::MediaUploader>,
 ) -> Result<(Option<String>, Option<String>), String> {
     use base64::Engine;
 
@@ -343,6 +344,15 @@ pub fn submit_remote_video_job(
     let pub_prefix = public_base_url.trim().trim_end_matches('/');
     for p in &job.image_paths {
         let path = Path::new(p);
+        let mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            _ => "image/png",
+        };
+        if let Some(uploader) = uploader {
+            image_refs.push(uploader.upload_file(path, mime, false).map_err(|error| error.to_string())?);
+            continue;
+        }
         if !pub_prefix.is_empty()
             && let Some(name) = path.file_name().and_then(|n| n.to_str())
         {
@@ -352,16 +362,6 @@ pub fn submit_remote_video_job(
         if let Ok(bytes) = std::fs::read(path)
             && bytes.len() <= 12 * 1024 * 1024
         {
-            let mime = match path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("jpg" | "jpeg") => "image/jpeg",
-                Some("webp") => "image/webp",
-                _ => "image/png",
-            };
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             image_refs.push(format!("data:{mime};base64,{encoded}"));
         }

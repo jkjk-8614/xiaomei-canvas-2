@@ -1,7 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconImage, IconImageTool } from '../components/NavIcons'
 import { closeDialogOrPopover } from '../components/dialogLightDismiss'
-import type { Provider } from '../types'
+import { imageModelsForProvider, isNonImageModelForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
+import type { ImageOutputFormat, Provider } from '../types'
 import {
   QUALITY_OPTIONS,
   buildPaintParamPatch,
@@ -9,6 +10,7 @@ import {
   formatResolutionSubLabel,
   paintCapabilities,
   resolvePaintParams,
+  saveCanvasPaintDefaults,
   type PaintInputSize,
   type PaintParamFields,
   type PaintRatioOption,
@@ -160,12 +162,13 @@ export function CanvasModelChoices({
   const provider = providers.find((item) => item.id === browseId) ?? activeProvider
   const active = provider?.id === activeProvider?.id
 
-  const providerImageModels = (provider?.models ?? []).filter(
-    (name) => provider?.modelKinds?.[name] === 'image',
+  const baseModels = provider
+    ? (modelsFor ? modelsFor(provider) : imageModelsForProvider(provider))
+    : []
+  const keepCurrent = Boolean(
+    active && model && (modelsFor || (provider && !isNonImageModelForProvider(provider, model))),
   )
-  const baseModels = provider && modelsFor ? modelsFor(provider)
-    : providerImageModels.length > 0 ? providerImageModels : (provider?.models ?? [])
-  const models = [...new Set([...baseModels, ...(active && model ? [model] : [])])]
+  const models = [...new Set([...baseModels, ...(keepCurrent ? [model] : [])])]
 
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -261,6 +264,7 @@ export function CanvasPaintModel({
     <PaintPopover
       label={buttonLabel}
       className="paint-model-trigger composer-pill-select"
+      panelClassName="paint-image-model-popover"
       kind="model"
       disabled={disabled || !providers.length}
       button={
@@ -311,33 +315,72 @@ function RatioTileGlyph({ option }: { option: PaintRatioOption }) {
   )
 }
 
+const IMAGE_OUTPUT_OPTIONS = [
+  { value: undefined, label: '默认' },
+  { value: 'transparent_png', label: '透明 PNG' },
+  { value: 'layered_svg', label: '分层 SVG' },
+] as const
+
+export function ImageOutputFormatPicker({ value, onChange }: {
+  value?: ImageOutputFormat
+  onChange: (format?: ImageOutputFormat) => void
+}) {
+  const name = useId()
+  return (
+    <fieldset className="paint-output-field">
+      <legend className="paint-params-heading">输出格式</legend>
+      <div className="paint-segment-track">
+        {IMAGE_OUTPUT_OPTIONS.map(option => {
+          const id = `${name}-${option.value ?? 'default'}`
+          return (
+            <div className="paint-output-option" key={id}>
+              <input type="radio" name={name} id={id} value={option.value ?? 'default'}
+                checked={value === option.value} onChange={() => onChange(option.value)} />
+              <label className="paint-segment-btn" htmlFor={id}>{option.label}</label>
+            </div>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 export function CanvasPaintParameters({
   fields,
   activeProvider,
   modelName,
   inputSize,
+  allowNativeOptions,
+  rememberDefaults,
   onPatch,
 }: {
   fields: PaintParamFields
   activeProvider?: Provider
   modelName: string
   inputSize?: PaintInputSize
+  allowNativeOptions: boolean
+  rememberDefaults: boolean
   onPatch: (patch: Record<string, unknown>) => void
 }) {
-  const caps = paintCapabilities(activeProvider, modelName)
-  const resolved = resolvePaintParams(fields, activeProvider, modelName, inputSize)
-  const summary = formatPaintParamSummary(resolved, caps.supportsQuality, inputSize)
+  const caps = paintCapabilities(activeProvider, modelName, allowNativeOptions)
+  const resolved = resolvePaintParams(fields, activeProvider, modelName, inputSize, allowNativeOptions)
+  const supportsOutput = allowNativeOptions && supportsNanoBanana3Output(activeProvider, modelName)
+  const outputFormat = supportsOutput ? fields.outputFormat : undefined
+  const outputLabel = IMAGE_OUTPUT_OPTIONS.find(option => outputFormat && option.value === outputFormat)?.label
+  const sizeSummary = formatPaintParamSummary(resolved, caps.supportsQuality, inputSize)
+  const summary = outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
 
+  const tiers = caps.supports8K ? ['1K', '2K', '4K', '8K'] as const : ['1K', '2K', '4K'] as const
   const resolutionItems: { value: PaintResolution; label: string; sub?: string }[] = [
     ...(caps.supportsAutoResolution ? [{ value: 'auto' as const, label: '自动' }] : []),
-    { value: '1K', label: '1K', sub: formatResolutionSubLabel('1K', resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize) },
-    { value: '2K', label: '2K', sub: formatResolutionSubLabel('2K', resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize) },
-    { value: '4K', label: '4K', sub: formatResolutionSubLabel('4K', resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize) },
+    ...tiers.map(tier => ({ value: tier, label: tier, sub: formatResolutionSubLabel(tier, resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize) })),
     { value: 'custom', label: '自定义尺寸' },
   ]
 
   function apply(next: Partial<typeof resolved>) {
-    onPatch(buildPaintParamPatch(next, resolved, inputSize))
+    const patch = buildPaintParamPatch(next, resolved, inputSize)
+    onPatch(patch)
+    if (rememberDefaults && next.quality === undefined) saveCanvasPaintDefaults(patch)
   }
 
   return (
@@ -346,6 +389,7 @@ export function CanvasPaintParameters({
       title="生成参数"
       kind="parameters"
       className="composer-parameter-btn"
+      panelClassName={caps.supports8K ? 'has-8k' : undefined}
       button={
         <>
           <IconImageTool tool="settings" size={13} />
@@ -355,11 +399,14 @@ export function CanvasPaintParameters({
       }
     >
       <div className="paint-params-body">
+        {supportsOutput && (
+          <ImageOutputFormatPicker value={outputFormat} onChange={format => onPatch({ outputFormat: format })} />
+        )}
         <div className="paint-params-section">
           <div className="paint-params-heading">
             <span>分辨率</span>
           </div>
-          <div className="paint-segment-track" role="group" aria-label="分辨率">
+          <div className={`paint-segment-track${caps.supports8K ? ' has-8k' : ''}`} role="group" aria-label="分辨率">
             {resolutionItems.map((item) => (
               <button
                 key={item.value}

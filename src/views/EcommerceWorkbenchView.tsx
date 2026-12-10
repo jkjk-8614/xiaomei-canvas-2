@@ -18,7 +18,7 @@ import {
   IconTrash,
   IconX,
 } from '../components/NavIcons'
-import { supportsChat, supportsImageTasks } from '../providerCapabilities'
+import { canvasChatOptions, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { CanvasProject, EcommercePreset, Task, TaskStatus } from '../types'
 import {
@@ -94,8 +94,8 @@ export function EcommerceWorkbenchView() {
     setTab,
   } = useWorkbench()
 
-  const imageProviders = useMemo(() => providers.filter(supportsImageTasks), [providers])
-  const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
+  const imageProviders = useMemo(() => canvasImageOptions(providers).providers, [providers])
+  const chatProviders = useMemo(() => canvasChatOptions(providers).providers, [providers])
 
   const [workflow, setWorkflow] = useState<EcommerceWorkflowId>('main_image')
   const [sharedSkillId, setSharedSkillId] = useState<string>('')
@@ -225,13 +225,7 @@ export function EcommerceWorkbenchView() {
     return picked ?? imageProviders.find((p) => p.hasKey || p.transport !== 'http') ?? imageProviders[0]
   }, [imageProviders, imageProviderId])
 
-  const imageModels = useMemo(() => {
-    if (!activeImageProvider) return []
-    const imgOnly = activeImageProvider.models.filter(
-      (m) => activeImageProvider.modelKinds[m] === 'image',
-    )
-    return imgOnly.length > 0 ? imgOnly : activeImageProvider.models
-  }, [activeImageProvider])
+  const imageModels = useMemo(() => activeImageProvider?.models ?? [], [activeImageProvider])
 
   const activeImageModel = imageModels.includes(imageModel) ? imageModel : (imageModels[0] ?? '')
 
@@ -240,13 +234,7 @@ export function EcommerceWorkbenchView() {
     return picked ?? chatProviders.find((p) => p.hasKey || p.transport !== 'http') ?? chatProviders[0]
   }, [chatProviders, chatProviderId])
 
-  const chatModels = useMemo(() => {
-    if (!activeChatProvider) return []
-    const chatOnly = activeChatProvider.models.filter(
-      (m) => activeChatProvider.modelKinds[m] !== 'image' && activeChatProvider.modelKinds[m] !== 'video',
-    )
-    return chatOnly.length > 0 ? chatOnly : activeChatProvider.models
-  }, [activeChatProvider])
+  const chatModels = useMemo(() => activeChatProvider?.models ?? [], [activeChatProvider])
 
   const activeChatModel = chatModels.includes(chatModel) ? chatModel : (chatModels[0] ?? '')
 

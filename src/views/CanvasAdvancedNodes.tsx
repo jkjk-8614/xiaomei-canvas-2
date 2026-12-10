@@ -3,7 +3,7 @@ import { Handle, Position, useUpdateNodeInternals, type XYPosition } from '@xyfl
 import { api, type CanvasFusionAdjustment, type CanvasFusionBlend, type CanvasFusionOverlap, type CanvasMaskStroke, type CanvasRegion,
   type CanvasTimelineAudioSettings } from '../api'
 import { IconCheck, IconImageTool, IconTrash } from '../components/NavIcons'
-import { canvasChatOptions, supportsImageTasks } from '../providerCapabilities'
+import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { Provider, Task, TaskInput, TaskParams } from '../types'
 import { canvasFileKind, canvasImageSlots, canvasPorts, fileName } from './canvasNodePorts'
@@ -91,7 +91,6 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   retouchOverride?: RetouchPreset
   retouchPresets?: RetouchPreset[]
   whiteBackground?: boolean
-  batchRetouch?: boolean
   retouchInputs?: string[]
   guardMode?: string
   guardSettings?: GuardSettings
@@ -170,12 +169,10 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   colorRhythm?: string
 }
 
-function selectedModel(providers: Provider[], selection?: ModelConfig) {
-  const provider = providers.find(item => item.id === selection?.providerId) ?? providers[0]
-  if (!provider) throw new Error('请先在 API 设置中添加对应平台')
-  const model = (provider.id === selection?.providerId ? selection.model : undefined) ?? provider.models[0]
-  if (!model?.trim()) throw new Error('请选择或填写模型名称')
-  return { providerId: provider.id, model: model.trim() }
+function selectedModel({ providerId, model }: ModelConfig) {
+  if (!providerId) throw new Error('请先在 API 设置中添加支持生图的平台')
+  if (!model) throw new Error('请选择或填写生图模型名称')
+  return { providerId, model }
 }
 
 function selectedTextModel(providers: Provider[], selection?: ModelConfig) {
@@ -374,9 +371,18 @@ function ColorTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
   </>
 }
 
+function retouchSourcePaths(data: AdvancedData) {
+  const connected = data.connected?.image
+  return data.retouchInputs ?? (connected?.length ? connected : data.slotPaths?.image ?? [])
+}
+
 function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; patch: NodePatch }) {
   const configuredProviders = useWorkbench(state => state.providers)
-  const providers = configuredProviders.filter(supportsImageTasks)
+  const retouch = data.kind === 'product_retouch'
+  const imageOptions = canvasImageOptions(
+    retouch ? canvasImageEditProviders(configuredProviders, { includeDreamina: true }) : configuredProviders,
+    data.imageModel,
+  )
   const tasks = useWorkbench(state => state.tasks)
   const refresh = useWorkbench(state => state.refreshTasks)
   const action = useNodeAction()
@@ -407,7 +413,6 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
   const renderRatios = data.renderRatio && !RENDER_RATIOS.includes(data.renderRatio)
     ? [...RENDER_RATIOS, data.renderRatio] : RENDER_RATIOS
   const clone = data.kind === 'one_click_clone'
-  const retouch = data.kind === 'product_retouch'
   const retouchName = data.preset ?? RETOUCH_PRESETS[0]
   const retouchPlan = data.retouchOverride ?? data.retouchPresets?.find(preset => preset.name === retouchName)
   const selectedClonePaths = (slot: 'image' | 'image:template' | 'image:other') =>
@@ -419,7 +424,9 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
   const recognition = canvasChatOptions(configuredProviders, data.textModel)
   const fusion = scene && data.fusionMode !== '双图细节修复'
   const allSceneImages = scene ? [...new Set([...paths('image'), ...paths('image:patch')])] : []
-  const sources = clone ? selectedClonePaths('image') : retouch && data.retouchInputs ? data.retouchInputs : paths('image')
+  const sources = retouch ? retouchSourcePaths(data) : clone ? selectedClonePaths('image') : paths('image')
+  const batchRetouch = retouch && sources.length > 1
+  const editRetouchInputs = batchRetouch || data.retouchInputs !== undefined
   const cloneHint = clone ? cloneMissing(sources, templates, otherProducts, data.pairing) : ''
   const main = fusion
     ? (data.fusionSource && sources.includes(data.fusionSource) ? data.fusionSource : sources[0])
@@ -482,7 +489,7 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
 
   async function queue(references: string[][], makePrompt: (paths: string[]) => string, renderPrompt?: RenderResultPrompt) {
     if (pending) return
-    const model = selectedModel(providers, data.imageModel)
+    const model = selectedModel(imageOptions.selection)
     const taskInput = (referencePaths: string[], size: string): TaskInput => ({
       kind: 'image2image', ...model, referencePaths, prompt: makePrompt(referencePaths),
       params: { size, n: data.count ?? 1, quality: data.quality },
@@ -630,7 +637,7 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
       })
       return
     }
-    await queue(retouch && data.batchRetouch ? sources.map(path => [path]) : [references], () => prompt, render ? {
+    await queue(retouch ? sources.map(path => [path]) : [references], () => prompt, render ? {
       base: [instruction, data.upstreamText].filter(Boolean).join('\n'),
       request: data.request ?? '',
     } : undefined)
@@ -649,13 +656,13 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
     const apply = (picked: string[]) => {
       const [path] = picked
       if (!path) return
-      if (data.batchRetouch) patch({ retouchInputs: sources.length ? sources.map((item, index) => index === productIndex ? path : item) : [path] })
+      if (editRetouchInputs) patch({ retouchInputs: sources.length ? sources.map((item, index) => index === productIndex ? path : item) : [path] })
       else data.onRetouchSourceChange?.(path)
     }
     if (data.pickCanvasImages) data.pickCanvasImages(selected ? [selected] : [], 1, apply)
     else void action.run(async () => apply(await api.pickImageFiles(false)))
   }
-  const modelFields = <ModelFields label="生图" providers={providers} value={data.imageModel ?? {}}
+  const modelFields = <ModelFields label="生图" providers={imageOptions.providers} value={imageOptions.selection}
     layout={render ? 'rows' : undefined}
     labels={clone ? ['生图平台', '图片模型'] : retouch ? ['API 平台', '图像编辑模型'] : undefined}
     onChange={imageModel => patch({ imageModel })} />
@@ -678,7 +685,7 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
       {action.busy || pending ? guard ? '正在生成参考图…' : fusion ? '正在融合…'
         : retouch ? retouchSubmitting ? '正在提交…' : '精修中…' : '处理中…'
         : guard ? '生成保护参考图' : fusion ? '开始融合'
-        : scene ? '开始修复' : retouch ? sources.length > 1 && data.batchRetouch ? `批量精修 ${sources.length} 张` : '开始精修'
+        : scene ? '开始修复' : retouch ? batchRetouch ? `批量精修 ${sources.length} 张` : '开始精修'
           : clone ? '一键复刻' : '开始渲染'}
       {clone && !missing && !action.busy && !pending && <span className="canvas-clone-run-count">{templates.length} 张</span>}
     </button>
@@ -964,21 +971,21 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
       <div className="canvas-tool-row canvas-retouch-gallery-head">
         <span className="canvas-retouch-section-title">
           <strong>商品原图</strong>
-          {data.batchRetouch && !!sources.length && <span className="canvas-retouch-count-pill">{productIndex + 1} / {sources.length}</span>}
+          {batchRetouch && <span className="canvas-retouch-count-pill">{productIndex + 1} / {sources.length}</span>}
         </span>
         {!!sources.length && <div className="canvas-retouch-gallery-actions">
           <button type="button" className="canvas-retouch-mini-btn" onClick={chooseRetouchImage}>
             <IconImageTool tool="replace" size={12} />替换
           </button>
           <button type="button" className="canvas-retouch-mini-btn is-danger" onClick={() => {
-            if (data.batchRetouch) patch({ retouchInputs: sources.filter((_, index) => index !== productIndex) })
+            if (editRetouchInputs) patch({ retouchInputs: sources.filter((_, index) => index !== productIndex) })
             else data.onRetouchSourceChange?.()
           }}>
             <IconTrash size={12} />移除
           </button>
         </div>}
       </div>
-      {sources[productIndex] ? <div className={data.batchRetouch ? 'canvas-retouch-gallery-preview is-batch' : 'canvas-retouch-gallery-preview'}>
+      {sources[productIndex] ? <div className={batchRetouch ? 'canvas-retouch-gallery-preview is-batch' : 'canvas-retouch-gallery-preview'}>
         <NodeImage path={sources[productIndex]} label="商品原图" canDrag={data.canDragImage} />
         <span className="canvas-retouch-source-chip" title={sources[productIndex]}>{fileName(sources[productIndex])}</span>
       </div> : <button type="button" className="canvas-slot-empty canvas-retouch-empty" aria-label="添加商品原图" onClick={chooseRetouchImage}>
@@ -986,7 +993,7 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
         <span className="canvas-retouch-empty-title">添加商品原图</span>
         <small>点击选择文件，或连接左侧图片节点</small>
       </button>}
-      {data.batchRetouch && sources.length > 1 && <div className="canvas-retouch-gallery-thumbs">
+      {batchRetouch && <div className="canvas-retouch-gallery-thumbs">
         {sources.map((path, index) => <button key={`${path}/${index}`} type="button" aria-label={`查看商品图 ${index + 1}`}
           aria-pressed={index === productIndex} onClick={() => setRetouchIndex(index)}>
           <NodeImage path={path} label={fileName(path)} /><small>{index + 1}</small>
@@ -1591,7 +1598,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   async function generateScreens(indexes: number[]) {
     if (!products.length && !references.length) throw new Error('请先接入商品图或参考图')
     if (!indexes.length || indexes.some(index => !screens[index]?.prompt.trim())) throw new Error('请先为每个待生成分屏填写提示词')
-    const model = selectedModel(providers.filter(supportsImageTasks), data.imageModel)
+    const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
     const protection = product && hasProtection
       ? await api.editCanvasImage({ operation: 'protect', source: product, strokes }) : undefined
     const paths = [...products, ...references, ...(protection ? [protection] : [])]
@@ -1620,7 +1627,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   async function generateSkus(indexes: number[]) {
     if (!products.length && !activeSkuTemplate) throw new Error('请先接入产品图或风格参考图')
     if (!indexes.length || indexes.some(index => !skuItems[index]?.prompt.trim())) throw new Error('请先填写 SKU 提示词或点击 AI 分析生成文案')
-    const model = selectedModel(providers.filter(supportsImageTasks), data.imageModel)
+    const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
     const updated = [...skuItems]
     await submitBatch(indexes.map(index => {
       const sku = skuItems[index]
@@ -1787,6 +1794,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const missingInputs = isSku ? !products.length && !activeSkuTemplate : !products.length && !references.length
   const showOverview = Boolean(data.batchOverviewOpen) || activeItems.length > 0
 
+  const batchImage = canvasImageOptions(providers, data.imageModel)
   const outputSection = (
     <section className="canvas-batch-section" aria-label="输出">
       <div className="canvas-batch-section-head">
@@ -1795,8 +1803,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
       </div>
       <ModelFields
         label="生图"
-        providers={providers.filter(supportsImageTasks)}
-        value={data.imageModel ?? {}}
+        providers={batchImage.providers}
+        value={batchImage.selection}
         onChange={imageModel => patch({ imageModel })}
       />
       <div className="canvas-batch-grid-3">
@@ -2452,7 +2460,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const batch = data.kind === 'batch_gen'
   const fusion = data.kind === 'local_fusion'
   const retouch = data.kind === 'product_retouch'
-  const retouchCount = retouch ? (data.retouchInputs ?? connected.image ?? data.slotPaths?.image ?? []).length : 0
+  const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
     && (render || clone || color || camera || expert || batch || fusion || data.kind === 'product_guard' || retouch)
@@ -2478,7 +2486,8 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     <NodePorts inputs={batch && !batchAdvanced ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
       outputs={ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
-      imageOutputTop={clone ? 178 : retouch ? 148 : undefined} />
+      imageOutputTop={clone ? 178 : retouch ? 148 : undefined}
+      separateImageOutputShortcut={retouch} />
     {camera ? (
       <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`}
         className="node-close canvas-camera-floating-delete nodrag" onClick={() => data.onDelete?.(id)}>
@@ -2493,7 +2502,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         <span><IconImageTool tool="generate" size={15} /></span>
         <div>
           <strong>{data.title}</strong>
-          <small>{data.batchRetouch && retouchCount > 1 ? `批量精修 · ${retouchCount} 张商品图` : '光影材质提质 · 保留结构与文字'}</small>
+          <small>{retouchCount > 1 ? `批量精修 · ${retouchCount} 张商品图` : '光影材质提质 · 保留结构与文字'}</small>
         </div>
       </div> : color ? <span className="canvas-color-heading"><b aria-hidden="true">C</b>{data.title}</span>
         : clone ? <span className="canvas-clone-heading"><IconImageTool tool="copy" size={17} />{data.title}</span>

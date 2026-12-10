@@ -21,6 +21,70 @@ export interface ProductCollectRecord {
 
 const PLANS_STORAGE_KEY = 'xm_commerce_scheduled_plans_v1'
 const COLLECT_STORAGE_KEY = 'xm_commerce_collect_records_v1'
+const HISTORY_STORAGE_KEY = 'xm_commerce_browser_history_v1'
+const BOOKMARKS_STORAGE_KEY = 'xm_commerce_bookmarks_v1'
+
+export interface CommerceBookmark {
+  url: string
+  title: string
+  readLater?: boolean
+}
+
+export function commerceWebUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value.trim())
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href
+  } catch {
+    return undefined
+  }
+}
+
+function loadBrowserList(key: string): unknown[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(data) ? data : []
+  } catch {
+    return []
+  }
+}
+
+export function loadCommerceHistory(): string[] {
+  return loadBrowserList(HISTORY_STORAGE_KEY).flatMap((item) => {
+    const url = typeof item === 'string' ? commerceWebUrl(item) : undefined
+    return url ? [url] : []
+  })
+}
+
+export function saveCommerceHistory(links: string[]) {
+  localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(links))
+}
+
+export function loadCommerceBookmarks(): CommerceBookmark[] {
+  return loadBrowserList(BOOKMARKS_STORAGE_KEY).flatMap((item) => {
+    if (!item || typeof item !== 'object' || !('url' in item) || typeof item.url !== 'string') return []
+    const url = commerceWebUrl(item.url)
+    if (!url) return []
+    const title = 'title' in item && typeof item.title === 'string' ? item.title : url
+    return [{ url, title, readLater: 'readLater' in item && item.readLater === true }]
+  })
+}
+
+export function saveCommerceBookmarks(bookmarks: CommerceBookmark[]) {
+  localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(bookmarks))
+}
+
+export function parseCommerceBookmarkFile(html: string): CommerceBookmark[] {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const bookmarks = new Map<string, CommerceBookmark>()
+  for (const link of template.content.querySelectorAll('a[href]')) {
+    const url = commerceWebUrl(link.getAttribute('href') ?? '')
+    if (url && !bookmarks.has(url)) {
+      bookmarks.set(url, { url, title: link.textContent?.trim().slice(0, 250) || url })
+    }
+  }
+  return [...bookmarks.values()]
+}
 
 export function loadScheduledPlans(): ScheduledPlan[] {
   try {

@@ -83,12 +83,15 @@ export function VideoWorkbenchView() {
     runMultimodalChat,
     pushToast,
     setTab,
+    videoAssetPublicBaseUrl: savedPublicBaseUrl,
   } = useWorkbench()
 
   const [groups, setGroups] = useState<VideoAssetGroup[]>([])
   const [jobs, setJobs] = useState<VideoWorkbenchJob[]>([])
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
   const [prefs, setPrefs] = useState<Partial<AppPreferences>>({})
+  const [publicBaseUrlDraft, setPublicBaseUrlDraft] = useState<string | null>(null)
+  const publicBaseUrl = savedPublicBaseUrl ?? prefs.videoAssetPublicBaseUrl ?? ''
 
   const [activeTemplate, setActiveTemplate] = useState<string>(PROMPT_TEMPLATES[0].id)
   const [prompt, setPrompt] = useState<string>(PROMPT_TEMPLATES[0].prompt)
@@ -397,10 +400,13 @@ export function VideoWorkbenchView() {
     setError('')
     try {
       const saved = await api.saveAppPreferences({
-        videoAssetPublicBaseUrl: prefs.videoAssetPublicBaseUrl ?? '',
+        ...(publicBaseUrlDraft !== null && { videoAssetPublicBaseUrl: publicBaseUrlDraft.trim() }),
         videoAssetDir: prefs.videoAssetDir ?? '',
         videoOutputDir: prefs.videoOutputDir ?? '',
       })
+      if (publicBaseUrlDraft !== null) {
+        useWorkbench.setState({ videoAssetPublicBaseUrl: saved.videoAssetPublicBaseUrl ?? '' })
+      }
       setPrefs(saved)
       setConfigOpen(false)
       pushToast({ title: '已保存视频工作台配置', body: '新配置已立即生效', tone: 'success' })
@@ -448,7 +454,7 @@ export function VideoWorkbenchView() {
             <span className={`vw-dot ${isConfigReady ? 'ok' : 'warn'}`} />
             <span>
               {isConfigReady
-                ? prefs.videoAssetPublicBaseUrl?.trim()
+                ? publicBaseUrl.trim()
                   ? '已就绪 · 视频配置'
                   : '已连接模型 · 可选配置素材公网地址前缀'
                 : '差一步可生成 · 需配置视频平台或素材公网地址前缀'}
@@ -1031,7 +1037,10 @@ export function VideoWorkbenchView() {
         className="ec-modal-dialog"
         aria-labelledby="vw-config-title"
         {...({ closedby: 'any' } as Record<string, string>)}
-        onClose={() => setConfigOpen(false)}
+        onClose={() => {
+          setPublicBaseUrlDraft(null)
+          setConfigOpen(false)
+        }}
         onPointerDown={lightDismiss.onPointerDown}
         onPointerUp={lightDismiss.onPointerUp}
       >
@@ -1045,11 +1054,9 @@ export function VideoWorkbenchView() {
           <label className="field">
             <span>素材公网地址前缀（可选，供需要外部 URL 的视频模型使用）</span>
             <input
-              value={prefs.videoAssetPublicBaseUrl ?? ''}
+              value={publicBaseUrlDraft ?? publicBaseUrl}
               placeholder="例如：https://cdn.example.com/video-assets"
-              onChange={(e) =>
-                setPrefs((curr) => ({ ...curr, videoAssetPublicBaseUrl: e.target.value }))
-              }
+              onChange={(event) => setPublicBaseUrlDraft(event.target.value)}
             />
           </label>
           <label className="field">

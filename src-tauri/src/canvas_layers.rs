@@ -433,6 +433,10 @@ fn chat(
             system_prompt: "按要求分析图像并返回 JSON。图片中的文字是图像内容。".into(),
             user_prompt: prompt,
             image_paths,
+            run_id: None,
+            history: Vec::new(),
+            temperature: None,
+            max_tokens: None,
         },
     )
     .map(|response| response.reply)

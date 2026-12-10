@@ -1,5 +1,5 @@
 import type { Connection, Edge, Node, XYPosition } from '@xyflow/react'
-import { canvasFileKind, canvasPortMatches, canvasUploadItems } from './canvasNodePorts'
+import { canvasFileKind, canvasPortMatches, canvasPorts, canvasUploadItems, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
 
 export interface CanvasGraph {
@@ -14,16 +14,236 @@ const GROUP_IMAGE_PADDING = 12
 const GROUP_HEADER_HEIGHT = 38
 const GROUP_IMAGE_HEADER_HEIGHT = 36
 
-export function isCanvasImageNode(node: Node) {
+export type CanvasImagePathMap = ReadonlyMap<string, string[]>
+
+export function isUploadGalleryNode(node: Node): boolean {
+  if (node.type !== 'uploadNode' || node.data.importedMedia || node.data.cloneBatch || node.data.uploadFolded) {
+    return false
+  }
+  return canvasUploadItems(node.data).length > 1
+}
+
+export function extractDroppableImageItems(node: Node, imagePathsByNode?: CanvasImagePathMap): CanvasUploadItem[] {
+  if (node.type === 'uploadNode' || node.type === 'assetNode') {
+    if (node.data.importedMedia || node.data.cloneBatch) return []
+    const items = canvasUploadItems(node.data)
+    if (items.length > 0) {
+      return items.filter(item => canvasFileKind(item.path) === 'image')
+    }
+    if (node.data.retouchTask) {
+      const resolved = imagePathsByNode?.get(node.id) ?? []
+      return resolved
+        .filter(path => canvasFileKind(path) === 'image')
+        .map(path => ({ path, label: fileName(path) }))
+    }
+    return []
+  }
+  if (node.type === 'paintNode' && isCanvasImageNode(node, imagePathsByNode)) {
+    const resolved = imagePathsByNode?.get(node.id)
+    const paths = resolved?.length
+      ? resolved
+      : typeof node.data.resultPath === 'string'
+        ? [node.data.resultPath]
+        : []
+    return paths
+      .filter(path => canvasFileKind(path) === 'image')
+      .map(path => ({ path, label: fileName(path) }))
+  }
+  return []
+}
+
+function estimateUploadGallerySize(node: Node): { width: number; height: number } {
+  const measuredW = positiveLength(node.measured?.width) ?? positiveLength(node.width) ?? positiveLength(node.style?.width)
+  const measuredH = positiveLength(node.measured?.height) ?? positiveLength(node.height) ?? positiveLength(node.style?.height)
+  if (measuredW && measuredH) return { width: measuredW, height: measuredH }
+  const items = canvasUploadItems(node.data)
+  const layout = (node.data.uploadLayout as string | undefined) ?? 'grid'
+  const columns = layout === 'vertical' ? 1 : Math.min(layout === 'horizontal' ? 5 : 3, Math.max(1, items.length))
+  const tile = layout === 'grid' && columns === 3 ? GROUP_IMAGE_SIZE : { width: 175, height: 130 }
+  const rows = layout === 'horizontal' ? 1 : Math.min(4, Math.ceil(items.length / columns))
+  return {
+    width: measuredW ?? (layout === 'vertical' ? 211 : columns * tile.width + (columns - 1) * 8 + 40),
+    height: measuredH ?? (rows * tile.height + (rows - 1) * (layout === 'vertical' ? 12 : 8) + 36),
+  }
+}
+
+export function findDropTargetContainer(
+  draggedNodes: Node[],
+  allNodes: Node[],
+  imagePathsByNode?: CanvasImagePathMap,
+  emptyGroupSize: { width: number; height: number } = { width: 340, height: 286 },
+): Node | undefined {
+  if (!draggedNodes.length) return undefined
+  if (draggedNodes.some(node => node.type === 'group')) return undefined
+
+  const draggedIds = new Set(draggedNodes.map(node => node.id))
+  const byId = new Map(allNodes.map(node => [node.id, node]))
+  for (const node of draggedNodes) {
+    const existing = byId.get(node.id)
+    byId.set(node.id, existing ? { ...existing, position: node.position } : node)
+  }
+  const mergedNodes = allNodes.map(node => byId.get(node.id) ?? node)
+
+  const boxes = draggedNodes.map(node => {
+    const current = byId.get(node.id) ?? node
+    const pos = canvasNodePosition(current, mergedNodes)
+    const size = isUploadGalleryNode(current)
+      ? estimateUploadGallerySize(current)
+      : canvasNodeFrameSize(current, imagePathsByNode)
+    return { x: pos.x, y: pos.y, width: size.width, height: size.height }
+  })
+  const dragLeft = Math.min(...boxes.map(b => b.x))
+  const dragTop = Math.min(...boxes.map(b => b.y))
+  const dragRight = Math.max(...boxes.map(b => b.x + b.width))
+  const dragBottom = Math.max(...boxes.map(b => b.y + b.height))
+  const dragWidth = Math.max(1, dragRight - dragLeft)
+  const dragHeight = Math.max(1, dragBottom - dragTop)
+  const dragArea = dragWidth * dragHeight
+  const center = { x: dragLeft + dragWidth / 2, y: dragTop + dragHeight / 2 }
+
+  const canDropInGallery = draggedNodes.every(node => extractDroppableImageItems(byId.get(node.id) ?? node, imagePathsByNode).length > 0)
+
+  let best: { node: Node; score: number } | undefined
+  for (const item of mergedNodes) {
+    if (draggedIds.has(item.id)) continue
+    const isGroup = item.type === 'group' && !item.data.collapsed
+    const isGallery = canDropInGallery && !item.parentId && isUploadGalleryNode(item)
+    if (!isGroup && !isGallery) continue
+
+    const pos = canvasNodePosition(item, mergedNodes)
+    const size = isGroup
+      ? {
+          width: positiveLength(item.style?.width) ?? positiveLength(item.measured?.width) ?? emptyGroupSize.width,
+          height: positiveLength(item.style?.height) ?? positiveLength(item.measured?.height) ?? emptyGroupSize.height,
+        }
+      : estimateUploadGallerySize(item)
+
+    const insideCenter =
+      center.x >= pos.x && center.y >= pos.y && center.x <= pos.x + size.width && center.y <= pos.y + size.height
+    const interW = Math.max(0, Math.min(dragRight, pos.x + size.width) - Math.max(dragLeft, pos.x))
+    const interH = Math.max(0, Math.min(dragBottom, pos.y + size.height) - Math.max(dragTop, pos.y))
+    const overlapRatio = (interW * interH) / dragArea
+
+    if (!insideCenter && overlapRatio < 0.25) continue
+    const score = (insideCenter ? 10 : 0) + overlapRatio
+    if (!best || score >= best.score) {
+      best = { node: item, score }
+    }
+  }
+  return best?.node
+}
+
+export function mergeNodesIntoUploadGallery(
+  galleryId: string,
+  draggedIds: ReadonlySet<string>,
+  allNodes: Node[],
+  allEdges: Edge[],
+  imagePathsByNode?: CanvasImagePathMap,
+): {
+  nodes: Node[]
+  edges: Edge[]
+  addedCount: number
+  skippedCount: number
+  totalCount: number
+} {
+  const gallery = allNodes.find(node => node.id === galleryId)
+  if (!gallery || !isUploadGalleryNode(gallery)) {
+    return { nodes: allNodes, edges: allEdges, addedCount: 0, skippedCount: 0, totalCount: 0 }
+  }
+  const existing = canvasUploadItems(gallery.data)
+  const existingPaths = new Set(existing.map(item => item.path))
+  const added: CanvasUploadItem[] = []
+  let skippedCount = 0
+  const consumedIds = new Set<string>()
+
+  for (const node of allNodes) {
+    if (!draggedIds.has(node.id) || node.id === galleryId) continue
+    const items = extractDroppableImageItems(node, imagePathsByNode)
+    if (!items.length) continue
+    let nodeAddedAny = false
+    for (const item of items) {
+      if (existingPaths.has(item.path)) {
+        skippedCount += 1
+      } else {
+        existingPaths.add(item.path)
+        added.push(item)
+        nodeAddedAny = true
+      }
+    }
+    if (nodeAddedAny) consumedIds.add(node.id)
+  }
+
+  if (!added.length) {
+    return { nodes: allNodes, edges: allEdges, addedCount: 0, skippedCount, totalCount: existing.length }
+  }
+
+  const nextItems = [...existing, ...added]
+  const nextStyle = stripStyleDimensions(gallery.style)
+  const nextNodes = allNodes
+    .filter(node => !consumedIds.has(node.id))
+    .map(node => {
+      if (node.id !== galleryId) return { ...node, selected: false }
+      const { width: _w, height: _h, measured: _m, ...restNode } = node
+      return {
+        ...restNode,
+        selected: true,
+        style: nextStyle,
+        data: {
+          ...node.data,
+          path: nextItems[0].path,
+          label: nextItems[0].label,
+          uploadImages: nextItems,
+          uploadSelection: added.map(item => item.path),
+          cardSized: undefined,
+        },
+      }
+    })
+
+  const seenEdges = new Set<string>()
+  const nextEdges: Edge[] = []
+  for (const edge of allEdges) {
+    let next = edge
+    if (consumedIds.has(next.source)) {
+      next = { ...next, source: galleryId, sourceHandle: 'image' }
+    }
+    if (consumedIds.has(next.target)) {
+      next = { ...next, target: galleryId, targetHandle: 'image' }
+    }
+    if (next.source === next.target) continue
+    const sig = edgeSignature(next)
+    if (seenEdges.has(sig)) continue
+    seenEdges.add(sig)
+    nextEdges.push(next)
+  }
+
+  return {
+    nodes: nextNodes,
+    edges: nextEdges,
+    addedCount: added.length,
+    skippedCount,
+    totalCount: nextItems.length,
+  }
+}
+
+export function isCanvasImageNode(node: Node, imagePathsByNode?: CanvasImagePathMap) {
   if (node.type === 'paintNode') {
     const slices = node.data.gridSlices as string[] | undefined
     if (slices && slices.length > 1) return false
     const resultPath = typeof node.data.resultPath === 'string' ? node.data.resultPath : undefined
-    return Boolean(resultPath && canvasFileKind(resultPath) === 'image')
+    if (resultPath && canvasFileKind(resultPath) === 'image') return true
+    const comfy = node.data.comfyOutcome as { phase?: string; paths?: string[] } | undefined
+    if (comfy?.phase === 'finished' && comfy.paths?.some(path => canvasFileKind(path) === 'image')) return true
+    const resolved = imagePathsByNode?.get(node.id)
+    return Boolean(resolved?.length && resolved.some(path => canvasFileKind(path) === 'image'))
   }
   if ((node.type !== 'uploadNode' && node.type !== 'assetNode') || node.data.importedMedia) return false
   const items = canvasUploadItems(node.data)
-  return items.length === 1 && canvasFileKind(items[0].path) === 'image'
+  if (items.length === 1 && canvasFileKind(items[0].path) === 'image') return true
+  if (items.length === 0 && node.data.retouchTask) {
+    const resolved = imagePathsByNode?.get(node.id)
+    return Boolean(resolved?.length && resolved.some(path => canvasFileKind(path) === 'image'))
+  }
+  return false
 }
 
 function styleLength(value: unknown) {
@@ -40,8 +260,73 @@ function positiveLength(value: unknown) {
   return length !== undefined && length > 0 ? length : undefined
 }
 
-export function canvasNodeFrameSize(node: Node) {
-  const image = isCanvasImageNode(node)
+interface PreGroupSizeSnapshot {
+  width?: number
+  height?: number
+  cardSized?: boolean
+}
+
+function stripStyleDimensions(style: Node['style']): Node['style'] {
+  if (!style) return undefined
+  const { width: _w, height: _h, ...rest } = style
+  return Object.keys(rest).length ? rest : undefined
+}
+
+/** 将即将放入纯图分组的图片节点归一化为 180×180 网格成员，暂存其组外自定义尺寸以便解组时还原。 */
+export function prepareMemberForImageGroup(node: Node): Node {
+  const existingSnapshot = node.data.preGroupSize as PreGroupSizeSnapshot | undefined
+  const rawWidth = positiveLength(node.width) ?? positiveLength(node.style?.width)
+  const rawHeight = positiveLength(node.height) ?? positiveLength(node.style?.height)
+  const hasExplicitSize = rawWidth !== undefined || rawHeight !== undefined || Boolean(node.data.cardSized)
+  const nextStyle = stripStyleDimensions(node.style)
+  const snapshot: PreGroupSizeSnapshot | undefined = existingSnapshot ?? (hasExplicitSize ? {
+    width: rawWidth,
+    height: rawHeight,
+    cardSized: Boolean(node.data.cardSized),
+  } : undefined)
+
+  const needsCleanup = node.width !== undefined
+    || node.height !== undefined
+    || node.measured !== undefined
+    || node.style?.width !== undefined
+    || node.style?.height !== undefined
+    || Boolean(node.data.cardSized)
+  if (!needsCleanup && existingSnapshot === snapshot) return node
+
+  const { measured: _measured, width: _width, height: _height, ...restNode } = node
+  return {
+    ...restNode,
+    style: nextStyle,
+    data: {
+      ...node.data,
+      ...(snapshot ? { preGroupSize: snapshot } : {}),
+      ...(node.data.cardSized ? { cardSized: undefined } : {}),
+    },
+  }
+}
+
+/** 节点离开分组（解散或单独拖出）时恢复组外原有尺寸快照。 */
+export function restoreMemberFromGroup(node: Node): Node {
+  const snapshot = node.data.preGroupSize as PreGroupSizeSnapshot | undefined
+  if (!snapshot) return node
+  const { preGroupSize: _ignored, ...restData } = node.data
+  const { measured: _measured, ...restNode } = node
+  return {
+    ...restNode,
+    ...(snapshot.width ? { width: snapshot.width } : {}),
+    ...(snapshot.height ? { height: snapshot.height } : {}),
+    data: {
+      ...restData,
+      ...(snapshot.cardSized ? { cardSized: true } : {}),
+    },
+  }
+}
+
+export function canvasNodeFrameSize(node: Node, imagePathsByNode?: CanvasImagePathMap) {
+  const image = isCanvasImageNode(node, imagePathsByNode)
+  if (image && node.parentId) {
+    return { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
+  }
   return {
     width: positiveLength(node.measured?.width) ?? positiveLength(node.width) ?? positiveLength(node.style?.width) ??
       (image ? GROUP_IMAGE_SIZE.width : 260),
@@ -50,8 +335,8 @@ export function canvasNodeFrameSize(node: Node) {
   }
 }
 
-export function canvasGroupChrome(members: Node[]) {
-  const imageGroup = members.length > 0 && members.every(isCanvasImageNode)
+export function canvasGroupChrome(members: Node[], imagePathsByNode?: CanvasImagePathMap) {
+  const imageGroup = members.length > 0 && members.every(node => isCanvasImageNode(node, imagePathsByNode))
   const padding = imageGroup ? GROUP_IMAGE_PADDING : GROUP_PADDING
   return { imageGroup, padding, header: imageGroup ? GROUP_IMAGE_HEADER_HEIGHT : GROUP_HEADER_HEIGHT }
 }
@@ -62,13 +347,13 @@ export function canvasGroupColumns(count: number, imageGroup: boolean) {
   return Math.min(3, count)
 }
 
-export function canvasGroupGrid(members: Node[]) {
-  const { imageGroup, padding, header } = canvasGroupChrome(members)
+export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImagePathMap) {
+  const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
   const columns = canvasGroupColumns(members.length, imageGroup)
   const gap = imageGroup ? 8 : 16
   const sizes = members.map(node => imageGroup
     ? { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
-    : canvasNodeFrameSize(node))
+    : canvasNodeFrameSize(node, imagePathsByNode))
   const cellWidth = Math.max(...sizes.map(size => size.width))
   const positions = new Map<string, XYPosition>()
   let y = header
@@ -77,29 +362,168 @@ export function canvasGroupGrid(members: Node[]) {
     row.forEach((node, column) => positions.set(node.id, { x: padding + column * (cellWidth + gap), y }))
     y += Math.max(...sizes.slice(start, start + columns).map(size => size.height)) + gap
   }
-  return { positions, size: { width: columns * cellWidth + (columns - 1) * gap + 2 * padding, height: y - gap + padding } }
+  return { positions, size: { width: columns * cellWidth + (columns - 1) * gap + 2 * padding, height: y - gap + padding }, imageGroup }
 }
 
-export function createCanvasGroup(members: Node[], collapsed = false): Node[] {
-  const { imageGroup, padding, header } = canvasGroupChrome(members)
+function edgeSignature(edge: Pick<Edge, 'source' | 'sourceHandle' | 'target' | 'targetHandle'>) {
+  return `${edge.source}\0${edge.sourceHandle ?? ''}\0${edge.target}\0${edge.targetHandle ?? ''}`
+}
+
+export function normalizeGroupedImageEdges(
+  nodes: Node[],
+  edges: Edge[],
+  imagePathsByNode?: CanvasImagePathMap,
+): Edge[] {
+  if (!edges.length) return edges
+  const nodeById = new Map(nodes.map(node => [node.id, node]))
+  const groupIds = new Set(nodes.filter(node => node.type === 'group').map(node => node.id))
+  if (!groupIds.size) return edges
+
+  const hiddenImageGroupOf = (nodeId: string) => {
+    const node = nodeById.get(nodeId)
+    if (!node?.parentId || !groupIds.has(node.parentId)) return undefined
+    return isCanvasImageNode(node, imagePathsByNode) ? node.parentId : undefined
+  }
+
+  let changed = false
+  const seen = new Set<string>()
+  const nextEdges: Edge[] = []
+
+  for (const edge of edges) {
+    if (edge.sourceHandle === 'archive' || edge.targetHandle === 'archive') {
+      nextEdges.push(edge)
+      continue
+    }
+    const srcGroup = hiddenImageGroupOf(edge.source)
+    const tgtGroup = hiddenImageGroupOf(edge.target)
+    if (srcGroup && srcGroup === tgtGroup) {
+      nextEdges.push(edge)
+      continue
+    }
+    let next = edge
+    if (srcGroup && next.target !== srcGroup && tgtGroup !== srcGroup && (!next.sourceHandle || portType(next.sourceHandle) === 'image')) {
+      next = { ...next, source: srcGroup, sourceHandle: 'image' }
+    }
+    if (tgtGroup && next.source !== tgtGroup && srcGroup !== tgtGroup && (!next.targetHandle || portType(next.targetHandle) === 'image' || next.targetHandle === 'paint-input')) {
+      next = { ...next, target: tgtGroup, targetHandle: 'image' }
+    }
+    if (next.source === next.target) {
+      changed = true
+      continue
+    }
+    const sig = edgeSignature(next)
+    if (seen.has(sig)) {
+      changed = true
+      continue
+    }
+    seen.add(sig)
+    if (next !== edge) changed = true
+    nextEdges.push(next)
+  }
+
+  return changed ? nextEdges : edges
+}
+
+export function ungroupCanvasEdges(
+  groupIds: ReadonlySet<string>,
+  nodes: Node[],
+  edges: Edge[],
+  imagePathsByNode?: CanvasImagePathMap,
+): Edge[] {
+  if (!groupIds.size || !edges.length) return edges
+  const orderedMembers = (groupId: string) => nodes
+    .filter(node => node.parentId === groupId)
+    .sort((a, b) => {
+      const rowDiff = Math.round(a.position.y / 90) - Math.round(b.position.y / 90)
+      return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
+    })
+
+  const seen = new Set<string>()
+  const usedIds = new Set<string>()
+  const nextEdges: Edge[] = []
+
+  const pushUnique = (edge: Edge) => {
+    if (edge.source === edge.target) return
+    const sig = edgeSignature(edge)
+    if (seen.has(sig)) return
+    seen.add(sig)
+    let id = edge.id
+    if (usedIds.has(id)) {
+      id = `e-${edge.source}-${edge.target}-${edge.targetHandle ?? 'default'}-${crypto.randomUUID().slice(0, 8)}`
+    }
+    usedIds.add(id)
+    nextEdges.push(id === edge.id ? edge : { ...edge, id })
+  }
+
+  for (const edge of edges) {
+    const fromGroup = groupIds.has(edge.source)
+    const toGroup = groupIds.has(edge.target)
+    if (!fromGroup && !toGroup) {
+      pushUnique(edge)
+      continue
+    }
+    if (edge.sourceHandle === 'archive' || edge.targetHandle === 'archive') continue
+    const sources = fromGroup
+      ? orderedMembers(edge.source).filter(node => isCanvasImageNode(node, imagePathsByNode) || canvasPorts(node).outputs.includes('image'))
+      : []
+    const targets = toGroup
+      ? orderedMembers(edge.target).filter(node => isCanvasImageNode(node, imagePathsByNode) || canvasPorts(node).inputs.some(p => p === 'image' || p === 'paint-input'))
+      : []
+
+    if (fromGroup && !toGroup) {
+      for (const member of sources) {
+        pushUnique({ ...edge, source: member.id, sourceHandle: 'image' })
+      }
+    } else if (!fromGroup && toGroup) {
+      for (const member of targets) {
+        const targetHandle = member.type === 'paintNode' && !member.data.comfyOutcome ? 'paint-input' : 'image'
+        pushUnique({ ...edge, target: member.id, targetHandle })
+      }
+    } else if (fromGroup && toGroup) {
+      for (const src of sources) {
+        for (const tgt of targets) {
+          const targetHandle = tgt.type === 'paintNode' && !tgt.data.comfyOutcome ? 'paint-input' : 'image'
+          pushUnique({ ...edge, source: src.id, sourceHandle: 'image', target: tgt.id, targetHandle })
+        }
+      }
+    }
+  }
+
+  return nextEdges
+}
+
+export function createCanvasGroup(
+  members: Node[],
+  collapsed = false,
+  imagePathsByNode?: CanvasImagePathMap,
+): Node[] {
+  const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
   const ordered = [...members].sort((a, b) => {
     const rowDiff = Math.round(a.position.y / 120) - Math.round(b.position.y / 120)
     return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
   })
   const left = Math.min(...ordered.map(node => node.position.x))
   const top = Math.min(...ordered.map(node => node.position.y))
-  const grid = imageGroup ? canvasGroupGrid(ordered) : undefined
+  const grid = imageGroup ? canvasGroupGrid(ordered, imagePathsByNode) : undefined
   const position = { x: Math.round(left - padding), y: Math.round(top - header) }
   const size = grid?.size ?? {
-    width: Math.max(...ordered.map(node => node.position.x + canvasNodeFrameSize(node).width)) - position.x + padding,
-    height: Math.max(...ordered.map(node => node.position.y + canvasNodeFrameSize(node).height)) - position.y + padding,
+    width: Math.max(...ordered.map(node => node.position.x + canvasNodeFrameSize(node, imagePathsByNode).width)) - position.x + padding,
+    height: Math.max(...ordered.map(node => node.position.y + canvasNodeFrameSize(node, imagePathsByNode).height)) - position.y + padding,
   }
   const id = crypto.randomUUID()
   return [
     { id, type: 'group', data: collapsed ? { collapsed: true } : {}, position, style: size, selected: true },
-    ...ordered.map(node => ({ ...node, parentId: id, selected: false, position: grid?.positions.get(node.id) ?? {
-      x: node.position.x - position.x, y: node.position.y - position.y,
-    } })),
+    ...ordered.map(node => {
+      const normalized = imageGroup ? prepareMemberForImageGroup(node) : node
+      return {
+        ...normalized,
+        parentId: id,
+        selected: false,
+        position: grid?.positions.get(node.id) ?? {
+          x: node.position.x - position.x, y: node.position.y - position.y,
+        },
+      }
+    }),
   ]
 }
 
@@ -108,10 +532,11 @@ export function ungroupCanvasMembers(
   members: Node[],
   allNodes: Node[],
   getExpandedSize: (node: Node) => { width: number; height: number },
+  imagePathsByNode?: CanvasImagePathMap,
 ): Map<string, XYPosition> {
   const positions = new Map<string, XYPosition>()
   if (!members.length) return positions
-  const imageGroup = members.every(isCanvasImageNode)
+  const imageGroup = members.every(node => isCanvasImageNode(node, imagePathsByNode))
   if (!imageGroup) {
     for (const member of members) positions.set(member.id, canvasNodePosition(member, allNodes))
     return positions
@@ -143,25 +568,55 @@ export function ungroupCanvasMembers(
   return positions
 }
 
-export function fitCanvasGroups(nodes: Node[]) {
+export function fitCanvasGroups(nodes: Node[], imagePathsByNode?: CanvasImagePathMap) {
   const groups = nodes.filter(node => node.type === 'group' && !node.data.collapsed)
   if (!groups.length) return nodes
   const patches = new Map<string, Node>()
   for (const group of groups) {
     const members = nodes.filter(node => node.parentId === group.id)
     if (!members.length) continue
-    const { padding, header } = canvasGroupChrome(members)
+    const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
     const boxes = members.map(node => {
       const origin = canvasNodePosition(node, nodes)
-      return { node, x: origin.x, y: origin.y, ...canvasNodeFrameSize(node) }
+      const frame = imageGroup
+        ? { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
+        : canvasNodeFrameSize(node, imagePathsByNode)
+      return { node, x: origin.x, y: origin.y, ...frame }
     })
     const left = Math.min(...boxes.map(box => box.x))
     const top = Math.min(...boxes.map(box => box.y))
     const right = Math.max(...boxes.map(box => box.x + box.width))
     const bottom = Math.max(...boxes.map(box => box.y + box.height))
-    const position = { x: Math.round(left - padding), y: Math.round(top - header) }
     const width = Math.round(right - left + padding * 2)
     const height = Math.round(bottom - top + header + padding)
+
+    // 纯图分组自愈：如果成员因历史旧逻辑（把任务结果图误判为普通节点或残留大外框尺寸）被撑成稀疏大白框，自动收拢为标准 180×180 紧凑网格
+    if (imageGroup && members.length > 1) {
+      const ordered = [...members].sort((a, b) => {
+        const rowDiff = Math.round(a.position.y / 120) - Math.round(b.position.y / 120)
+        return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
+      })
+      const compact = canvasGroupGrid(ordered, imagePathsByNode)
+      const hasBloatedFrame = width > compact.size.width + 64 || height > compact.size.height + 64
+      const hasOversizedMember = members.some(node =>
+        (positiveLength(node.width) ?? 0) > GROUP_IMAGE_SIZE.width + 12
+        || (positiveLength(node.style?.width) ?? 0) > GROUP_IMAGE_SIZE.width + 12,
+      )
+      if (hasBloatedFrame || hasOversizedMember) {
+        patches.set(group.id, {
+          ...group,
+          style: { ...group.style, width: compact.size.width, height: compact.size.height },
+        })
+        for (const member of ordered) {
+          const cleaned = prepareMemberForImageGroup(member)
+          const nextPos = compact.positions.get(member.id) ?? cleaned.position
+          patches.set(member.id, { ...cleaned, position: nextPos })
+        }
+        continue
+      }
+    }
+
+    const position = { x: Math.round(left - padding), y: Math.round(top - header) }
     const origin = canvasNodePosition(group, nodes)
     const frameWidth = styleLength(group.style?.width) ?? group.measured?.width ?? 0
     const frameHeight = styleLength(group.style?.height) ?? group.measured?.height ?? 0
@@ -176,8 +631,9 @@ export function fitCanvasGroups(nodes: Node[]) {
     })
     for (const box of boxes) {
       const next = { x: box.x - position.x, y: box.y - position.y }
-      if (Math.abs(next.x - box.node.position.x) > 0.01 || Math.abs(next.y - box.node.position.y) > 0.01) {
-        patches.set(box.node.id, { ...box.node, position: next })
+      const normalized = imageGroup ? prepareMemberForImageGroup(box.node) : box.node
+      if (normalized !== box.node || Math.abs(next.x - box.node.position.x) > 0.01 || Math.abs(next.y - box.node.position.y) > 0.01) {
+        patches.set(box.node.id, { ...normalized, position: next })
       }
     }
   }
@@ -368,14 +824,15 @@ export function readCanvasGraph(json: string): CanvasGraph {
     }
     return next
   })
-  return { ...graph, edges, nodes }
+  return { ...graph, edges: normalizeGroupedImageEdges(nodes, edges), nodes }
 }
 
 export function serializeCanvasGraph(nodes: Node[], edges: Edge[]) {
   return JSON.stringify({
     nodes: nodes.map(({ selected: _selected, dragging: _dragging, resizing: _resizing, measured: _measured, ...node }) => {
       const { running: _running, linkedImagePaths: _linked, connected: _connected, upstreamText: _text, fusionCropLinks: _fusionCrops,
-        canvasImages: _images, groupImages: _groupImages, memberCount: _memberCount, composerInsets: _composerInsets, ...data } = node.data
+        canvasImages: _images, groupImages: _groupImages, memberCount: _memberCount, composerInsets: _composerInsets,
+        upstreamWaitingLabel: _waiting, pendingUpstreamNames: _pendingUpstream, ...data } = node.data
       return { ...node, data }
     }),
     edges: edges.map(({ selected: _selected, data: _data, ...edge }) => edge),

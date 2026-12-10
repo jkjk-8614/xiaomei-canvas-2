@@ -65,9 +65,10 @@ pub struct ProviderInput {
 
 fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
     let models_text: String = row.get("models")?;
-    let models: Vec<String> = serde_json::from_str(&models_text).map_err(|e| {
+    let raw_models: Vec<String> = serde_json::from_str(&models_text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })?;
+    let models = normalized_models(&raw_models);
     let kinds_text: String = row.get("model_kinds")?;
     let mut model_kinds: BTreeMap<String, ModelKind> = serde_json::from_str(&kinds_text)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
@@ -77,6 +78,7 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
         "antigravity" => Transport::Antigravity,
         _ => Transport::Http,
     };
+    model_kinds.retain(|id, _| models.iter().any(|model| model == id));
     for id in &models {
         model_kinds.entry(id.clone()).or_insert_with(|| default_model_kind(transport, id));
     }
@@ -124,9 +126,12 @@ fn normalized_models(models: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for m in models {
         let t = m.trim().to_string();
-        if !out.contains(&t) {
+        if !t.is_empty() && !out.contains(&t) {
             out.push(t);
         }
+    }
+    if out.iter().any(|m| m != local_cli::PLACEHOLDER_MODEL) {
+        out.retain(|m| m != local_cli::PLACEHOLDER_MODEL);
     }
     out
 }
@@ -646,5 +651,32 @@ mod tests {
         insert_key(&conn, "p1", "k1", "主力", "sk-…1111").unwrap();
         delete(&conn, "p1").unwrap();
         assert!(list_keys(&conn, "p1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn strips_placeholder_model_once_real_models_exist() {
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, name, base_url, transport, models, created_at, updated_at)
+             VALUES ('antigravity', 'Antigravity CLI', '', 'antigravity', ?1, 0, 0)",
+            params![r#"["默认模型","gemini-4-neon-xhigh","gemini-4-hydrogen-xhigh"]"#],
+        )
+        .unwrap();
+        let loaded = get(&conn, "antigravity").unwrap();
+        assert_eq!(loaded.models, vec!["gemini-4-neon-xhigh", "gemini-4-hydrogen-xhigh"]);
+        assert!(!loaded.model_kinds.contains_key("默认模型"));
+
+        let updated = update(
+            &conn,
+            "antigravity",
+            ProviderInput {
+                name: "Antigravity CLI".into(),
+                base_url: "".into(),
+                models: vec!["默认模型".into(), "gemini-4-carbon-high".into()],
+                model_kinds: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.models, vec!["gemini-4-carbon-high"]);
     }
 }

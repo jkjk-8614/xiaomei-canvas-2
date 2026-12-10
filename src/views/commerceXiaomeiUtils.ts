@@ -40,6 +40,7 @@ export interface XiaomeiChatMessage {
 export interface CommerceProductTab {
   id: string
   url: string
+  requestedUrl: string
   title?: string
   navSeq: number
   materials: CommerceMaterials
@@ -48,6 +49,29 @@ export interface CommerceProductTab {
   localImages: string[]
   messages: XiaomeiChatMessage[]
   historySessions: Array<{ id: string; title: string; updatedAt: number; messages: XiaomeiChatMessage[] }>
+}
+
+export function jdProductKey(rawUrl: string): string {
+  try {
+    const { hostname, pathname } = new URL(rawUrl)
+    if ((hostname === 'item.jd.com' || hostname === 'item.yiyaojd.com') && /^\/\d{6,16}\.html$/i.test(pathname)) {
+      return `${hostname}${pathname.toLowerCase()}`
+    }
+  } catch {
+    // 地址栏输入可能尚未形成有效链接。
+  }
+  return ''
+}
+
+export function jdAccessMessage(rawUrl: string): string {
+  try {
+    const { hostname } = new URL(rawUrl)
+    if (hostname === 'passport.jd.com') return '请在左侧登录京东。返回商品页面后会自动采集。'
+    if (hostname === 'pc-frequent-pro.pf.jd.com') return '京东暂未展示商品。请稍后重新打开商品链接。'
+  } catch {
+    return ''
+  }
+  return ''
 }
 
 export function isProductDetailUrl(rawUrl: string): boolean {

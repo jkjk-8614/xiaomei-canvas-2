@@ -50,10 +50,13 @@ export interface DiscoveredModel {
   kind: 'image' | 'chat' | 'video' | 'other'
 }
 
+export type ImageOutputFormat = 'transparent_png' | 'layered_svg'
+
 export interface TaskParams {
   size?: string
   n?: number
   quality?: 'auto' | 'low' | 'medium' | 'high'
+  outputFormat?: ImageOutputFormat
   canvasExpansion?: {
     margins: { left: number; right: number; top: number; bottom: number }
     resolution?: number
@@ -71,6 +74,7 @@ export interface Task {
   params: TaskParams
   referencePaths: string[]
   resultPaths: string[]
+  svgPaths?: string[]
   error: string | null
   attempts: number
   createdAt: number
@@ -205,18 +209,35 @@ export interface SkillUpdate {
   disabled?: boolean
 }
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export interface ChatRequest {
   providerId: string
   model: string
   systemPrompt?: string
   userPrompt: string
   imagePaths?: string[]
+  runId?: string
+  history?: ChatHistoryTurn[]
+  temperature?: number
+  maxTokens?: number
 }
 
 export interface ChatResponse {
   reply: string
   model: string
   imageCount: number
+  reasoning?: string
+  cancelled?: boolean
+}
+
+export interface CanvasChatStreamEvent {
+  runId: string
+  kind: 'delta' | 'reasoning'
+  text: string
 }
 
 export type ChatMessageStatus = 'streaming' | 'done' | 'failed' | 'cancelled'
@@ -306,6 +327,16 @@ export interface ComfyInstall {
   path: string
   hasLauncher: boolean
   hint: string
+}
+
+export interface ComfyInstallProgress {
+  state: 'idle' | 'downloading' | 'launching' | 'launched' | 'cancelled' | 'failed'
+  downloadedBytes: number
+  totalBytes: number | null
+  speedBytesPerSec: number
+  installerPath: string
+  fileName: string
+  message: string
 }
 
 export interface EcommercePreset {

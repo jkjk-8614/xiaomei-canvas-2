@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type MouseEventHandler,
   type PointerEvent,
+  type PointerEventHandler,
 } from 'react'
 
 const MAGNETIC_X_FACTOR = 0.32
@@ -21,7 +22,12 @@ export type CanvasMagneticAddButtonProps = {
   buttonClassName?: string
   zoneClassName?: string
   zoneStyle?: CSSProperties
-  onClick: MouseEventHandler<HTMLButtonElement>
+  dragging?: boolean
+  onClick?: MouseEventHandler<HTMLButtonElement>
+  onPointerDown?: PointerEventHandler<HTMLButtonElement>
+  onPointerMove?: PointerEventHandler<HTMLButtonElement>
+  onPointerUp?: PointerEventHandler<HTMLButtonElement>
+  onPointerCancel?: PointerEventHandler<HTMLButtonElement>
 }
 
 export function CanvasMagneticAddButton({
@@ -30,7 +36,12 @@ export function CanvasMagneticAddButton({
   buttonClassName = 'canvas-output-add',
   zoneClassName,
   zoneStyle,
+  dragging = false,
   onClick,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
 }: CanvasMagneticAddButtonProps) {
   const zoneRef = useRef<HTMLSpanElement>(null)
   const reducedMotionRef = useRef(prefersReducedMotion())
@@ -42,6 +53,10 @@ export function CanvasMagneticAddButton({
     zone.style.setProperty('--magnetic-y', '0px')
     delete zone.dataset.magneticActive
   }
+
+  useEffect(() => {
+    if (dragging) resetOffset()
+  }, [dragging])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -60,7 +75,7 @@ export function CanvasMagneticAddButton({
   }
 
   function handlePointerMove(event: PointerEvent<HTMLSpanElement>) {
-    if (event.pointerType === 'touch' || reducedMotionRef.current) return
+    if (dragging || event.pointerType === 'touch' || reducedMotionRef.current) return
     const zone = zoneRef.current
     if (!zone) return
     const rect = zone.getBoundingClientRect()
@@ -91,6 +106,10 @@ export function CanvasMagneticAddButton({
           aria-label={ariaLabel}
           title={title}
           onClick={onClick}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
         >
           +
         </button>

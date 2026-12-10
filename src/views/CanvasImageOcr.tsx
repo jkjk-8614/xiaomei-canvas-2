@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useStore } from '@xyflow/react'
 import { api } from '../api'
 import { IconImageTool, IconX } from '../components/NavIcons'
-import { canvasChatOptions, canvasImageEditProviders } from '../providerCapabilities'
+import { canvasChatOptions, canvasImageEditProviders, imageModelsForProvider } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { NodeError } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
@@ -39,7 +39,13 @@ export function CanvasImageOcr({ id, path, preferred, onGenerate, onClose }: {
   const recognitionProviders = canvasChatOptions(providers.filter(p => p.transport !== 'http' || p.hasKey)).providers
     .filter(p => p.models.length > 0)
   const availableModels = recognitionProviders.find(p => p.id === providerId)?.models ?? []
-  const editProviders = [...canvasImageEditProviders(providers), ...providers.filter(p => p.transport === 'dreamina')]
+  const editProviders = [
+    ...canvasImageEditProviders(providers),
+    ...providers
+      .filter(p => p.transport === 'dreamina')
+      .map(p => ({ ...p, models: imageModelsForProvider(p) }))
+      .filter(p => p.models.length > 0),
+  ]
   const editModels = editProviders.flatMap(provider => provider.models.map(name => ({
     key: JSON.stringify([provider.id, name]), providerId: provider.id, model: name, label: `${provider.name} · ${name}`,
   })))

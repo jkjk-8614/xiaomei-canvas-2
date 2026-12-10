@@ -52,8 +52,10 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
   const showVideo = canPlay && playing
   const videoSize = preview?.width && preview.height ? { width: preview.width, height: preview.height } : { width: 160, height: 120 }
   return <div ref={tile} className={`canvas-upload-tile${index > 0 ? ' is-picked' : ''}`}
+    data-upload-tile-path={item.path}
     data-media-kind={kind} data-canvas-media={kind === 'video' || kind === 'audio' ? item.path : undefined}>
-    <button type="button" className="canvas-upload-tile-pick nodrag nopan" title={item.label} aria-label={item.label}
+    <button type="button" className="canvas-upload-tile-pick nodrag nopan"
+      title={`${item.label}（拖出容器移出为独立节点 · 按住 Alt 拖动复制）`} aria-label={item.label}
       data-canvas-image={kind === 'image' ? item.path : undefined} aria-pressed={index > 0}
       aria-haspopup={onPreview && !canPlay ? 'dialog' : undefined}
       tabIndex={showVideo ? -1 : undefined}
@@ -263,9 +265,10 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
     })
   }
 
-  return <div className={`canvas-upload-gallery${folded ? ' is-folded' : ''}${mixed ? ' is-mixed' : ''}${clone ? ' canvas-clone-result' : ''}`}
+  return <div className={`canvas-upload-gallery${folded ? ' is-folded' : ''}${mixed ? ' is-mixed' : ''}${clone ? ' canvas-clone-result' : ''}${data.dropTarget ? ' is-drop-target-gallery' : ''}`}
     data-status={clone?.state}
     style={data.cardSized && !folded ? undefined : { width: defaultWidth, height: defaultHeight }}>
+    {data.dropTarget && <span className="canvas-drop-gallery-hint" role="status" aria-live="polite">松手加入合集</span>}
     {clone && !folded && <CloneRunBadge run={clone} />}
     <ArchivedConnectionPorts data={data} />
     {inputs.includes('image') && <Handle id="image" type="target" position={Position.Left} title="输入图片" className="xm-handle" />}

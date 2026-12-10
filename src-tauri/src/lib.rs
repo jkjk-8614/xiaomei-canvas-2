@@ -1,5 +1,6 @@
 mod assets;
 mod canvas_background;
+mod canvas_compression;
 mod canvas_documents;
 mod canvas_layer_psd;
 mod canvas_layers;
@@ -21,11 +22,13 @@ mod ecommerce;
 mod error;
 mod image_client;
 mod local_cli;
+mod media_storage;
 mod prompts;
 mod providers;
 mod secrets;
 mod skills;
 mod tasks;
+mod updates;
 mod video_workbench;
 
 use tauri::Manager;
@@ -63,6 +66,13 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(main_webview_only(tauri::generate_handler![
+      updates::check_app_update,
+      media_storage::get_media_storage,
+      media_storage::gallery::list_media_storage_images,
+      media_storage::gallery::delete_media_storage_images,
+      media_storage::save_media_storage,
+      media_storage::test_media_storage,
+      media_storage::upload_canvas_assets,
       commands::list_providers,
       commands::create_provider,
       commands::update_provider,
@@ -97,6 +107,8 @@ pub fn run() {
       canvas_nodes::read_canvas_table_file,
       canvas_documents::inspect_canvas_document,
       canvas_nodes::edit_canvas_image,
+      canvas_compression::inspect_canvas_compression,
+      canvas_compression::compress_canvas_image,
       canvas_nodes::erase_canvas_region,
       canvas_nodes::prepare_canvas_perspective,
       canvas_nodes::split_canvas_grid,
@@ -150,6 +162,8 @@ pub fn run() {
       commands::update_skill,
       commands::delete_skill,
       commands::run_multimodal_chat,
+      commands::run_canvas_chat_stream,
+      commands::cancel_canvas_chat,
       commands::list_chat_sessions,
       commands::create_chat_session,
       commands::rename_chat_session,
@@ -164,6 +178,7 @@ pub fn run() {
       commands::save_app_preferences,
       commands::pick_folder,
       commands::open_folder,
+      commands::open_external_url,
       commands::hide_to_tray,
       commands::probe_comfy,
       commands::detect_comfy_installs,
@@ -174,6 +189,9 @@ pub fn run() {
       commands::stop_comfy,
       commands::read_comfy_log,
       commands::open_comfy_folder,
+      commands::start_comfy_desktop_install,
+      commands::comfy_desktop_install_status,
+      commands::cancel_comfy_desktop_install,
       commands::list_comfy_workflows,
       commands::import_comfy_workflow,
       commands::update_comfy_workflow_form,
@@ -187,8 +205,13 @@ pub fn run() {
       commerce_browser::commerce_browser_close,
       commerce_browser::commerce_browser_navigate,
       commerce_browser::commerce_browser_zoom,
+      commerce_browser::profile::commerce_browser_profile,
       commerce_browser::commerce_browser_snapshot,
       commerce_browser::commerce_collect_feedback,
+      commerce_browser::commerce_cancel_collect,
+      commerce_browser::commerce_collect_detail_images,
+      commerce_browser::commerce_build_detail_long,
+      commerce_browser::commerce_send_assets_to_canvas,
       commerce_browser::commerce_export_materials,
       commerce_browser::commerce_prepare_reference_images,
       commerce_browser::commerce_fetch_page_meta,

@@ -81,7 +81,7 @@ fn read_image_metadata(path: &Path) -> std::io::Result<(i64, Option<i64>, Option
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetPreview {
-    data_url: String,
+    pub(crate) data_url: String,
     width: u32,
     height: u32,
 }

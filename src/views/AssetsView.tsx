@@ -16,6 +16,7 @@ import {
   IconImage,
   IconImageTool,
   IconLibrary,
+  IconLink,
   IconMusic,
   IconRefresh,
   IconSearch,
@@ -36,6 +37,7 @@ import {
   copyImageDataUrlToClipboard,
   detectMediaKind,
   detectOrientation,
+  formatAssetSize as formatSize,
   mediaKindLabel,
   normalizeFsPath,
   stripBucketFolderPrefix,
@@ -44,6 +46,7 @@ import {
   type MediaKind,
   type OrientationKind,
 } from './assetWorkspaceIndex'
+import { MediaStorageGallery } from './MediaStorageGallery'
 import './AssetHubPanels.css'
 
 const ASSETS_PER_PAGE = 48
@@ -110,12 +113,6 @@ const BUCKET_META: Record<AssetBucket, { label: string; allLabel: string; upload
     uploadHint: '拖入文件或点击上传',
     detailTitle: '素材预览',
   },
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function formatDateTime(ts: number): string {
@@ -435,6 +432,7 @@ export function AssetsView() {
   } = useWorkbench()
 
   const [bucketOverride, setBucketOverride] = useState<AssetBucket | null>(null)
+  const [showMediaGallery, setShowMediaGallery] = useState(false)
   const [navScope, setNavScope] = useState<NavScope>({ kind: 'all' })
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -1213,9 +1211,7 @@ export function AssetsView() {
   const scanning = assetScan.state === 'scanning'
   const bucketMeta = BUCKET_META[bucket]
 
-  return (
-    <div className="am-module-root">
-      {/* 二级分区栏：资产管理 | 上传素材 / 生成素材 / 本地素材 */}
+  const sectionTabs = (
       <div className="am-sub-bucket-bar" role="tablist" aria-label="素材分区">
         <span className="am-sub-bucket-prefix">
           <IconSlidersMini />
@@ -1232,16 +1228,39 @@ export function AssetsView() {
             key={key}
             type="button"
             role="tab"
-            aria-selected={bucket === key}
-            className={`am-sub-bucket-btn ${bucket === key ? 'active' : ''}`}
-            onClick={() => switchBucket(key)}
+            aria-selected={!showMediaGallery && bucket === key}
+            className={`am-sub-bucket-btn ${!showMediaGallery && bucket === key ? 'active' : ''}`}
+            onClick={() => {
+              setShowMediaGallery(false)
+              switchBucket(key)
+            }}
           >
             {icon}
             <span>{label}</span>
           </button>
         ))}
+        <button
+          id="am-cloud-gallery-tab"
+          type="button"
+          role="tab"
+          aria-selected={showMediaGallery}
+          aria-controls={showMediaGallery ? 'am-cloud-gallery-panel' : undefined}
+          className={`am-sub-bucket-btn ${showMediaGallery ? 'active' : ''}`}
+          onClick={() => setShowMediaGallery(true)}
+        >
+          <IconLink size={14} />
+          <span>图床素材</span>
+        </button>
       </div>
+  )
 
+  if (showMediaGallery) {
+    return <div className="am-module-root">{sectionTabs}<MediaStorageGallery /></div>
+  }
+
+  return (
+    <div className="am-module-root">
+      {sectionTabs}
       {/* 三栏主工作区 */}
       <div className="am-three-col">
         {/* 左栏：目录树 */}

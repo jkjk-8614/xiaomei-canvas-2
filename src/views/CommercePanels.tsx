@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import {
   IconChevronLeft,
-  IconChevronRight,
   IconFolder,
   IconPlus,
   IconReload,
@@ -10,7 +9,7 @@ import {
   IconX,
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
-import { commerceHost, commerceSourceGroups } from './commerceSources'
+import { commerceHost } from './commerceSources'
 import {
   loadCollectRecords,
   loadScheduledPlans,
@@ -520,179 +519,6 @@ export function CommerceTaskCenter({
           )}
         </section>
       )}
-    </div>
-  )
-}
-
-export function CommerceMoreMenu({
-  open,
-  zoomPercent,
-  recentLinks,
-  onClose,
-  onNewTab,
-  onOpenLink,
-  onClearHistory,
-  onZoomChange,
-}: {
-  open: boolean
-  zoomPercent: number
-  recentLinks: string[]
-  onClose: () => void
-  onNewTab: () => void
-  onOpenLink: (url: string) => void
-  onClearHistory: () => void
-  onZoomChange: (next: number) => void
-}) {
-  const pushToast = useWorkbench((state) => state.pushToast)
-  const [submenu, setSubmenu] = useState<'none' | 'history' | 'bookmarks'>('none')
-  const menuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    function handleOutside(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose()
-      }
-    }
-    function handleEsc(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', handleOutside)
-    document.addEventListener('keydown', handleEsc)
-    return () => {
-      document.removeEventListener('mousedown', handleOutside)
-      document.removeEventListener('keydown', handleEsc)
-    }
-  }, [open, onClose])
-
-  if (!open) return null
-
-  return (
-    <div ref={menuRef} className="commerce-more-menu" aria-label="浏览器更多操作">
-      <button
-        type="button"
-        className="commerce-more-item"
-        onClick={() => {
-          onClose()
-          onNewTab()
-        }}
-      >
-        <span>打开新的标签页</span>
-        <kbd>Ctrl T</kbd>
-      </button>
-
-      <button
-        type="button"
-        className={`commerce-more-item ${submenu === 'history' ? 'is-expanded' : ''}`}
-        onClick={() => setSubmenu((v) => (v === 'history' ? 'none' : 'history'))}
-      >
-        <span>历史记录</span>
-        <IconChevronRight size={14} />
-      </button>
-      {submenu === 'history' && (
-        <div className="commerce-more-sublist">
-          {recentLinks.length === 0 ? (
-            <span className="commerce-more-empty">暂无最近浏览记录</span>
-          ) : (
-            recentLinks.slice(0, 6).map((url) => (
-              <button
-                key={url}
-                type="button"
-                className="commerce-more-subitem"
-                onClick={() => {
-                  onClose()
-                  onOpenLink(url)
-                }}
-              >
-                {commerceHost(url)}
-              </button>
-            ))
-          )}
-        </div>
-      )}
-
-      <button
-        type="button"
-        className={`commerce-more-item ${submenu === 'bookmarks' ? 'is-expanded' : ''}`}
-        onClick={() => setSubmenu((v) => (v === 'bookmarks' ? 'none' : 'bookmarks'))}
-      >
-        <span>书签和清单</span>
-        <IconChevronRight size={14} />
-      </button>
-      {submenu === 'bookmarks' && (
-        <div className="commerce-more-sublist">
-          {commerceSourceGroups.slice(0, 2).flatMap((g) => g.sources).map((src) => (
-            <button
-              key={src.url}
-              type="button"
-              className="commerce-more-subitem"
-              onClick={() => {
-                onClose()
-                onOpenLink(src.url)
-              }}
-            >
-              {src.name} · {commerceHost(src.url)}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <button
-        type="button"
-        className="commerce-more-item"
-        onClick={() => {
-          onClose()
-          pushToast({
-            title: '导入浏览器数据',
-            body: '当前商品分析台使用独立干净会话；如需导入链接请点击「+ 添加链接」。',
-            tone: 'success',
-          })
-        }}
-      >
-        <span>导入浏览器数据...</span>
-      </button>
-
-      <button
-        type="button"
-        className="commerce-more-item"
-        onClick={() => {
-          onClose()
-          pushToast({
-            title: '密码管理',
-            body: '内置商品网页使用系统 WebView2 安全隔离凭据，不在明文配置中保存站点密码。',
-            tone: 'success',
-          })
-        }}
-      >
-        <span>密码管理</span>
-      </button>
-
-      <hr className="commerce-more-sep" />
-
-      <button
-        type="button"
-        className="commerce-more-item"
-        onClick={() => {
-          onClearHistory()
-          onClose()
-          pushToast({ title: '已清除浏览数据', body: '最近访问记录已清空。', tone: 'success' })
-        }}
-      >
-        <span>删除浏览数据...</span>
-        <kbd>Ctrl Shift Del</kbd>
-      </button>
-
-      <hr className="commerce-more-sep" />
-
-      <div className="commerce-more-zoom">
-        <span>缩放</span>
-        <div className="commerce-more-zoom-ctrl">
-          <button type="button" aria-label="缩小页面" onClick={() => onZoomChange(Math.max(70, zoomPercent - 10))}>−</button>
-          <span>{zoomPercent}%</span>
-          <button type="button" aria-label="放大页面" onClick={() => onZoomChange(Math.min(150, zoomPercent + 10))}>+</button>
-          <button type="button" aria-label="重置缩放" title="重置为 100%" onClick={() => onZoomChange(100)}>⛶</button>
-        </div>
-      </div>
     </div>
   )
 }

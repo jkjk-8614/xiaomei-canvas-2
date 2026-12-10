@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { CanvasRegion } from '../api'
 import { IconCheck, IconImageTool, IconX } from '../components/NavIcons'
-import { canvasImageEditProviders, supportsImageTasks } from '../providerCapabilities'
+import { canvasImageEditProviders, imageModelsForProvider, supportsImageTasks } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { NodeError } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
@@ -40,7 +40,13 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   const ensureImage = useWorkbench(state => state.ensureImageUrl)
   const allProviders = useWorkbench(state => state.providers)
   const available = canvasImageEditProviders(allProviders)
-  const configured = [...available, ...allProviders.filter(p => supportsImageTasks(p) && p.transport === 'dreamina')]
+  const configured = [
+    ...available,
+    ...allProviders
+      .filter(p => supportsImageTasks(p) && p.transport === 'dreamina')
+      .map(p => ({ ...p, models: imageModelsForProvider(p) }))
+      .filter(p => p.models.length > 0),
+  ]
   const [globalPrompt, setGlobalPrompt] = useState('')
   const [resolution, setResolution] = useState<Resolution>('4k')
   const [choice, setChoice] = useState<string>()

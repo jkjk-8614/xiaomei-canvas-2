@@ -9,6 +9,7 @@ import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { NodeError, NodeImage, NodePorts, type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
 import { fileName } from './canvasNodePorts'
+import { reversePromptInputSignature } from './canvasUpstreamRun'
 
 const DEFAULT_REVERSE_INSTRUCTION =
   '根据参考图片反推可直接用于 AI 生图的中文提示词。具体描述主体外观、数量与位置、构图与机位、背景、主辅色、光线与阴影、材质纹理和视觉风格；如有图文设计，补充文字内容、字形特征、层级与排版。只描述实际可见内容，不编造产品参数、品牌、看不清的文字或生成参数。多张图片按顺序说明各自特征与关系，直接输出提示词正文。'
@@ -20,6 +21,9 @@ export type ReversePromptNodeData = Record<string, unknown> & CanvasNodeResizeDa
   textModel?: ModelConfig
   outputText?: string
   reverseInstruction?: string
+  reverseRunSignature?: string
+  running?: boolean
+  onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs } | null>
   onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
   onDelete?: (id: string) => void
   onAddFromResult?: (id: string, x: number, y: number, sourceHandle?: string) => void
@@ -76,7 +80,10 @@ export function CanvasReversePromptNode({ id, data, selected }: {
   }, [settingsOpen])
 
   async function runReverse() {
-    if (!sources.length) throw new Error('请先连接图片或点击「反推设置」从画布选择图片')
+    const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
+    const freshConnected = refreshed?.connected?.image ?? connectedImages
+    const activeSources = freshConnected.length ? freshConnected : localImages
+    if (!activeSources.length) throw new Error('请先连接图片或点击「反推设置」从画布选择图片')
     const { providerId, model } = chatOptions.selection
     if (!providerId || !model) throw new Error('请先在 API 设置中配置支持识图的对话平台与模型')
     const systemPrompt = instruction.trim() || DEFAULT_REVERSE_INSTRUCTION
@@ -85,10 +92,13 @@ export function CanvasReversePromptNode({ id, data, selected }: {
       model,
       systemPrompt,
       userPrompt: '请结合附带图片，直接输出高质量 AI 生图提示词正文，不要输出多余寒暄。',
-      imagePaths: sources,
+      imagePaths: activeSources,
     })
     if (!reply.reply.trim()) throw new Error('模型未返回反推提示词，请重试或更换识图模型')
-    patch({ outputText: reply.reply.trim() }, false)
+    patch({
+      outputText: reply.reply.trim(),
+      reverseRunSignature: reversePromptInputSignature(data, activeSources),
+    }, false)
   }
 
   function pickImage() {
@@ -158,7 +168,7 @@ export function CanvasReversePromptNode({ id, data, selected }: {
         aria-label="反推提示词"
         placeholder="连接一张图片，点下方「反推」"
         value={text}
-        onChange={event => patch({ outputText: event.target.value })}
+        onChange={event => patch({ outputText: event.target.value, reverseRunSignature: undefined })}
       />
 
       {action.error && <div className="canvas-reverse-error nodrag"><NodeError error={action.error} /></div>}
@@ -254,10 +264,10 @@ export function CanvasReversePromptNode({ id, data, selected }: {
         <button
           type="button"
           className="canvas-reverse-run-btn"
-          disabled={action.busy}
+          disabled={action.busy || Boolean(data.running)}
           onClick={() => void action.run(runReverse)}
         >
-          <IconRefresh size={13} />{action.busy ? '反推中…' : '反推'}
+          <IconRefresh size={13} />{action.busy || data.running ? '反推中…' : '反推'}
         </button>
       </div>
 

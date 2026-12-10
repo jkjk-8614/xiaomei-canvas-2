@@ -4,6 +4,12 @@ export type MediaKind = 'image' | 'video' | 'audio'
 export type OrientationKind = 'landscape' | 'portrait' | 'square' | 'unknown'
 export type AssetBucket = 'uploaded' | 'generated' | 'local'
 
+export function formatAssetSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export interface CanvasPathLink {
   folderId: string
   folderTitle: string
@@ -157,16 +163,18 @@ export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean 
   })
 }
 
+export type FavoriteLibrarySource = 'local' | 'uploaded' | 'generated' | 'favorite'
+
 /**
  * 将原始嵌套目录路径归并为画布「收藏库」下拉框中的干净一级分类名称：
  * - 过滤掉 6789studio / workflow_import_* / 哈希缓存目录等系统路径
- * - 在「本地素材」模式下，将 `本地素材\ps相框`、`本地素材\ps相框\图片` 统一提取为 `ps相框`
- * - 过滤掉纯容器目录名（本地素材 / 上传素材 / 生成素材）
- * 返回 `null` 表示该目录不属于当前来源分类；返回 `""` 表示属于当前来源的根级（「全部上传」）。
+ * - 按当前来源（本地素材 / 上传素材 / 生成素材 / 我的收藏）精准剥离桶前缀并提取一级目录名
+ * - 过滤掉纯容器目录名（本地素材 / 上传素材 / 生成素材 / 图片）
+ * 返回 `null` 表示该目录不属于当前来源分类；返回 `""` 表示属于当前来源的根级。
  */
 export function resolveFavoriteFolderCategory(
   rawFolder: string,
-  source: 'local' | 'generated',
+  source: FavoriteLibrarySource,
   rawPath = '',
 ): string | null {
   if (isInternalAssetFolder(rawFolder, rawPath)) return null
@@ -175,36 +183,38 @@ export function resolveFavoriteFolderCategory(
   const segments = norm.split('\\').map((s) => s.trim()).filter(Boolean)
   if (segments.length === 0) return ''
   const headLow = segments[0].toLowerCase()
+  const isLocalHead = headLow === '本地素材' || headLow === 'local'
+  const isUploadedHead = headLow === '上传素材' || headLow === 'upload' || headLow === 'uploads'
+  const isGeneratedHead = headLow === '生成素材' || headLow === 'generated' || headLow === 'outputs' || headLow === 'output'
 
-  if (source === 'local') {
-    if (headLow === '本地素材' || headLow === 'local') {
-      if (segments.length === 1) return ''
-      const firstCat = segments[1]
-      return CONTAINER_ONLY_FOLDERS.has(firstCat.toLowerCase()) ? '' : firstCat
-    }
-    if (
-      headLow === '上传素材'
-      || headLow === 'upload'
-      || headLow === 'uploads'
-      || headLow === '生成素材'
-      || headLow === 'generated'
-      || headLow === 'outputs'
-      || headLow === 'output'
-    ) {
-      return null
-    }
-    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
-    return segments[0]
-  }
-
-  if (headLow === '生成素材' || headLow === 'generated' || headLow === 'outputs' || headLow === 'output') {
+  const extractSub = () => {
     if (segments.length === 1) return ''
     const firstCat = segments[1]
     return CONTAINER_ONLY_FOLDERS.has(firstCat.toLowerCase()) ? '' : firstCat
   }
-  if (headLow === '本地素材' || headLow === 'local' || headLow === '上传素材' || headLow === 'upload' || headLow === 'uploads') {
-    return null
+
+  if (source === 'favorite') {
+    if (isLocalHead || isUploadedHead || isGeneratedHead) return extractSub()
+    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
+    return segments[0]
   }
+
+  if (source === 'local') {
+    if (isLocalHead) return extractSub()
+    if (isUploadedHead || isGeneratedHead) return null
+    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
+    return segments[0]
+  }
+
+  if (source === 'uploaded') {
+    if (isUploadedHead) return extractSub()
+    if (isLocalHead || isGeneratedHead) return null
+    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
+    return segments[0]
+  }
+
+  if (isGeneratedHead) return extractSub()
+  if (isLocalHead || isUploadedHead) return null
   if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
   return segments[0]
 }

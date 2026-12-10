@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { supportsChat } from '../providerCapabilities'
 import type { CanvasProject, CanvasWorkflow } from '../types'
@@ -7,7 +7,7 @@ import { AssetsView } from './AssetsView'
 import { PromptsView } from './PromptsView'
 import { AssetWorkflowsPanel, SkillLibrary } from './AssetWorkflowsAndSkills'
 import { CommerceDesktop, type CommerceMaterials } from './CommerceDesktop'
-import { appendCollectRecord } from './commerceStorage'
+import { appendCollectRecord, commerceWebUrl, loadCommerceHistory, saveCommerceHistory } from './commerceStorage'
 import { IconImage, IconImageTool, IconSparkle } from '../components/NavIcons'
 
 /* =========================================================================
@@ -27,7 +27,8 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
   const chatProviders = providers.filter(supportsChat)
   const activeProvider = chatProviders.find((provider) => provider.id === providerId) ?? chatProviders[0]
   const [urlInput, setUrlInput] = useState('')
-  const [recentLinks, setRecentLinks] = useState<string[]>([])
+  const [recentLinks, setRecentLinks] = useState(loadCommerceHistory)
+  const historyRef = useRef(recentLinks)
   const [materials, setMaterials] = useState<CommerceMaterials>({})
   const [productName, setProductName] = useState('')
   const [sellingPoints, setSellingPoints] = useState('')
@@ -41,14 +42,24 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
   const [useSearch, setUseSearch] = useState(false)
   const [showResearch, setShowResearch] = useState(true)
 
-  function rememberLink(value: string) {
+  const rememberLink = useCallback((value: string) => {
+    const url = commerceWebUrl(value)
+    const links = historyRef.current
+    if (!url || links[0] === url) return
+    const next = [url, ...links.filter((link) => link !== url)].slice(0, 200)
+    historyRef.current = next
+    setRecentLinks(next)
     try {
-      const url = new URL(value.trim())
-      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return
-      setRecentLinks((links) => [url.href, ...links.filter((link) => link !== url.href)].slice(0, 8))
+      saveCommerceHistory(next)
     } catch {
-      // Keep the address field editable while the user is typing.
+      // Keep the current session accessible when local storage is unavailable.
     }
+  }, [])
+
+  function clearLinks() {
+    saveCommerceHistory([])
+    historyRef.current = []
+    setRecentLinks([])
   }
 
   async function sendReport() {
@@ -114,7 +125,7 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
 
   return <>
     <div className="commerce-research-host" hidden={!showResearch}><CommerceDesktop visible={visible && showResearch} recentLinks={recentLinks} onAddLink={rememberLink}
-      onClearLinks={() => setRecentLinks([])}
+      onClearLinks={clearLinks}
       onAssets={() => setTab('assets')}
       onOpenAiAssistant={() => setTab('deepseek')}
       onAnalyze={({ link, title, materials: collected, imagePaths: imgs, report: existingReport }) => {
@@ -237,7 +248,7 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
           </div>
           <div className="muted">最近访问</div>
           <ul className="nx-task-list">
-            {recentLinks.map((lnk) => (
+            {recentLinks.slice(0, 8).map((lnk) => (
               <li
                 key={lnk}
                 className="task-item"

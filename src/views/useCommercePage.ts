@@ -12,13 +12,15 @@ function enqueue<T>(operation: () => Promise<T>) {
   return next
 }
 
+const profileAction: typeof api.commerceProfileAction = (...args) => enqueue(() => api.commerceProfileAction(...args))
+
 export interface UseCommercePageOptions {
   tabId: string
   url: string
   navSeq: number
   visible: boolean
   zoomPercent: number
-  onPageUrl: (tabId: string, url: string) => void
+  onPageUrl: (tabId: string, url: string, finished: boolean) => void
   onPageTitle: (tabId: string, title: string) => void
   onNewTab: (url: string, sourceTabId: string) => void
 }
@@ -38,10 +40,17 @@ export function useCommercePage({
   const onTitleRef = useRef(onPageTitle)
   const onNewTabRef = useRef(onNewTab)
   const lastNavSeqByTab = useRef<Map<string, number>>(new Map())
+  const zoomRef = useRef(zoomPercent)
   const [requestError, setError] = useState('')
   const desktop = isTauri()
   const error = desktop ? requestError : '请在小美画布桌面应用中打开商品网页'
   const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    zoomRef.current = zoomPercent
+    if (!desktop || !tabId) return
+    void enqueue(() => api.zoomCommercePage(tabId, zoomPercent)).catch((reason) => setError(String(reason)))
+  }, [desktop, tabId, zoomPercent])
 
   useEffect(() => {
     onUrlRef.current = onPageUrl
@@ -54,9 +63,9 @@ export function useCommercePage({
     if (!desktop) return
     let active = true
     const cleanups: Array<Promise<() => void>> = [
-      listen<{ tabId: string; url: string }>('commerce-page-url', (event) => {
+      listen<{ tabId: string; url: string; finished: boolean }>('commerce-page-url', (event) => {
         if (active && event.payload?.tabId && event.payload?.url) {
-          onUrlRef.current(event.payload.tabId, event.payload.url)
+          onUrlRef.current(event.payload.tabId, event.payload.url, event.payload.finished)
         }
       }),
       listen<{ tabId: string; title: string }>('commerce-page-title', (event) => {
@@ -89,10 +98,6 @@ export function useCommercePage({
     let stopped = false
     let displayed = false
     let frame = 0
-
-    const prevSeq = lastNavSeqByTab.current.get(tabId)
-    const shouldForceNavigate = prevSeq !== undefined && prevSeq !== navSeq
-    lastNavSeqByTab.current.set(tabId, navSeq)
 
     function position() {
       cancelAnimationFrame(frame)
@@ -128,16 +133,11 @@ export function useCommercePage({
           if (displayed) {
             await api.setCommercePageBounds(tabId, bounds)
           } else {
+            const prevSeq = lastNavSeqByTab.current.get(tabId)
+            await api.openCommercePage(tabId, url, bounds, prevSeq !== undefined && prevSeq !== navSeq)
+            lastNavSeqByTab.current.set(tabId, navSeq)
             displayed = true
-            try {
-              await api.openCommercePage(tabId, url, bounds, shouldForceNavigate)
-              if (zoomPercent !== 100) {
-                await api.zoomCommercePage(tabId, zoomPercent).catch(() => undefined)
-              }
-            } catch (reason) {
-              displayed = false
-              throw reason
-            }
+            await api.zoomCommercePage(tabId, zoomRef.current)
           }
           if (!stopped) setError('')
         }).catch((reason) => {
@@ -168,16 +168,12 @@ export function useCommercePage({
       document.removeEventListener('scroll', position, true)
       void enqueue(() => api.setCommercePageBounds(null, null)).catch(() => undefined)
     }
-  }, [attempt, desktop, navSeq, tabId, url, visible, zoomPercent])
-
-  useEffect(() => {
-    if (!desktop || !visible || !tabId) return
-    void enqueue(() => api.zoomCommercePage(tabId, zoomPercent)).catch(() => undefined)
-  }, [desktop, tabId, visible, zoomPercent])
+  }, [attempt, desktop, navSeq, tabId, url, visible])
 
   return {
     host,
     error,
+    profileAction,
     retry: () => setAttempt((value) => value + 1),
     navigate: (direction: 'back' | 'forward' | 'reload') => {
       if (!desktop || !tabId) return

@@ -3,16 +3,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::blocking::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::chat_sessions::ChatUsage;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreamOutcome {
     pub content: String,
+    pub reasoning: String,
     pub usage: ChatUsage,
     pub cancelled: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamChunk<'a> {
+    Content(&'a str),
+    Reasoning(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StreamOptions {
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
 }
 
 /// 把会话历史转换为 OpenAI 兼容的 messages 数组；用户消息带图片时使用多模态 parts。
@@ -79,6 +92,25 @@ fn delta_text(delta: &Value) -> String {
     }
 }
 
+fn delta_reasoning(delta: &Value) -> String {
+    for key in ["reasoning_content", "reasoning"] {
+        match delta.get(key) {
+            Some(Value::String(text)) if !text.is_empty() => return text.clone(),
+            Some(Value::Array(parts)) => {
+                let text = parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+                    .collect::<String>();
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
 fn usage_from(value: &Value) -> ChatUsage {
     let read = |key: &str| value.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
     let prompt = read("prompt_tokens");
@@ -87,15 +119,72 @@ fn usage_from(value: &Value) -> ChatUsage {
     ChatUsage {
         prompt_tokens: prompt,
         completion_tokens: completion,
-        total_tokens: if total == 0 { prompt + completion } else { total },
+        total_tokens: if total == 0 {
+            prompt + completion
+        } else {
+            total
+        },
     }
 }
 
-/// 逐行消费 SSE 响应；取消或出错时保留已生成的内容。
-pub fn consume_stream<R: BufRead>(
+fn apply_completion_chunk(
+    chunk: &Value,
+    outcome: &mut StreamOutcome,
+    on_chunk: &mut dyn FnMut(StreamChunk<'_>) -> bool,
+) -> bool {
+    if let Some(err) = chunk.get("error").filter(|err| !err.is_null()) {
+        let message = err
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| err.as_str())
+            .unwrap_or("模型返回错误");
+        outcome.error = Some(message.to_string());
+        return false;
+    }
+    if let Some(code) = chunk.get("code").and_then(Value::as_i64)
+        && code != 200
+        && let Some(message) = chunk.get("msg").and_then(Value::as_str)
+    {
+        outcome.error = Some(format!("对话接口返回错误（{code}）：{message}"));
+        return false;
+    }
+    if let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) {
+        outcome.usage = usage_from(usage);
+    }
+    let Some(choices) = chunk.get("choices").and_then(Value::as_array) else {
+        return true;
+    };
+    for choice in choices {
+        for node in ["delta", "message"]
+            .into_iter()
+            .filter_map(|key| choice.get(key))
+        {
+            let thought = delta_reasoning(node);
+            if !thought.is_empty() {
+                outcome.reasoning.push_str(&thought);
+                if !on_chunk(StreamChunk::Reasoning(&thought)) {
+                    outcome.cancelled = true;
+                    return false;
+                }
+            }
+            let piece = delta_text(node);
+            if !piece.is_empty() {
+                outcome.content.push_str(&piece);
+                if !on_chunk(StreamChunk::Content(&piece)) {
+                    outcome.cancelled = true;
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// 逐行消费 SSE 响应，同时区分思考过程与正文；取消或出错时保留已生成的内容。
+pub fn consume_stream_chunks<R: BufRead>(
     reader: R,
     cancel: &AtomicBool,
-    on_delta: &mut dyn FnMut(&str) -> bool,
+    on_chunk: &mut dyn FnMut(StreamChunk<'_>) -> bool,
 ) -> StreamOutcome {
     let mut outcome = StreamOutcome::default();
     for line in reader.lines() {
@@ -124,30 +213,8 @@ pub fn consume_stream<R: BufRead>(
         let Ok(chunk) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        if let Some(err) = chunk.get("error") {
-            let message = err
-                .get("message")
-                .and_then(|m| m.as_str())
-                .unwrap_or("模型返回错误");
-            outcome.error = Some(message.to_string());
+        if !apply_completion_chunk(&chunk, &mut outcome, on_chunk) {
             break;
-        }
-        if let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) {
-            outcome.usage = usage_from(usage);
-        }
-        let Some(choices) = chunk.get("choices").and_then(|c| c.as_array()) else {
-            continue;
-        };
-        for choice in choices {
-            for key in ["delta", "message"] {
-                if let Some(piece) = choice.get(key).map(delta_text).filter(|t| !t.is_empty()) {
-                    outcome.content.push_str(&piece);
-                    if !on_delta(&piece) {
-                        outcome.cancelled = true;
-                        return outcome;
-                    }
-                }
-            }
         }
     }
     if cancel.load(Ordering::Relaxed) {
@@ -156,23 +223,44 @@ pub fn consume_stream<R: BufRead>(
     outcome
 }
 
-pub fn stream_completion(
+#[cfg(test)]
+pub fn consume_stream<R: BufRead>(
+    reader: R,
+    cancel: &AtomicBool,
+    on_delta: &mut dyn FnMut(&str) -> bool,
+) -> StreamOutcome {
+    consume_stream_chunks(reader, cancel, &mut |chunk| match chunk {
+        StreamChunk::Content(text) => on_delta(text),
+        StreamChunk::Reasoning(_) => true,
+    })
+}
+
+pub fn stream_completion_with_options(
     base_url: &str,
     api_key: &str,
     model: &str,
     messages: Vec<Value>,
+    options: StreamOptions,
     cancel: &AtomicBool,
-    on_delta: &mut dyn FnMut(&str) -> bool,
+    on_chunk: &mut dyn FnMut(StreamChunk<'_>) -> bool,
 ) -> Result<StreamOutcome, String> {
     if model.trim().is_empty() {
         return Err("请选择对话模型".into());
     }
-    let payload = json!({
+    let mut payload = json!({
         "model": model.trim(),
         "messages": messages,
         "stream": true,
         "stream_options": { "include_usage": true },
     });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(temp) = options.temperature.filter(|t| t.is_finite()) {
+            obj.insert("temperature".into(), json!(temp.clamp(0.0, 2.0)));
+        }
+        if let Some(max_t) = options.max_tokens.filter(|&m| m > 0) {
+            obj.insert("max_tokens".into(), json!(max_t));
+        }
+    }
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(600))
@@ -187,7 +275,6 @@ pub fn stream_completion(
             .map_err(|e| format!("对话请求失败：{e}"))
     };
 
-    let mut payload = payload;
     let mut resp = send(&payload)?;
     let mut status = resp.status();
     if status.as_u16() == 400 {
@@ -211,18 +298,67 @@ pub fn stream_completion(
         let text = resp.text().unwrap_or_default();
         return Err(error_message(&text, status.as_u16()));
     }
+    let is_json = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|header| header.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"));
     let reader = BufReader::new(resp);
-    let mut outcome = consume_stream(reader, cancel, on_delta);
-    if outcome.error.is_none() && !outcome.cancelled && outcome.content.trim().is_empty() {
-        outcome.error = Some("模型返回内容为空".into());
+    let mut outcome = if is_json {
+        let mut outcome = StreamOutcome::default();
+        let body = serde_json::from_reader::<_, Value>(reader);
+        if cancel.load(Ordering::Relaxed) {
+            outcome.cancelled = true;
+        } else {
+            match body {
+                Ok(body) => {
+                    apply_completion_chunk(&body, &mut outcome, on_chunk);
+                }
+                Err(err) => outcome.error = Some(format!("解析对话响应失败：{err}")),
+            }
+        }
+        outcome
+    } else {
+        consume_stream_chunks(reader, cancel, on_chunk)
+    };
+    if outcome.error.is_none()
+        && !outcome.cancelled
+        && outcome.content.trim().is_empty()
+        && outcome.reasoning.trim().is_empty()
+    {
+        outcome.error = Some("对话模型未返回内容，请重试或切换对话模型".into());
     }
     Ok(outcome)
+}
+
+pub fn stream_completion(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    messages: Vec<Value>,
+    cancel: &AtomicBool,
+    on_delta: &mut dyn FnMut(&str) -> bool,
+) -> Result<StreamOutcome, String> {
+    stream_completion_with_options(
+        base_url,
+        api_key,
+        model,
+        messages,
+        StreamOptions::default(),
+        cancel,
+        &mut |chunk| match chunk {
+            StreamChunk::Content(text) => on_delta(text),
+            StreamChunk::Reasoning(_) => true,
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read, Write};
+    use std::net::TcpListener;
     use std::sync::atomic::AtomicBool;
 
     fn sse(chunks: &[&str]) -> String {
@@ -250,6 +386,30 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[1]["content"], "看图");
+    }
+
+    #[test]
+    fn consumes_reasoning_and_content_chunks() {
+        let body = sse(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"先看图1材质"}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_content":"，再匹配图2相框"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"最终提示词正文"}}]}"#,
+        ]);
+        let cancel = AtomicBool::new(false);
+        let mut thoughts = String::new();
+        let mut body_out = String::new();
+        let outcome = consume_stream_chunks(Cursor::new(body), &cancel, &mut |chunk| {
+            match chunk {
+                StreamChunk::Reasoning(s) => thoughts.push_str(s),
+                StreamChunk::Content(s) => body_out.push_str(s),
+            }
+            true
+        });
+        assert_eq!(outcome.reasoning, "先看图1材质，再匹配图2相框");
+        assert_eq!(outcome.content, "最终提示词正文");
+        assert_eq!(thoughts, outcome.reasoning);
+        assert_eq!(body_out, outcome.content);
+        assert!(!outcome.cancelled);
     }
 
     #[test]
@@ -311,16 +471,17 @@ mod tests {
         assert_eq!(error_message("", 503), "对话接口返回 503");
     }
 
-    #[test]
-    fn streams_over_http_with_bearer_auth() {
-        use std::io::{BufRead, BufReader, Read, Write};
-        use std::net::TcpListener;
-
+    fn serve_completion(
+        content_type: &'static str,
+        payload: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut reader = BufReader::new(&mut stream);
             let mut request = String::new();
             let mut content_length = 0usize;
@@ -337,19 +498,27 @@ mod tests {
             let mut body = vec![0u8; content_length];
             reader.read_exact(&mut body).unwrap();
             request.push_str(&String::from_utf8_lossy(&body));
-            let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"流式\"}}]}\n\ndata: [DONE]\n\n";
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{payload}",
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{payload}",
                 payload.len()
             )
             .unwrap();
             request
         });
+        (format!("http://{address}"), server)
+    }
+
+    #[test]
+    fn streams_over_http_with_bearer_auth() {
+        let (url, server) = serve_completion(
+            "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"流式\"}}]}\n\ndata: [DONE]\n\n",
+        );
 
         let cancel = AtomicBool::new(false);
         let outcome = stream_completion(
-            &format!("http://{address}"),
+            &url,
             "test-key",
             "m1",
             vec![json!({ "role": "user", "content": "你好" })],
@@ -365,5 +534,56 @@ mod tests {
         assert!(request.contains("authorization: bearer test-key"));
         assert!(request.contains("\"stream\":true"));
         assert!(request.contains("你好"));
+    }
+
+    #[test]
+    fn reads_json_completion_returned_to_streaming_request() {
+        let (url, server) = serve_completion(
+            "application/json; charset=utf-8",
+            r#"{"choices":[{"message":{"content":[{"type":"text","text":"可传给绘画的提示词"}]}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}"#,
+        );
+        let mut received = String::new();
+        let outcome = stream_completion(
+            &url,
+            "test-key",
+            "m1",
+            vec![json!({ "role": "user", "content": "你好" })],
+            &AtomicBool::new(false),
+            &mut |text| {
+                received.push_str(text);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.content, "可传给绘画的提示词");
+        assert_eq!(received, outcome.content);
+        assert_eq!(outcome.usage.total_tokens, 5);
+        assert!(outcome.error.is_none());
+        assert!(server.join().unwrap().contains("\"stream\":true"));
+    }
+
+    #[test]
+    fn preserves_gateway_errors_sent_with_http_200() {
+        for (payload, expected) in [
+            (
+                r#"{"code":429,"msg":"请求额度不足"}"#,
+                "对话接口返回错误（429）：请求额度不足",
+            ),
+            (r#"{"error":{"message":"该模型不可用"}}"#, "该模型不可用"),
+        ] {
+            let (url, server) = serve_completion("application/json", payload);
+            let outcome = stream_completion(
+                &url,
+                "test-key",
+                "m1",
+                vec![json!({ "role": "user", "content": "你好" })],
+                &AtomicBool::new(false),
+                &mut |_| panic!("错误响应不应产出正文"),
+            )
+            .unwrap();
+            assert_eq!(outcome.error.as_deref(), Some(expected));
+            assert!(outcome.content.is_empty());
+            server.join().unwrap();
+        }
     }
 }

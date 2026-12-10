@@ -8,10 +8,15 @@ import {
   IconStar,
   IconTasks,
   IconTrash,
+  IconUpload,
   IconX,
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
-import type { PromptTemplate } from '../types'
+import {
+  importPromptFiles,
+  mergePromptTemplates,
+  type UnifiedPromptTemplate,
+} from './promptLibraryData'
 import './AssetHubPanels.css'
 
 function parseTags(raw: string): string[] {
@@ -45,8 +50,12 @@ export function PromptsView() {
   const [body, setBody] = useState('')
   const [negativeBody, setNegativeBody] = useState('')
   const [tagsText, setTagsText] = useState('')
+  const [importing, setImporting] = useState(false)
   const editorRef = useRef<HTMLDialogElement>(null)
+  const importInputRef = useRef<HTMLInputElement>(null)
   const lightDismiss = useDialogLightDismiss()
+
+  const allPrompts = useMemo(() => mergePromptTemplates(prompts, 'all'), [prompts])
 
   useEffect(() => {
     const el = editorRef.current
@@ -57,23 +66,25 @@ export function PromptsView() {
 
   const categoriesAndTags = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const p of prompts) {
+    for (const p of allPrompts) {
       const keys = new Set<string>([...p.tags, ...(p.category ? [p.category] : [])])
       for (const k of keys) {
         counts.set(k, (counts.get(k) ?? 0) + 1)
       }
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
-  }, [prompts])
+  }, [allPrompts])
 
-  const favCount = useMemo(() => prompts.filter((p) => p.favorite).length, [prompts])
+  const favCount = useMemo(() => allPrompts.filter((p) => p.favorite).length, [allPrompts])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return prompts.filter((p) => {
+    return allPrompts.filter((p) => {
+      if (activeFilter === 'custom' && p.builtin) return false
       if (activeFilter === 'favorites' && !p.favorite) return false
       if (
         activeFilter !== 'all' &&
+        activeFilter !== 'custom' &&
         activeFilter !== 'favorites' &&
         p.category !== activeFilter &&
         !p.tags.includes(activeFilter)
@@ -89,7 +100,7 @@ export function PromptsView() {
         p.tags.some((t) => t.toLowerCase().includes(q))
       )
     })
-  }, [prompts, query, activeFilter])
+  }, [allPrompts, query, activeFilter])
 
   const selected = useMemo(
     () => filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null,
@@ -99,15 +110,15 @@ export function PromptsView() {
   function openCreate() {
     setEditingId(null)
     setTitle('')
-    setCategory(activeFilter !== 'all' && activeFilter !== 'favorites' ? activeFilter : '')
+    setCategory(activeFilter !== 'all' && activeFilter !== 'custom' && activeFilter !== 'favorites' ? activeFilter : '')
     setBody('')
     setNegativeBody('')
     setTagsText('')
     setEditorOpen(true)
   }
 
-  function openEdit(tpl: PromptTemplate) {
-    setEditingId(tpl.id)
+  function openEdit(tpl: UnifiedPromptTemplate) {
+    setEditingId(tpl.builtin ? null : tpl.id)
     setTitle(tpl.title)
     setCategory(tpl.category ?? '')
     setBody(tpl.body)
@@ -134,7 +145,22 @@ export function PromptsView() {
     }
   }
 
-  async function toggleFavorite(tpl: PromptTemplate) {
+  async function toggleFavorite(tpl: UnifiedPromptTemplate) {
+    if (tpl.builtin) {
+      const saved = await createPromptTemplate({
+        title: tpl.title,
+        body: tpl.body,
+        negativeBody: tpl.negativeBody ?? '',
+        category: tpl.category ?? '',
+        favorite: true,
+        tags: tpl.tags,
+      })
+      if (saved) {
+        setSelectedId(saved.id)
+        pushToast({ title: '已收藏到我的预设', body: saved.title, tone: 'success' })
+      }
+      return
+    }
     await updatePromptTemplate(tpl.id, {
       title: tpl.title,
       body: tpl.body,
@@ -145,7 +171,32 @@ export function PromptsView() {
     })
   }
 
-  function exportPrompt(tpl: PromptTemplate) {
+  async function handleImportFiles(files: FileList | null) {
+    if (!files || !files.length || importing) return
+    setImporting(true)
+    try {
+      const summary = await importPromptFiles(Array.from(files), prompts, createPromptTemplate)
+      if (summary.imported.length > 0) {
+        setActiveFilter('custom')
+        setQuery('')
+        setSelectedId(summary.imported[0].id)
+        const detail = [
+          `已导入 ${summary.imported.length} 条`,
+          summary.skippedDuplicates ? `跳过 ${summary.skippedDuplicates} 条重复` : '',
+        ].filter(Boolean).join('，')
+        pushToast({ title: '个人提示词已导入', body: detail, tone: 'success' })
+      } else if (summary.skippedDuplicates > 0) {
+        pushToast({ title: '未新增提示词', body: `跳过 ${summary.skippedDuplicates} 条重复模板`, tone: 'success' })
+      } else {
+        pushToast({ title: '未能识别提示词文件', body: '请选择 .json、.txt 或 .md 格式的提示词文件', tone: 'error' })
+      }
+    } finally {
+      setImporting(false)
+      if (importInputRef.current) importInputRef.current.value = ''
+    }
+  }
+
+  function exportPrompt(tpl: UnifiedPromptTemplate) {
     const content = JSON.stringify(
       {
         title: tpl.title,
@@ -195,7 +246,7 @@ export function PromptsView() {
           <div className="am-tree-section">
             <div className="am-tree-section-title-row">
               <strong>系统提示词库</strong>
-              <span className="am-tree-badge">{prompts.length}</span>
+              <span className="am-tree-badge">{allPrompts.length}</span>
             </div>
 
             <button
@@ -206,7 +257,19 @@ export function PromptsView() {
               <span className="am-tree-row-left">
                 <span>全部提示词</span>
               </span>
-              <span className={`am-tree-badge ${activeFilter === 'all' ? 'is-active' : ''}`}>{prompts.length}</span>
+              <span className={`am-tree-badge ${activeFilter === 'all' ? 'is-active' : ''}`}>{allPrompts.length}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`am-tree-sub-row ${activeFilter === 'custom' ? 'is-active' : ''}`}
+              onClick={() => setActiveFilter('custom')}
+            >
+              <span className="am-tree-row-left">
+                <span className="am-tree-dash" aria-hidden="true">—</span>
+                <span>我的预设</span>
+              </span>
+              <span className={`am-tree-badge ${activeFilter === 'custom' ? 'is-active' : ''}`}>{prompts.length}</span>
             </button>
 
             <button
@@ -247,9 +310,11 @@ export function PromptsView() {
             <h2>
               {activeFilter === 'all'
                 ? '系统提示词库'
-                : activeFilter === 'favorites'
-                  ? '我的收藏'
-                  : activeFilter}
+                : activeFilter === 'custom'
+                  ? '我的预设'
+                  : activeFilter === 'favorites'
+                    ? '我的收藏'
+                    : activeFilter}
             </h2>
             <small>共 {filtered.length} 条提示词</small>
           </div>
@@ -267,6 +332,23 @@ export function PromptsView() {
             <button type="button" className="btn small dark-run" onClick={openCreate}>
               <IconPlus size={13} /> 新增
             </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={importing}
+              title="从本地 JSON / TXT / MD 批量导入个人提示词"
+              onClick={() => importInputRef.current?.click()}
+            >
+              <IconUpload size={13} /> {importing ? '导入中…' : '导入'}
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              multiple
+              accept=".json,.txt,.md,application/json,text/plain,text/markdown"
+              hidden
+              onChange={(e) => void handleImportFiles(e.target.files)}
+            />
             <button
               type="button"
               className={`btn small ${manageMode ? 'dark-run' : ''}`}
@@ -305,7 +387,7 @@ export function PromptsView() {
                   >
                     <div className="row between">
                       <div className="row" style={{ gap: '0.45rem', minWidth: 0 }}>
-                        {manageMode && (
+                        {manageMode && !tpl.builtin && (
                           <input
                             type="checkbox"
                             checked={checkedIds.includes(tpl.id)}
@@ -320,9 +402,7 @@ export function PromptsView() {
                           />
                         )}
                         <strong>{tpl.title}</strong>
-                        {(tpl.category || tpl.tags[0]) && (
-                          <span className="chip">{tpl.category || tpl.tags[0]}</span>
-                        )}
+                        <span className="chip">{tpl.builtin ? '内置' : (tpl.category || tpl.tags[0] || '预设')}</span>
                       </div>
                       <button
                         type="button"
@@ -367,21 +447,23 @@ export function PromptsView() {
                 <IconDownload size={12} /> 导出
               </button>
               <button type="button" className="btn small" onClick={() => openEdit(selected)}>
-                <IconEdit size={12} /> 编辑
+                <IconEdit size={12} /> {selected.builtin ? '另存' : '编辑'}
               </button>
-              <button
-                type="button"
-                className="am-icon-sq-btn is-danger"
-                title="删除提示词"
-                aria-label="删除提示词"
-                onClick={() => {
-                  if (window.confirm(`确认删除「${selected.title}」？`)) {
-                    void deletePromptTemplate(selected.id)
-                  }
-                }}
-              >
-                <IconTrash size={13} />
-              </button>
+              {!selected.builtin && (
+                <button
+                  type="button"
+                  className="am-icon-sq-btn is-danger"
+                  title="删除提示词"
+                  aria-label="删除提示词"
+                  onClick={() => {
+                    if (window.confirm(`确认删除「${selected.title}」？`)) {
+                      void deletePromptTemplate(selected.id)
+                    }
+                  }}
+                >
+                  <IconTrash size={13} />
+                </button>
+              )}
             </div>
           )}
         </header>

@@ -7,29 +7,6 @@
   pointer-events: none;
 }
 
-.canvas-collab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: var(--c-font-small);
-  pointer-events: auto;
-  position: relative;
-  z-index: 2;
-}
-
-.canvas-collab-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.25rem;
-  height: 1.25rem;
-  padding: 0 0.3rem;
-  border-radius: 999px;
-  background: var(--desktop-tint);
-  color: var(--desktop-accent);
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
 /* ==================== 1. 双栏提示词模板库（620px） ==================== */
 .canvas-prompt-lib {
   position: absolute;
@@ -157,12 +134,18 @@
   overflow: hidden;
   border-right: 1px solid var(--desktop-line);
 }
+.cpl-left-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
 .cpl-new-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--desktop-line);
   border-radius: 9px;
   background: var(--desktop-panel);
@@ -495,71 +478,6 @@
   cursor: pointer;
 }
 
-/* ==================== 3. 在线成员协作浮窗（264px） ==================== */
-.canvas-collab-popover {
-  position: absolute;
-  top: 90px;
-  right: 0;
-  z-index: 45;
-  width: 264px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  display: grid;
-  gap: 10px;
-  pointer-events: auto;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
-}
-.canvas-collab-pop-head { display: flex; align-items: center; justify-content: space-between; font-size: 0.8125rem; }
-.canvas-collab-pop-close {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--desktop-neutral);
-  color: var(--desktop-muted);
-  cursor: pointer;
-}
-.canvas-collab-name-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  font-size: 0.75rem;
-  color: var(--desktop-muted);
-}
-.canvas-collab-name-row input {
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 8px;
-  background: var(--desktop-panel);
-  color: var(--desktop-fg);
-  font: inherit;
-}
-.canvas-collab-member {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 4px 2px;
-}
-.canvas-collab-online-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #10b981;
-  flex: none;
-}
-.canvas-collab-member strong { display: block; font-size: 0.8125rem; }
-.canvas-collab-member small { display: block; color: var(--desktop-muted); font-size: 0.6875rem; }
-.canvas-collab-pop-foot {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 6px;
-  border-top: 1px solid var(--desktop-line);
-}
-
 .canvas-collab-notice {
   display: flex;
   align-items: flex-start;
@@ -613,6 +531,12 @@
   height: 0.45rem;
   border-radius: 50%;
   background: #10b981;
+}
+.canvas-net-chip i.warn {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #f59e0b;
 }
 .dock-bar button.is-toggle-on {
   background: var(--desktop-tint);

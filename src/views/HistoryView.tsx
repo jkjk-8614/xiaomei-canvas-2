@@ -328,7 +328,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
         status: t.status,
         createdAt: t.createdAt,
         thumbPath: t.resultPaths[0],
-        downloadPaths: t.resultPaths,
+        downloadPaths: [...t.resultPaths, ...(t.svgPaths ?? [])],
         task: t,
       })
     }
@@ -749,8 +749,8 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="history-icon-act"
-            title="下载"
-            aria-label="下载"
+            title={item.kind === 'image_task' && item.task.svgPaths?.length ? '下载 SVG 和 PNG 预览' : '下载'}
+            aria-label={item.kind === 'image_task' && item.task.svgPaths?.length ? '下载 SVG 和 PNG 预览' : '下载'}
             disabled={item.downloadPaths.length === 0}
             onClick={() => void api.saveCanvasFiles(item.downloadPaths)}
           >

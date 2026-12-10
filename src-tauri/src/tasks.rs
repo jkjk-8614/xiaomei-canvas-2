@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::now;
 use crate::error::{AppError, AppResult};
+use crate::image_client::{is_nano_banana_3, ImageOutputFormat};
 use crate::providers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +92,8 @@ pub struct Task {
     pub params: serde_json::Value,
     pub reference_paths: Vec<String>,
     pub result_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub svg_paths: Vec<String>,
     pub error: Option<String>,
     #[serde(skip)]
     pub remote_id: Option<String>,
@@ -135,6 +138,9 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
     let status = TaskStatus::parse(&status_text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
     })?;
+    let (svg_paths, result_paths) = json_column::<Vec<String>>(row, 8, "result_paths")?
+        .into_iter()
+        .partition(|path| Path::new(path).extension().is_some_and(|extension| extension == "svg"));
     Ok(Task {
         id: row.get("id")?,
         kind,
@@ -144,7 +150,8 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
         prompt: row.get("prompt")?,
         params: json_column(row, 6, "params")?,
         reference_paths: json_column(row, 7, "reference_paths")?,
-        result_paths: json_column(row, 8, "result_paths")?,
+        result_paths,
+        svg_paths,
         error: row.get("error")?,
         remote_id: row.get("remote_id")?,
         attempts: row.get("attempts")?,
@@ -172,6 +179,14 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
         _ => {}
     }
     let provider = providers::get(conn, &input.provider_id)?;
+    if ImageOutputFormat::from_params(&input.params).map_err(AppError::Invalid)?.is_some()
+        && (provider.transport != providers::Transport::Http
+            || !is_nano_banana_3(&input.model)
+            || input.params.get("canvasExpansion").is_some()
+            || input.params.get("canvasSmartEdit").is_some())
+    {
+        return Err(AppError::Invalid("透明 PNG 和分层 SVG 需要选择 Nano Banana 3 生图模型".into()));
+    }
     if input.params.get("canvasExpansion").is_some()
         && (provider.transport != providers::Transport::Http || input.kind != TaskKind::Image2Image || input.reference_paths.len() != 1)
     {
@@ -312,18 +327,19 @@ pub fn remove_canvas_log(conn: &Connection, id: &str, clean_media: bool) -> AppR
     }
 
     let tx = conn.unchecked_transaction()?;
-    for result in &task.result_paths {
+    let paths = [task.result_paths, task.svg_paths].concat();
+    for result in &paths {
         let path = Path::new(result);
-        let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let http_output = file_name.strip_prefix(id).and_then(|suffix| suffix.strip_prefix('-'))
-            .and_then(|suffix| suffix.strip_suffix(".png"))
-            .is_some_and(|index| index.parse::<usize>().is_ok());
+        let stem = path.file_stem().and_then(|name| name.to_str()).unwrap_or("");
+        let http_output = matches!(path.extension().and_then(|ext| ext.to_str()), Some("png" | "svg"))
+            && stem.strip_prefix(id).and_then(|suffix| suffix.strip_prefix('-'))
+                .is_some_and(|index| index.parse::<usize>().is_ok());
         let cli_output = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()) == Some(id);
         if !path.is_absolute() || !(http_output || cli_output) {
             return Err(AppError::Invalid(format!("无法确认图片属于该任务（{result}）")));
         }
     }
-    let mut remaining = task.result_paths.as_slice();
+    let mut remaining = paths.as_slice();
     while let Some((result, rest)) = remaining.split_first() {
         match std::fs::remove_file(result) {
             Ok(()) => {}
@@ -489,21 +505,26 @@ mod tests {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let result = dir.join("task-0.png");
+        let svg = dir.join("task-0.svg");
         let unrelated = dir.join("other.png");
         std::fs::write(&result, b"result").unwrap();
+        std::fs::write(&svg, b"<svg/>").unwrap();
         std::fs::write(&unrelated, b"unrelated").unwrap();
-        let paths = vec![result.to_string_lossy().into_owned()];
-        finish(&conn, "task", Ok(paths.clone())).unwrap();
+        let paths = [&result, &svg].map(|path| path.to_string_lossy().into_owned());
+        finish(&conn, "task", Ok(paths.to_vec())).unwrap();
 
         remove_canvas_log(&conn, "task", false).unwrap();
         let hidden = get(&conn, "task").unwrap();
         assert!(hidden.canvas_log_hidden);
-        assert_eq!(hidden.result_paths, paths);
+        assert_eq!(hidden.result_paths, paths[..1]);
+        assert_eq!(hidden.svg_paths, paths[1..]);
         assert!(result.is_file());
+        assert!(svg.is_file());
 
         remove_canvas_log(&conn, "task", true).unwrap();
         assert!(get(&conn, "task").unwrap().result_paths.is_empty());
         assert!(!result.exists());
+        assert!(!svg.exists());
         assert!(unrelated.is_file());
         std::fs::remove_file(unrelated).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -516,7 +537,7 @@ mod tests {
         claim_next(&conn).unwrap();
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let first = dir.join("task-0.png");
-        let blocked = dir.join("task-1.png");
+        let blocked = dir.join("task-0.svg");
         std::fs::create_dir_all(&blocked).unwrap();
         std::fs::write(&first, b"result").unwrap();
         let paths = [&first, &blocked].map(|path| path.to_string_lossy().into_owned());
@@ -525,7 +546,8 @@ mod tests {
         assert!(remove_canvas_log(&conn, "task", true).is_err());
         let remaining = get(&conn, "task").unwrap();
         assert!(!remaining.canvas_log_hidden);
-        assert_eq!(remaining.result_paths, paths[1..]);
+        assert!(remaining.result_paths.is_empty());
+        assert_eq!(remaining.svg_paths, paths[1..]);
         assert!(!first.exists());
 
         std::fs::remove_dir(&blocked).unwrap();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEventHandler, type ReactNode, type RefObject } from 'react'
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
 import { api, type CanvasVideoInput } from '../api'
 import { closeDialogOrPopover } from '../components/dialogLightDismiss'
@@ -12,6 +12,7 @@ import { NodeError, NodeImage, NodeMedia, NodePorts,
   type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
 import { CanvasModelChoices, PaintPopover } from './CanvasPaintControls'
 import { CanvasPromptActions } from './CanvasPromptActions'
+import { CanvasPromptEditor } from './CanvasPromptEditor'
 import { canvasNodeMinimumSize } from './canvasGraph'
 import { DEFAULT_COMPOSER_INSETS, optimizeCanvasPrompt, useFloatingNodeMetrics, useNodeAction } from './canvasNodeData'
 import { canvasFileKind, canvasPorts, fileName } from './canvasNodePorts'
@@ -57,6 +58,7 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoLockCamera?: boolean
   videoWatermark?: boolean
   videoTrustedAssets?: boolean
+  videoUploadToMediaStorage?: boolean
   videoDuration?: number
   videoReference?: string | null
   videoReferences?: string[]
@@ -65,6 +67,9 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoRun?: VideoRun
   videoStatus?: string
   videoError?: string | null
+  upstreamWaitingLabel?: string
+  pendingUpstreamNames?: string[]
+  onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs } | null>
   composerInsets?: typeof DEFAULT_COMPOSER_INSETS
   onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
   onDelete?: (id: string) => void
@@ -152,9 +157,11 @@ function VideoReferenceStrip({ paths, linked, keyframes, onRemove }: {
   </ul>
 }
 
-function VideoComposerOverlay({ id, dragging, children }: {
+function VideoComposerOverlay({ id, dragging, composerRef, onBlur, children }: {
   id: string
   dragging?: boolean
+  composerRef: RefObject<HTMLDivElement | null>
+  onBlur: FocusEventHandler<HTMLDivElement>
   children: ReactNode
 }) {
   const { zoom, measuredWidth, measuredHeight } = useFloatingNodeMetrics(id, dragging)
@@ -169,7 +176,8 @@ function VideoComposerOverlay({ id, dragging, children }: {
     transformOrigin: 'top center',
   }
 
-  return <div className="paint-composer is-placeholder-composer canvas-video-composer canvas-node-tools nodrag nopan nowheel"
+  return <div ref={composerRef} onBlur={onBlur}
+    className="paint-composer is-placeholder-composer canvas-video-composer canvas-node-tools nodrag nopan nowheel"
     style={composerStyle}>{children}</div>
 }
 
@@ -239,12 +247,15 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
   })()
   const ratioForApi = (VIDEO_RESOLUTION_SIZES[resolution] ?? VIDEO_RESOLUTION_SIZES['720P'])[vertical ? 1 : 0]
   const selectionLocked = !keyframeMode && selectedMode !== 'auto' && Boolean(reference && linked.includes(reference))
+  const composerRef = useRef<HTMLDivElement>(null)
   const referencePicker = useRef<HTMLButtonElement>(null)
   const promptInputRef = useRef<HTMLTextAreaElement>(null)
 
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [findIndex, setFindIndex] = useState(-1)
+  const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null)
+  const promptExpanded = expandedPromptId === id
   const findInputRef = useRef<HTMLInputElement>(null)
   const promptText = data.request ?? ''
   const findMatches = useMemo(() => {
@@ -355,16 +366,43 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       if (!isRunwayProvider(active)) {
         throw new Error(`当前平台「${active.name}」暂不支持在画布直接提交视频生成，请在 API 设置中选择 Runway 平台或前往左侧「视频工作台」提交。`)
       }
-      if (keyframeMode && keyframes.length !== 2) throw new Error('请选择首帧和尾帧图片')
-      if (mode !== 'text' && !reference) throw new Error('请连接或选择参考素材')
-      if (multimodal) {
+      const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
+      const effectiveConnected = refreshed?.connected ?? data.connected
+      const effectiveUpstreamText = refreshed ? refreshed.upstreamText : data.upstreamText
+      const effectiveLinked = [
+        ...(effectiveConnected.image ?? []),
+        ...(effectiveConnected.video ?? []),
+        ...(effectiveConnected.audio ?? []),
+      ]
+      const effectiveReferences = [...new Set([...effectiveLinked, ...saved])]
+      const effectiveKeyframes = [...new Set([...savedKeyframes, ...(effectiveConnected.image ?? [])])]
+        .filter(path => canvasFileKind(path) === 'image').slice(0, 2)
+      const effectivePrimary = effectiveReferences[0]
+      const effectiveMultimodal = selectedMode === 'auto'
+        && (effectiveReferences.length > 1 || Boolean(effectivePrimary && canvasFileKind(effectivePrimary) === 'audio'))
+      const effectiveMode: CanvasVideoInput['mode'] = keyframeMode ? 'image'
+        : selectedMode === 'auto'
+          ? effectivePrimary && !effectiveMultimodal
+            ? canvasFileKind(effectivePrimary) === 'video' ? 'reference' : 'image'
+            : 'text'
+          : selectedMode
+      const effectiveReferenceKind = effectiveMode === 'image' ? 'image' : 'video'
+      const effectiveReference = keyframeMode
+        ? effectiveKeyframes[0]
+        : effectiveMode === 'text'
+          ? undefined
+          : effectiveReferences.find(path => canvasFileKind(path) === effectiveReferenceKind)
+
+      if (keyframeMode && effectiveKeyframes.length !== 2) throw new Error('请选择首帧和尾帧图片')
+      if (effectiveMode !== 'text' && !effectiveReference) throw new Error('请连接或选择参考素材')
+      if (effectiveMultimodal) {
         for (const kind of ['image', 'video', 'audio'] as const) {
-          if (references.filter(path => canvasFileKind(path) === kind).length > REFERENCE_LIMITS[kind]) {
+          if (effectiveReferences.filter(path => canvasFileKind(path) === kind).length > REFERENCE_LIMITS[kind]) {
             throw new Error(`${REFERENCE_LABELS[kind]}最多可选 ${REFERENCE_LIMITS[kind]} 个，请移除多余的参考素材`)
           }
         }
       }
-      const text = [data.upstreamText?.trim(), data.request?.trim()].filter(Boolean).join('\n')
+      const text = [effectiveUpstreamText?.trim(), data.request?.trim()].filter(Boolean).join('\n')
       if (!text) throw new Error('请输入视频提示词')
       const startedAt = Date.now()
       const videoRun = { model, startedAt }
@@ -373,18 +411,19 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       setQueryError(undefined)
       try {
         const prompt = data.videoEnhancePrompt
-          ? await optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', data.upstreamText)
+          ? await optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)
           : text
         const remoteId = await api.startCanvasVideo({
           providerId: active.id,
-          mode,
+          mode: effectiveMode,
           model,
           ratio: ratioForApi,
           prompt: [prompt, data.videoLockCamera ? '固定镜头，保持相机位置、焦距和构图。' : ''].filter(Boolean).join('\n'),
           duration,
-          ...(reference && { reference }),
-          ...(multimodal && { references }),
-          ...(keyframeMode && { lastFrame: keyframes[1] }),
+          ...(effectiveReference && { reference: effectiveReference }),
+          ...(effectiveMultimodal && { references: effectiveReferences }),
+          ...(keyframeMode && { lastFrame: effectiveKeyframes[1] }),
+          uploadToMediaStorage: data.videoUploadToMediaStorage ?? false,
         })
         patch({ videoTask: { providerId: active.id, id: remoteId }, videoRun, videoStatus: 'PENDING', videoError: null }, false)
       } catch (error) {
@@ -473,10 +512,27 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       {placeholder && <div className="nx-node-foot">连接提示词或图片、视频、音频参考后生成</div>}
     </>}
 
-    {selected && <VideoComposerOverlay id={id} dragging={dragging}>
+    {selected && <VideoComposerOverlay
+      id={id}
+      dragging={dragging}
+      composerRef={composerRef}
+      onBlur={event => {
+        const next = event.relatedTarget as HTMLElement | null
+        if (next && composerRef.current?.contains(next)) return
+        if (composerRef.current?.querySelector('dialog[open], [popover]:popover-open')) return
+        if (findOpen) return
+        setExpandedPromptId(null)
+      }}
+    >
       <div className="composer-top-row">
         {visibleReferences.length > 0 && <VideoReferenceStrip paths={visibleReferences} linked={linked} keyframes={keyframeMode}
           onRemove={running ? undefined : removeReference} />}
+        {visibleReferences.length > 0 && (
+          <label className="canvas-video-option-pill">
+            <input type="checkbox" checked={data.videoUploadToMediaStorage ?? false} disabled={running}
+              onChange={event => patch({ videoUploadToMediaStorage: event.target.checked })} />上传到图床
+          </label>
+        )}
         <button ref={referencePicker} type="button" disabled={running || selectionLocked || !data.pickCanvasImages} onClick={pickMedia}>从画布选择</button>
       </div>
       {findOpen && <div className="paint-inline-find" role="search">
@@ -484,7 +540,11 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
         <input ref={findInputRef} type="search" aria-label="查找提示词内容" placeholder="查找提示词内容" autoFocus value={findQuery}
           onChange={event => { setFindQuery(event.target.value); setFindIndex(-1) }}
           onKeyDown={event => {
-            if (event.key === 'Enter') { event.preventDefault(); jumpFind(event.shiftKey ? -1 : 1) }
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              jumpFind(event.shiftKey ? -1 : 1)
+            }
             if (event.key === 'Escape') { event.stopPropagation(); setFindOpen(false) }
           }} />
         {findQuery.trim() && <output aria-live="polite">{findIndex >= 0 ? `${findIndex + 1}/` : ''}{findMatches.length}</output>}
@@ -495,17 +555,29 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
         }}><IconImageTool tool="eraser" size={12} /></button>
         <button type="button" aria-label="关闭查找" title="关闭查找" onClick={() => setFindOpen(false)}>×</button>
       </div>}
-      <div className="composer-textarea-wrap">
-        <textarea ref={promptInputRef} aria-label="视频提示词" rows={3} value={data.request ?? ''} placeholder="描述你想生成的视频画面和镜头运动…"
-          onChange={event => { patch({ request: event.target.value }); setFindIndex(-1) }}
-          onKeyDown={event => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-              event.preventDefault()
-              run()
-            }
-          }} />
-        <CanvasPromptActions mode="library" {...promptProps} />
-      </div>
+      {(data.upstreamWaitingLabel || (data.pendingUpstreamNames && data.pendingUpstreamNames.length > 0)) && (
+        <div className="paint-upstream-pending" role="status">
+          <IconImageTool tool="flow" size={13} />
+          <span>
+            {data.upstreamWaitingLabel
+              ? data.upstreamWaitingLabel
+              : `上游「${data.pendingUpstreamNames!.join(' → ')}」尚未运行，点击运行将自动先执行上游`}
+          </span>
+        </div>
+      )}
+      <CanvasPromptEditor
+        textareaRef={promptInputRef}
+        ariaLabel="视频提示词"
+        placeholder="描述你想生成的视频画面和镜头运动…"
+        value={data.request ?? ''}
+        expanded={promptExpanded}
+        forceExpanded={findOpen}
+        onExpand={() => setExpandedPromptId(id)}
+        onCollapse={() => setExpandedPromptId(null)}
+        onChange={request => { patch({ request }); setFindIndex(-1) }}
+        onSubmit={run}
+        actions={<CanvasPromptActions mode="library" {...promptProps} />}
+      />
       <div className="canvas-video-controls">
         <PaintPopover kind="model" label="视频模型与平台" title="视频模型" className="composer-pill-select canvas-video-model-trigger"
           panelClassName="canvas-video-model-panel"
@@ -612,8 +684,14 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
           <button type="button" className={`composer-icon-btn${findOpen ? ' is-active' : ''}`}
             aria-label="查找提示词内容" aria-expanded={findOpen} title="查找提示词内容"
             onClick={() => {
-              setFindOpen(open => !open)
-              if (!findOpen) window.setTimeout(() => findInputRef.current?.focus(), 0)
+              setFindOpen(open => {
+                const next = !open
+                if (next) {
+                  setExpandedPromptId(id)
+                  window.setTimeout(() => findInputRef.current?.focus(), 0)
+                }
+                return next
+              })
             }}>
             <IconImageTool tool="search" size={16} />
           </button>

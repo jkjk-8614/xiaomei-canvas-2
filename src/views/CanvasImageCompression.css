@@ -1,0 +1,111 @@
+.canvas-node-edit-dialog.canvas-compression {
+  box-sizing: border-box;
+  inset-inline-start: var(--compression-rail, 190px);
+  width: min(970px, calc(100vw - var(--compression-rail, 190px) - 28px));
+  max-height: min(680px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: auto;
+  border-radius: 16px;
+  font-size: 13px;
+}
+
+.shell-compact .canvas-compression { --compression-rail: 70px; }
+.canvas-compression::backdrop { background: rgb(24 28 34 / 24%); backdrop-filter: blur(9px); }
+.canvas-compression > header {
+  padding: 14px 18px;
+  margin: 0;
+  border-bottom: 1px solid var(--desktop-line);
+}
+.canvas-compression > header h2 { font-size: 15px; }
+.canvas-compression > header p { margin: 4px 0 0; color: var(--desktop-muted); }
+.canvas-compression > header button { display: grid; flex: none; width: 32px; height: 32px; place-items: center; }
+
+.canvas-compression-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 325px;
+  min-height: min(560px, 72dvh);
+}
+.canvas-compression-preview {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 250px;
+  background: var(--desktop-neutral);
+}
+.canvas-compression-image {
+  container-type: size;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}
+.canvas-compression-image img {
+  flex: none;
+  width: calc(min(100cqw, 100cqh * var(--image-aspect)) * var(--image-zoom));
+  max-width: none;
+  height: auto;
+  align-self: start;
+  margin: auto;
+  border-radius: 4px;
+}
+.canvas-compression-zoom {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  margin: 0 0 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 999px;
+  background: var(--desktop-panel);
+}
+.canvas-compression-zoom span { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+.canvas-compression-zoom button { min-width: 30px; min-height: 30px; padding: 0 9px; border: 0; background: transparent; }
+.canvas-compression-zoom button:last-child { border-inline-start: 1px solid var(--desktop-line); }
+
+.canvas-compression-form { display: grid; grid-template-rows: 1fr auto; border-inline-start: 1px solid var(--desktop-line); }
+.canvas-compression-settings { display: grid; align-content: start; gap: 16px; padding: 16px; }
+.canvas-compression-settings dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  border-radius: 9px;
+  background: var(--desktop-neutral);
+}
+.canvas-compression-settings dl > div { padding: 8px; }
+.canvas-compression-settings dl > div + div { border-inline-start: 1px solid var(--desktop-line); }
+.canvas-compression-settings dt { margin-bottom: 2px; color: var(--desktop-muted); font-size: 11px; }
+.canvas-compression-settings dd { margin: 0; font-weight: 600; }
+.canvas-compression-settings fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.canvas-compression-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.canvas-compression-limit label { font-weight: 600; }
+.canvas-compression-limit span { color: var(--desktop-accent); font-size: 11px; }
+.canvas-compression-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.canvas-compression-input :is(input, select) { min-width: 0; min-height: 34px; padding: 4px 8px; border-radius: 7px; }
+.canvas-compression-form :is(input, select, button):focus-visible,
+.canvas-compression button:focus-visible { outline: 2px solid var(--desktop-accent); outline-offset: 1px; }
+.canvas-compression-ratio { width: 100%; margin: 4px 0 0; padding: 0; accent-color: var(--desktop-accent); }
+.canvas-compression-range-labels { display: flex; justify-content: space-between; color: var(--desktop-muted); font-size: 11px; }
+.canvas-compression-range-labels strong { color: var(--desktop-fg); }
+.canvas-compression-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin-top: 4px; }
+.canvas-compression-presets > span { grid-column: 1 / -1; color: var(--desktop-muted); font-size: 11px; }
+.canvas-compression-presets button { min-height: 30px; padding: 2px 3px; border-radius: 7px; white-space: nowrap; }
+.canvas-compression-presets button[aria-pressed='true'] { border-color: var(--desktop-accent); color: var(--desktop-accent); }
+.canvas-compression-estimate { padding-top: 12px; border-top: 1px solid var(--desktop-line); }
+.canvas-compression-estimate div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 11px; }
+.canvas-compression-estimate span, .canvas-compression-estimate p { color: var(--desktop-muted); }
+.canvas-compression-estimate meter { width: 100%; height: 8px; accent-color: var(--desktop-accent); }
+.canvas-compression-estimate meter::-webkit-meter-optimum-value { background: var(--desktop-accent); }
+.canvas-compression-estimate p { margin: 3px 0 0; font-size: 11px; }
+.canvas-compression-form footer { padding: 12px 16px; border-top: 1px solid var(--desktop-line); }
+.canvas-compression-form footer > div:last-child { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.canvas-compression-form footer button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 36px; border-radius: 8px; }
+.canvas-compression-status { margin-bottom: 8px; color: var(--desktop-muted); overflow-wrap: anywhere; }
+.canvas-compression-status:empty { margin-bottom: 0; }
+.canvas-compression-status[data-error='true'] { color: var(--desktop-danger, #bd2845); }
+
+@media (max-width: 760px) {
+  .canvas-node-edit-dialog.canvas-compression { inset-inline-start: 0; width: calc(100vw - 24px); }
+  .canvas-compression-body { grid-template-columns: 1fr; }
+  .canvas-compression-preview { height: min(34dvh, 300px); min-height: 150px; }
+  .canvas-compression-form { border-inline-start: 0; border-top: 1px solid var(--desktop-line); }
+}

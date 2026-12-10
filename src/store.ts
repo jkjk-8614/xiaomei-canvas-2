@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api } from './api'
-import { supportsImageTasks } from './providerCapabilities'
+import { imageTaskFailureReason } from './imageTaskFailure'
+import { canvasImageOptions, supportsNanoBanana3Output } from './providerCapabilities'
 import type {
   AppearancePreferences,
   Asset,
@@ -8,6 +9,7 @@ import type {
   AssetUpdateInput,
   ChatRequest,
   ChatResponse,
+  ImageOutputFormat,
   PromptTemplate,
   PromptTemplateInput,
   Provider,
@@ -20,21 +22,35 @@ import type {
   TaskKind,
 } from './types'
 
-export type NavTab =
-  | 'comfyui'
-  | 'deepseek'
-  | 'canvas'
-  | 'commerce'
-  | 'ecommerce'
-  | 'assets'
-  | 'prompts'
-  | 'history'
-  | 'ps'
-  | 'video_workbench'
-  | 'generate'
-  | 'settings'
-  | 'asset_settings'
-  | 'comfy_settings'
+const NAV_PAGES = [
+  'comfyui',
+  'deepseek',
+  'canvas',
+  'commerce',
+  'ecommerce',
+  'assets',
+  'prompts',
+  'ps',
+  'video_workbench',
+  'generate',
+  'settings',
+  'asset_settings',
+  'comfy_settings',
+] as const
+
+type NavPage = typeof NAV_PAGES[number]
+export type NavTab = NavPage | 'history'
+
+const LAST_PAGE_KEY = 'xiaomei-last-page'
+
+function readLastPage(): NavPage {
+  try {
+    const saved = localStorage.getItem(LAST_PAGE_KEY)
+    return NAV_PAGES.find(page => page === saved) ?? 'canvas'
+  } catch {
+    return 'canvas'
+  }
+}
 
 export interface DraftTask {
   kind: TaskKind
@@ -43,6 +59,7 @@ export interface DraftTask {
   prompt: string
   size: string
   n: number
+  outputFormat?: ImageOutputFormat
   referencePaths: string[]
 }
 
@@ -67,12 +84,13 @@ export interface CanvasImagePreview {
 interface WorkbenchStore {
   themeMode: AppearancePreferences['themeMode']
   canvasGridStyle: AppearancePreferences['canvasGridStyle']
+  videoAssetPublicBaseUrl?: string
   historyOpen: boolean
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
   requestedComfyWorkflow?: { id: string; title: string }
   requestedRetouchImage?: string
-  tab: NavTab
+  tab: NavPage
   providers: Provider[]
   tasks: Task[]
   prompts: PromptTemplate[]
@@ -142,6 +160,14 @@ function formatErr(err: unknown): string {
   return String(err)
 }
 
+function providerSelection(providers: Provider[], draft: DraftTask) {
+  const { selection } = canvasImageOptions(providers, draft)
+  return {
+    providers,
+    draft: { ...draft, providerId: selection.providerId ?? '', model: selection.model },
+  }
+}
+
 export function applyPreferencesToDom(prefs: AppearancePreferences) {
   const root = document.documentElement
   root.dataset.theme = prefs.themeMode
@@ -194,7 +220,7 @@ function dataUrlToBlobUrl(dataUrl: string): string {
 export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   themeMode: 'light',
   canvasGridStyle: 'dots',
-  tab: 'canvas',
+  tab: readLastPage(),
   historyOpen: false,
   closeHistory: () => set({ historyOpen: false }),
   providers: [],
@@ -249,6 +275,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
         prompt: task.prompt,
         size: task.params.size ?? '1024x1024',
         n: task.params.n ?? 1,
+        outputFormat: task.params.outputFormat,
         referencePaths: [...task.referencePaths],
       },
     }),
@@ -277,23 +304,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   refreshProviders: async () => {
     try {
       const providers = await api.listProviders()
-      set((state) => {
-        const imageProviders = providers.filter(supportsImageTasks)
-        const current = imageProviders.find((p) => p.id === state.draft.providerId) ?? imageProviders[0]
-        const nextProviderId = current?.id ?? ''
-        const nextModel =
-          current && current.models.includes(state.draft.model)
-            ? state.draft.model
-            : (current?.models[0] ?? '')
-        return {
-          providers,
-          draft: {
-            ...state.draft,
-            providerId: nextProviderId,
-            model: nextModel,
-          },
-        }
-      })
+      set((state) => providerSelection(providers, state.draft))
     } catch (err) {
       set({ bannerError: formatErr(err) })
     }
@@ -320,7 +331,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
         } else {
           get().pushToast({
             title: '小美画布 · 生图失败',
-            body: t.error || `${t.model} 生成失败，可在历史记录中重试`,
+            body: t.error ? imageTaskFailureReason(t.error) : `${t.model} 生成失败，可在历史记录中重试`,
             tone: 'error',
           })
         }
@@ -435,8 +446,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   updateProvider: async (id, input) => {
     try {
       const updated = await api.updateProvider(id, input)
-      await get().refreshProviders()
-      set({ bannerError: null })
+      set((state) => {
+        const providers = state.providers.some((provider) => provider.id === updated.id)
+          ? state.providers.map((provider) => provider.id === updated.id ? updated : provider)
+          : [...state.providers, updated]
+        return { ...providerSelection(providers, state.draft), bannerError: null }
+      })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -517,13 +532,15 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   },
 
   submitDraftTask: async () => {
-    const { draft } = get()
+    const { draft, providers } = get()
+    const provider = providers.find(item => item.id === draft.providerId)
+    const outputFormat = supportsNanoBanana3Output(provider, draft.model) ? draft.outputFormat : undefined
     const payload: TaskInput = {
       kind: draft.kind,
       providerId: draft.providerId,
       model: draft.model,
       prompt: draft.prompt,
-      params: { size: draft.size, n: draft.n },
+      params: { size: draft.size, n: draft.n, ...(outputFormat ? { outputFormat } : {}) },
       referencePaths: draft.kind === 'image2image' ? draft.referencePaths : [],
     }
     try {
@@ -717,3 +734,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     return task
   },
 }))
+
+useWorkbench.subscribe((state, previous) => {
+  if (state.tab === previous.tab) return
+  try {
+    localStorage.setItem(LAST_PAGE_KEY, state.tab)
+  } catch {
+    // Navigation still works when storage is unavailable.
+  }
+})

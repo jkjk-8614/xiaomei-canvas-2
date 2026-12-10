@@ -5,15 +5,17 @@ import {
   IconCheck,
   IconFolder,
   IconImage,
+  IconLink,
   IconSliders,
   IconTrash,
   IconX,
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import type { AppPreferences, Asset } from '../types'
+import { MediaStorageSettings } from './MediaStorageSettings'
 import './AssetSettingsDialog.css'
 
-type SettingsTab = 'preferences' | 'materials'
+type SettingsTab = 'preferences' | 'materials' | 'mediaStorage'
 type BucketTab = 'generated' | 'uploaded' | 'local'
 
 const DEFAULT_PREFS: AppPreferences = {
@@ -74,10 +76,12 @@ export function AssetSettingsDialog({
   const scanAssets = useWorkbench((s) => s.scanAssets)
   const trashAsset = useWorkbench((s) => s.trashAsset)
   const pushToast = useWorkbench((s) => s.pushToast)
+  const savedPublicBaseUrl = useWorkbench((s) => s.videoAssetPublicBaseUrl)
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('materials')
   const [bucket, setBucket] = useState<BucketTab>('generated')
   const [prefs, setPrefs] = useState<AppPreferences>(DEFAULT_PREFS)
+  const [publicBaseUrlDraft, setPublicBaseUrlDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [prefNotice, setPrefNotice] = useState('')
   const [dirNotice, setDirNotice] = useState('')
@@ -134,13 +138,19 @@ export function AssetSettingsDialog({
     setError('')
     setPrefNotice('')
     try {
+      const publicBaseUrl = prefs.assetStorageMode === 'cloud' ? publicBaseUrlDraft?.trim() : undefined
       const saved = await api.saveAppPreferences({
         assetStorageMode: prefs.assetStorageMode ?? 'local',
         autoIndexOutputs: prefs.autoIndexOutputs,
         reversePromptTemplate: prefs.reversePromptTemplate ?? '',
         smartClassifyPrompt: prefs.smartClassifyPrompt ?? '',
+        ...(publicBaseUrl !== undefined && { videoAssetPublicBaseUrl: publicBaseUrl }),
       })
+      if (publicBaseUrl !== undefined) {
+        useWorkbench.setState({ videoAssetPublicBaseUrl: saved.videoAssetPublicBaseUrl ?? '' })
+      }
       setPrefs({ ...DEFAULT_PREFS, ...saved })
+      setPublicBaseUrlDraft(null)
       setPrefNotice('已保存偏好设置')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -228,6 +238,10 @@ export function AssetSettingsDialog({
       className="asset-settings-dialog"
       aria-labelledby="asset-settings-dialog-title"
       {...({ closedby: 'any' } as Record<string, string>)}
+      onClose={() => {
+        setPublicBaseUrlDraft(null)
+        if (activeTab === 'mediaStorage') setActiveTab('preferences')
+      }}
       onPointerDown={lightDismiss.onPointerDown}
       onPointerUp={lightDismiss.onPointerUp}
     >
@@ -265,6 +279,15 @@ export function AssetSettingsDialog({
         >
           <IconImage size={15} /> 素材管理
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'mediaStorage'}
+          className={activeTab === 'mediaStorage' ? 'active' : ''}
+          onClick={() => setActiveTab('mediaStorage')}
+        >
+          <IconLink size={15} /> 图床 / 媒体存储
+        </button>
       </div>
 
       {error && (
@@ -274,8 +297,13 @@ export function AssetSettingsDialog({
       )}
 
       <div className="asset-settings-body">
-        {activeTab === 'preferences' ? (
-          <div className="asset-pref-stack">
+        {activeTab === 'mediaStorage' ? (
+          <MediaStorageSettings currentPrefix={savedPublicBaseUrl ?? prefs.videoAssetPublicBaseUrl ?? ''} />
+        ) : activeTab === 'preferences' ? (
+          <form className="asset-pref-stack" onSubmit={(event) => {
+            event.preventDefault()
+            if (!saving) void savePreferencesOnly()
+          }}>
             <section className="asset-pref-card">
               <h2>图片存储位置</h2>
               <p className="muted">设置生图结果和上传参考图的默认归档方式。</p>
@@ -303,10 +331,38 @@ export function AssetSettingsDialog({
                   />
                   <div>
                     <strong>云端存储</strong>
-                    <span className="muted">保留本地副本并配合外部公网地址前缀使用</span>
+                    <span className="muted">保留本地副本，可使用图床提供公网地址</span>
                   </div>
                 </label>
               </div>
+              {prefs.assetStorageMode === 'cloud' && (
+                <div className="row">
+                  <button type="button" className="btn small" onClick={() => setActiveTab('mediaStorage')}>
+                    配置图床
+                  </button>
+                </div>
+              )}
+              {prefs.assetStorageMode === 'cloud' && (
+                <div className="field">
+                  <label htmlFor="asset-public-base-url"><span>素材公网地址前缀（可选）</span></label>
+                  <input
+                    id="asset-public-base-url"
+                    name="videoAssetPublicBaseUrl"
+                    type="url"
+                    pattern="[Hh][Tt][Tt][Pp][Ss]?://.+"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="asset-public-base-url-help"
+                    value={publicBaseUrlDraft ?? savedPublicBaseUrl ?? prefs.videoAssetPublicBaseUrl ?? ''}
+                    placeholder="https://cdn.example.com/video-assets"
+                    onChange={(event) => setPublicBaseUrlDraft(event.target.value)}
+                  />
+                  <small id="asset-public-base-url-help" className="muted">
+                    填写以 HTTP 或 HTTPS 开头的公开地址，可带文件夹路径。视频工作台会按文件名读取已上传的图片。
+                  </small>
+                </div>
+              )}
               <label className="asset-checkbox-row">
                 <input
                   type="checkbox"
@@ -347,16 +403,15 @@ export function AssetSettingsDialog({
                   {prefNotice}
                 </span>
                 <button
-                  type="button"
+                  type="submit"
                   className="btn dark-run"
                   disabled={saving}
-                  onClick={() => void savePreferencesOnly()}
                 >
                   {saving ? '保存中…' : '保存存储与偏好设置'}
                 </button>
               </div>
             </section>
-          </div>
+          </form>
         ) : (
           <div className="asset-mat-stack">
             <section className="asset-dir-section">

@@ -38,6 +38,71 @@ import type {
 
 export interface CommerceBounds { x: number; y: number; width: number; height: number }
 
+export interface CommerceReviewItem {
+  id: string
+  author: string
+  vipTag: string
+  date: string
+  sku: string
+  rating: string
+  content: string
+  appendContent: string
+  merchantReply: string
+  images: string[]
+}
+
+export interface CommerceQaItem {
+  id: string
+  question: string
+  answerCount: number
+  answers: string[]
+  date: string
+}
+
+export interface CommerceFeedbackCollection {
+  kind: 'reviews' | 'qa' | string
+  totalHint?: number | null
+  stopped: boolean
+  lines: string[]
+  reviews: CommerceReviewItem[]
+  qa: CommerceQaItem[]
+}
+
+export interface CommerceCollectProgressEvent {
+  tabId: string
+  kind: 'reviews' | 'qa' | 'detail_images' | string
+  collected: number
+  totalHint?: number | null
+  round: number
+  maxRounds: number
+  done: boolean
+  stopped: boolean
+  message: string
+}
+
+export interface CommerceDetailCollectResult {
+  images: string[]
+  stopped: boolean
+}
+
+export interface CommerceDetailLongPreview {
+  path: string
+  width: number
+  height: number
+  imageCount: number
+  scaled: boolean
+}
+
+export interface CommerceSendToCanvasInput {
+  canvasId: string
+  title: string
+  imageUrls: string[]
+  localImagePaths?: string[]
+  stitchLong?: boolean
+  groupAsGallery?: boolean
+  promptText?: string
+}
+
 export interface CommerceProductSnapshot {
   url: string
   itemId: string
@@ -51,7 +116,11 @@ export interface CommerceProductSnapshot {
   mainImages: string[]
   detailImages: string[]
   reviews: string[]
+  reviewItems?: CommerceReviewItem[]
+  reviewTotalHint?: number | null
   qa: string[]
+  qaItems?: CommerceQaItem[]
+  qaTotalHint?: number | null
   videos: string[]
   params: string[]
 }
@@ -62,6 +131,8 @@ export interface CommerceExportInput {
   prefix?: string
   urls?: string[]
   textContent?: string
+  fileExt?: 'txt' | 'md' | 'csv'
+  utf8Bom?: boolean
 }
 
 export interface CommerceExportResult {
@@ -112,6 +183,15 @@ export type CanvasLayerJob = {
   retryLayer?: number
   layers: { name: string; path?: string | null; warning?: string | null; attempts: number }[]
 }
+export type CanvasCompressionInfo = {
+  bytes: number
+  width: number
+  height: number
+  format: 'png' | 'jpeg' | 'webp'
+}
+
+export type CanvasCompressedImage = Pick<CanvasCompressionInfo, 'bytes' | 'format'> & { path: string }
+
 export type CanvasLongSliceInput = {
   source: string
   width: number
@@ -152,6 +232,45 @@ export interface CanvasVideoInput {
   reference?: string
   references?: string[]
   lastFrame?: string
+  uploadToMediaStorage?: boolean
+}
+
+export type MediaStorageProvider = 'r2' | 'alibabaOss' | 'cloudinary' | 'qiniu'
+
+export interface MediaStorageConfig {
+  provider: MediaStorageProvider
+  endpoint: string
+  bucket: string
+  publicBaseUrl: string
+  apiFolder: string
+  assetPrefix: string
+}
+
+export interface MediaStorageSettings {
+  provider: MediaStorageProvider
+  autoUpload: boolean
+  profiles: Partial<Record<MediaStorageProvider, { config: MediaStorageConfig; hasCredentials: boolean }>>
+}
+
+export interface MediaStorageInput {
+  config: MediaStorageConfig
+  autoUpload: boolean
+  credentials: { accessKey: string; secretKey: string } | null
+}
+
+export interface MediaStorageImage {
+  key: string
+  url: string
+  size: number
+}
+
+export interface MediaStorageImagePage {
+  provider: MediaStorageProvider
+  providerName: string
+  location: string
+  storageId: string
+  images: MediaStorageImage[]
+  nextCursor: string | null
 }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -162,6 +281,14 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const api = {
+  getMediaStorage: () => call<MediaStorageSettings>('get_media_storage'),
+  listMediaStorageImages: (cursor?: string) => call<MediaStorageImagePage>('list_media_storage_images', { cursor }),
+  deleteMediaStorageImages: (storageId: string, keys: string[]) =>
+    call<{ deletedKeys: string[]; error: string | null }>('delete_media_storage_images', { storageId, keys }),
+  saveMediaStorage: (input: MediaStorageInput) => call<MediaStorageSettings>('save_media_storage', { input }),
+  testMediaStorage: (input: MediaStorageInput) => call<string>('test_media_storage', { input }),
+  uploadCanvasAssets: (paths: string[]) => call<void>('upload_canvas_assets', { paths }),
+  checkAppUpdate: () => call<{ currentVersion: string; updateAvailable: boolean }>('check_app_update'),
   listProviders: () => call<Provider[]>('list_providers'),
   createProvider: (input: ProviderInput) => call<Provider>('create_provider', { input }),
   updateProvider: (id: string, input: ProviderInput) =>
@@ -207,6 +334,8 @@ export const api = {
   readCanvasTableFile: (path: string) => call<string>('read_canvas_table_file', { path }),
   inspectCanvasDocument: (path: string) => call<CanvasDocumentPreview>('inspect_canvas_document', { path }),
   editCanvasImage: (input: CanvasImageEdit, jobId?: string) => call<string>('edit_canvas_image', jobId ? { input, jobId } : { input }),
+  inspectCanvasCompression: (source: string) => call<CanvasCompressionInfo>('inspect_canvas_compression', { source }),
+  compressCanvasImage: (source: string, maxBytes: number) => call<CanvasCompressedImage>('compress_canvas_image', { source, maxBytes }),
   eraseCanvasRegion: (input: { source: string; strokes: CanvasMaskStroke[]; providerId: string; model: string; prompt?: string }) =>
     call<string>('erase_canvas_region', { input }),
   prepareCanvasPerspective: (source: string, input: CanvasPerspectiveRepair) =>
@@ -286,6 +415,10 @@ export const api = {
 
   runMultimodalChat: (input: ChatRequest) =>
     call<ChatResponse>('run_multimodal_chat', { input }),
+  runCanvasChatStream: (input: ChatRequest) =>
+    call<ChatResponse>('run_canvas_chat_stream', { input }),
+  cancelCanvasChat: (runId: string) =>
+    call<boolean>('cancel_canvas_chat', { runId }),
 
   listChatSessions: () => call<ChatSession[]>('list_chat_sessions'),
   createChatSession: (providerId?: string, model?: string) =>
@@ -334,10 +467,20 @@ export const api = {
     call<void>('commerce_browser_navigate', { tabId, direction }),
   zoomCommercePage: (tabId: string, zoomPercent: number) =>
     call<void>('commerce_browser_zoom', { tabId, zoomPercent }),
-  snapshotCommercePage: (tabId: string) =>
-    call<CommerceProductSnapshot>('commerce_browser_snapshot', { tabId }),
+  commerceProfileAction: (action: 'password_status' | 'password_enable' | 'password_disable' | 'clear_passwords' | 'clear_data', data?: { history: boolean; siteData: boolean; cache: boolean }) =>
+    call<boolean>('commerce_browser_profile', { action, data }),
+  snapshotCommercePage: (tabId: string, loadJdDetails = false) =>
+    call<CommerceProductSnapshot>('commerce_browser_snapshot', { tabId, loadJdDetails }),
   collectCommerceFeedback: (tabId: string, kind: 'reviews' | 'qa') =>
-    call<string[]>('commerce_collect_feedback', { tabId, kind }),
+    call<CommerceFeedbackCollection>('commerce_collect_feedback', { tabId, kind }),
+  cancelCommerceCollect: (tabId: string) =>
+    call<boolean>('commerce_cancel_collect', { tabId }),
+  collectCommerceDetailImages: (tabId: string) =>
+    call<CommerceDetailCollectResult>('commerce_collect_detail_images', { tabId }),
+  buildCommerceDetailLong: (urls: string[]) =>
+    call<CommerceDetailLongPreview>('commerce_build_detail_long', { urls }),
+  sendCommerceAssetsToCanvas: (input: CommerceSendToCanvasInput) =>
+    call<CanvasProject>('commerce_send_assets_to_canvas', { input }),
   exportCommerceMaterials: (input: CommerceExportInput) =>
     call<CommerceExportResult>('commerce_export_materials', { input }),
   prepareCommerceReferenceImages: (urls: string[], stitchLong = false) =>
@@ -382,4 +525,14 @@ export const api = {
   readComfyLog: (path: string, maxLines?: number) =>
     call<string>('read_comfy_log', { path, maxLines }),
   openComfyFolder: (path: string) => call<void>('open_comfy_folder', { path }),
+  startComfyDesktopInstall: () => call<import('./types').ComfyInstallProgress>('start_comfy_desktop_install'),
+  comfyDesktopInstallStatus: () => call<import('./types').ComfyInstallProgress>('comfy_desktop_install_status'),
+  cancelComfyDesktopInstall: () => call<import('./types').ComfyInstallProgress>('cancel_comfy_desktop_install'),
+  openExternalUrl: async (url: string) => {
+    try {
+      await call<void>('open_external_url', { url })
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  },
 }

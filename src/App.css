@@ -153,6 +153,11 @@ html,
   opacity: 1;
 }
 
+.footer-action[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.65;
+}
+
 /* ===== 鍙充笅瑙掑畬鎴愰€氱煡 ===== */
 .toast-host {
   position: fixed;
@@ -396,6 +401,252 @@ html,
   border: 1px solid var(--xm-line);
   border-radius: 10px;
   padding: 10px 12px;
+}
+
+.comfy-offline-actions {
+  flex-wrap: wrap;
+}
+
+.comfy-download-guide {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--xm-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comfy-download-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.comfy-download-header strong {
+  font-size: 0.9rem;
+  color: var(--xm-ink);
+}
+
+.comfy-download-header .muted {
+  font-size: 0.78rem;
+}
+
+.comfy-download-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.comfy-download-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--xm-line);
+  border-radius: 12px;
+  background: var(--xm-soft);
+}
+
+.comfy-download-card.is-recommended {
+  border-color: color-mix(in srgb, var(--desktop-accent, #0f766e) 36%, var(--xm-line));
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 5%, var(--c-card));
+}
+
+.comfy-download-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comfy-download-card-head h3 {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--xm-ink);
+}
+
+.comfy-download-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--desktop-accent, #0f766e);
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 12%, transparent);
+}
+
+.comfy-download-tag.muted-tag {
+  color: var(--xm-muted);
+  background: color-mix(in srgb, var(--xm-muted) 12%, transparent);
+}
+
+.comfy-download-card p {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.5;
+  flex: 1;
+}
+
+.comfy-download-card code,
+.comfy-download-tips code {
+  background: color-mix(in srgb, var(--xm-ink) 7%, transparent);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.comfy-download-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.comfy-download-tips {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--xm-muted);
+}
+
+.comfy-settings-download-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent, #0f766e) 30%, var(--xm-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 5%, var(--c-card));
+}
+
+.comfy-settings-download-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.comfy-settings-download-top > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+}
+
+.comfy-settings-download-banner .muted {
+  font-size: 0.76rem;
+}
+
+.comfy-auto-install-status {
+  margin-top: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--xm-line);
+  background: var(--c-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.74rem;
+}
+
+.comfy-auto-install-status.is-launched {
+  border-color: color-mix(in srgb, #16a34a 35%, var(--xm-line));
+  background: color-mix(in srgb, #16a34a 6%, var(--c-card));
+}
+
+.comfy-auto-install-status.is-failed {
+  border-color: color-mix(in srgb, #dc2626 35%, var(--xm-line));
+  background: color-mix(in srgb, #dc2626 5%, var(--c-card));
+}
+
+.comfy-auto-install-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comfy-auto-install-msg {
+  color: var(--xm-ink);
+  line-height: 1.4;
+}
+
+.comfy-auto-install-pct {
+  flex: none;
+  color: var(--desktop-accent, #0f766e);
+  font-variant-numeric: tabular-nums;
+}
+
+.comfy-auto-install-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--xm-ink) 10%, transparent);
+  overflow: hidden;
+}
+
+.comfy-auto-install-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--desktop-accent, #0f766e);
+  transition: width 160ms ease;
+}
+
+.comfy-auto-install-bar > span.is-indeterminate {
+  width: 38%;
+  animation: comfy-install-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes comfy-install-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.comfy-auto-install-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--xm-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.comfy-auto-install-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.comfy-auto-install-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-accent, #0f766e);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.comfy-auto-install-link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 680px) {
+  .comfy-download-options {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ===== ComfyUI 杩愯涓庤嚜鍚鐞嗛潰鏉?===== */

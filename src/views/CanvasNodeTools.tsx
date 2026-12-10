@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import { api, type CanvasRegion } from '../api'
 import { IconCheck, IconCube, IconImage, IconImageTool, IconPalette } from '../components/NavIcons'
@@ -7,6 +7,7 @@ import type { PromptTemplate, Provider } from '../types'
 import { canvasFileKind, fileName, portType } from './canvasNodePorts'
 import { DEFAULT_CAMERA, useNodeAction, type Camera, type Table } from './canvasNodeData'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
+import { asPickerPromptTemplates } from './promptLibraryData'
 
 export type NodePatch = (patch: Record<string, unknown>, undoable?: boolean) => void
 export type ConnectedInputs = Record<string, string[]>
@@ -85,10 +86,11 @@ export function NodeChoices<T extends string>({ label, values, value, onChange, 
   </div>
 }
 
-export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutputTop }: {
+export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutputTop, separateImageOutputShortcut }: {
   inputs: string[]; outputs: string[]; labels?: Record<string, string>
   onAddImageOutput?: (x: number, y: number, sourceHandle?: string) => void
   imageOutputTop?: number
+  separateImageOutputShortcut?: boolean
 }) {
   const defaultLabels: Record<string, string> = {
     image: '图片', prompt: '文本', video: '视频', audio: '音频', file: '文档',
@@ -103,17 +105,24 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
       style={{ top: `${(index + 1) / (inputs.length + 1) * 100}%` }} className="xm-handle" />)}
     {outputs.map((id, index) => {
       const add = onAddImageOutput && (outputs.length === 1 || id === 'image' || id === 'mixed') ? onAddImageOutput : undefined
-      return <Handle key={id} id={id} type="source" position={Position.Right}
-        title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
-        style={{ top: (id === 'image' || outputs.length === 1 ? imageOutputTop : undefined) ?? `${(index + 1) / (outputs.length + 1) * 100}%` }}
-        className={add ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-        {add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
-          onClick={event => {
-            event.stopPropagation()
-            const point = event.currentTarget.getBoundingClientRect()
-            add(point.right + 24, point.top + point.height / 2, id)
-          }} />}
-      </Handle>
+      const top = (id === 'image' || outputs.length === 1 ? imageOutputTop : undefined) ?? `${(index + 1) / (outputs.length + 1) * 100}%`
+      const separateShortcut = separateImageOutputShortcut && id === 'image'
+      const shortcut = add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
+        zoneClassName={separateShortcut ? 'canvas-output-shortcut-zone' : undefined}
+        zoneStyle={separateShortcut ? { top } : undefined}
+        onClick={event => {
+          event.stopPropagation()
+          const point = event.currentTarget.getBoundingClientRect()
+          add(point.right + 24, point.top + point.height / 2, id)
+        }} />
+      return <Fragment key={id}>
+        <Handle id={id} type="source" position={Position.Right}
+          title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
+          style={{ top }} className={add && !separateShortcut ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
+          {!separateShortcut && shortcut}
+        </Handle>
+        {separateShortcut && shortcut}
+      </Fragment>
     })}
   </>
 }
@@ -307,8 +316,9 @@ export function CanvasTemplatePicker({ label, templates, onUse, icon, iconOnly, 
   icon?: ReactNode; iconOnly?: boolean; triggerClassName?: string
 }) {
   const [query, setQuery] = useState('')
+  const merged = asPickerPromptTemplates(templates)
   const search = query.trim().toLocaleLowerCase()
-  const matches = templates.filter(template => [template.title, ...template.tags, template.body]
+  const matches = merged.filter(template => [template.title, template.category ?? '', ...template.tags, template.body]
     .some(value => value.toLocaleLowerCase().includes(search)))
   return <NodeDialog title="提示词模板库" button={label} icon={icon} iconOnly={iconOnly} triggerClassName={triggerClassName}>
     <div className="canvas-node-tools">
@@ -320,7 +330,7 @@ export function CanvasTemplatePicker({ label, templates, onUse, icon, iconOnly, 
           <pre>{template.body}</pre>
           <form method="dialog"><button type="submit" onClick={() => onUse(template.body)}>使用模板</button></form>
         </details>)}
-        {!matches.length && <p>{templates.length ? '没有匹配的提示词模板' : '提示词库里还没有模板'}</p>}
+        {!matches.length && <p>{merged.length ? '没有匹配的提示词模板' : '提示词库里还没有模板'}</p>}
       </div>
     </div>
   </NodeDialog>

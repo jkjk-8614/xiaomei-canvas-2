@@ -87,14 +87,16 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
       const items = canvasUploadItems(node.data)
       const outputs = items.length ? [...new Set(items.map(item => canvasFileKind(item.path)))] : []
       const imported = Array.isArray(node.data.importedMedia) && node.data.importedMedia.length > 0
-      const hasInput = !items.length || Boolean(node.data.cloneBatch) || (outputs.includes('image') && !imported)
-      return { inputs: hasInput ? ['image'] : [], outputs }
+      const pendingOutput = Boolean(node.data.cloneBatch || node.data.retouchRunId || node.data.retouchTask)
+      const hasInput = !items.length || pendingOutput || (outputs.includes('image') && !imported)
+      return { inputs: hasInput ? ['image'] : [], outputs: outputs.length ? outputs : pendingOutput ? ['image'] : [] }
     }
     case 'promptNode': return { inputs: ['prompt-input'], outputs: ['prompt'] }
     case 'chatNode': return { inputs: ['chat-input'], outputs: ['mixed'] }
     case 'layerOutputNode': return { inputs: ['image'], outputs: ['image'] }
     case 'paintNode':
     case 'generatorNode': return { inputs: node.data.comfyOutcome ? ['image'] : ['paint-input'], outputs: ['image'] }
+    case 'group': return { inputs: ['image'], outputs: ['image'] }
     case 'storyboardNode': return { inputs: [], outputs: [] }
     case 'specialistNode':
       switch (kind) {

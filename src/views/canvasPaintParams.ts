@@ -1,6 +1,8 @@
+import { imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
 import type { Provider, TaskParams } from '../types'
 
-export type PaintResolution = 'auto' | '1K' | '2K' | '4K' | 'custom'
+type PaintResolutionTier = '1K' | '2K' | '4K' | '8K'
+export type PaintResolution = 'auto' | PaintResolutionTier | 'custom'
 export type PaintRatioKey =
   | '1:1'
   | '2:3'
@@ -23,6 +25,7 @@ export interface PaintParamFields {
   size?: string
   ratioLabel?: string
   quality?: TaskParams['quality']
+  outputFormat?: TaskParams['outputFormat']
   paintResolution?: PaintResolution
   paintRatio?: PaintRatioKey
   paintCustomWidth?: number
@@ -30,6 +33,9 @@ export interface PaintParamFields {
   paintRatioW?: number
   paintRatioH?: number
 }
+
+const PAINT_DEFAULTS_KEY = 'xiaomei.canvas.paint-defaults'
+const PAINT_RESOLUTIONS: readonly PaintResolution[] = ['auto', '1K', '2K', '4K', '8K', 'custom']
 
 export interface ResolvedPaintParams {
   resolution: PaintResolution
@@ -84,16 +90,51 @@ export const QUALITY_LABEL_MAP: Record<NonNullable<TaskParams['quality']>, strin
   low: '低',
 }
 
-export function paintCapabilities(provider?: Provider, modelName = '') {
+const NANO_BANANA_8K_SIZES = [
+  [1, 1, 8192, 8192],
+  [1, 4, 4096, 16384],
+  [1, 8, 2816, 22528],
+  [2, 3, 6656, 9984],
+  [3, 2, 9984, 6656],
+  [3, 4, 7008, 9344],
+  [4, 1, 16384, 4096],
+  [4, 3, 9344, 7008],
+  [4, 5, 7268, 9088],
+  [5, 4, 9088, 7268],
+  [8, 1, 22528, 2816],
+  [9, 16, 6120, 10880],
+  [16, 9, 10880, 6120],
+  [21, 9, 12244, 5248],
+] as const
+
+export function paintCapabilities(provider?: Provider, modelName = '', allow8K = true) {
   const isDreamina = provider?.transport === 'dreamina'
   const lower = modelName.trim().toLowerCase()
   const isGptImage = /gpt-image|dall-e/i.test(lower)
   const isAutoModel = lower === 'auto' || lower === ''
   const supportsAutoResolution = isGptImage && !isDreamina
+  const supports8K = allow8K && (!provider || provider.transport === 'http')
+    && isNanoBanana3ImageModel(modelName)
   // 仅 GPT Image / DALL-E / auto 模型显示生成质量分段（nano-banana / gemini / seedream / 即梦均不显示质量行）
   const supportsQuality = !isDreamina && (isGptImage || isAutoModel)
   const ratios = isDreamina ? DREAMINA_RATIO_OPTIONS : STANDARD_RATIO_OPTIONS
-  return { isDreamina, supportsAutoResolution, supportsQuality, ratios }
+  return { isDreamina, supportsAutoResolution, supports8K, supportsQuality, ratios }
+}
+
+function parsePaintSize(size?: string): [number, number] {
+  const match = size?.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i)
+  return match ? [Number(match[1]), Number(match[2])] : [0, 0]
+}
+
+export function is8KPaintSize(size?: string): boolean {
+  const [width, height] = parsePaintSize(size)
+  return width * height >= 8192 * 4096
+}
+
+function closestNanoBanana8KSize(ratio: number) {
+  return NANO_BANANA_8K_SIZES.reduce((best, option) =>
+    Math.abs(option[0] / option[1] - ratio) < Math.abs(best[0] / best[1] - ratio) ? option : best,
+  )
 }
 
 function clampInt(value: number, min: number, max: number, fallback: number): number {
@@ -141,6 +182,10 @@ export function computePaintDimensions(
   }
 
   const [rw, rh] = parseRatioTuple(ratio, ratioW, ratioH, inputSize)
+  if (resolution === '8K') {
+    const [, , width, height] = closestNanoBanana8KSize(rw / rh)
+    return { width, height, size: `${width}x${height}` }
+  }
   if (rw === rh) {
     const square = resolution === '4K' ? 4096 : resolution === '2K' ? 2048 : 1024
     return { width: square, height: square, size: `${square}x${square}` }
@@ -168,7 +213,7 @@ export function computePaintDimensions(
 }
 
 export function formatResolutionSubLabel(
-  tier: '1K' | '2K' | '4K',
+  tier: PaintResolutionTier,
   ratio: PaintRatioKey,
   ratioW: number,
   ratioH: number,
@@ -183,13 +228,20 @@ function inferFromLegacySize(size?: string): {
   ratio: PaintRatioKey
   customWidth: number
   customHeight: number
+  ratioW?: number
+  ratioH?: number
 } {
-  const match = size?.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i)
-  if (!match) {
+  const [width, height] = parsePaintSize(size)
+  if (!width || !height) {
     return { resolution: '1K', ratio: '1:1', customWidth: 2048, customHeight: 2048 }
   }
-  const w = clampInt(Number(match[1]), 256, 4096, 1024)
-  const h = clampInt(Number(match[2]), 256, 4096, 1024)
+  const w = clampInt(width, 256, 4096, 1024)
+  const h = clampInt(height, 256, 4096, 1024)
+  if (is8KPaintSize(size)) {
+    const [ratioW, ratioH] = closestNanoBanana8KSize(width / height)
+    const ratio = STANDARD_RATIO_OPTIONS.find(item => item.key === `${ratioW}:${ratioH}`)?.key ?? 'custom'
+    return { resolution: '8K', ratio, customWidth: w, customHeight: h, ratioW, ratioH }
+  }
   const maxEdge = Math.max(w, h)
   const resolution: PaintResolution =
     maxEdge >= 2800 ? '4K' : maxEdge >= 1700 ? '2K' : '1K'
@@ -217,13 +269,17 @@ export function resolvePaintParams(
   provider?: Provider,
   modelName = '',
   inputSize?: PaintInputSize,
+  allow8K = true,
 ): ResolvedPaintParams {
-  const caps = paintCapabilities(provider, modelName)
+  const caps = paintCapabilities(provider, modelName, allow8K)
   const inferred = inferFromLegacySize(fields.size)
 
   let resolution: PaintResolution = fields.paintResolution ?? inferred.resolution
   if (resolution === 'auto' && !caps.supportsAutoResolution) {
     resolution = '1K'
+  }
+  if (resolution === '8K' && !caps.supports8K) {
+    resolution = '4K'
   }
 
   let ratio: PaintRatioKey = fields.paintRatio ?? inferred.ratio
@@ -236,11 +292,13 @@ export function resolvePaintParams(
 
   const customWidth = clampInt(fields.paintCustomWidth ?? inferred.customWidth, 256, 4096, 2048)
   const customHeight = clampInt(fields.paintCustomHeight ?? inferred.customHeight, 256, 4096, 2048)
-  const ratioW = clampInt(fields.paintRatioW ?? 1, 1, 99, 1)
-  const ratioH = clampInt(fields.paintRatioH ?? 1, 1, 99, 1)
+  const ratioW = clampInt(fields.paintRatioW ?? inferred.ratioW ?? 1, 1, 99, 1)
+  const ratioH = clampInt(fields.paintRatioH ?? inferred.ratioH ?? 1, 1, 99, 1)
   const quality: NonNullable<TaskParams['quality']> = fields.quality ?? 'auto'
 
-  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH, inputSize)
+  const savedInputSize = inferred.ratioW && inferred.ratioH
+    ? { width: inferred.ratioW, height: inferred.ratioH } : undefined
+  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH, inputSize ?? savedInputSize)
   return {
     resolution,
     ratio,
@@ -281,7 +339,7 @@ export function buildPaintParamPatch(
   next: Partial<ResolvedPaintParams>,
   current: ResolvedPaintParams,
   inputSize?: PaintInputSize,
-): Record<string, unknown> {
+) {
   const resolution = next.resolution ?? current.resolution
   const ratio = next.ratio ?? current.ratio
   const customWidth = clampInt(next.customWidth ?? current.customWidth, 256, 4096, current.customWidth)
@@ -312,10 +370,43 @@ export function buildPaintParamPatch(
   }
 }
 
+export function saveCanvasPaintDefaults({
+  paintResolution, paintRatio, paintCustomWidth, paintCustomHeight, paintRatioW, paintRatioH,
+}: PaintParamFields): void {
+  try {
+    window.localStorage.setItem(PAINT_DEFAULTS_KEY, JSON.stringify({
+      paintResolution, paintRatio, paintCustomWidth, paintCustomHeight, paintRatioW, paintRatioH,
+    }))
+  } catch {
+    // The node still keeps its own settings if local storage is unavailable.
+  }
+}
+
+export function newCanvasPaintDefaults(provider?: Provider) {
+  const model = pickDefaultImageModel(provider)
+  const selection = { providerId: provider?.id ?? '', model }
+  try {
+    const saved = window.localStorage.getItem(PAINT_DEFAULTS_KEY)
+    if (saved) {
+      const fields: PaintParamFields = JSON.parse(saved)
+      if (fields.paintResolution && PAINT_RESOLUTIONS.includes(fields.paintResolution)) {
+        return { ...selection, ...buildPaintParamPatch({}, resolvePaintParams(fields, provider, model)) }
+      }
+    }
+  } catch {
+    // Use the default size if the preference cannot be read.
+  }
+  return { ...selection, size: '1024x1024' }
+}
+
 export function pickDefaultImageModel(provider?: Provider, savedModel?: string): string {
-  if (!provider) return savedModel || ''
-  if (savedModel && provider.models.includes(savedModel)) return savedModel
-  const imageModels = provider.models.filter((m) => provider.modelKinds?.[m] === 'image')
+  const trimmed = savedModel?.trim() || ''
+  if (!provider) return trimmed
+  const imageModels = imageModelsForProvider(provider)
+  if (trimmed && imageModels.includes(trimmed)) return trimmed
   if (imageModels.length > 0) return imageModels[0]
-  return provider.models[0] || savedModel || ''
+  if (provider.models.length === 0 && trimmed && !isNonImageModelForProvider(provider, trimmed)) {
+    return trimmed
+  }
+  return ''
 }

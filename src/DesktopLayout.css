@@ -794,7 +794,7 @@ html[data-theme='dark'] .research-group { --tone-ink: color-mix(in srgb, var(--t
 .comfy-workflows p { margin: 0 0 12px; }
 .comfy-workflows a { display: inline-flex; }
 .comfy-library-main .comfy-offline { background: var(--desktop-bg); overflow: auto; padding: 20px; }
-.comfy-library-main .comfy-offline-card { max-width: min(100%, 520px); background: var(--desktop-panel); border-color: var(--desktop-line); }
+.comfy-library-main .comfy-offline-card { max-width: min(100%, 660px); background: var(--desktop-panel); border-color: var(--desktop-line); }
 .comfy-offline-icon { display: grid; place-items: center; }
 
 .nx-desktop-empty { display: grid; place-content: center; justify-items: center; gap: 10px; min-height: 210px; padding: 20px; color: var(--desktop-muted); text-align: center; }

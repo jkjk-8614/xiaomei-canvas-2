@@ -190,7 +190,8 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
           imageCache: cache,
           canvasPreviewCache: previews,
           tasks: state.tasks.map((current) => current.id === task.id ? {
-            ...current, canvasLogHidden: true, resultPaths: cleanMedia ? [] : current.resultPaths,
+            ...current, canvasLogHidden: true,
+            ...(cleanMedia ? { resultPaths: [], svgPaths: undefined } : {}),
           } : current),
         }
       })
@@ -247,7 +248,7 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
                       <div className="canvas-log-actions">
                         <button type="button" className="btn small" disabled={disabled}
                           onClick={() => void remove(task, false)}><IconTrash size={12} /> 删日志</button>
-                        <button type="button" className="btn small" disabled={disabled || !paths.length}
+                        <button type="button" className="btn small" disabled={disabled || (!paths.length && !task.svgPaths?.length)}
                           onClick={() => void remove(task, true)}><IconTrash size={12} /> 删日志并清理媒体</button>
                       </div>
                     </div>

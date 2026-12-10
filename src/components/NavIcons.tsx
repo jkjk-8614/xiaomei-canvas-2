@@ -32,6 +32,7 @@ const imageToolPaths = {
   rectangle: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z',
   ellipse: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   diagonalArrow: 'm5 19 14-14M9 5h10v10',
+  compress: 'm4 20 6-6m-5 0h5v5m10-15-6 6m0-5v5h5',
   numberedList: 'm3 4 2-1v5m-2 0h4m-4 5a2 2 0 0 1 4 0c0 1.5-2.5 2.5-4 5h4m3-13h11m-11 7h11m-11 7h11',
   text: 'M4 6V4h16v2m-8-2v16m-4 0h8',
   eraser: 'm7 20-4-4a2 2 0 0 1 0-3l10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-9 9ZM8 8l8 8m-4 4h9',

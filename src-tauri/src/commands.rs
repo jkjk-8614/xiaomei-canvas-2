@@ -28,6 +28,7 @@ pub struct SharedState {
     pub output_dir: Mutex<PathBuf>,
     pub data_dir: PathBuf,
     pub chat_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub commerce_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[derive(Clone)]
@@ -48,7 +49,34 @@ impl AppState {
             output_dir: Mutex::new(output_dir),
             data_dir,
             chat_cancels: Mutex::new(HashMap::new()),
+            commerce_cancels: Mutex::new(HashMap::new()),
         })))
+    }
+
+    pub fn register_commerce_cancel(&self, tab_id: &str, flag: Arc<AtomicBool>) {
+        if let Ok(mut map) = self.0.commerce_cancels.lock() {
+            if let Some(prev) = map.insert(tab_id.to_string(), flag) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn request_commerce_cancel(&self, tab_id: &str) -> bool {
+        if let Ok(map) = self.0.commerce_cancels.lock()
+            && let Some(flag) = map.get(tab_id)
+        {
+            flag.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+
+    pub fn release_commerce_cancel(&self, tab_id: &str, flag: &Arc<AtomicBool>) {
+        if let Ok(mut map) = self.0.commerce_cancels.lock()
+            && map.get(tab_id).is_some_and(|cur| Arc::ptr_eq(cur, flag))
+        {
+            map.remove(tab_id);
+        }
     }
 
     pub fn register_chat_cancel(&self, message_id: &str, flag: Arc<AtomicBool>) {
@@ -905,6 +933,14 @@ pub fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
     skills::delete(&conn, &id)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CanvasChatStreamEvent {
+    run_id: String,
+    kind: String,
+    text: String,
+}
+
 #[tauri::command]
 pub async fn run_multimodal_chat(
     state: State<'_, AppState>,
@@ -913,6 +949,155 @@ pub async fn run_multimodal_chat(
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || request_chat(&state, input))
         .await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub fn cancel_canvas_chat(state: State<'_, AppState>, run_id: String) -> AppResult<bool> {
+    let key = format!("canvas-chat:{}", run_id.trim());
+    Ok(state.request_chat_cancel(&key))
+}
+
+#[tauri::command]
+pub async fn run_canvas_chat_stream(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: ChatRequest,
+) -> AppResult<ChatResponse> {
+    let run_id = input
+        .run_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
+    let cancel_key = format!("canvas-chat:{run_id}");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let state = state.inner().clone();
+    state.register_chat_cancel(&cancel_key, cancel.clone());
+
+    let (provider, key) = {
+        let conn = match lock(&state) {
+            Ok(conn) => conn,
+            Err(err) => {
+                state.release_chat_cancel(&cancel_key);
+                return Err(err);
+            }
+        };
+        let provider = match providers::get(&conn, &input.provider_id) {
+            Ok(p) => p,
+            Err(err) => {
+                state.release_chat_cancel(&cancel_key);
+                return Err(err);
+            }
+        };
+        let key = if provider.transport == Transport::Http {
+            match providers::read_active_key(&conn, &input.provider_id) {
+                Ok(Some(k)) => Some(k),
+                Ok(None) => {
+                    state.release_chat_cancel(&cancel_key);
+                    return Err(AppError::Invalid(
+                        "未配置该平台的密钥，请先在 API 设置中保存".into(),
+                    ));
+                }
+                Err(err) => {
+                    state.release_chat_cancel(&cancel_key);
+                    return Err(err);
+                }
+            }
+        } else {
+            None
+        };
+        (provider, key)
+    };
+
+    let run_id_for_emit = run_id.clone();
+    let cancel_for_worker = cancel.clone();
+    let cache_dir = state.0.data_dir.join("preview-cache");
+    let join = tauri::async_runtime::spawn_blocking(move || -> AppResult<ChatResponse> {
+        let mut on_chunk = |chunk: chat_stream::StreamChunk<'_>| {
+            let (kind, text) = match chunk {
+                chat_stream::StreamChunk::Content(s) => ("delta", s),
+                chat_stream::StreamChunk::Reasoning(s) => ("reasoning", s),
+            };
+            let _ = app.emit(
+                "canvas-chat:stream",
+                CanvasChatStreamEvent {
+                    run_id: run_id_for_emit.clone(),
+                    kind: kind.to_string(),
+                    text: text.to_string(),
+                },
+            );
+            !cancel_for_worker.load(Ordering::Relaxed)
+        };
+        if provider.transport != Transport::Http {
+            return local_cli::chat_stream_with_cancel(
+                provider.transport,
+                &input,
+                Some(&cancel_for_worker),
+                &mut on_chunk,
+            )
+            .map_err(AppError::Invalid);
+        }
+        let api_key = key.ok_or_else(|| {
+            AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into())
+        })?;
+        if input.user_prompt.trim().is_empty() {
+            return Err(AppError::Invalid("用户要求不能为空".into()));
+        }
+        let mut data_urls = Vec::with_capacity(input.image_paths.len());
+        for p in &input.image_paths {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                data_urls.push(
+                    chat_client::canvas_chat_image_data_url(trimmed, &cache_dir)
+                        .map_err(AppError::Invalid)?,
+                );
+            }
+        }
+        let messages = chat_client::build_multimodal_messages(
+            &input.system_prompt,
+            &input.history,
+            &input.user_prompt,
+            &data_urls,
+        );
+        let options = chat_stream::StreamOptions {
+            temperature: input.temperature,
+            max_tokens: input.max_tokens,
+        };
+        let outcome = chat_stream::stream_completion_with_options(
+            &provider.base_url,
+            &api_key,
+            &input.model,
+            messages,
+            options,
+            &cancel_for_worker,
+            &mut on_chunk,
+        )
+        .map_err(AppError::Invalid)?;
+
+        if let Some(err) = outcome.error
+            && !outcome.cancelled
+        {
+            return Err(AppError::Invalid(err));
+        }
+        let (inline_reasoning, clean_reply) = chat_client::split_think_blocks(&outcome.content);
+        let reasoning = [outcome.reasoning.trim().to_string(), inline_reasoning]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Ok(ChatResponse {
+            reply: clean_reply,
+            model: input.model.trim().to_string(),
+            image_count: data_urls.len(),
+            reasoning: (!reasoning.is_empty()).then_some(reasoning),
+            cancelled: outcome.cancelled,
+        })
+    })
+    .await;
+
+    state.release_chat_cancel(&cancel_key);
+    join.map_err(|err| AppError::State(err.to_string()))?
 }
 
 pub(crate) fn request_chat(state: &AppState, input: ChatRequest) -> AppResult<ChatResponse> {
@@ -938,15 +1123,8 @@ fn complete_chat(provider: Provider, input: ChatRequest, key: Option<String>) ->
     }
     let api_key = key
         .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
-    chat_client::complete(
-        &provider.base_url,
-        &api_key,
-        &input.model,
-        &input.system_prompt,
-        &input.user_prompt,
-        &input.image_paths,
-    )
-    .map_err(AppError::Invalid)
+    chat_client::complete_with_options(&provider.base_url, &api_key, &input)
+        .map_err(AppError::Invalid)
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1152,6 +1330,56 @@ mod app_preferences_tests {
         assert_eq!(updated.comfy_server_url, "http://localhost:8189");
         assert_eq!(updated.asset_storage_mode, "local");
         assert_eq!(updated.reverse_prompt_template, "主体材质与布光拆解");
+    }
+
+    #[test]
+    fn validates_external_urls() {
+        assert_eq!(
+            validate_external_url(" https://www.comfy.org/download ").unwrap(),
+            "https://www.comfy.org/download"
+        );
+        assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("not-a-url").is_err());
+    }
+}
+
+fn validate_external_url(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| AppError::Invalid("无效的网页地址".into()))?;
+    if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+        return Err(AppError::Invalid("仅允许打开 HTTP/HTTPS 外部网页链接".into()));
+    }
+    Ok(parsed.to_string())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> AppResult<()> {
+    let safe_url = validate_external_url(&url)?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &safe_url])
+            .spawn()
+            .map_err(|err| AppError::Invalid(format!("无法打开系统浏览器：{err}")))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&safe_url)
+            .spawn()
+            .map_err(|err| AppError::Invalid(format!("无法打开系统浏览器：{err}")))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&safe_url)
+            .spawn()
+            .map_err(|err| AppError::Invalid(format!("无法打开系统浏览器：{err}")))?;
+        return Ok(());
     }
 }
 
@@ -1359,8 +1587,13 @@ fn append_canvas_png(
     result
 }
 
-fn append_canvas_nodes(
-    conn: &Connection, canvas_id: &str, images: impl IntoIterator<Item = (String, String)>, prompt: Option<String>,
+pub(crate) fn append_canvas_commerce_assets(
+    conn: &Connection,
+    canvas_id: &str,
+    images: Vec<(String, String)>,
+    gallery_title: Option<String>,
+    group_as_gallery: bool,
+    prompt: Option<String>,
 ) -> AppResult<CanvasProject> {
     let canvas = canvases::get(conn, canvas_id)?;
     let mut graph: serde_json::Value = serde_json::from_str(&canvas.graph_json)
@@ -1371,25 +1604,65 @@ fn append_canvas_nodes(
     if !graph["edges"].is_array() {
         return Err(AppError::Invalid("画布连线格式无效".into()));
     }
-    let nodes = graph["nodes"].as_array_mut()
+    let nodes = graph["nodes"]
+        .as_array_mut()
         .ok_or_else(|| AppError::Invalid("画布节点格式无效".into()))?;
-    let right = nodes.iter().filter_map(|node| node["position"]["x"].as_f64())
-        .filter(|x| x.is_finite()).reduce(f64::max).map_or(80.0, |x| x + 480.0);
+    let right = nodes
+        .iter()
+        .filter_map(|node| node["position"]["x"].as_f64())
+        .filter(|x| x.is_finite())
+        .reduce(f64::max)
+        .map_or(80.0, |x| x + 480.0);
     let mut x = right;
-    for (path, label) in images {
+
+    if group_as_gallery && images.len() > 1 {
+        let upload_images: Vec<serde_json::Value> = images
+            .iter()
+            .map(|(path, label)| serde_json::json!({ "path": path, "label": label }))
+            .collect();
+        let first_path = images[0].0.clone();
+        let label = gallery_title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| images[0].1.clone());
         nodes.push(serde_json::json!({
-            "id": new_id(), "type": "uploadNode", "position": { "x": x, "y": 80 },
-            "data": { "path": path, "label": label }
+            "id": new_id(),
+            "type": "uploadNode",
+            "position": { "x": x, "y": 80 },
+            "data": {
+                "path": first_path,
+                "label": label,
+                "uploadImages": upload_images,
+                "uploadSelection": [images[0].0]
+            }
         }));
-        x += 320.0;
+        x += 420.0;
+    } else {
+        for (path, label) in images {
+            nodes.push(serde_json::json!({
+                "id": new_id(),
+                "type": "uploadNode",
+                "position": { "x": x, "y": 80 },
+                "data": { "path": path, "label": label }
+            }));
+            x += 320.0;
+        }
     }
+
     if let Some(text) = prompt.filter(|text| !text.trim().is_empty()) {
         nodes.push(serde_json::json!({
-            "id": new_id(), "type": "promptNode", "position": { "x": x, "y": 80 },
+            "id": new_id(),
+            "type": "promptNode",
+            "position": { "x": x, "y": 80 },
             "data": { "text": text }
         }));
     }
     canvases::save_graph(conn, canvas_id, &graph.to_string())
+}
+
+fn append_canvas_nodes(
+    conn: &Connection, canvas_id: &str, images: impl IntoIterator<Item = (String, String)>, prompt: Option<String>,
+) -> AppResult<CanvasProject> {
+    append_canvas_commerce_assets(conn, canvas_id, images.into_iter().collect(), None, false, prompt)
 }
 
 #[tauri::command]
@@ -1505,6 +1778,23 @@ pub fn read_comfy_log(path: String, max_lines: Option<usize>) -> AppResult<Strin
 #[tauri::command]
 pub fn open_comfy_folder(path: String) -> AppResult<()> {
     crate::comfy_manager::open_in_explorer(&path)
+}
+
+#[tauri::command]
+pub fn start_comfy_desktop_install(
+    state: State<'_, AppState>,
+) -> AppResult<crate::comfy_manager::ComfyInstallProgress> {
+    crate::comfy_manager::start_desktop_install(&state.0.data_dir)
+}
+
+#[tauri::command]
+pub fn comfy_desktop_install_status() -> crate::comfy_manager::ComfyInstallProgress {
+    crate::comfy_manager::desktop_install_status()
+}
+
+#[tauri::command]
+pub fn cancel_comfy_desktop_install() -> crate::comfy_manager::ComfyInstallProgress {
+    crate::comfy_manager::cancel_desktop_install()
 }
 
 // ---------------------------------------------------------------------------
@@ -1798,16 +2088,46 @@ async fn run_chat_turn(
                 image_paths: last_user
                     .map(|item| item.attachments.clone())
                     .unwrap_or_default(),
+                run_id: None,
+                history: Vec::new(),
+                temperature: None,
+                max_tokens: None,
             };
+            let cancel_cli = cancel.clone();
+            let emit_app = app.clone();
+            let emit_session = session.id.clone();
+            let emit_message = assistant.id.clone();
             match tauri::async_runtime::spawn_blocking(move || {
-                local_cli::chat(provider.transport, &request)
+                let mut on_chunk = |chunk: chat_stream::StreamChunk<'_>| {
+                    if let chat_stream::StreamChunk::Content(piece) = chunk {
+                        emit_chat_event(
+                            &emit_app,
+                            ChatStreamEvent {
+                                session_id: emit_session.clone(),
+                                message_id: emit_message.clone(),
+                                kind: "delta".into(),
+                                delta: Some(piece.to_string()),
+                                error: None,
+                                message: None,
+                            },
+                        );
+                    }
+                    !cancel_cli.load(Ordering::Relaxed)
+                };
+                local_cli::chat_stream_with_cancel(
+                    provider.transport,
+                    &request,
+                    Some(&cancel_cli),
+                    &mut on_chunk,
+                )
             })
             .await
             {
                 Ok(Ok(resp)) => Ok(chat_stream::StreamOutcome {
                     content: resp.reply,
+                    reasoning: resp.reasoning.unwrap_or_default(),
                     usage: ChatUsage::default(),
-                    cancelled: false,
+                    cancelled: resp.cancelled,
                     error: None,
                 }),
                 Ok(Err(err)) => Err(err),
@@ -2015,13 +2335,20 @@ pub async fn submit_video_workbench_job(
     };
 
     let job_clone = job.clone();
+    let upload_state = state.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let uploader = if job_clone.image_paths.is_empty() {
+            None
+        } else {
+            crate::media_storage::active_uploader(&upload_state, false).map_err(|error| error.to_string())?
+        };
         crate::video_workbench::submit_remote_video_job(
             &base_url,
             &api_key,
             &job_clone,
             &public_base_url,
             &output_dir,
+            uploader.as_ref(),
         )
     })
     .await

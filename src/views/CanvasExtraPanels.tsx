@@ -9,6 +9,7 @@ import {
   IconSearch,
   IconShare,
   IconTrash,
+  IconUpload,
   IconUsers,
   IconX,
 } from '../components/NavIcons'
@@ -16,84 +17,17 @@ import { useWorkbench } from '../store'
 import type { CanvasProject } from '../types'
 import { downloadGraph } from './canvasGraph'
 import { CanvasBotDrawer } from './CanvasBotDrawer'
+import {
+  importPromptFiles,
+  mergePromptTemplates,
+  type PromptLibraryScope,
+  type UnifiedPromptTemplate,
+} from './promptLibraryData'
 import './CanvasExtraPanels.css'
 
 export { CanvasBotDrawer as CanvasAgentDrawer }
 
-interface BuiltinPromptEntry {
-  id: string
-  title: string
-  category: string
-  body: string
-  builtin: true
-}
-
-const BUILTIN_PROMPTS: BuiltinPromptEntry[] = [
-  {
-    id: 'builtin-reverse-prompt',
-    title: '反推提示词',
-    category: '电商视觉',
-    builtin: true,
-    body: '请作为资深商业摄影与视觉提示词分析师，完整拆解参考图的主体材质、构图机位、主辅布光、色彩体系与背景道具，输出一段可直接用于高清商业出图的中文正向提示词，要求自然真实且避免冗余修饰。',
-  },
-  {
-    id: 'builtin-detail-style',
-    title: '详情页设计风格复刻',
-    category: '电商视觉',
-    builtin: true,
-    body: '参考第一张版式图的画面结构、光影氛围与留白节奏，把核心主体替换为第二张商品图中的产品，严格保持商品外形、材质纹理与细节比例不变，营造适合电商首屏的高级商业棚拍质感。',
-  },
-  {
-    id: 'builtin-visual-spec',
-    title: '视觉规范',
-    category: '电商视觉',
-    builtin: true,
-    body: '统一全套主图与详情页的色温、柔光漫反射方向、景深过渡与留白比例；主商品占比 55%-65%，背景保持低饱和柔和质感，避免过多杂物抢占主体焦点。',
-  },
-  {
-    id: 'builtin-buyer-show',
-    title: '买家秀-通用',
-    category: '买家秀-评论',
-    builtin: true,
-    body: '使用手机自然光实拍视角呈现真实居家桌面场景，光线柔和略带生活气息，手部自然拿取或摆放商品，保留细微环境反射与真实生活道具，呈现自然可信的买家实拍质感。',
-  },
-  {
-    id: 'builtin-multi-angle',
-    title: '多机位九宫格',
-    category: '分镜',
-    builtin: true,
-    body: '同一主体与统一布光环境下，输出 9 宫格多角度商业展示：正视、45 度微俯、侧面轮廓、材质特写、细节纹理、使用场景、比例对比、氛围背光与完整俯拍构图。',
-  },
-  {
-    id: 'builtin-lighting',
-    title: '柔和漫射商业布光',
-    category: '光影',
-    builtin: true,
-    body: '双侧大型柔光箱主光配合顶部淡暖轮廓补光，在主体边缘形成干净高光线条，暗部保留柔和层次与自然接触阴影，无刺眼过曝。',
-  },
-  {
-    id: 'builtin-camera-angle',
-    title: '微距特写视角',
-    category: '视角',
-    builtin: true,
-    body: '85mm 商业定焦微距镜头，浅景深精准对焦于产品核心工艺与材质接口处，前景与背景呈奶油般柔和虚化，突出高端精致工艺。',
-  },
-  {
-    id: 'builtin-product-clean',
-    title: '纯净白底标准主图',
-    category: '产品',
-    builtin: true,
-    body: '纯白无瑕影棚背景，商品居中端正摆放，底部保留克制自然的柔和落地影，表面颜色准确还原不偏色，适合电商白底主图与 SKU 展示。',
-  },
-]
-
-type PromptDisplayItem = {
-  id: string
-  title: string
-  category: string
-  body: string
-  builtin: boolean
-}
+type PromptDisplayItem = UnifiedPromptTemplate
 
 const COLLAB_NAME_KEY = 'xm_canvas_collab_display_name'
 
@@ -105,7 +39,7 @@ export function CanvasPromptQuickPanel({
   onClose: () => void
 }) {
   const { prompts, createPromptTemplate, updatePromptTemplate, deletePromptTemplate, pushToast } = useWorkbench()
-  const [libraryScope, setLibraryScope] = useState<'all' | 'system' | 'custom'>('all')
+  const [libraryScope, setLibraryScope] = useState<PromptLibraryScope>('all')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('全部')
   const [selectedId, setSelectedId] = useState('')
@@ -114,19 +48,12 @@ export function CanvasPromptQuickPanel({
   const [draftCategory, setDraftCategory] = useState('电商视觉')
   const [draftBody, setDraftBody] = useState('')
   const [saving, setSaving] = useState(false)
+  const importInputRef = useRef<HTMLInputElement>(null)
 
-  const allItems: PromptDisplayItem[] = useMemo(() => {
-    const customItems: PromptDisplayItem[] = prompts.map((p) => ({
-      id: p.id,
-      title: p.title,
-      category: p.tags[0] || '我的预设',
-      body: p.body,
-      builtin: false,
-    }))
-    if (libraryScope === 'system') return BUILTIN_PROMPTS
-    if (libraryScope === 'custom') return customItems
-    return [...customItems, ...BUILTIN_PROMPTS]
-  }, [prompts, libraryScope])
+  const allItems: PromptDisplayItem[] = useMemo(
+    () => mergePromptTemplates(prompts, libraryScope),
+    [prompts, libraryScope],
+  )
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -177,6 +104,7 @@ export function CanvasPromptQuickPanel({
         await updatePromptTemplate(activeItem.id, {
           title: draftTitle.trim(),
           body: draftBody.trim(),
+          category: draftCategory.trim() || '我的预设',
           tags: [draftCategory.trim() || '我的预设'],
         })
         pushToast({ title: '已更新模板', body: draftTitle.trim(), tone: 'success' })
@@ -184,6 +112,7 @@ export function CanvasPromptQuickPanel({
         const created = await createPromptTemplate({
           title: draftTitle.trim(),
           body: draftBody.trim(),
+          category: draftCategory.trim() || '我的预设',
           tags: [draftCategory.trim() || '我的预设'],
         })
         if (created) setSelectedId(created.id)
@@ -203,6 +132,33 @@ export function CanvasPromptQuickPanel({
     if (!window.confirm(`删除提示词模板「${item.title}」？`)) return
     await deletePromptTemplate(item.id)
     setSelectedId('')
+  }
+
+  async function handleImportFiles(files: FileList | null) {
+    if (!files || !files.length || saving) return
+    setSaving(true)
+    try {
+      const summary = await importPromptFiles(Array.from(files), prompts, createPromptTemplate)
+      if (summary.imported.length > 0) {
+        setLibraryScope('all')
+        setCategory('全部')
+        setQuery('')
+        setSelectedId(summary.imported[0].id)
+        setEditingMode('view')
+        const detail = [
+          `已导入 ${summary.imported.length} 条`,
+          summary.skippedDuplicates ? `跳过 ${summary.skippedDuplicates} 条重复` : '',
+        ].filter(Boolean).join('，')
+        pushToast({ title: '个人提示词已导入', body: detail, tone: 'success' })
+      } else if (summary.skippedDuplicates > 0) {
+        pushToast({ title: '未新增提示词', body: `跳过 ${summary.skippedDuplicates} 条重复模板`, tone: 'success' })
+      } else {
+        pushToast({ title: '未能识别提示词文件', body: '请选择 .json、.txt 或 .md 格式的提示词文件', tone: 'error' })
+      }
+    } finally {
+      setSaving(false)
+      if (importInputRef.current) importInputRef.current.value = ''
+    }
   }
 
   return (
@@ -273,9 +229,18 @@ export function CanvasPromptQuickPanel({
 
       <div className="cpl-split">
         <aside className="cpl-left-list">
-          <button type="button" className="cpl-new-btn" onClick={startCreate}>
-            <IconPlus size={14} /> 新模板
-          </button>
+          <div className="cpl-left-actions">
+            <button type="button" className="cpl-new-btn" onClick={startCreate}>
+              <IconPlus size={14} /> 新模板
+            </button>
+            <button type="button" className="cpl-new-btn" disabled={saving}
+              title="从本地 JSON / TXT / MD 批量导入个人提示词"
+              onClick={() => importInputRef.current?.click()}>
+              <IconUpload size={14} /> 导入
+            </button>
+            <input ref={importInputRef} type="file" multiple accept=".json,.txt,.md,application/json,text/plain,text/markdown" hidden
+              onChange={(e) => void handleImportFiles(e.target.files)} />
+          </div>
           <div className="cpl-cards-scroll">
             {filtered.length === 0 ? (
               <p className="cpl-empty">未找到匹配的提示词模板。</p>
@@ -623,45 +588,43 @@ export function CanvasCollabDialog({
 }
 
 export interface ProviderProbeResult {
-  status: 'ok' | 'warn' | 'idle'
-  latencyMs?: number
+  status: 'ok' | 'warn'
+  latencyMs: number
   detail: string
 }
 
 export function CanvasNetworkPopover({
-  aboveMap,
-  probes,
-  probing,
+  aboveMap = false,
+  probes = {},
+  probing = false,
   onProbeAll,
   onClose,
 }: {
   aboveMap?: boolean
-  probes: Record<string, ProviderProbeResult>
-  probing: boolean
-  onProbeAll: () => void
+  probes?: Record<string, ProviderProbeResult>
+  probing?: boolean
+  onProbeAll?: () => void
   onClose: () => void
 }) {
   const { providers, setTab } = useWorkbench()
   const readyHttp = providers.filter((p) => p.transport === 'http' && p.hasKey)
   const cliProviders = providers.filter((p) => p.transport !== 'http')
-  const listed = [...readyHttp, ...cliProviders]
+  const monitored = [...readyHttp, ...cliProviders]
 
   return (
     <section
-      className={`canvas-net-popover canvas-toolbar-surface ${aboveMap ? 'is-above-map' : ''}`}
-      aria-label="网络监测"
+      className={`canvas-net-popover canvas-toolbar-surface${aboveMap ? ' is-above-map' : ''}`}
+      style={aboveMap ? { bottom: '15.2rem' } : undefined}
+      aria-label="服务与模型状态"
     >
       <header className="canvas-panel-header">
-        <h2>网络监测与服务状态</h2>
-        <div className="canvas-net-head-ops">
-          <button
-            type="button"
-            className="btn small"
-            disabled={probing || listed.length === 0}
-            onClick={onProbeAll}
-          >
-            {probing ? '检测中…' : '立即测速'}
-          </button>
+        <h2>服务与接口状态</h2>
+        <div className="row" style={{ gap: '0.35rem' }}>
+          {onProbeAll && (
+            <button type="button" className="btn small" disabled={probing} onClick={onProbeAll}>
+              {probing ? '检测中…' : '测速'}
+            </button>
+          )}
           <button type="button" className="btn small canvas-panel-close" aria-label="关闭网络监测" onClick={onClose}>
             <IconX size={14} />
           </button>
@@ -677,25 +640,19 @@ export function CanvasNetworkPopover({
           <strong>{cliProviders.length} 个</strong>
         </div>
         <div className="canvas-net-list">
-          {listed.slice(0, 6).map((p) => {
+          {monitored.slice(0, 6).map((p) => {
             const probe = probes[p.id]
-            const tone = probe?.status ?? (p.hasKey || p.transport !== 'http' ? 'ok' : 'idle')
-            const latencyText = probe
-              ? (probe.latencyMs !== undefined ? `${probe.latencyMs}ms · ${probe.detail}` : probe.detail)
-              : `${p.models.length} 个模型`
+            const tone = probe ? probe.status : 'ok'
+            const detail = probe ? `${probe.latencyMs}ms · ${probe.detail}` : `${p.models.length} 个模型`
             return (
-              <div key={p.id} className="canvas-net-item" title={latencyText}>
-                <span className="canvas-net-item-left">
-                  <i className={`canvas-net-dot is-${tone}`} aria-hidden="true" />
-                  <span>{p.name}</span>
-                </span>
-                <span className={`canvas-net-latency is-${tone}`}>{latencyText}</span>
+              <div key={p.id} className="canvas-net-chip" title={detail}>
+                <i className={tone} /> {p.name} ({detail})
               </div>
             )
           })}
-          {listed.length === 0 && (
+          {monitored.length === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              尚未配置可用 API 平台或本机 CLI 通道。
+              尚未配置带密钥的 HTTP 平台或 CLI 通道。
             </p>
           )}
         </div>

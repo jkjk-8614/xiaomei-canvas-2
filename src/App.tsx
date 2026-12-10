@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { version } from '../package.json'
 import './App.css'
 import './DesktopLayout.css'
 import { api } from './api'
@@ -61,8 +60,6 @@ const NAV_ITEMS: Array<{
   { key: 'video_workbench', icon: <IconPlay />, label: '视频工作台' },
 ]
 
-const [major, minor, patch] = version.split('.')
-const displayVersion = minor === '0' ? `v${major}.${patch.padStart(2, '0')}` : `v${version}`
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
 function formatLunarDay(date: Date): string {
@@ -121,6 +118,7 @@ export function App() {
 
   const [moreOpen, setMoreOpen] = useState(false)
   const [compact, setCompactNav] = useState(() => localStorage.getItem('xiaomei-compact-nav') === 'true')
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const historyButton = useRef<HTMLButtonElement>(null)
   const historyDrawer = useRef<HTMLElement>(null)
   const appearanceDialog = useRef<HTMLDialogElement>(null)
@@ -137,6 +135,28 @@ export function App() {
   function dismissHistory() {
     closeHistory()
     historyButton.current?.focus()
+  }
+
+  async function checkAppUpdate() {
+    setCheckingUpdate(true)
+    try {
+      const result = await api.checkAppUpdate()
+      if (!result.updateAvailable) {
+        pushToast({
+          title: '暂无更新',
+          body: `当前版本 ${result.currentVersion}`,
+          tone: 'success',
+        })
+      }
+    } catch (error) {
+      pushToast({
+        title: '检查更新失败',
+        body: error instanceof Error ? error.message : String(error),
+        tone: 'error',
+      })
+    } finally {
+      setCheckingUpdate(false)
+    }
   }
 
   useEffect(() => {
@@ -205,17 +225,13 @@ export function App() {
           <button
             type="button"
             className="footer-action"
-            title={`当前版本 ${displayVersion}`}
-            aria-label="检查更新"
-            onClick={() =>
-              pushToast({
-                title: `当前版本 ${displayVersion}`,
-                body: '可在 GitHub Releases 查看可下载版本。',
-                tone: 'success',
-              })
-            }
+            title={checkingUpdate ? '正在检查更新' : '检查更新'}
+            aria-label={checkingUpdate ? '正在检查更新' : '检查更新'}
+            aria-busy={checkingUpdate}
+            disabled={checkingUpdate}
+            onClick={checkAppUpdate}
           >
-            <IconRefresh /> <span className="side-label">检查更新</span>
+            <IconRefresh /> <span className="side-label">{checkingUpdate ? '检查中…' : '检查更新'}</span>
           </button>
 
           <button

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { api } from '../api'
+import { api, type CommerceProductSnapshot } from '../api'
 import {
   IconCheck,
   IconChevronDown,
@@ -14,12 +14,13 @@ import {
   IconSparkle,
   IconX,
 } from '../components/NavIcons'
-import { supportsChat } from '../providerCapabilities'
+import { canvasChatOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { appendCollectRecord } from './commerceStorage'
 import { commerceHost } from './commerceSources'
 import { CommerceArchiveSection } from './CommerceArchiveSection'
 import {
+  jdAccessMessage,
   RESOURCE_REFS,
   type CommerceProductTab,
   type ResourceRefKey,
@@ -176,7 +177,7 @@ export function CommerceXiaomeiPanel({
 }: {
   tab: CommerceProductTab
   extracting: boolean
-  onRefreshSnapshot: () => void
+  onRefreshSnapshot: (loadJdDetails?: boolean) => Promise<CommerceProductSnapshot | undefined>
   onUpdateTab: (updater: (curr: CommerceProductTab) => CommerceProductTab) => void
   onClose: () => void
   onOpenReport: (payload: CommerceAnalyzePayload) => void
@@ -190,20 +191,18 @@ export function CommerceXiaomeiPanel({
   const runMultimodalChat = useWorkbench((s) => s.runMultimodalChat)
   const pushToast = useWorkbench((s) => s.pushToast)
 
-  const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
-  const modelOptions = useMemo(() => {
-    const out: Array<{ key: string; providerId: string; providerName: string; model: string }> = []
-    for (const p of chatProviders) {
-      for (const m of p.models) {
-        if (/^(?:[^/]+\/)?(?:gpt-image-|dall-e-|flux-)/i.test(m)) continue
-        out.push({ key: `${p.id}::${m}`, providerId: p.id, providerName: p.name, model: m })
-      }
-    }
-    return out
-  }, [chatProviders])
-
-  const [selectedModelKey, setSelectedModelKey] = useState('')
-  const resolvedModel = modelOptions.find((m) => m.key === selectedModelKey) ?? modelOptions[0]
+  const chatProviders = useMemo(() => canvasChatOptions(providers).providers.flatMap((provider) => {
+    const models = provider.models.filter((model) => provider.modelKinds?.[model] === 'chat')
+    return models.length ? [{ ...provider, models }] : []
+  }), [providers])
+  const [chatSelection, setChatSelection] = useState({ providerId: '', model: '' })
+  const chatProvider = chatProviders.find((provider) => provider.id === chatSelection.providerId)
+    ?? chatProviders.find((provider) => provider.hasKey || provider.transport !== 'http')
+    ?? chatProviders[0]
+  const chatModels = chatProvider?.models ?? []
+  const chatModel = chatProvider?.id === chatSelection.providerId && chatModels.includes(chatSelection.model)
+    ? chatSelection.model
+    : chatModels[0] ?? ''
 
   const [toolsOpen, setToolsOpen] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -312,8 +311,8 @@ export function CommerceXiaomeiPanel({
   async function sendQuestion(questionText: string, overrideRefs?: ResourceRefKey[]) {
     const cleanQ = questionText.trim()
     if (!cleanQ || busy) return
-    if (!resolvedModel) {
-      pushToast({ title: '尚未配置对话模型', body: '请先在左侧「API 设置」中添加并配置可用的对话模型平台。', tone: 'error' })
+    if (!chatProvider || !chatModel) {
+      pushToast({ title: '尚未配置聊天模型', body: '请前往「API 设置」，为平台添加聊天模型。', tone: 'error' })
       return
     }
 
@@ -381,8 +380,8 @@ export function CommerceXiaomeiPanel({
       ].filter(Boolean).join('\n\n')
 
       const res = await runMultimodalChat({
-        providerId: resolvedModel.providerId,
-        model: resolvedModel.model,
+        providerId: chatProvider.id,
+        model: chatModel,
         systemPrompt,
         userPrompt,
         imagePaths: uniqueImages,
@@ -429,11 +428,12 @@ export function CommerceXiaomeiPanel({
 
   const latestReply = [...tab.messages].reverse().find((m) => m.role === 'assistant' && m.kind !== 'intro')?.text ?? ''
   const extraRefCount = selectedRefs.filter((k) => k !== 'basic').length
-  const statusText = extracting
+  const accessMessage = jdAccessMessage(tab.url)
+  const statusText = accessMessage || (extracting
     ? '正在读取商品信息…'
     : snap && (snap.price || snap.sales || snap.mainImages.length > 0)
       ? `已抓取 ${snap.mainImages.length} 张主图 · ${snap.detailImages.length} 张详情图`
-      : '已连接当前商品页 · 可随时刷新抓取'
+      : '已连接当前商品页 · 可随时刷新抓取')
 
   return (
     <aside className="cxm-panel" aria-label="小美商品分析助手">
@@ -582,7 +582,7 @@ export function CommerceXiaomeiPanel({
         ) : (
           <>
             {/* 首条自动洞察卡片（1:1 对齐旧版图 2！） */}
-            <article className="cxm-intro-msg">
+            {!accessMessage && <article className="cxm-intro-msg">
               <p className="cxm-intro-lead">已经帮你看了这个商品 👇</p>
               <p className="cxm-intro-title">
                 <span>商品：</span>
@@ -631,7 +631,7 @@ export function CommerceXiaomeiPanel({
                   <IconImageTool tool="copy" size={12} />
                 </button>
               </footer>
-            </article>
+            </article>}
 
             {/* 后续真实对话流 */}
             {tab.messages.map((msg) => (
@@ -894,18 +894,35 @@ export function CommerceXiaomeiPanel({
             </div>
 
             <div className="cxm-composer-right">
+              <label htmlFor="cxm-chat-provider" className="cxm-sr-only">API 平台</label>
               <select
-                aria-label="商品分析对话模型"
-                className="cxm-model-select"
-                value={resolvedModel?.key ?? ''}
-                disabled={busy || modelOptions.length === 0}
-                onChange={(e) => setSelectedModelKey(e.target.value)}
+                id="cxm-chat-provider"
+                name="providerId"
+                className="cxm-provider-select"
+                title={chatProvider ? `API 平台 · ${chatProvider.name}` : '请在 API 设置中配置聊天模型'}
+                value={chatProvider?.id ?? ''}
+                disabled={busy || !chatProvider}
+                onChange={(e) => setChatSelection({ providerId: e.target.value, model: '' })}
               >
-                {modelOptions.length === 0 && <option value="">请先配置模型</option>}
-                {modelOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.model}
-                  </option>
+                {!chatProvider && <option value="">暂无聊天平台</option>}
+                {chatProviders.map((provider) => (
+                  <option key={provider.id} value={provider.id}>{provider.name}</option>
+                ))}
+              </select>
+
+              <label htmlFor="cxm-chat-model" className="cxm-sr-only">聊天模型</label>
+              <select
+                id="cxm-chat-model"
+                name="model"
+                className="cxm-model-select"
+                title={chatModel ? `聊天模型 · ${chatModel}` : undefined}
+                value={chatModel}
+                disabled={busy || !chatModel}
+                onChange={(e) => setChatSelection({ providerId: chatProvider.id, model: e.target.value })}
+              >
+                {!chatModel && <option value="">暂无聊天模型</option>}
+                {chatModels.map((model) => (
+                  <option key={model} value={model}>{model}</option>
                 ))}
               </select>
 

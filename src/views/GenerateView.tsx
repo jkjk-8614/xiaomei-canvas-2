@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
-import { supportsImageTasks } from '../providerCapabilities'
+import { api } from '../api'
+import { canvasImageOptions, imageModelsForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
+import { ImageOutputFormatPicker } from './CanvasPaintControls'
+import { asPickerPromptTemplates } from './promptLibraryData'
 
 const SIZE_OPTIONS = ['1024x1024', '1536x1024', '1024x1536', '512x512']
 
@@ -24,6 +27,7 @@ export function GenerateView() {
     canvasPreviewCache,
     ensureCanvasPreview,
     patchDraft,
+    pushToast,
     submitDraftTask,
     cancelTask,
     retryTask,
@@ -31,20 +35,22 @@ export function GenerateView() {
     pickImageFiles,
   } = useWorkbench()
 
-  const providers = allProviders.filter(supportsImageTasks)
+  const imageOptions = canvasImageOptions(allProviders, { providerId: draft.providerId, model: draft.model })
+  const providers = imageOptions.providers
   const activeAssets = assets.filter((a) => a.deletedAt === null)
 
   const [refInput, setRefInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const activeProvider = providers.find((p) => p.id === draft.providerId) ?? providers[0]
-  const availableModels = activeProvider?.models ?? []
+  const activeProvider = providers.find((p) => p.id === imageOptions.selection.providerId) ?? providers[0]
+  const availableModels = activeProvider ? imageModelsForProvider(activeProvider) : []
+  const selectedModel = imageOptions.selection.model
 
   function handleProviderChange(providerId: string) {
     const next = providers.find((p) => p.id === providerId)
     patchDraft({
       providerId,
-      model: next?.models[0] ?? '',
+      model: canvasImageOptions(next ? [next] : []).selection.model,
     })
   }
 
@@ -77,6 +83,8 @@ export function GenerateView() {
       for (const path of task.resultPaths) void ensureCanvasPreview(path)
     }
   }, [recentTasks, ensureCanvasPreview])
+
+  const availablePrompts = asPickerPromptTemplates(prompts)
 
   return (
     <div className="split-grid">
@@ -132,7 +140,7 @@ export function GenerateView() {
                 <span>模型</span>
                 {availableModels.length > 0 ? (
                   <select
-                    value={draft.model}
+                    value={selectedModel}
                     onChange={(e) => patchDraft({ model: e.target.value })}
                   >
                     {availableModels.map((m) => (
@@ -152,19 +160,23 @@ export function GenerateView() {
               </label>
             </div>
 
+            {supportsNanoBanana3Output(activeProvider, selectedModel) && (
+              <ImageOutputFormatPicker value={draft.outputFormat} onChange={outputFormat => patchDraft({ outputFormat })} />
+            )}
+
             <label className="field">
               <div className="row between">
                 <span>提示词</span>
-                {prompts.length > 0 && (
+                {availablePrompts.length > 0 && (
                   <select
                     value=""
                     onChange={(e) => {
-                      const chosen = prompts.find((p) => p.id === e.target.value)
+                      const chosen = availablePrompts.find((p) => p.id === e.target.value)
                       if (chosen) patchDraft({ prompt: chosen.body })
                     }}
                   >
                     <option value="">从提示词库套用模板…</option>
-                    {prompts.map((p) => (
+                    {availablePrompts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.title}
                       </option>
@@ -320,6 +332,15 @@ export function GenerateView() {
                   </div>
                 )}
                 <div className="row">
+                  {!!t.svgPaths?.length && (
+                    <button type="button" className="btn small" onClick={() => {
+                      void api.saveCanvasFiles(t.svgPaths ?? []).catch(error => {
+                        pushToast({ title: '保存 SVG 失败', body: String(error), tone: 'error' })
+                      })
+                    }}>
+                      下载分层 SVG
+                    </button>
+                  )}
                   {(t.status === 'queued' || t.status === 'running') && (
                     <button
                       type="button"

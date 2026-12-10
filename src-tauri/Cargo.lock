@@ -122,20 +122,24 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "ag-psd",
  "base64 0.22.1",
  "calamine",
+ "chrono",
  "dunce",
  "image 0.25.10",
  "keyring",
+ "libwebp-sys",
  "log",
  "lopdf",
+ "md-5",
  "ort",
  "quick-xml 0.42.0",
  "reqwest 0.12.28",
  "rfd",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2673,6 +2677,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwebp-sys"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9f5fb44f18054c7f3ceaab5c75ee33077edc79a25de3420eb8d7efda7b3de0e"
+dependencies = [
+ "cc",
+ "glob",
+ "pkg-config",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3749,6 +3764,7 @@ checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "encoding_rs",
  "memchr",
+ "serde",
 ]
 
 [[package]]

@@ -69,6 +69,18 @@ cargo check --manifest-path src-tauri/Cargo.toml
   - `views/HistoryView.tsx`：历史记录与大图预览。
   - `views/SettingsView.tsx`：API 平台与密钥配置。
 
-## 四、发版收尾
+## 四、架构与画布 UI/交互不变量
+
+1. **多模态模型严格隔离（严禁裸读 `provider.models` / `models[0]`）**：
+   - 所有生图入口（节点、工作台、Bot、默认值初始化）必须统一走 `src/providerCapabilities.ts` 的 `canvasImageOptions` / `imageModelsForProvider` 和 `pickDefaultImageModel`（图像编辑走 `canvasImageEditProviders`）；对话/识图走 `canvasChatOptions`；视频走 `canvasVideoProviders` / `videoModelsForProvider`。
+   - 纯对话平台自动从生图列表剔除；历史节点误存的跨模态脏模型必须在解析时自动纠偏，绝不强行回塞进下拉选项。
+2. **画布上下游自动串联执行**：
+   - 触发下游执行节点前，必须检查直连上游未产出或已过期的执行型节点（如智能对话），先自动运行上游拿到最新结果后再提交下游，并在界面展示清晰的等待状态。
+3. **画布 UI 克制与 WebView2 交互护栏**：
+   - **单一信号原则**：加载/生成进度与节点状态只保留一处核心清晰表达，不叠加多套重复进度条、阶段文案和底栏徽标；取消、重命名、删除等次要操作通过悬停渐进显露；长文本输入默认收起预览、点击展开大编辑框。
+   - **原生下拉与联动语义**：WebView2/Chromium 下的 `<select>` 不叠加 `appearance: none` + `background-image` 双箭头陷阱，统一用柔和 `:focus-visible` 替代原生粗黑轮廓；联动筛选（如来源 + 目录）的首项文案必须随一级来源动态同步。
+   - **自定义指针拖拽三件套**：① 跟手缩略图浮层必须做视口边界钳位防裁切；② 拖拽激活时必须屏蔽同次 `click` 事件，防止列表/收藏库拖入画布重复插图；③ 画布节点拖到侧边栏保存后，原节点必须复位回拖拽前坐标；合集类容器支持直接左键拖出子图为独立节点。
+
+## 五、发版收尾
 
 在 `D:\更新\小美画布2.0-发布工作区` 下创建发版所需的临时 Git 工作树。正式发布并验证下载入口后，核对目录路径和未提交内容，用 `git worktree remove` 删除本次打包和验收工作树。确认目录里的未跟踪内容均为本次生成的临时产物后，可加 `--force` 一并清理。发布工作区为空时，删除该目录。

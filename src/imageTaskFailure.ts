@@ -1,0 +1,44 @@
+const HTTP_FAILURES: Record<string, string> = {
+  400: '平台拒绝了请求，请检查模型、生成参数和参考图',
+  401: 'API 密钥无效或已过期，请在 API 设置中检查密钥',
+  402: '平台余额或额度不足，请检查账户用量',
+  403: '平台拒绝访问，请检查密钥和模型权限',
+  404: '找不到接口或模型，请检查 API 请求地址和模型名称',
+  408: '图片服务响应超时，请稍后重试',
+  413: '提交内容过大，请缩小参考图后重试',
+  422: '平台无法处理请求，请检查生成参数和参考图',
+  429: '请求过于频繁或额度已用完，请稍后重试或检查账户用量',
+  504: '图片服务响应超时，请稍后重试',
+}
+
+export function imageTaskFailureReason(error?: string | null): string {
+  const message = error?.trim() ?? ''
+  const http = /^接口返回\s+(\d{3})\s*[：:]\s*([\s\S]*)/.exec(message)
+  const detail = http ? http[2].trim() : message
+
+  if (/^(?:(?:请求失败|下载结果图失败)[：:]\s*)?error sending request for url\b/i.test(detail)) {
+    return '无法连接图片服务，请检查网络和 API 请求地址后重试。'
+  }
+  if (/^(?:(?:读取响应失败|读取结果图失败)[：:]\s*)?error (?:decoding|reading) response body\b/i.test(detail)) {
+    return '读取图片服务的响应失败，请检查网络后重试。'
+  }
+  if (/\b(?:finishReason:\s*(?:SAFETY|IMAGE_SAFETY|PROHIBITED_CONTENT)|content_policy_violation|moderation_blocked|prohibited[_ ]content|safety[_ ]block)\b/i.test(detail)) {
+    return '平台的内容审核拦截了请求，请调整提示词或参考图后重试。'
+  }
+  if (/\p{Script=Han}/u.test(detail)) return message
+
+  if (/\b(?:insufficient[_ ](?:quota|balance|credits)|quota exceeded|out of credits)\b/i.test(detail)) {
+    return '平台余额或额度不足，请检查账户用量。'
+  }
+  if (http) {
+    const code = http[1]
+    const reason = HTTP_FAILURES[code] ?? (Number(code) >= 500
+      ? '图片服务暂时不可用，请稍后重试'
+      : '图片服务拒绝了请求，请检查平台设置后重试')
+    return `${reason}（HTTP ${code}）。`
+  }
+  if (/\b(?:timed?\s*out|timeout|deadline exceeded)\b/i.test(detail)) {
+    return '图片服务响应超时，请稍后重试。'
+  }
+  return message ? '图片任务执行失败，请检查平台设置后重试。' : '任务未返回失败原因，请重试。'
+}

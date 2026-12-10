@@ -37,6 +37,10 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+fn is_exportable_file(suffix: &str) -> bool {
+    suffix == "svg" || FILE_TYPES.contains(&suffix)
+}
+
 type NodeState<'a> = State<'a, AppState>;
 
 #[derive(Default, Clone)]
@@ -139,7 +143,7 @@ pub(crate) async fn worker<T: Send + 'static>(
         .map_err(|err| AppError::State(err.to_string()))?
 }
 
-fn output_path(state: &AppState, suffix: &str) -> AppResult<PathBuf> {
+pub(crate) fn output_path(state: &AppState, suffix: &str) -> AppResult<PathBuf> {
     let dir = state.0.data_dir.join("canvas-outputs");
     fs::create_dir_all(&dir)?;
     Ok(dir.join(format!("{}.{}", uuid::Uuid::new_v4(), suffix)))
@@ -187,6 +191,19 @@ pub fn open_canvas_file(path: String) -> AppResult<()> {
     }
     #[cfg(windows)]
     {
+        open_with_default_app(dunce::simplified(&path).as_os_str())
+            .map_err(|_| failed("无法打开文件，请检查系统是否已安装对应应用"))
+    }
+    #[cfg(not(windows))]
+    {
+        open_with_default_app(path.as_os_str())?;
+        Ok(())
+    }
+}
+
+pub(crate) fn open_with_default_app(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
         use std::ffi::c_void;
         use std::os::windows::ffi::OsStrExt;
         #[link(name = "shell32")]
@@ -200,8 +217,7 @@ pub fn open_canvas_file(path: String) -> AppResult<()> {
                 show: i32,
             ) -> isize;
         }
-        let path = dunce::simplified(&path);
-        let filename: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let filename: Vec<u16> = target.encode_wide().chain([0]).collect();
         let result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -213,17 +229,15 @@ pub fn open_canvas_file(path: String) -> AppResult<()> {
             )
         };
         if result <= 32 {
-            return Err(failed("无法打开文件，请检查系统是否已安装对应应用"));
+            return Err(std::io::Error::from_raw_os_error(result as i32));
         }
     }
     #[cfg(not(windows))]
-    Command::new(if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    })
-    .arg(path)
-    .spawn()?;
+    {
+        Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+            .arg(target)
+            .spawn()?;
+    }
     Ok(())
 }
 
@@ -1565,7 +1579,7 @@ pub async fn save_canvas_files(paths: Vec<String>) -> AppResult<usize> {
     if paths.len() == 1 {
         let source = PathBuf::from(&paths[0]);
         let suffix = extension(&source);
-        if !FILE_TYPES.contains(&suffix.as_str()) || !source.is_file() {
+        if !is_exportable_file(&suffix) || !source.is_file() {
             return Err(failed("找不到可导出的素材"));
         }
         let name = source
@@ -1603,7 +1617,7 @@ pub async fn save_canvas_files(paths: Vec<String>) -> AppResult<usize> {
             let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !FILE_TYPES.contains(&extension(source).as_str()) || !source.is_file() {
+            if !is_exportable_file(&extension(source)) || !source.is_file() {
                 continue;
             }
             let mut destination = directory.join(name);
@@ -1986,6 +2000,8 @@ pub struct VideoInput {
     #[serde(default)]
     references: Vec<String>,
     last_frame: Option<String>,
+    #[serde(default)]
+    upload_to_media_storage: bool,
 }
 
 fn runway(state: &AppState, provider_id: &str) -> AppResult<(Client, String)> {
@@ -2042,13 +2058,13 @@ enum VideoReferenceKind {
     Audio,
 }
 
-struct VideoReference<'a> {
+pub(crate) struct VideoReference<'a> {
     path: &'a Path,
     kind: VideoReferenceKind,
-    mime: &'static str,
+    pub(crate) mime: &'static str,
 }
 
-fn video_reference(path: &Path) -> AppResult<VideoReference<'_>> {
+pub(crate) fn video_reference(path: &Path) -> AppResult<VideoReference<'_>> {
     use VideoReferenceKind::{Audio, Image, Video};
     let (kind, mime) = match extension(path).as_str() {
         "png" => (Image, "image/png"),
@@ -2246,7 +2262,15 @@ pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppR
             })? <= 3_700_000;
         let (client, key) = runway(&state, &input.provider_id)?;
         let route = request.route;
-        let body = request.attach_references(|reference| runway_reference(&client, &key, reference.path, reference.mime, inline))?;
+        let uploader = if request.primary.is_some() || !request.references.is_empty() || request.last_frame.is_some() {
+            crate::media_storage::active_uploader(&state, input.upload_to_media_storage)?
+        } else {
+            None
+        };
+        let body = request.attach_references(|reference| match &uploader {
+            Some(uploader) => uploader.upload_file(reference.path, reference.mime, false),
+            None => runway_reference(&client, &key, reference.path, reference.mime, inline),
+        })?;
         let response = client
             .post(format!("https://api.dev.runwayml.com/v1/{route}"))
             .header("X-Runway-Version", "2024-11-06")
@@ -2865,6 +2889,7 @@ mod tests {
             reference: None,
             references: Vec::new(),
             last_frame: None,
+            upload_to_media_storage: false,
         };
         assert_eq!(video_request(&input).unwrap().route, "text_to_video");
         input.mode = VideoMode::Image;
@@ -2893,6 +2918,7 @@ mod tests {
             references: ["后视图.webp", "运镜.mp4", "节奏.wav", "正面.png", "节奏.wav"]
                 .into_iter().map(str::to_owned).collect(),
             last_frame: None,
+            upload_to_media_storage: false,
         };
         let request = video_request(&input).unwrap();
         assert_eq!(request.route, "text_to_video");
@@ -2918,6 +2944,7 @@ mod tests {
             provider_id: "runway".into(), mode: VideoMode::Reference, model: "seedance2_5".into(),
             prompt: "Follow the movement".into(), ratio: "1280:720".into(), duration: 5,
             reference: Some("reference.mp4".into()), references: Vec::new(), last_frame: None,
+            upload_to_media_storage: false,
         };
         for (model, field) in [("seedance2_5", "promptVideo"), ("gemini_omni_flash_1.2", "videoUri")] {
             input.model = model.into();
@@ -2937,6 +2964,7 @@ mod tests {
             provider_id: "runway".into(), mode: VideoMode::Image, model: "seedance2_5".into(),
             prompt: "Turn the bottle".into(), ratio: "1280:720".into(), duration: 5,
             reference: Some("first.jpg".into()), references: Vec::new(), last_frame: Some("last.png".into()),
+            upload_to_media_storage: false,
         };
         let request = video_request(&input).unwrap();
         assert_eq!(request.route, "image_to_video");

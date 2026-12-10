@@ -53,7 +53,7 @@ const cliMeta = {
   antigravity: {
     name: 'Antigravity CLI',
     shortName: 'Antigravity CLI',
-    type: '文本对话',
+    type: '视觉与文本对话',
     login: 'agy acp --login',
     docs: 'https://antigravity.google/docs/getting-started?tab=cli',
   },
@@ -519,9 +519,12 @@ function ProviderForm({
   const [address, setAddress] = useState(
     provider?.baseUrl ?? preset?.address ?? '',
   )
-  const [modelRows, setModelRows] = useState<ModelRow[]>(() =>
-    (provider?.models ?? []).map((id, key) => ({ key, id, kind: provider?.modelKinds?.[id] ?? 'other' })),
-  )
+  const [modelRows, setModelRows] = useState<ModelRow[]>(() => {
+    const raw = (provider?.models ?? []).map((id, key) => ({ key, id, kind: provider?.modelKinds?.[id] ?? 'other' }))
+    return raw.some((row) => row.id.trim() !== '' && row.id.trim() !== '默认模型')
+      ? raw.filter((row) => row.id.trim() !== '默认模型')
+      : raw
+  })
   const [modelKind, setModelKind] = useState<ModelKind>(() =>
     modelGroups.find(([kind]) => modelRows.some((row) => row.kind === kind))?.[0] ?? 'image',
   )
@@ -577,10 +580,19 @@ function ProviderForm({
     }
   }
 
+  function prunePlaceholderRows(rows: ModelRow[]): ModelRow[] {
+    const hasReal = rows.some((row) => {
+      const trimmed = row.id.trim()
+      return trimmed !== '' && trimmed !== '默认模型'
+    })
+    return hasReal ? rows.filter((row) => row.id.trim() !== '默认模型') : rows
+  }
+
   function submitSave(closePickerAfter = false) {
     if (busy) return
-    const modelIds = [...new Set(modelRows.map(({ id }) => id.trim()).filter(Boolean))]
-    const modelKinds = Object.fromEntries(modelRows.filter(({ id }) => id.trim()).map(({ id, kind }) => [id.trim(), kind]))
+    const cleanedRows = prunePlaceholderRows(modelRows)
+    const modelIds = [...new Set(cleanedRows.map(({ id }) => id.trim()).filter(Boolean))]
+    const modelKinds = Object.fromEntries(cleanedRows.filter(({ id }) => id.trim()).map(({ id, kind }) => [id.trim(), kind]))
     setSaveStatus('saving')
     void perform(async () => {
       const saved = await onSave({
@@ -696,11 +708,11 @@ function ProviderForm({
 
   function addRows(entries: DiscoveredModel[]) {
     const rows = entries.map((entry) => ({ ...entry, key: nextModelKey.current++ }))
-    setModelRows((current) => [...current, ...rows])
+    setModelRows((current) => prunePlaceholderRows([...current, ...rows]))
   }
 
   function editRow(key: number, changes: Partial<DiscoveredModel>) {
-    setModelRows((current) => current.map((row) => row.key === key ? { ...row, ...changes } : row))
+    setModelRows((current) => prunePlaceholderRows(current.map((row) => row.key === key ? { ...row, ...changes } : row)))
   }
 
   const effectiveCandidates = candidates.map((entry) => {
@@ -712,8 +724,8 @@ function ProviderForm({
   function toggleDiscoveredModel(entry: DiscoveredModel, enabled: boolean) {
     setModelRows((current) => {
       if (enabled) {
-        if (current.some((row) => row.id.trim() === entry.id)) return current
-        return [...current, { ...entry, key: nextModelKey.current++ }]
+        if (current.some((row) => row.id.trim() === entry.id)) return prunePlaceholderRows(current)
+        return prunePlaceholderRows([...current, { ...entry, key: nextModelKey.current++ }])
       }
       return current.filter((row) => row.id.trim() !== entry.id)
     })
@@ -728,7 +740,7 @@ function ProviderForm({
         const additions = entries
           .filter((entry) => !existingIds.has(entry.id))
           .map((entry) => ({ ...entry, key: nextModelKey.current++ }))
-        return additions.length ? [...current, ...additions] : current
+        return additions.length ? prunePlaceholderRows([...current, ...additions]) : prunePlaceholderRows(current)
       }
       return current.filter((row) => !idSet.has(row.id.trim()))
     })

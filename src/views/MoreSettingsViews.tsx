@@ -3,6 +3,8 @@ import { api } from '../api'
 import { useWorkbench } from '../store'
 import type { AppPreferences, ComfyInstall, ComfySetup } from '../types'
 import { IconComfy, IconFolder } from '../components/NavIcons'
+import { ComfyDesktopInstallProgressBar } from './ComfyDesktopInstaller'
+import { useComfyDesktopInstaller } from './useComfyDesktopInstaller'
 
 const DEFAULT_PREFS: AppPreferences = {
   outputDir: '',
@@ -141,6 +143,7 @@ export function AssetSettingsView() {
 
 export function ComfySettingsView() {
   const { prefs, setPrefs, save, savedNotice } = usePreferencesForm()
+  const installer = useComfyDesktopInstaller()
   const [newBackend, setNewBackend] = useState('')
   const backends = Array.from(new Set([
     prefs.comfyServerUrl.trim(),
@@ -175,6 +178,44 @@ export function ComfySettingsView() {
       <p className="muted">
         配置外部独立运行的 ComfyUI 引擎地址、多后端实例与本地目录（主程序通过 HTTP/WebSocket 与其通信）。
       </p>
+
+      <div className="comfy-settings-download-banner">
+        <div className="comfy-settings-download-top">
+          <div>
+            <strong>还没安装 ComfyUI？</strong>
+            <span className="muted">支持一键自动下载并拉起 ComfyUI 官方桌面版安装程序（默认端口 8000），也可选 Windows 便携版（8188）。</span>
+          </div>
+          <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={installer.starting || installer.isBusy}
+              onClick={() => void installer.startInstall()}
+            >
+              {installer.isBusy
+                ? (installer.progress?.totalBytes
+                  ? `下载中 ${Math.min(100, Math.round((installer.progress.downloadedBytes / installer.progress.totalBytes) * 100))}%`
+                  : '正在下载…')
+                : installer.progress?.state === 'launched'
+                  ? '重新打开安装程序'
+                  : '一键下载并安装桌面版'}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void api.openExternalUrl('https://github.com/Comfy-Org/ComfyUI/releases')}
+            >
+              GitHub 便携版
+            </button>
+          </div>
+        </div>
+        <ComfyDesktopInstallProgressBar
+          progress={installer.progress}
+          onCancel={() => void installer.cancelInstall()}
+          onRetry={() => void installer.startInstall()}
+          onOpenFolder={() => void installer.openInstallerFolder()}
+        />
+      </div>
 
       <label className="field">
         <span>当前默认 ComfyUI 服务地址</span>

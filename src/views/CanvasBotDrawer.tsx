@@ -5,7 +5,7 @@ import {
   IconSparkle,
   IconX,
 } from '../components/NavIcons'
-import { supportsChat, supportsImageTasks } from '../providerCapabilities'
+import { canvasChatOptions, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import './CanvasBotDrawer.css'
 
@@ -135,8 +135,8 @@ export function CanvasBotDrawer({
   onClose: () => void
 }) {
   const { providers, skills, pickImageFiles, runMultimodalChat, pushToast } = useWorkbench()
-  const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
-  const imageProviders = useMemo(() => providers.filter(supportsImageTasks), [providers])
+  const chatProviders = useMemo(() => canvasChatOptions(providers).providers, [providers])
+  const imageProviders = useMemo(() => canvasImageOptions(providers).providers, [providers])
 
   const [viewMode, setViewMode] = useState<'bot' | 'classic'>('bot')
   const [teamCollapsed, setTeamCollapsed] = useState(false)

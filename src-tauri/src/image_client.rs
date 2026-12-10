@@ -1,8 +1,10 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::io::Cursor;
+use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
+use image::ImageDecoder;
 use reqwest::blocking::{multipart, Client};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +29,7 @@ pub fn api_prefix(base_url: &str) -> String {
 
 pub fn gemini_generate_content_endpoint(base_url: &str, model: &str) -> String {
     let trimmed = base_url.trim().trim_end_matches('/');
+    let trimmed = strip_suffix_ignore_ascii_case(trimmed, "/openai").unwrap_or(trimmed);
     let model_segment = model.trim().trim_start_matches("models/");
     let encoded_model = model_segment
         .replace('%', "%25")
@@ -39,9 +42,6 @@ pub fn gemini_generate_content_endpoint(base_url: &str, model: &str) -> String {
         return format!("{prefix}/v1beta/models/{encoded_model}:generateContent");
     }
     if let Some(prefix) = strip_suffix_ignore_ascii_case(trimmed, "/v1") {
-        return format!("{prefix}/v1beta/models/{encoded_model}:generateContent");
-    }
-    if let Some(prefix) = strip_suffix_ignore_ascii_case(trimmed, "/openai") {
         return format!("{prefix}/v1beta/models/{encoded_model}:generateContent");
     }
     format!("{trimmed}/v1beta/models/{encoded_model}:generateContent")
@@ -65,6 +65,43 @@ pub fn is_gemini_image_model(model: &str) -> bool {
     short.contains("nano-banana")
         || short.contains("banana")
         || (short.starts_with("gemini") && short.contains("image"))
+}
+
+pub fn is_seedream_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let short = lower.rsplit('/').next().unwrap_or(&lower);
+    short.contains("seedream")
+}
+
+pub fn supports_openai_quality(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let short = lower.rsplit('/').next().unwrap_or(&lower);
+    short.contains("gpt-image") || short.contains("dall-e") || short == "auto"
+}
+
+pub fn clamp_size_to_2k(size: &str) -> Option<String> {
+    let (w_str, h_str) = size.trim().split_once('x').or_else(|| size.trim().split_once('X'))?;
+    let w: u32 = w_str.trim().parse().ok()?;
+    let h: u32 = h_str.trim().parse().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let area = u64::from(w) * u64::from(h);
+    let max_area: u64 = 2048 * 2048;
+    let max_edge: u32 = 2848;
+    if area <= max_area && w.max(h) <= max_edge {
+        return None;
+    }
+    let scale_area = (max_area as f64 / area as f64).sqrt();
+    let scale_edge = f64::from(max_edge) / f64::from(w.max(h));
+    let scale = scale_area.min(scale_edge);
+    let align16 = |v: f64| -> u32 { (((v / 16.0).round() as i64) * 16).clamp(256, 2848) as u32 };
+    let nw = align16(f64::from(w) * scale);
+    let nh = align16(f64::from(h) * scale);
+    if nw == w && nh == h {
+        return None;
+    }
+    Some(format!("{nw}x{nh}"))
 }
 
 fn sniff_image_mime(bytes: &[u8], hint_name: Option<&str>) -> &'static str {
@@ -94,7 +131,7 @@ fn sniff_image_mime(bytes: &[u8], hint_name: Option<&str>) -> &'static str {
     "image/png"
 }
 
-pub fn infer_gemini_image_config(size: Option<&str>) -> Option<(String, String)> {
+fn image_dimensions(size: Option<&str>) -> Option<(u32, u32)> {
     let raw = size?.trim();
     let (w_str, h_str) = raw.split_once('x').or_else(|| raw.split_once('X'))?;
     let width: u32 = w_str.trim().parse().ok()?;
@@ -102,6 +139,20 @@ pub fn infer_gemini_image_config(size: Option<&str>) -> Option<(String, String)>
     if width == 0 || height == 0 {
         return None;
     }
+    Some((width, height))
+}
+
+pub(crate) fn is_nano_banana_3(model: &str) -> bool {
+    model.trim().rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case("gemini-nano-banana-3"))
+}
+
+fn is_nano_banana_8k(model: &str, width: u32, height: u32) -> bool {
+    is_nano_banana_3(model) && u64::from(width) * u64::from(height) >= 8192 * 4096
+}
+
+fn infer_gemini_image_config(size: Option<&str>, model: &str) -> Option<(String, String)> {
+    let (width, height) = image_dimensions(size)?;
+    let is_8k = is_nano_banana_8k(model, width, height);
 
     let ratio = f64::from(width) / f64::from(height);
     const CANDIDATES: &[(&str, f64)] = &[
@@ -116,14 +167,22 @@ pub fn infer_gemini_image_config(size: Option<&str>) -> Option<(String, String)>
         ("16:9", 16.0 / 9.0),
         ("21:9", 21.0 / 9.0),
     ];
+    let extended_ratios: &[(&str, f64)] = if is_8k {
+        &[("1:4", 0.25), ("1:8", 0.125), ("4:1", 4.0), ("8:1", 8.0)]
+    } else {
+        &[]
+    };
     let aspect = CANDIDATES
         .iter()
+        .chain(extended_ratios)
         .min_by(|a, b| (a.1 - ratio).abs().total_cmp(&(b.1 - ratio).abs()))
         .map(|(label, _)| (*label).to_string())
         .unwrap_or_else(|| "1:1".to_string());
 
     let long_edge = width.max(height);
-    let image_size = if long_edge >= 3000 {
+    let image_size = if is_8k {
+        "8K"
+    } else if long_edge >= 3000 {
         "4K"
     } else if long_edge >= 1600 {
         "2K"
@@ -147,7 +206,9 @@ fn build_generation_payload(
     if let Some(size) = size {
         map.insert("size".into(), serde_json::Value::String(size.to_owned()));
     }
-    if let Some(quality) = quality {
+    if let Some(quality) = quality
+        && supports_openai_quality(model)
+    {
         map.insert("quality".into(), serde_json::Value::String(quality.to_owned()));
     }
     if let Some(n) = n {
@@ -176,6 +237,7 @@ struct ImageResponse {
 struct ImageItem {
     b64_json: Option<String>,
     url: Option<String>,
+    mime_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -357,20 +419,44 @@ struct ReferenceImage {
     mime: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImageOutputFormat {
+    TransparentPng,
+    LayeredSvg,
+}
+
+impl ImageOutputFormat {
+    pub(crate) fn from_params(params: &serde_json::Value) -> Result<Option<Self>, String> {
+        params.get("outputFormat")
+            .map(|format| serde_json::from_value(format.clone())
+                .map_err(|_| "请选择透明 PNG 或分层 SVG 输出".into()))
+            .transpose()
+    }
+}
+
 struct UnifiedImageRequest<'a> {
     model: &'a str,
     prompt: &'a str,
     kind: TaskKind,
     size: Option<&'a str>,
     quality: Option<&'a str>,
+    output_format: Option<ImageOutputFormat>,
     count: usize,
     references: Vec<ReferenceImage>,
     mask: Option<Vec<u8>>,
 }
 
+impl UnifiedImageRequest<'_> {
+    fn requests_8k(&self) -> bool {
+        image_dimensions(self.size).is_some_and(|(w, h)| is_nano_banana_8k(self.model, w, h))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImageProtocol {
     GeminiGenerateContent,
+    SeedreamGenerations,
     OpenAiImages,
     OpenAiChatCompletions,
 }
@@ -429,6 +515,49 @@ fn is_safety_or_auth_error(status: u16, body_lower: &str) -> bool {
     .any(|needle| body_lower.contains(needle))
 }
 
+fn is_parameter_unsupported_error(status: u16, raw_body: &str) -> bool {
+    if !matches!(status, 400 | 422) {
+        return false;
+    }
+    let lower = raw_body.to_ascii_lowercase();
+    if is_safety_or_auth_error(status, &lower) {
+        return false;
+    }
+    if [
+        "not supported model",
+        "unsupported model",
+        "unsupported endpoint",
+        "unknown route",
+        "invalid endpoint",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        return false;
+    }
+    [
+        "请求参数不受支持",
+        "参数不受支持",
+        "不支持的参数",
+        "不支持该参数",
+        "参数无效",
+        "参数错误",
+        "分辨率不支持",
+        "尺寸不支持",
+        "unsupported parameter",
+        "invalid parameter",
+        "unknown parameter",
+        "unrecognized request argument",
+        "invalid_request_error",
+        "invalid size",
+        "unsupported size",
+        "invalid quality",
+        "does not support",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle) || raw_body.contains(needle))
+}
+
 fn is_fallback_http_error(status: u16, raw_body: &str, gemini_preferred: bool) -> bool {
     let lower = raw_body.to_ascii_lowercase();
     if is_safety_or_auth_error(status, &lower) {
@@ -441,6 +570,9 @@ fn is_fallback_http_error(status: u16, raw_body: &str, gemini_preferred: bool) -
         return true;
     }
     if status == 400 || status == 422 {
+        if is_parameter_unsupported_error(status, raw_body) {
+            return true;
+        }
         return [
             "not supported model for image generation",
             "use an imagen or configured gemini image model",
@@ -490,8 +622,6 @@ pub fn execute(
     output_dir: &Path,
 ) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(output_dir).map_err(|e| format!("无法创建输出目录：{e}"))?;
-    let client = image_request_client()?;
-
     let mut references = Vec::with_capacity(task.reference_paths.len());
     for (idx, p) in task.reference_paths.iter().enumerate() {
         let bytes = std::fs::read(p).map_err(|e| format!("读取参考图失败（{p}）：{e}"))?;
@@ -517,13 +647,18 @@ pub fn execute(
         kind: task.kind,
         size: task.params.get("size").and_then(|v| v.as_str()),
         quality: task.params.get("quality").and_then(|v| v.as_str()),
+        output_format: ImageOutputFormat::from_params(&task.params)?,
         count,
         references,
         mask: None,
     };
 
-    let items = execute_with_protocol_fallback(&client, base_url, api_key, &req)?;
-    save_image_items(&client, &items, output_dir, &task.id)
+    let client = image_request_client(&req)?;
+    let items = match req.output_format {
+        Some(format) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
+        None => execute_with_protocol_fallback(&client, base_url, api_key, &req)?,
+    };
+    save_image_items(&client, &items, output_dir, &task.id, req.output_format)
 }
 
 pub fn inpaint_marked_region(
@@ -577,7 +712,6 @@ pub fn edit_canvas_image_bytes(
     api_key: &str,
     edit: CanvasImageRequest<'_>,
 ) -> Result<Vec<Vec<u8>>, String> {
-    let client = image_request_client()?;
     let count = usize::from(edit.count.max(1));
     let source_mime = sniff_image_mime(&edit.source, Some("source.png"));
     let req = UnifiedImageRequest {
@@ -586,6 +720,7 @@ pub fn edit_canvas_image_bytes(
         kind: TaskKind::Image2Image,
         size: edit.size,
         quality: edit.quality,
+        output_format: None,
         count,
         references: vec![ReferenceImage {
             bytes: edit.source,
@@ -594,6 +729,7 @@ pub fn edit_canvas_image_bytes(
         }],
         mask: edit.mask,
     };
+    let client = image_request_client(&req)?;
     let items = execute_with_protocol_fallback(&client, base_url, api_key, &req)?;
     items
         .iter()
@@ -609,14 +745,23 @@ fn execute_with_protocol_fallback(
     req: &UnifiedImageRequest<'_>,
 ) -> Result<Vec<ImageItem>, String> {
     let gemini_preferred = is_gemini_image_model(req.model);
-    let plan: [ImageProtocol; 3] = if gemini_preferred {
-        [
+    let seedream_preferred = is_seedream_model(req.model) && req.mask.is_none();
+    let plan: &[ImageProtocol] = if req.requests_8k() {
+        &[ImageProtocol::GeminiGenerateContent, ImageProtocol::OpenAiImages]
+    } else if gemini_preferred {
+        &[
             ImageProtocol::GeminiGenerateContent,
             ImageProtocol::OpenAiImages,
             ImageProtocol::OpenAiChatCompletions,
         ]
+    } else if seedream_preferred {
+        &[
+            ImageProtocol::SeedreamGenerations,
+            ImageProtocol::OpenAiImages,
+            ImageProtocol::OpenAiChatCompletions,
+        ]
     } else {
-        [
+        &[
             ImageProtocol::OpenAiImages,
             ImageProtocol::GeminiGenerateContent,
             ImageProtocol::OpenAiChatCompletions,
@@ -628,6 +773,9 @@ fn execute_with_protocol_fallback(
         let outcome = match protocol {
             ImageProtocol::GeminiGenerateContent => {
                 request_gemini_images(client, base_url, api_key, req, gemini_preferred)
+            }
+            ImageProtocol::SeedreamGenerations => {
+                request_seedream_images(client, base_url, api_key, req)
             }
             ImageProtocol::OpenAiImages => {
                 request_openai_images(client, base_url, api_key, req, gemini_preferred)
@@ -656,15 +804,223 @@ fn send_http_body(
     response: Result<reqwest::blocking::Response, reqwest::Error>,
     gemini_preferred: bool,
 ) -> Result<String, ProtocolError> {
-    let response = response.map_err(|e| ProtocolError::transport(format!("请求失败：{e}")))?;
+    let response = response.map_err(|error| {
+        ProtocolError::transport(image_network_error("发送生图请求", error))
+    })?;
     let status = response.status();
     let text = response
         .text()
-        .map_err(|e| ProtocolError::transport(format!("读取响应失败：{e}")))?;
+        .map_err(|error| ProtocolError::transport(image_network_error("读取图片服务响应", error)))?;
     if !status.is_success() {
         return Err(ProtocolError::http(status.as_u16(), text, gemini_preferred));
     }
     Ok(text)
+}
+
+fn image_network_error(action: &str, error: reqwest::Error) -> String {
+    let message = if error.is_timeout() {
+        format!("{action}超时，请稍后重试。")
+    } else if error.is_builder() {
+        format!("{action}失败，请检查 API 请求地址和密钥。")
+    } else if error.is_connect() {
+        "无法连接图片服务，请检查网络和 API 请求地址后重试。".into()
+    } else {
+        format!("{action}失败，请检查网络后重试。")
+    };
+    log::warn!("{action}失败：{}", error.without_url());
+    message
+}
+
+#[derive(Clone, Copy)]
+enum SeedreamImageField {
+    Image,
+    Images,
+}
+
+#[derive(Clone)]
+struct SeedreamVariant {
+    size: Option<String>,
+    image_field: SeedreamImageField,
+}
+
+fn build_seedream_payload(
+    req: &UnifiedImageRequest<'_>,
+    data_urls: &[String],
+    variant: &SeedreamVariant,
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("model".into(), serde_json::Value::String(req.model.to_owned()));
+    map.insert("prompt".into(), serde_json::Value::String(req.prompt.to_owned()));
+    if let Some(size) = &variant.size {
+        map.insert("size".into(), serde_json::Value::String(size.clone()));
+    }
+    if !data_urls.is_empty() {
+        match variant.image_field {
+            SeedreamImageField::Image => {
+                let value = if data_urls.len() == 1 {
+                    serde_json::Value::String(data_urls[0].clone())
+                } else {
+                    serde_json::Value::Array(
+                        data_urls
+                            .iter()
+                            .cloned()
+                            .map(serde_json::Value::String)
+                            .collect(),
+                    )
+                };
+                map.insert("image".into(), value);
+            }
+            SeedreamImageField::Images => {
+                map.insert(
+                    "images".into(),
+                    serde_json::Value::Array(
+                        data_urls
+                            .iter()
+                            .cloned()
+                            .map(serde_json::Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+        }
+    }
+    serde_json::Value::Object(map)
+}
+
+fn request_seedream_once(
+    client: &Client,
+    url: &str,
+    api_key: &str,
+    req: &UnifiedImageRequest<'_>,
+    data_urls: &[String],
+    variant: &SeedreamVariant,
+) -> Result<Vec<ImageItem>, ProtocolError> {
+    let payload = build_seedream_payload(req, data_urls, variant);
+    let response = client.post(url).bearer_auth(api_key).json(&payload).send();
+    let body = send_http_body(response, false)?;
+    response_image_items(&body).map_err(|msg| ProtocolError::parse(msg, body))
+}
+
+fn request_seedream_images(
+    client: &Client,
+    base_url: &str,
+    api_key: &str,
+    req: &UnifiedImageRequest<'_>,
+) -> Result<Vec<ImageItem>, ProtocolError> {
+    let url = endpoint(base_url, TaskKind::Text2Image);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let data_urls: Vec<String> = req
+        .references
+        .iter()
+        .map(|r| format!("data:{};base64,{}", r.mime, b64.encode(&r.bytes)))
+        .collect();
+
+    let mut size_candidates: Vec<Option<String>> = Vec::new();
+    if let Some(raw) = req.size.map(str::trim).filter(|s| !s.is_empty()) {
+        size_candidates.push(Some(raw.to_string()));
+        if let Some(clamped) = clamp_size_to_2k(raw) {
+            size_candidates.push(Some(clamped));
+            size_candidates.push(Some("2K".to_string()));
+        }
+    }
+    size_candidates.push(None);
+
+    let field_candidates: &[SeedreamImageField] = if data_urls.is_empty() {
+        &[SeedreamImageField::Image]
+    } else {
+        &[SeedreamImageField::Image, SeedreamImageField::Images]
+    };
+
+    let mut variants = Vec::new();
+    for &image_field in field_candidates {
+        for size in &size_candidates {
+            variants.push(SeedreamVariant {
+                size: size.clone(),
+                image_field,
+            });
+        }
+    }
+
+    let mut chosen: Option<SeedreamVariant> = None;
+    let mut first_items: Option<Vec<ImageItem>> = None;
+    let mut last_err: Option<ProtocolError> = None;
+
+    for variant in variants {
+        match request_seedream_once(client, &url, api_key, req, &data_urls, &variant) {
+            Ok(items) => {
+                chosen = Some(variant);
+                first_items = Some(items);
+                break;
+            }
+            Err(err) => {
+                let can_retry_variant = err
+                    .status
+                    .is_some_and(|code| is_parameter_unsupported_error(code, &err.raw_body));
+                if !can_retry_variant {
+                    return Err(err);
+                }
+                last_err = Some(err);
+            }
+        }
+    }
+
+    let (Some(variant), Some(mut collected)) = (chosen, first_items) else {
+        return Err(last_err.unwrap_or_else(|| {
+            ProtocolError::transport("Seedream 生图接口调用失败".to_string())
+        }));
+    };
+
+    while collected.len() < req.count {
+        match request_seedream_once(client, &url, api_key, req, &data_urls, &variant) {
+            Ok(mut more) if !more.is_empty() => collected.append(&mut more),
+            _ => break,
+        }
+    }
+    collected.truncate(req.count);
+    Ok(collected)
+}
+
+fn request_openai_images_once(
+    client: &Client,
+    url: &str,
+    api_key: &str,
+    req: &UnifiedImageRequest<'_>,
+    size_override: Option<&str>,
+    include_quality: bool,
+    count_override: Option<u64>,
+    image_field_name: &'static str,
+    gemini_preferred: bool,
+) -> Result<Vec<ImageItem>, ProtocolError> {
+    let quality = if include_quality && supports_openai_quality(req.model) {
+        req.quality
+    } else {
+        None
+    };
+    let response = match req.kind {
+        TaskKind::Text2Image => {
+            let body = build_generation_payload(
+                req.model,
+                req.prompt,
+                size_override,
+                quality,
+                count_override,
+            );
+            client.post(url).bearer_auth(api_key).json(&body).send()
+        }
+        TaskKind::Image2Image => {
+            let form = build_unified_edit_form(
+                req,
+                size_override,
+                quality,
+                count_override,
+                image_field_name,
+            )
+            .map_err(ProtocolError::transport)?;
+            client.post(url).bearer_auth(api_key).multipart(form).send()
+        }
+    };
+    let body = send_http_body(response, gemini_preferred)?;
+    response_image_items(&body).map_err(|msg| ProtocolError::parse(msg, body))
 }
 
 fn request_openai_images(
@@ -675,48 +1031,133 @@ fn request_openai_images(
     gemini_preferred: bool,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let url = endpoint(base_url, req.kind);
-    let response = match req.kind {
-        TaskKind::Text2Image => {
-            let body = build_generation_payload(
-                req.model,
-                req.prompt,
-                req.size,
-                req.quality,
-                Some(req.count as u64),
-            );
-            client.post(&url).bearer_auth(api_key).json(&body).send()
-        }
-        TaskKind::Image2Image => {
-            let form = build_unified_edit_form(req).map_err(ProtocolError::transport)?;
-            client.post(&url).bearer_auth(api_key).multipart(form).send()
-        }
+    let initial_n = Some(req.count as u64);
+    let first_attempt = request_openai_images_once(
+        client,
+        &url,
+        api_key,
+        req,
+        req.size,
+        true,
+        initial_n,
+        "image",
+        gemini_preferred,
+    );
+
+    let err = match first_attempt {
+        Ok(items) => return Ok(items),
+        Err(err) => err,
     };
-    let body = send_http_body(response, gemini_preferred)?;
-    response_image_items(&body).map_err(|msg| ProtocolError::parse(msg, body))
+
+    let param_rejected = err
+        .status
+        .is_some_and(|code| is_parameter_unsupported_error(code, &err.raw_body));
+    if !param_rejected {
+        return Err(err);
+    }
+
+    // 参数受拒时自动精简重试：移除 quality、单张循环、必要时将超大 4K 降档至 2K 或尝试 image[] 字段
+    let keep_size = req.requests_8k();
+    let clamped_2k = if keep_size { None } else { req.size.and_then(clamp_size_to_2k) };
+    let mut retries: Vec<(Option<&str>, Option<u64>, &'static str)> = Vec::new();
+    if req.count > 1 || req.quality.is_some() {
+        retries.push((req.size, None, "image"));
+    }
+    if let Some(ref c2k) = clamped_2k {
+        retries.push((Some(c2k.as_str()), None, "image"));
+    }
+    if req.kind == TaskKind::Image2Image && req.references.len() > 1 {
+        retries.push((clamped_2k.as_deref().or(req.size), None, "image[]"));
+    }
+    if req.size.is_some() && !keep_size {
+        retries.push((None, None, "image"));
+    }
+
+    for (size_opt, n_opt, field_name) in retries {
+        match request_openai_images_once(
+            client,
+            &url,
+            api_key,
+            req,
+            size_opt,
+            false,
+            n_opt,
+            field_name,
+            gemini_preferred,
+        ) {
+            Ok(mut collected) => {
+                while collected.len() < req.count {
+                    match request_openai_images_once(
+                        client,
+                        &url,
+                        api_key,
+                        req,
+                        size_opt,
+                        false,
+                        n_opt,
+                        field_name,
+                        gemini_preferred,
+                    ) {
+                        Ok(mut more) if !more.is_empty() => collected.append(&mut more),
+                        _ => break,
+                    }
+                }
+                collected.truncate(req.count);
+                return Ok(collected);
+            }
+            Err(next_err) => {
+                if !next_err
+                    .status
+                    .is_some_and(|code| is_parameter_unsupported_error(code, &next_err.raw_body))
+                {
+                    return Err(next_err);
+                }
+            }
+        }
+    }
+
+    // 非 Seedream 但走图生图且无遮罩时，部分兼容中转站仍只支持 /v1/images/generations JSON 传 image 数组
+    if !keep_size && req.kind == TaskKind::Image2Image && req.mask.is_none() && !is_seedream_model(req.model)
+        && let Ok(items) = request_seedream_images(client, base_url, api_key, req)
+    {
+        return Ok(items);
+    }
+
+    Err(err)
 }
 
-fn build_unified_edit_form(req: &UnifiedImageRequest<'_>) -> Result<multipart::Form, String> {
+fn build_unified_edit_form(
+    req: &UnifiedImageRequest<'_>,
+    size_override: Option<&str>,
+    quality_override: Option<&str>,
+    count_override: Option<u64>,
+    image_field_name: &'static str,
+) -> Result<multipart::Form, String> {
     let mut form = multipart::Form::new()
         .text("model", req.model.to_owned())
         .text("prompt", req.prompt.to_owned());
-    if let Some(size) = req.size {
+    if let Some(size) = size_override {
         form = form.text("size", size.to_owned());
     }
-    if let Some(quality) = req.quality {
+    if let Some(quality) = quality_override {
         form = form.text("quality", quality.to_owned());
     }
-    if req.count > 1 || req.mask.is_none() {
-        form = form.text("n", req.count.to_string());
+    if let Some(n) = count_override
+        && (n > 1 || req.mask.is_none())
+    {
+        form = form.text("n", n.to_string());
     }
     for reference in &req.references {
-        let mut part = multipart::Part::bytes(reference.bytes.clone())
-            .file_name(reference.file_name.clone());
-        if req.mask.is_some() {
-            part = part
-                .mime_str("image/png")
-                .map_err(|error| format!("无法封装编辑图片：{error}"))?;
-        }
-        form = form.part("image", part);
+        let mime = if req.mask.is_some() {
+            "image/png"
+        } else {
+            reference.mime
+        };
+        let part = multipart::Part::bytes(reference.bytes.clone())
+            .file_name(reference.file_name.clone())
+            .mime_str(mime)
+            .map_err(|error| format!("无法封装编辑图片：{error}"))?;
+        form = form.part(image_field_name, part);
     }
     if let Some(mask) = &req.mask {
         let mask_part = multipart::Part::bytes(mask.clone())
@@ -754,16 +1195,22 @@ fn build_gemini_payload(req: &UnifiedImageRequest<'_>, include_image_config: boo
         "responseModalities".into(),
         serde_json::json!(["TEXT", "IMAGE"]),
     );
-    if include_image_config
-        && let Some((aspect_ratio, image_size)) = infer_gemini_image_config(req.size)
-    {
-        generation_config.insert(
-            "imageConfig".into(),
-            serde_json::json!({
-                "aspectRatio": aspect_ratio,
-                "imageSize": image_size,
-            }),
-        );
+    let mut image_config = serde_json::Map::new();
+    if include_image_config && let Some((aspect_ratio, image_size)) = infer_gemini_image_config(req.size, req.model) {
+        image_config.insert("aspectRatio".into(), aspect_ratio.into());
+        image_config.insert("imageSize".into(), image_size.into());
+    }
+    match req.output_format {
+        Some(ImageOutputFormat::TransparentPng) => {
+            image_config.insert("background".into(), "TRANSPARENT".into());
+        }
+        Some(ImageOutputFormat::LayeredSvg) => {
+            image_config.insert("task".into(), "SVG_LAYERING".into());
+        }
+        None => {}
+    }
+    if !image_config.is_empty() {
+        generation_config.insert("imageConfig".into(), serde_json::Value::Object(image_config));
     }
 
     serde_json::json!({
@@ -784,14 +1231,18 @@ fn request_gemini_once(
     gemini_preferred: bool,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let payload = build_gemini_payload(req, include_image_config);
-    let response = client
-        .post(url)
-        .bearer_auth(api_key)
-        .header("x-goog-api-key", api_key)
-        .json(&payload)
-        .send();
+    let response = gemini_request(client, url, api_key).json(&payload).send();
     let body = send_http_body(response, gemini_preferred)?;
     extract_gemini_images(&body).map_err(|msg| ProtocolError::parse(msg, body))
+}
+
+fn gemini_request(client: &Client, url: &str, api_key: &str) -> reqwest::blocking::RequestBuilder {
+    let request = client.post(url).header("x-goog-api-key", api_key);
+    if reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("generativelanguage.googleapis.com")) {
+        request
+    } else {
+        request.bearer_auth(api_key)
+    }
 }
 
 fn request_gemini_images(
@@ -802,10 +1253,10 @@ fn request_gemini_images(
     gemini_preferred: bool,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let url = gemini_generate_content_endpoint(base_url, req.model);
-    let mut use_image_config = infer_gemini_image_config(req.size).is_some();
+    let mut use_image_config = image_dimensions(req.size).is_some();
     let first = match request_gemini_once(client, &url, api_key, req, use_image_config, gemini_preferred) {
         Ok(items) => items,
-        Err(err) if use_image_config && should_retry_gemini_without_image_config(&err) => {
+        Err(err) if use_image_config && !req.requests_8k() && should_retry_gemini_without_image_config(&err) => {
             use_image_config = false;
             request_gemini_once(client, &url, api_key, req, false, gemini_preferred)?
         }
@@ -820,6 +1271,38 @@ fn request_gemini_images(
         }
     }
     collected.truncate(req.count);
+    Ok(collected)
+}
+
+fn request_gemini_native_outputs(
+    client: &Client,
+    base_url: &str,
+    api_key: &str,
+    req: &UnifiedImageRequest<'_>,
+    format: ImageOutputFormat,
+) -> Result<Vec<ImageItem>, String> {
+    let url = gemini_generate_content_endpoint(base_url, req.model);
+    let mut collected = Vec::new();
+    for _ in 0..req.count {
+        let items = request_gemini_once(client, &url, api_key, req, true, true).map_err(|err| err.message)?;
+        let mut png = None;
+        let mut svg = None;
+        for item in items {
+            match item.mime_type.as_deref() {
+                Some("image/png") if png.is_none() => png = Some(item),
+                Some("image/svg+xml") if svg.is_none() => svg = Some(item),
+                _ => {}
+            }
+        }
+        if format == ImageOutputFormat::LayeredSvg && svg.is_none() {
+            return Err("接口未返回分层 SVG。请确认当前 API 平台支持 Nano Banana 3 的分层 SVG 输出".into());
+        }
+        let png = png.ok_or("接口未返回 PNG。请确认当前 API 平台支持所选的输出格式")?;
+        collected.push(png);
+        if format == ImageOutputFormat::LayeredSvg {
+            collected.extend(svg);
+        }
+    }
     Ok(collected)
 }
 
@@ -875,13 +1358,14 @@ fn request_openai_chat_images(
 fn item_from_data_or_url(raw: &str) -> Option<ImageItem> {
     let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'));
     if let Some(rest) = trimmed.strip_prefix("data:image/")
-        && let Some((_, b64_part)) = rest.split_once(";base64,")
+        && let Some((subtype, b64_part)) = rest.split_once(";base64,")
     {
         let cleaned: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
         if !cleaned.is_empty() {
             return Some(ImageItem {
                 b64_json: Some(cleaned),
                 url: None,
+                mime_type: Some(format!("image/{subtype}")),
             });
         }
     }
@@ -889,6 +1373,7 @@ fn item_from_data_or_url(raw: &str) -> Option<ImageItem> {
         return Some(ImageItem {
             b64_json: None,
             url: Some(trimmed.to_string()),
+            mime_type: None,
         });
     }
     None
@@ -912,6 +1397,7 @@ fn extract_images_from_text(text: &str, out: &mut Vec<ImageItem>) {
             out.push(ImageItem {
                 b64_json: Some(cleaned),
                 url: None,
+                mime_type: None,
             });
         }
         cursor = &after[end..];
@@ -945,6 +1431,11 @@ fn extract_images_from_text(text: &str, out: &mut Vec<ImageItem>) {
     }
 }
 
+fn gemini_part_mime(part: &serde_json::Value) -> Option<String> {
+    part.get("mimeType").or_else(|| part.get("mime_type"))
+        .and_then(|mime| mime.as_str()).map(str::to_owned)
+}
+
 fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("响应格式无法解析：{e}"))?;
@@ -966,6 +1457,9 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
                 continue;
             };
             for part in parts {
+                if part.get("thought").and_then(|value| value.as_bool()) == Some(true) {
+                    continue;
+                }
                 if let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data"))
                     && let Some(data) = inline.get("data").and_then(|d| d.as_str())
                 {
@@ -974,6 +1468,7 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
                         items.push(ImageItem {
                             b64_json: Some(cleaned),
                             url: None,
+                            mime_type: gemini_part_mime(inline),
                         });
                     }
                 }
@@ -982,8 +1477,9 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
                         .get("fileUri")
                         .or_else(|| file_data.get("file_uri"))
                         .and_then(|u| u.as_str())
-                    && let Some(item) = item_from_data_or_url(uri)
+                    && let Some(mut item) = item_from_data_or_url(uri)
                 {
+                    item.mime_type = gemini_part_mime(file_data).or(item.mime_type);
                     items.push(item);
                 }
                 if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
@@ -1029,6 +1525,7 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
                         items.push(ImageItem {
                             b64_json: Some(b64.trim().to_string()),
                             url: None,
+                            mime_type: None,
                         });
                     } else if let Some(raw) = entry
                         .get("image_url")
@@ -1049,6 +1546,7 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
                             items.push(ImageItem {
                                 b64_json: Some(b64.trim().to_string()),
                                 url: None,
+                                mime_type: None,
                             });
                         } else if let Some(raw) = part
                             .get("image_url")
@@ -1074,9 +1572,14 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
     Ok(items)
 }
 
-fn image_request_client() -> Result<Client, String> {
+fn image_request_client(req: &UnifiedImageRequest<'_>) -> Result<Client, String> {
+    let timeout = if req.requests_8k() || req.output_format == Some(ImageOutputFormat::LayeredSvg) {
+        300
+    } else {
+        180
+    };
     Client::builder()
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_secs(timeout))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
 }
@@ -1096,13 +1599,40 @@ fn save_image_items(
     items: &[ImageItem],
     output_dir: &Path,
     task_id: &str,
+    output_format: Option<ImageOutputFormat>,
 ) -> Result<Vec<String>, String> {
     let mut saved = Vec::with_capacity(items.len());
-    for (idx, item) in items.iter().enumerate() {
-        let target: PathBuf = output_dir.join(format!("{task_id}-{idx}.png"));
-        std::fs::write(&target, image_item_bytes(client, item)?)
-            .map_err(|e| format!("写入图片失败：{e}"))?;
-        saved.push(target.to_string_lossy().into_owned());
+    let outcome = (|| {
+        for (idx, item) in items.iter().enumerate() {
+            let (index, extension) = if output_format == Some(ImageOutputFormat::LayeredSvg) {
+                // Each response adds a PNG and SVG in that order. They share a filename stem.
+                let extension = if item.mime_type.as_deref() == Some("image/svg+xml") { "svg" } else { "png" };
+                (idx / 2, extension)
+            } else {
+                (idx, "png")
+            };
+            let bytes = image_item_bytes(client, item)?;
+            if extension == "png" && output_format.is_some() {
+                let decoder = image::codecs::png::PngDecoder::new(Cursor::new(&bytes))
+                    .map_err(|err| format!("接口返回的 PNG 无法读取：{err}"))?;
+                if output_format == Some(ImageOutputFormat::TransparentPng) && !decoder.color_type().has_alpha() {
+                    return Err("接口返回的 PNG 没有透明通道。请确认当前 API 平台支持透明 PNG 输出".into());
+                }
+            }
+            let target = output_dir.join(format!("{task_id}-{index}.{extension}"));
+            if let Err(err) = std::fs::write(&target, bytes) {
+                let _ = std::fs::remove_file(&target);
+                return Err(format!("写入图片失败：{err}"));
+            }
+            saved.push(target.to_string_lossy().into_owned());
+        }
+        Ok(())
+    })();
+    if let Err(error) = outcome {
+        for path in saved {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(error);
     }
     Ok(saved)
 }
@@ -1115,7 +1645,7 @@ fn save_response_images(
     task_id: &str,
 ) -> Result<Vec<String>, String> {
     let items = response_image_items(body)?;
-    save_image_items(client, &items, output_dir, task_id)
+    save_image_items(client, &items, output_dir, task_id, None)
 }
 
 fn response_image_items(body: &str) -> Result<Vec<ImageItem>, String> {
@@ -1137,19 +1667,38 @@ fn image_item_bytes(client: &Client, item: &ImageItem) -> Result<Vec<u8>, String
     let response = client
         .get(url)
         .send()
-        .map_err(|e| format!("下载结果图失败：{e}"))?;
+        .map_err(|error| image_network_error("下载结果图", error))?;
     if !response.status().is_success() {
         return Err(format!("下载结果图返回 {}", response.status().as_u16()));
     }
     response.bytes()
         .map(|bytes| bytes.to_vec())
-        .map_err(|e| format!("读取结果图失败：{e}"))
+        .map_err(|error| image_network_error("读取结果图", error))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tasks::TaskStatus;
+
+    #[test]
+    fn image_request_timeout_uses_a_chinese_reason() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/images/generations",
+            listener.local_addr().unwrap()
+        );
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let Err(error) = send_http_body(client.post(url).send(), false) else {
+            panic!("image request to an unresponsive listener should time out");
+        };
+        assert_eq!(error.message, "发送生图请求超时，请稍后重试。");
+        assert!(!error.retryable_fallback);
+    }
 
     fn sample_task(params: serde_json::Value) -> Task {
         Task {
@@ -1162,6 +1711,7 @@ mod tests {
             params,
             reference_paths: vec![],
             result_paths: vec![],
+            svg_paths: vec![],
             error: None,
             remote_id: None,
             attempts: 1,
@@ -1201,6 +1751,8 @@ mod tests {
         let models = parse_models(r#"{"data":[
             {"id":" gemini-3-pro-image-preview "},
             {"id":"gemini-3-pro-image-preview"},
+            {"id":"gemini-nano-banana-3","supported_endpoint_types":["gemini"]},
+            {"id":"nano-banana-3"},
             {"id":"claude-opus-5"},
             {"id":"provider/veo-3"},
             {"id":"text-embedding-3-small"},
@@ -1217,6 +1769,8 @@ mod tests {
         let actual: Vec<_> = models.iter().map(|model| (model.id.as_str(), &model.kind)).collect();
         assert_eq!(actual, vec![
             ("gemini-3-pro-image-preview", &ModelKind::Image),
+            ("gemini-nano-banana-3", &ModelKind::Image),
+            ("nano-banana-3", &ModelKind::Image),
             ("claude-opus-5", &ModelKind::Chat),
             ("provider/veo-3", &ModelKind::Video),
             ("text-embedding-3-small", &ModelKind::Other),
@@ -1344,6 +1898,17 @@ mod tests {
             gemini_generate_content_endpoint("https://generativelanguage.googleapis.com/v1beta", "models/gemini-2.5-flash-image"),
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
         );
+        let google_url = gemini_generate_content_endpoint(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-nano-banana-3",
+        );
+        assert_eq!(
+            google_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent",
+        );
+        let google_request = gemini_request(&Client::new(), &google_url, "key").build().unwrap();
+        assert_eq!(google_request.headers()["x-goog-api-key"], "key");
+        assert!(!google_request.headers().contains_key("authorization"));
         assert_eq!(
             gemini_generate_content_endpoint("https://proxy.example.com/custom/v1", "gemini-3-pro-image-preview"),
             "https://proxy.example.com/custom/v1beta/models/gemini-3-pro-image-preview:generateContent"
@@ -1353,9 +1918,14 @@ mod tests {
         assert!(!is_gemini_image_model("gpt-image-2"));
         assert!(!is_gemini_image_model("doubao-seedream-3-0-t2i"));
 
-        assert_eq!(infer_gemini_image_config(Some("4096x4096")), Some(("1:1".into(), "4K".into())));
-        assert_eq!(infer_gemini_image_config(Some("2048x1152")), Some(("16:9".into(), "2K".into())));
-        assert_eq!(infer_gemini_image_config(Some("1024x1536")), Some(("2:3".into(), "1K".into())));
+        assert_eq!(infer_gemini_image_config(Some("4096x4096"), "nano-banana-2.1"), Some(("1:1".into(), "4K".into())));
+        assert_eq!(infer_gemini_image_config(Some("2048x1152"), "nano-banana-2.1"), Some(("16:9".into(), "2K".into())));
+        assert_eq!(infer_gemini_image_config(Some("1024x1536"), "nano-banana-2.1"), Some(("2:3".into(), "1K".into())));
+        let model = "models/gemini-nano-banana-3";
+        assert_eq!(infer_gemini_image_config(Some("8192x8192"), model), Some(("1:1".into(), "8K".into())));
+        assert_eq!(infer_gemini_image_config(Some("2816x22528"), model), Some(("1:8".into(), "8K".into())));
+        assert_eq!(infer_gemini_image_config(Some("1408x11264"), model), Some(("9:16".into(), "4K".into())));
+        assert_eq!(infer_gemini_image_config(Some("8192x8192"), "nano-banana-2.1"), Some(("1:1".into(), "4K".into())));
     }
 
     fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String) {
@@ -1382,6 +1952,77 @@ mod tests {
     }
 
     #[test]
+    fn nano_banana_native_outputs_keep_alpha_and_pair_svg_with_png() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba([24, 56, 78, 0])))
+            .write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let mut opaque_png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1, 1, image::Rgb([24, 56, 78])))
+            .write_to(&mut opaque_png, image::ImageFormat::Png).unwrap();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><text>Poster</text></svg>"#;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let png_part = serde_json::json!({"inlineData": {"mimeType": "image/png", "data": b64.encode(&png)}});
+        let opaque_part = serde_json::json!({"inlineData": {"mimeType": "image/png", "data": b64.encode(opaque_png.into_inner())}});
+        let svg_part = serde_json::json!({"inlineData": {"mimeType": "image/svg+xml", "data": b64.encode(svg)}});
+        let thought = serde_json::json!({"thought": true, "inlineData": {"mimeType": "image/png", "data": "ignored"}});
+
+        for (format, parts, count, expected) in [
+            ("transparent_png", vec![thought.clone(), png_part.clone()], 1, Ok(vec!["t-0.png"])),
+            ("layered_svg", vec![thought, svg_part, png_part.clone()], 2,
+                Ok(vec!["t-0.png", "t-0.svg", "t-1.png", "t-1.svg"])),
+            ("layered_svg", vec![png_part], 1, Err("未返回分层 SVG")),
+            ("transparent_png", vec![opaque_part], 1, Err("没有透明通道")),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let response = serde_json::json!({"candidates": [{"content": {"parts": parts}}]}).to_string();
+            let server = std::thread::spawn(move || {
+                for _ in 0..count {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let (headers, body) = read_http_request(&mut stream);
+                    assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:generateContent "));
+                    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    let config = &parsed["generationConfig"]["imageConfig"];
+                    if format == "transparent_png" {
+                        assert_eq!(config["background"], "TRANSPARENT");
+                    } else {
+                        assert_eq!(config["task"], "SVG_LAYERING");
+                    }
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{response}", response.len()).unwrap();
+                }
+            });
+
+            let dir = std::env::temp_dir().join(format!("xm-native-{}", uuid::Uuid::new_v4()));
+            let mut task = sample_task(serde_json::json!({"outputFormat": format, "n": count}));
+            task.id = "t".into();
+            task.model = "gemini-nano-banana-3".into();
+            let result = execute(&format!("http://{address}"), "key", &task, &dir);
+            server.join().unwrap();
+            match expected {
+                Err(message) => {
+                    assert!(result.unwrap_err().contains(message));
+                    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+                }
+                Ok(files) => {
+                    let paths = result.unwrap();
+                    assert_eq!(paths.len(), files.len());
+                    for (path, file) in paths.iter().zip(files) {
+                        assert_eq!(Path::new(path), dir.join(file));
+                        let expected_bytes = if file.ends_with(".svg") { svg.as_slice() } else { png.as_slice() };
+                        assert_eq!(std::fs::read(path).unwrap(), expected_bytes);
+                        std::fs::remove_file(path).unwrap();
+                    }
+                }
+            }
+            std::fs::remove_dir(dir).unwrap();
+        }
+    }
+
+    #[test]
     fn nano_banana_image2image_routes_to_gemini_generate_content() {
         use std::io::Write;
         use std::net::TcpListener;
@@ -1403,28 +2044,60 @@ mod tests {
         png_bytes.extend_from_slice(b"ref-body");
         std::fs::write(&ref_path, &png_bytes).unwrap();
 
-        let mut task = sample_task(serde_json::json!({"size": "4096x4096", "n": 1}));
+        let mut task = sample_task(serde_json::json!({"size": "10880x6120", "n": 1}));
         task.kind = TaskKind::Image2Image;
-        task.model = "nano-banana-2.1".into();
+        task.model = "gemini-nano-banana-3".into();
         task.prompt = "将背景改成纯白并精修相框".into();
         task.reference_paths = vec![ref_path.to_string_lossy().into_owned()];
 
         let out = execute(&format!("http://{address}/v1"), "k-6789", &task, &dir).unwrap();
         let (headers, body) = server.join().unwrap();
         let headers_lower = headers.to_ascii_lowercase();
-        assert!(headers_lower.starts_with("post /v1beta/models/nano-banana-2.1:generatecontent http/1.1\r\n"));
+        assert!(headers_lower.starts_with("post /v1beta/models/gemini-nano-banana-3:generatecontent http/1.1\r\n"));
         assert!(headers_lower.contains("authorization: bearer k-6789\r\n"));
         assert!(headers_lower.contains("x-goog-api-key: k-6789\r\n"));
 
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(parsed["generationConfig"]["imageConfig"]["aspectRatio"], "1:1");
-        assert_eq!(parsed["generationConfig"]["imageConfig"]["imageSize"], "4K");
+        assert_eq!(parsed["generationConfig"]["imageConfig"]["aspectRatio"], "16:9");
+        assert_eq!(parsed["generationConfig"]["imageConfig"]["imageSize"], "8K");
         assert_eq!(parsed["contents"][0]["parts"][0]["inlineData"]["mimeType"], "image/png");
         assert_eq!(parsed["contents"][0]["parts"][1]["text"], "将背景改成纯白并精修相框");
 
         assert_eq!(out.len(), 1);
         assert_eq!(std::fs::read(&out[0]).unwrap(), b"gemini-retouch");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nano_banana_8k_reports_size_rejection_without_downgrading() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for expected_path in ["/v1beta/models/gemini-nano-banana-3:generateContent", "/v1/images/generations"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut stream);
+                assert!(headers.starts_with(&format!("POST {expected_path} ")));
+                let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+                if expected_path.ends_with(":generateContent") {
+                    assert_eq!(parsed["generationConfig"]["imageConfig"]["imageSize"], "8K");
+                } else {
+                    assert_eq!(parsed["size"], "8192x8192");
+                }
+                let error = r#"{"error":{"message":"unsupported size: imageSize 8K"}}"#;
+                write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error}", error.len()).unwrap();
+            }
+        });
+
+        let req = UnifiedImageRequest {
+            model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
+            size: Some("8192x8192"), quality: None, output_format: None, count: 1, references: vec![], mask: None,
+        };
+        let outcome = execute_with_protocol_fallback(&image_request_client(&req).unwrap(), &format!("http://{address}"), "test-key", &req);
+        assert_eq!(outcome.err().as_deref(), Some("接口返回 400：unsupported size: imageSize 8K"));
+        server.join().unwrap();
     }
 
     #[test]
@@ -1531,5 +2204,95 @@ mod tests {
         server.join().unwrap();
         assert_eq!(err, "接口返回 401：invalid api key");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seedream_multi_ref_uses_generations_json_and_recovers_from_4k_and_multi_count() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut seen_sizes = Vec::new();
+            for step in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut stream);
+                let first_line = headers.lines().next().unwrap_or("");
+                assert!(
+                    first_line.starts_with("POST /v1/images/generations "),
+                    "unexpected route: {first_line}"
+                );
+                let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(parsed["model"], "seedream-5.5");
+                assert!(parsed.get("quality").is_none(), "seedream must not receive quality");
+                assert!(parsed.get("n").is_none(), "seedream must not receive n > 1");
+                let refs = parsed["image"].as_array().expect("4 reference images array");
+                assert_eq!(refs.len(), 4);
+                assert!(refs[0].as_str().unwrap().starts_with("data:image/png;base64,"));
+
+                let size = parsed["size"].as_str().unwrap_or("").to_string();
+                seen_sizes.push(size.clone());
+                if size == "4096x4096" {
+                    let err_body = r#"{"error":{"message":"请求参数不受支持。"}}"#;
+                    write!(
+                        stream,
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{err_body}",
+                        err_body.len()
+                    )
+                    .unwrap();
+                } else {
+                    let b64 = base64::engine::general_purpose::STANDARD
+                        .encode(format!("seedream-img-{step}").as_bytes());
+                    let ok_body = format!(r#"{{"data":[{{"b64_json":"{b64}"}}]}}"#);
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+                        ok_body.len()
+                    )
+                    .unwrap();
+                }
+            }
+            seen_sizes
+        });
+
+        let dir = std::env::temp_dir().join(format!("xm-seedream-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_bytes: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        let mut ref_paths = Vec::new();
+        for idx in 1..=4 {
+            let p = dir.join(format!("ref-{idx}.png"));
+            std::fs::write(&p, png_bytes).unwrap();
+            ref_paths.push(p.to_string_lossy().into_owned());
+        }
+
+        let mut task = sample_task(serde_json::json!({
+            "size": "4096x4096",
+            "n": 2,
+            "quality": "auto"
+        }));
+        task.kind = TaskKind::Image2Image;
+        task.model = "seedream-5.5".into();
+        task.reference_paths = ref_paths;
+
+        let out = execute(&format!("http://{address}"), "k-seedream", &task, &dir).unwrap();
+        let seen_sizes = server.join().unwrap();
+        assert_eq!(seen_sizes, vec!["4096x4096", "2048x2048", "2048x2048"]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(std::fs::read(&out[0]).unwrap(), b"seedream-img-1");
+        assert_eq!(std::fs::read(&out[1]).unwrap(), b"seedream-img-2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clamps_4k_sizes_to_2k_and_filters_quality_by_model() {
+        assert_eq!(clamp_size_to_2k("4096x4096").as_deref(), Some("2048x2048"));
+        assert_eq!(clamp_size_to_2k("2048x2048"), None);
+        assert_eq!(clamp_size_to_2k("1024x1024"), None);
+        assert!(is_seedream_model("seedream-5.5"));
+        assert!(is_seedream_model("doubao/doubao-seedream-4-5"));
+        assert!(!is_seedream_model("gpt-image-2"));
+        assert!(supports_openai_quality("gpt-image-2"));
+        assert!(!supports_openai_quality("seedream-5.5"));
     }
 }

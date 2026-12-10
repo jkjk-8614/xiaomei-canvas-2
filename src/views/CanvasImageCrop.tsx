@@ -52,6 +52,10 @@ function fitRatio(box: CanvasRegion, ratio: number) {
   return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height }
 }
 
+const edgeHandles: readonly Handle[] = [
+  [0, -1, '上'], [1, 0, '右'], [0, 1, '下'], [-1, 0, '左'],
+]
+
 function changeBox(box: CanvasRegion, [dx, dy]: Direction, handle: Handle | undefined, ratio: number | undefined, min: Direction): CanvasRegion {
   if (!handle) return { ...box, x: clamp(box.x + dx, 0, 1 - box.width), y: clamp(box.y + dy, 0, 1 - box.height) }
   const [h, v] = handle
@@ -60,7 +64,7 @@ function changeBox(box: CanvasRegion, [dx, dy]: Direction, handle: Handle | unde
   const anchorX = box.x + (h < 0 ? box.width : h === 0 ? box.width / 2 : 0)
   const anchorY = box.y + (v < 0 ? box.height : v === 0 ? box.height / 2 : 0)
   const limit = (anchor: number, direction: number) => direction < 0 ? anchor
-    : direction > 0 ? 1 - anchor : 2 * Math.min(anchor, 1 - anchor)
+    : direction > 0 ? 1 - anchor : 1
   let nextWidth = h ? clamp(width, min[0], limit(anchorX, h)) : box.width
   let nextHeight = v ? clamp(height, min[1], limit(anchorY, v)) : box.height
   if (ratio) {
@@ -69,9 +73,11 @@ function changeBox(box: CanvasRegion, [dx, dy]: Direction, handle: Handle | unde
       Math.min(limit(anchorX, h), limit(anchorY, v) * ratio))
     nextHeight = nextWidth / ratio
   }
+  const rawX = anchorX - nextWidth * (h < 0 ? 1 : h === 0 ? .5 : 0)
+  const rawY = anchorY - nextHeight * (v < 0 ? 1 : v === 0 ? .5 : 0)
   return {
-    x: anchorX - nextWidth * (h < 0 ? 1 : h === 0 ? .5 : 0),
-    y: anchorY - nextHeight * (v < 0 ? 1 : v === 0 ? .5 : 0),
+    x: clamp(rawX, 0, 1 - nextWidth),
+    y: clamp(rawY, 0, 1 - nextHeight),
     width: nextWidth,
     height: nextHeight,
   }
@@ -217,10 +223,11 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
 
   const aspect = dimensions ? dimensions[0] / dimensions[1] : 1
   const cropHeight = galleryPaths ? 840 : 750
-  const cropOverflow = galleryPaths ? 94 : 77
+  const fitWidth = viewport ? Math.max(120, viewport[0] - 28) : 0
+  const fitHeight = viewport ? Math.max(120, viewport[1] - 28) : 0
   const box = dimensions && viewport
     ? (preview ? Math.min(dimensions[0], 1120, viewport[0], Math.min(750, viewport[1] + 10) * aspect)
-      : Math.min(1120, viewport[0], Math.min(cropHeight, viewport[1] + cropOverflow) * aspect)) * view.zoom
+      : Math.min(1120, fitWidth, Math.min(cropHeight, fitHeight) * aspect)) * view.zoom
     : undefined
   const fixedRatio = cropRatio(ratio, aspect)
   const minimum: Direction = dimensions ? [Math.min(.05, 1 / dimensions[0]), Math.min(.05, 1 / dimensions[1])] : [.01, .01]
@@ -256,8 +263,14 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     if (event.button !== 0 || !event.isPrimary || action.busy) return
     const start = point(event)
     if (!start) return
+    event.preventDefault()
     event.stopPropagation()
-    event.currentTarget.setPointerCapture(event.pointerId)
+    window.getSelection()?.removeAllRanges()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // 忽略部分合成事件场景不支持 pointer capture 的情况
+    }
     gesture.current = { pointer: event.pointerId, start, region, handle }
   }
 
@@ -265,6 +278,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     const drag = gesture.current
     const at = point(event)
     if (!drag || drag.pointer !== event.pointerId || !at) return
+    event.stopPropagation()
     const next = changeBox(drag.region, [at[0] - drag.start[0], at[1] - drag.start[1]], drag.handle, fixedRatio, minimum)
     cancelAnimationFrame(frame.current)
     if (finish) {
@@ -272,6 +286,20 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
       setRegion(next)
     } else {
       frame.current = requestAnimationFrame(() => setRegion(next))
+    }
+  }
+
+  function dragHandlers(handle?: Handle) {
+    return {
+      onPointerDown: (event: PointerEvent) => begin(event, handle),
+      onPointerMove: (event: PointerEvent) => move(event),
+      onPointerUp: (event: PointerEvent) => move(event, true),
+      onPointerCancel: (event: PointerEvent) => {
+        if (gesture.current?.pointer === event.pointerId) cancelGesture()
+      },
+      onLostPointerCapture: (event: PointerEvent) => {
+        if (gesture.current?.pointer === event.pointerId) cancelGesture()
+      },
     }
   }
 
@@ -426,16 +454,24 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
         </div>}
         {annotating && dimensions && <ImageBrushSurface width={dimensions[0]} height={dimensions[1]}
           brush={annotations} disabled={action.busy} />}
-        {editing && dimensions && <div className="canvas-image-crop-selection" style={regionStyle} role="group" aria-label="裁剪框"
-          tabIndex={action.busy ? -1 : 0} onPointerDown={beginSelection} onPointerMove={moveSelection}
-          onPointerUp={event => move(event, true)} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}
-          onKeyDown={event => nudge(event)}>
-          {handles.map(handle => <button key={handle[2]} type="button" className="canvas-image-crop-handle"
-            aria-label={`调整裁剪框${handle[2]}侧`} disabled={action.busy}
-            style={{ '--crop-h': handle[0], '--crop-v': handle[1] } as CSSProperties}
-            onPointerDown={event => begin(event, handle)} onKeyDown={event => nudge(event, handle)} />)}
-          {repairing && <PerspectiveCorners corners={corners} onChange={setCorners} disabled={action.busy} />}
-        </div>}
+        {editing && dimensions && <>
+          <div className="canvas-image-crop-backdrop" aria-hidden="true">
+            <div className="canvas-image-crop-scrim" style={regionStyle} />
+          </div>
+          <div className="canvas-image-crop-selection" style={regionStyle} role="group" aria-label="裁剪框"
+            tabIndex={action.busy ? -1 : 0} {...dragHandlers()}
+            onKeyDown={event => nudge(event)}>
+            {edgeHandles.map(handle => <div key={`edge-${handle[2]}`} aria-hidden="true"
+              className="canvas-image-crop-edge"
+              data-edge={handle[0] === 0 ? (handle[1] < 0 ? 'top' : 'bottom') : (handle[0] < 0 ? 'left' : 'right')}
+              {...dragHandlers(handle)} />)}
+            {handles.map(handle => <button key={handle[2]} type="button" className="canvas-image-crop-handle"
+              aria-label={`调整裁剪框${handle[2]}侧`} disabled={action.busy}
+              style={{ '--crop-h': handle[0], '--crop-v': handle[1] } as CSSProperties}
+              {...dragHandlers(handle)} onKeyDown={event => nudge(event, handle)} />)}
+            {repairing && <PerspectiveCorners corners={corners} onChange={setCorners} disabled={action.busy} />}
+          </div>
+        </>}
       </div> : <div className="canvas-image-crop-loading" role="status">{failed ? '无法读取原图' : '正在读取原图…'}</div>}
       {preview && <>{previewTools}
       {originalUrl && !missingOriginal && <img className="canvas-preview-original-thumb" src={originalUrl}
@@ -490,8 +526,6 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     </>}
   </section>
 
-  function beginSelection(event: PointerEvent) { begin(event) }
-  function moveSelection(event: PointerEvent) { move(event) }
   function cancelGesture() {
     cancelAnimationFrame(frame.current)
     gesture.current = null
