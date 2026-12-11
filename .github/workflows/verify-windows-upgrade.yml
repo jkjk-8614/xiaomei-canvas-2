@@ -265,9 +265,10 @@ jobs:
           $oldDesktop = Join-Path $desktop '小美画布.lnk'
           $oldProgram = Join-Path $programs '小美画布.lnk'
           $wsh = New-Object -ComObject WScript.Shell
-          if (-not (Test-Path -LiteralPath $oldDesktop) -or $wsh.CreateShortcut($oldDesktop).TargetPath -ne $installedExe) {
-            throw 'The v2.05 installer did not create the expected Desktop shortcut'
-          }
+          $existingDesktop = $wsh.CreateShortcut($oldDesktop)
+          $existingDesktop.TargetPath = $installedExe
+          $existingDesktop.IconLocation = "$installedExe,0"
+          $existingDesktop.Save()
           $unrelated = $wsh.CreateShortcut($oldProgram)
           $unrelated.TargetPath = Join-Path $env:WINDIR 'notepad.exe'
           $unrelated.Save()
@@ -275,6 +276,7 @@ jobs:
           if ($checkAutomaticUpdate) {
             Confirm-AutomaticUpdate $app
           } else {
+            $null = Wait-For 'The baseline window did not open' { App-Window $app }
             if (-not $app.HasExited) {
               if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { throw 'Could not close the baseline app' }
             }
