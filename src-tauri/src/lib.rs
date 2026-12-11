@@ -56,6 +56,8 @@ pub fn run() {
             .build(),
         )?;
       }
+      #[cfg(all(windows, target_arch = "x86_64"))]
+      updates::cleanup_installed_package(app.handle());
       let data_dir = app.path().app_data_dir()?;
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
       canvas_layers::recover(&conn)?;

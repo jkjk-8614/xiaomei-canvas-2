@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfyTypes'
 import type {
   AppPreferences,
@@ -290,7 +290,10 @@ export const api = {
   saveMediaStorage: (input: MediaStorageInput) => call<MediaStorageSettings>('save_media_storage', { input }),
   testMediaStorage: (input: MediaStorageInput) => call<string>('test_media_storage', { input }),
   uploadCanvasAssets: (paths: string[]) => call<void>('upload_canvas_assets', { paths }),
-  checkAppUpdate: () => call<{ currentVersion: string; updateAvailable: boolean }>('check_app_update'),
+  checkAppUpdate: (onProgress: (percent: number) => void) =>
+    call<{ currentVersion: string; updateAvailable: boolean }>('check_app_update', {
+      progress: new Channel<number>(onProgress),
+    }),
   listProviders: () => call<Provider[]>('list_providers'),
   createProvider: (input: ProviderInput) => call<Provider>('create_provider', { input }),
   updateProvider: (id: string, input: ProviderInput) =>

@@ -118,7 +118,8 @@ export function App() {
 
   const [moreOpen, setMoreOpen] = useState(false)
   const [compact, setCompactNav] = useState(() => localStorage.getItem('xiaomei-compact-nav') === 'true')
-  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null)
+  const checkingUpdate = updateStatus !== null
   const historyButton = useRef<HTMLButtonElement>(null)
   const historyDrawer = useRef<HTMLElement>(null)
   const appearanceDialog = useRef<HTMLDialogElement>(null)
@@ -138,9 +139,11 @@ export function App() {
   }
 
   async function checkAppUpdate() {
-    setCheckingUpdate(true)
+    setUpdateStatus('正在检查更新…')
     try {
-      const result = await api.checkAppUpdate()
+      const result = await api.checkAppUpdate((percent) => {
+        setUpdateStatus(percent === 100 ? '正在安装更新…' : `正在下载更新 ${percent}%`)
+      })
       if (!result.updateAvailable) {
         pushToast({
           title: '暂无更新',
@@ -150,12 +153,12 @@ export function App() {
       }
     } catch (error) {
       pushToast({
-        title: '检查更新失败',
+        title: '更新失败',
         body: error instanceof Error ? error.message : String(error),
         tone: 'error',
       })
     } finally {
-      setCheckingUpdate(false)
+      setUpdateStatus(null)
     }
   }
 
@@ -225,13 +228,13 @@ export function App() {
           <button
             type="button"
             className="footer-action"
-            title={checkingUpdate ? '正在检查更新' : '检查更新'}
-            aria-label={checkingUpdate ? '正在检查更新' : '检查更新'}
+            title={updateStatus ?? '检查更新'}
+            aria-label={updateStatus ?? '检查更新'}
             aria-busy={checkingUpdate}
             disabled={checkingUpdate}
             onClick={checkAppUpdate}
           >
-            <IconRefresh /> <span className="side-label">{checkingUpdate ? '检查中…' : '检查更新'}</span>
+            <IconRefresh /> <span className="side-label">{updateStatus ?? '检查更新'}</span>
           </button>
 
           <button

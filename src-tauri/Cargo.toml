@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.0.4"
+version = "2.0.5"
 description = "小美画布 (Xiaomei Canvas Next)"
 authors = ["Xiaomei Studio"]
 license = "LicenseRef-Proprietary"

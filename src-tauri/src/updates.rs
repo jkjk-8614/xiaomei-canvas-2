@@ -2,7 +2,7 @@ use std::{ffi::OsStr, time::Duration};
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, PackageInfo, WebviewWindow};
+use tauri::{AppHandle, PackageInfo, WebviewWindow, async_runtime::Mutex, ipc::Channel};
 
 use crate::{
     canvas_nodes::open_with_default_app,
@@ -12,6 +12,14 @@ use crate::{
 const RELEASE_PAGE: &str = "https://github.com/jkjk-8614/xiaomei-canvas-2/releases/latest";
 const MANIFEST_URL: &str =
     "https://github.com/jkjk-8614/xiaomei-canvas-2/releases/latest/download/update.json";
+const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+static UPDATE_CHECK: Mutex<()> = Mutex::const_new(());
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod windows;
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) use windows::cleanup_installed_package;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +28,9 @@ struct ReleaseManifest {
     version: String,
     display_version: String,
     channel: String,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[serde(default)]
+    releases: Vec<windows::InstallerAsset>,
 }
 
 #[derive(Serialize)]
@@ -53,16 +64,35 @@ fn compare_release(package: &PackageInfo, release: &ReleaseManifest) -> AppResul
     })
 }
 
-async fn fetch_release() -> AppResult<ReleaseManifest> {
-    let unreachable =
-        || AppError::Invalid("暂时无法连接 GitHub，请检查网络或系统代理后重试。".into());
-    let client = reqwest::Client::builder()
+fn unreachable() -> AppError {
+    AppError::Invalid("暂时无法连接 GitHub，请检查网络或系统代理后重试。".into())
+}
+
+fn update_client() -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .https_only(true)
         .connect_timeout(Duration::from_secs(7))
-        .timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            match attempt.url().host_str() {
+                Some(
+                    "github.com"
+                    | "release-assets.githubusercontent.com"
+                    | "objects.githubusercontent.com",
+                ) if attempt.previous().len() < 6 && attempt.url().scheme() == "https" => {
+                    attempt.follow()
+                }
+                _ => attempt.error("unexpected release redirect"),
+            }
+        }))
         .build()
-        .map_err(|_| unreachable())?;
-    let response = client
+        .map_err(|_| unreachable())
+}
+
+async fn fetch_release(client: &reqwest::Client) -> AppResult<ReleaseManifest> {
+    let mut response = client
         .get(MANIFEST_URL)
+        .timeout(Duration::from_secs(15))
         .send()
         .await
         .map_err(|_| unreachable())?
@@ -73,14 +103,35 @@ async fn fetch_release() -> AppResult<ReleaseManifest> {
             });
             AppError::Invalid(format!("GitHub 更新源暂时不可用{status}。请稍后重试。"))
         })?;
-    let body = response.bytes().await.map_err(|_| unreachable())?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unreachable())? {
+        if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid_manifest());
+        }
+        body.extend_from_slice(&chunk);
+    }
     serde_json::from_slice(&body).map_err(|_| invalid_manifest())
 }
 
 #[tauri::command]
-pub async fn check_app_update(app: AppHandle, window: WebviewWindow) -> AppResult<UpdateCheck> {
-    let release = fetch_release().await?;
+pub async fn check_app_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    progress: Channel<u8>,
+) -> AppResult<UpdateCheck> {
+    let _check = UPDATE_CHECK
+        .try_lock()
+        .map_err(|_| AppError::State("正在检查或安装更新。".into()))?;
+    let client = update_client()?;
+    let release = fetch_release(&client).await?;
     let result = compare_release(app.package_info(), &release)?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if result.update_available && windows::is_installed() {
+        windows::offer_install(&app, &window, &client, &release, &result, progress).await?;
+        return Ok(result);
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    let _ = progress;
     if result.update_available {
         let open = "打开下载页";
         let choice = AsyncMessageDialog::new()
@@ -141,19 +192,20 @@ mod tests {
 
     #[test]
     fn invalid_versions_report_an_error() {
-        let release = ReleaseManifest {
-            schema_version: 2,
-            version: "2.02".into(),
-            display_version: "2.02".into(),
-            channel: "stable".into(),
-        };
+        let release = serde_json::from_str(
+            r#"{"schemaVersion":2,"version":"2.02","displayVersion":"2.02","channel":"stable"}"#,
+        )
+        .unwrap();
         assert!(compare_release(&package("2.0.1"), &release).is_err());
     }
 
     #[test]
     #[ignore = "reaches the public GitHub update manifest"]
     fn live_manifest_detects_a_newer_release_from_v2_01() {
-        let release = tauri::async_runtime::block_on(fetch_release()).unwrap();
+        let release = tauri::async_runtime::block_on(async {
+            fetch_release(&update_client().unwrap()).await
+        })
+        .unwrap();
         assert!(
             compare_release(&package("2.0.1"), &release)
                 .unwrap()
