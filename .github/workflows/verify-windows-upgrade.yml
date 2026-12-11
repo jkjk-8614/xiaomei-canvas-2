@@ -29,15 +29,14 @@ jobs:
           $newName = 'xiaomei-canvas-v2.05-Windows-x64.exe'
           gh release download v2.04 --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $older
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
-          gh run download 48792406315 --repo $env:GITHUB_REPOSITORY --name verified-release-assets --dir $newer
+          gh run download 48792406315 --repo $env:GITHUB_REPOSITORY --name desktop-Windows-x64 --dir $newer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.05 installer' }
           $env:GH_TOKEN = $null
           $publicManifest = Invoke-RestMethod -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/update.json" -TimeoutSec 25
           $checkOldNotification = $publicManifest.version -eq '2.0.5'
-          $manifest = Get-Content -LiteralPath (Join-Path $newer 'update.json') -Raw | ConvertFrom-Json
-          $windows = @($manifest.releases | Where-Object { $_.platform -eq 'win32' -and $_.arch -eq 'x64' })
-          if ($manifest.displayVersion -ne '2.05' -or $manifest.version -ne '2.0.5' -or $windows.Count -ne 1) {
-            throw 'The verified artifact does not match v2.05'
+          $receipt = Get-Content -LiteralPath (Join-Path $newer 'Windows-x64.exe.json') -Raw | ConvertFrom-Json
+          if ($receipt.commit -ne '2878da2bcb5dc324e02a921e8d411d28c265493a' -or $receipt.tag -ne 'v2.05' -or $receipt.version -ne '2.0.5' -or $receipt.buildRevision -ne 7 -or $receipt.fileName -ne $newName -or $receipt.size -ne (Get-Item -LiteralPath (Join-Path $newer $newName)).Length) {
+            throw 'The verified Windows artifact does not match v2.05'
           }
 
           function Verify-SimplifiedChineseInstaller($path, $sha) {
@@ -253,12 +252,12 @@ jobs:
           }
 
           if (Test-Path -LiteralPath $dbDir) { throw 'The Windows test profile is not empty' }
-          Verify-SimplifiedChineseInstaller (Join-Path $newer $newName) $windows[0].sha256
+          Verify-SimplifiedChineseInstaller (Join-Path $newer $newName) $receipt.sha256
           Install-Canvas (Join-Path $older $oldName) '9065a2c8d8028a465b7b7c9fcfad66ec8c0788c972f6e59658d4bc22489c987c' 'v2.04' 6
           Start-CanvasAndCheckDatabase 'seed'
           $sample = Join-Path $dbDir 'upgrade-test-file.txt'
           Set-Content -LiteralPath $sample -Value 'existing local asset'
-          Install-Canvas (Join-Path $newer $newName) $windows[0].sha256 'v2.05' $manifest.buildRevision
+          Install-Canvas (Join-Path $newer $newName) $receipt.sha256 'v2.05' $receipt.buildRevision
           Verify-InstallerIcons (Join-Path $newer $newName) (Join-Path $installDir 'app.exe')
           Start-CanvasAndCheckDatabase 'verify'
           if ((Get-Content -LiteralPath $sample -Raw).Trim() -ne 'existing local asset') { throw 'Existing data file was lost' }
@@ -268,7 +267,7 @@ jobs:
     if: github.run_attempt == 1
     needs: upgrade
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 18
     permissions:
       actions: read
       contents: write
@@ -277,7 +276,23 @@ jobs:
     steps:
       - name: Stage verified installers on the release draft
         run: |
-          gh run download 48792406315 --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
+          verified_run=''
+          for attempt in $(seq 1 44); do
+            for run in 48792406315 48794692096; do
+              state=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + "/" + .conclusion') || continue
+              if [ "$state" = 'completed/success' ]; then
+                verified_run="$run"
+                break 2
+              fi
+            done
+            sleep 20
+          done
+          if [ -z "$verified_run" ]; then
+            echo 'No completed dual-platform verification workflow'
+            exit 1
+          fi
+          echo "Using verified packages from workflow $verified_run"
+          gh run download "$verified_run" --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
           python - <<'PY'
           import hashlib
           import json
