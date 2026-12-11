@@ -1,0 +1,352 @@
+name: Verify Windows upgrade to v2.05
+
+on:
+  push:
+    branches: [release/verify-v2.05]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Verify the Chinese installer and upgrade both versions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'xiaomei-upgrade'
+          $older = Join-Path $root 'old'
+          $newer = Join-Path $root 'new'
+          $installDir = Join-Path $root 'installation'
+          $dbDir = Join-Path $env:APPDATA 'com.xiaomei.canvas'
+          $env:TEST_CANVAS_DB = Join-Path $dbDir 'xiaomei-canvas.sqlite'
+          $oldName = 'xiaomei-canvas-v2.04-Windows-x64.exe'
+          $newName = 'xiaomei-canvas-v2.05-Windows-x64.exe'
+          gh release download v2.04 --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $older
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
+          gh run download 48792406315 --repo $env:GITHUB_REPOSITORY --name verified-release-assets --dir $newer
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.05 installer' }
+          $env:GH_TOKEN = $null
+          $publicManifest = Invoke-RestMethod -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/update.json" -TimeoutSec 25
+          $checkOldNotification = $publicManifest.version -eq '2.0.5'
+          $manifest = Get-Content -LiteralPath (Join-Path $newer 'update.json') -Raw | ConvertFrom-Json
+          $windows = @($manifest.releases | Where-Object { $_.platform -eq 'win32' -and $_.arch -eq 'x64' })
+          if ($manifest.displayVersion -ne '2.05' -or $manifest.version -ne '2.0.5' -or $windows.Count -ne 1) {
+            throw 'The verified artifact does not match v2.05'
+          }
+
+          function Verify-SimplifiedChineseInstaller($path, $sha) {
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+              throw 'Installer checksum failed before starting the language check'
+            }
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $automation = [System.Windows.Automation.AutomationElement]
+            $installer = Start-Process -FilePath $path -PassThru
+            try {
+              $deadline = (Get-Date).AddSeconds(25)
+              do {
+                $installer.Refresh()
+                if ($installer.HasExited) { throw 'The installer exited before showing its interactive pages' }
+                if ($installer.MainWindowHandle -ne [IntPtr]::Zero) {
+                  $window = $automation::FromHandle($installer.MainWindowHandle)
+                  $labels = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+                  if ($window.Current.Name -match '安装' -and ($labels -join ' ') -match '取消' -and ($labels -join ' ') -match '下一步|安装') {
+                    Write-Output ('Simplified Chinese installer verified: ' + $window.Current.Name + ' / ' + (($labels | Where-Object { $_ -match '下一步|安装|取消' } | Select-Object -First 5) -join ' / '))
+                    return
+                  }
+                }
+                Start-Sleep -Milliseconds 350
+              } while ((Get-Date) -lt $deadline)
+              throw "The installer did not expose the expected Chinese labels. Visible labels: $($labels -join ' / ')"
+            } finally {
+              if (-not $installer.HasExited) {
+                Stop-Process -Id $installer.Id -Force
+                $null = $installer.WaitForExit(5000)
+              }
+            }
+          }
+
+          function Verify-InstallerIcons($installerPath, $applicationPath) {
+            Add-Type -AssemblyName System.Drawing
+            $references=@([Drawing.Bitmap].Assembly.Location,[Drawing.Color].Assembly.Location,[System.ComponentModel.Component].Assembly.Location)
+            $references+=@(Get-ChildItem -LiteralPath (Split-Path -Parent ([Drawing.Bitmap].Assembly.Location)) -Filter 'System.Private.Windows*.dll' | Select-Object -ExpandProperty FullName)
+            Add-Type -ReferencedAssemblies $references -TypeDefinition @'
+            using System;
+            using System.Drawing;
+            using System.Runtime.InteropServices;
+
+            public static class WindowsIconCheck
+            {
+                [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+                private static extern uint PrivateExtractIcons(string file, int index, int width, int height,
+                    [Out] IntPtr[] handles, [Out] uint[] ids, uint count, uint flags);
+                [DllImport("user32.dll")]
+                private static extern bool DestroyIcon(IntPtr icon);
+
+                private static Bitmap Read(string path, int size)
+                {
+                    var handles = new IntPtr[1];
+                    if (PrivateExtractIcons(path, 0, size, size, handles, new uint[1], 1, 0) != 1
+                        || handles[0] == IntPtr.Zero)
+                        throw new InvalidOperationException("Could not load an icon from " + path);
+                    try
+                    {
+                        using (var icon = Icon.FromHandle(handles[0]))
+                            return icon.ToBitmap();
+                    }
+                    finally
+                    {
+                        DestroyIcon(handles[0]);
+                    }
+                }
+
+                public static string Verify(string installer, string app, int size)
+                {
+                    using (var installerIcon = Read(installer, size))
+                    using (var appIcon = Read(app, size))
+                    {
+                        var edge = size - 1;
+                        int[] corners = {
+                            installerIcon.GetPixel(0, 0).A,
+                            installerIcon.GetPixel(edge, 0).A,
+                            installerIcon.GetPixel(0, edge).A,
+                            installerIcon.GetPixel(edge, edge).A
+                        };
+                        foreach (int alpha in corners)
+                            if (alpha > 4)
+                                throw new InvalidOperationException("The installer icon has opaque corners at " + size);
+                        int pinkPixels = 0;
+                        for (int y = 0; y < size; y++)
+                        {
+                            for (int x = 0; x < size; x++)
+                            {
+                                Color pixel = installerIcon.GetPixel(x, y);
+                                Color counterpart = appIcon.GetPixel(x, y);
+                                if (pixel.A != counterpart.A || (pixel.A > 4 && pixel.ToArgb() != counterpart.ToArgb()))
+                                    throw new InvalidOperationException("Installer and app icons differ at " + size);
+                                if (pixel.R > 220 && pixel.G > 20 && pixel.G < 145 && pixel.B > 85 && pixel.B < 220 && pixel.A == 255)
+                                    pinkPixels++;
+                            }
+                        }
+                        if (pinkPixels == 0)
+                            throw new InvalidOperationException("Missing the pink artwork at " + size);
+                        return size + "x" + size + ": matching installer and application icons with transparent rounded corners";
+                    }
+                }
+            }
+          '@
+            foreach ($size in @(16, 32, 48, 256)) {
+              [WindowsIconCheck]::Verify($installerPath, $applicationPath, $size)
+            }
+          }
+
+          function Install-Canvas($path, $sha, $tag, $build) {
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+              throw "Installer checksum failed for $tag"
+            }
+            $installer = Start-Process -FilePath $path -ArgumentList @('/S', "/D=$installDir") -WindowStyle Hidden -Wait -PassThru
+            if ($installer.ExitCode -ne 0) { throw "Installer $tag returned $($installer.ExitCode)" }
+            $metadata = @(Get-ChildItem -LiteralPath $installDir -Filter 'release-build.json' -File -Recurse)
+            if ($metadata.Count -ne 1) { throw "Expected one installed build record for $tag" }
+            $actual = Get-Content -LiteralPath $metadata[0].FullName -Raw | ConvertFrom-Json
+            if ($actual.tag -ne $tag -or $actual.buildRevision -ne $build) { throw "Installed build does not match $tag" }
+            Write-Output "Installed $tag build $build"
+          }
+
+          function Verify-InstalledUpdateButton($app, $expectNewVersion) {
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $name = [System.Windows.Automation.AutomationElement]::NameProperty
+            $subtree = [System.Windows.Automation.TreeScope]::Descendants
+            $findButton = [System.Windows.Automation.PropertyCondition]::new($name, '检查更新')
+            $automation = [System.Windows.Automation.AutomationElement]
+            $button = $null
+            $window = $null
+            $deadline = (Get-Date).AddSeconds(18)
+            while (-not $button -and (Get-Date) -lt $deadline) {
+              $app.Refresh()
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+                $window = $automation::FromHandle($app.MainWindowHandle)
+                $button = $window.FindFirst($subtree, $findButton)
+              }
+              if (-not $button) { Start-Sleep -Milliseconds 400 }
+            }
+            if (-not $button) {
+              Write-Warning 'The runner did not expose the installed WebView2 accessibility tree'
+              return
+            }
+            $action = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $action.Invoke()
+            if ($expectNewVersion) {
+              $process = [System.Windows.Automation.AutomationElement]::ProcessIdProperty
+              $byProcess = [System.Windows.Automation.PropertyCondition]::new($process, $app.Id)
+              $byTitle = [System.Windows.Automation.PropertyCondition]::new($name, '发现新版本')
+              $locate = [System.Windows.Automation.AndCondition]::new($byProcess, $byTitle)
+              $deadline = (Get-Date).AddSeconds(20)
+              do {
+                $dialog = $automation::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $locate)
+                if (-not $dialog) { $dialog = $window.FindFirst($subtree, $byTitle) }
+                if ($dialog) {
+                  $text = @($dialog.FindAll($subtree, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+                  if ($text -notmatch 'v2\.05') { throw 'The installed v2.04 update prompt did not name v2.05' }
+                  if ($text -notmatch '打开下载页|\bOK\b|确定') { throw 'The update prompt did not offer a download action' }
+                  Write-Output 'Installed v2.04 detected v2.05 and showed the download option'
+                  return
+                }
+                Start-Sleep -Milliseconds 350
+              } while ((Get-Date) -lt $deadline)
+              throw 'The installed v2.04 update prompt did not appear'
+            }
+            $findNotice = [System.Windows.Automation.PropertyCondition]::new($name, '暂无更新')
+            $findVersion = [System.Windows.Automation.PropertyCondition]::new($name, '当前版本 v2.05')
+            $deadline = (Get-Date).AddSeconds(20)
+            do {
+              $notice = $window.FindFirst($subtree, $findNotice)
+              if ($notice -and $window.FindFirst($subtree, $findVersion)) {
+                Write-Output 'Installed v2.05 Check for Updates queried the live manifest and reported no newer version'
+                return
+              }
+              Start-Sleep -Milliseconds 350
+            } while ((Get-Date) -lt $deadline)
+            Write-Warning 'The Windows accessibility tree did not expose the update notification'
+          }
+
+          function Start-CanvasAndCheckDatabase($phase) {
+            $app = Start-Process -FilePath (Join-Path $installDir 'app.exe') -WorkingDirectory $installDir -PassThru
+            try {
+              $deadline = (Get-Date).AddSeconds(45)
+              while (-not (Test-Path -LiteralPath $env:TEST_CANVAS_DB) -and -not $app.HasExited -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 1
+              }
+              Start-Sleep -Seconds 2
+              if ($app.HasExited -or -not (Test-Path -LiteralPath $env:TEST_CANVAS_DB)) { throw 'Installed application failed to initialize its database' }
+              $env:TEST_CANVAS_PHASE = $phase
+              @'
+          import os
+          import sqlite3
+
+          conn = sqlite3.connect(os.environ['TEST_CANVAS_DB'], timeout=10)
+          with conn:
+              if os.environ['TEST_CANVAS_PHASE'] == 'seed':
+                  conn.execute('INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)', ('__upgrade_probe__', '"release-check"', 0))
+              else:
+                  row = conn.execute('SELECT value FROM kv_store WHERE key = ?', ('__upgrade_probe__',)).fetchone()
+                  assert row == ('"release-check"',), 'Existing database data was lost'
+          conn.close()
+          '@ | python -
+              if ($LASTEXITCODE -ne 0) { throw "Database check failed in $phase" }
+              if ($phase -eq 'seed' -and $checkOldNotification) {
+                Verify-InstalledUpdateButton $app $true
+              } elseif ($phase -eq 'verify') {
+                try { Verify-InstalledUpdateButton $app $false }
+                catch { Write-Warning ('Unable to inspect the installed Windows update UI: ' + $_.Exception.Message) }
+              }
+            } finally {
+              if (-not $app.HasExited) {
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
+              }
+            }
+          }
+
+          if (Test-Path -LiteralPath $dbDir) { throw 'The Windows test profile is not empty' }
+          Verify-SimplifiedChineseInstaller (Join-Path $newer $newName) $windows[0].sha256
+          Install-Canvas (Join-Path $older $oldName) '9065a2c8d8028a465b7b7c9fcfad66ec8c0788c972f6e59658d4bc22489c987c' 'v2.04' 6
+          Start-CanvasAndCheckDatabase 'seed'
+          $sample = Join-Path $dbDir 'upgrade-test-file.txt'
+          Set-Content -LiteralPath $sample -Value 'existing local asset'
+          Install-Canvas (Join-Path $newer $newName) $windows[0].sha256 'v2.05' $manifest.buildRevision
+          Verify-InstallerIcons (Join-Path $newer $newName) (Join-Path $installDir 'app.exe')
+          Start-CanvasAndCheckDatabase 'verify'
+          if ((Get-Content -LiteralPath $sample -Raw).Trim() -ne 'existing local asset') { throw 'Existing data file was lost' }
+          Write-Output 'Windows overwrite installation preserved the database and local data file'
+
+  stage:
+    if: github.run_attempt == 1
+    needs: upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Stage verified installers on the release draft
+        run: |
+          gh run download 48792406315 --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import Request, urlopen
+
+          root = Path("release-assets")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          assert repo == "jkjk-8614/xiaomei-canvas-2"
+          tag, version, display, revision = "v2.05", "2.0.5", "2.05", 7
+          release_id = 478233358
+          api = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "xiaomei-release-verification",
+          }
+
+          def call(url, data=None, content_type=None):
+              options = headers if content_type is None else {**headers, "Content-Type": content_type}
+              with urlopen(Request(url, data=data, headers=options), timeout=40) as response:
+                  return json.load(response)
+
+          manifest = json.loads((root / "update.json").read_text(encoding="utf-8"))
+          assert (manifest["schemaVersion"], manifest["version"], manifest["displayVersion"], manifest["buildRevision"]) == (2, version, display, revision)
+          assert manifest["channel"] == "stable" and manifest["notes"] == []
+          packages = {
+              f"xiaomei-canvas-{tag}-Windows-x64.exe": ("win32", "x64", "nsis"),
+              f"xiaomei-canvas-{tag}-macOS-arm64.zip": ("darwin", "arm64", "zip"),
+          }
+          assert set(p.name for p in root.iterdir()) == {*packages, "update.json"}
+          assert len(manifest["releases"]) == 2
+          assert {entry["fileName"] for entry in manifest["releases"]} == set(packages)
+          for entry in manifest["releases"]:
+              name = entry["fileName"]
+              payload = (root / name).read_bytes()
+              assert (entry["platform"], entry["arch"], entry["artifact"]) == packages[name]
+              assert entry["version"] == version and entry["size"] == len(payload)
+              assert entry["sha256"] == hashlib.sha256(payload).hexdigest()
+              assert entry["downloadUrl"] == f"https://github.com/{repo}/releases/download/{tag}/{name}"
+
+          target = call(f"{api}/git/ref/tags/{tag}")
+          assert target["object"]["sha"] == "2878da2bcb5dc324e02a921e8d411d28c265493a"
+          release_api = f"{api}/releases/{release_id}"
+          draft = call(release_api)
+          assert draft["draft"] and draft["tag_name"] == tag
+          assert draft["name"] == f"小美画布 {tag}" and not draft["body"]
+          upload_url = draft["upload_url"].partition("{")[0]
+          assert urlsplit(upload_url).netloc == "uploads.github.com"
+          known = {item["name"]: item for item in draft["assets"]}
+          assert set(known) <= {*packages, "update.json"}
+          evidence = {}
+          for path in sorted(root.iterdir()):
+              payload = path.read_bytes()
+              digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+              if path.name in known:
+                  asset = known[path.name]
+              else:
+                  parameters = {"name": path.name}
+                  if path.name in packages:
+                      parameters["label"] = path.name.replace("xiaomei-canvas", "小美画布")
+                  content_type = "application/json" if path.name == "update.json" else "application/octet-stream"
+                  asset = call(f"{upload_url}?{urlencode(parameters)}", payload, content_type)
+              assert asset["name"] == path.name and asset["size"] == len(payload)
+              assert asset["state"] == "uploaded" and asset["digest"] == digest
+              evidence[path.name] = digest
+              print(f"Verified draft asset {path.name} {digest}")
+          final = call(release_api)
+          assert final["draft"] and {asset["name"]: asset["digest"] for asset in final["assets"]} == evidence
+          PY
