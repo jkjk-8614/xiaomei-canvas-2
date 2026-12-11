@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "小美画布",
-  "version": "2.0.5",
+  "productName": "小美画布2.0",
+  "version": "2.0.6",
   "identifier": "com.xiaomei.canvas",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "小美画布",
+        "title": "小美画布2.0",
         "width": 1240,
         "height": 800,
         "resizable": true,
@@ -28,7 +28,8 @@
     "targets": "all",
     "resources": [
       "../LICENSE",
-      "../THIRD-PARTY-NOTICES.md"
+      "../THIRD-PARTY-NOTICES.md",
+      "icons/icon.ico"
     ],
     "icon": [
       "icons/32x32.png",
@@ -40,6 +41,7 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/installer.nsh",
         "languages": ["SimpChinese"]
       }
     },
