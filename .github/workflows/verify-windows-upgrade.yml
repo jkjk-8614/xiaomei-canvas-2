@@ -265,13 +265,35 @@ jobs:
           $oldDesktop = Join-Path $desktop '小美画布.lnk'
           $oldProgram = Join-Path $programs '小美画布.lnk'
           $wsh = New-Object -ComObject WScript.Shell
-          $existingDesktop = $wsh.CreateShortcut($oldDesktop)
-          $existingDesktop.TargetPath = $installedExe
-          $existingDesktop.IconLocation = "$installedExe,0"
-          $existingDesktop.Save()
-          $unrelated = $wsh.CreateShortcut($oldProgram)
-          $unrelated.TargetPath = Join-Path $env:WINDIR 'notepad.exe'
-          $unrelated.Save()
+          $shell = New-Object -ComObject Shell.Application
+
+          function Write-TestShortcut($path, $target, $icon) {
+            # Windows Script Host uses the system ANSI code page for the shortcut file name.
+            $staging = Join-Path (Split-Path -Parent $path) ('qa-' + [guid]::NewGuid().ToString('N') + '.lnk')
+            $link = $wsh.CreateShortcut($staging)
+            $link.TargetPath = $target
+            $link.IconLocation = $icon
+            $link.Save()
+            [IO.File]::Move($staging, $path, $true)
+          }
+
+          function Read-TestShortcut($path) {
+            $directory = Split-Path -Parent $path
+            $name = 'qa-' + [guid]::NewGuid().ToString('N') + '.lnk'
+            $staging = Join-Path $directory $name
+            [IO.File]::Copy($path, $staging)
+            try {
+              $link = $wsh.CreateShortcut($staging)
+              $item = $shell.NameSpace($directory).ParseName($name)
+              [pscustomobject]@{Target=$link.TargetPath;Icon=$link.IconLocation;AppId=$item.ExtendedProperty('System.AppUserModel.ID')}
+            } finally {
+              [IO.File]::Delete($staging)
+            }
+          }
+
+          Write-TestShortcut $oldDesktop $installedExe "$installedExe,0"
+          $unrelated = Join-Path $env:WINDIR 'notepad.exe'
+          Write-TestShortcut $oldProgram $unrelated "$unrelated,0"
 
           if ($checkAutomaticUpdate) {
             Confirm-AutomaticUpdate $app
@@ -305,19 +327,17 @@ jobs:
             Verify-InstallerIcons $actualInstaller $installedExe
             $iconPath = Join-Path $installDir 'icons\icon.ico'
             if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { throw 'The pink shortcut icon is missing' }
-            $shell = New-Object -ComObject Shell.Application
             foreach ($directory in @($desktop, $programs)) {
               $shortcut = Join-Path $directory '小美画布2.0.lnk'
               if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "Missing updated shortcut $shortcut" }
-              $link = $wsh.CreateShortcut($shortcut)
-              if ($link.TargetPath -ne $installedExe -or $link.IconLocation -ne "$iconPath,0") {
-                throw "Incorrect updated shortcut $shortcut"
+              $link = Read-TestShortcut $shortcut
+              if ($link.Target -ne $installedExe -or $link.Icon -ne "$iconPath,0") {
+                throw "Incorrect updated shortcut $shortcut → $($link.Target) / $($link.Icon)"
               }
-              $item = $shell.NameSpace($directory).ParseName('小美画布2.0.lnk')
-              if ($item.ExtendedProperty('System.AppUserModel.ID') -ne 'com.xiaomei.canvas') { throw 'Incorrect taskbar identity' }
+              if ($link.AppId -ne 'com.xiaomei.canvas') { throw 'Incorrect taskbar identity' }
             }
             if (Test-Path -LiteralPath $oldDesktop) { throw 'The obsolete 2.0 desktop shortcut remains' }
-            if ($wsh.CreateShortcut($oldProgram).TargetPath -ne $unrelated.TargetPath) { throw 'The unrelated old-name shortcut was changed' }
+            if ((Read-TestShortcut $oldProgram).Target -ne $unrelated) { throw 'The unrelated old-name shortcut was changed' }
             Check-Data 'verify'
             if ((Get-Content -LiteralPath $sample -Raw).Trim() -ne 'existing local asset') { throw 'Existing data file was lost' }
             Write-Output 'The installer migrated the pink desktop and Start menu shortcuts and preserved the custom installation and user data'
