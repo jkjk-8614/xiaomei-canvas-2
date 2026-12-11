@@ -84,6 +84,8 @@ pub struct AssetPreview {
     pub(crate) data_url: String,
     width: u32,
     height: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_size_bytes: Option<u64>,
 }
 
 pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
@@ -145,6 +147,7 @@ pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
         data_url: format!("data:image/jpeg;base64,{encoded}"),
         width,
         height,
+        file_size_bytes: None,
     })
 }
 
@@ -169,6 +172,7 @@ pub fn preview(path: &Path, thumbnail: bool) -> AppResult<AssetPreview> {
         data_url: format!("data:image/png;base64,{encoded}"),
         width: image.width(),
         height: image.height(),
+        file_size_bytes: None,
     })
 }
 
@@ -228,6 +232,12 @@ pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult
     let render_error =
         |err| AppError::Invalid(format!("无法预览图片（{}）：{err}", path.display()));
     let (orig_w, orig_h) = reader.into_dimensions().map_err(render_error)?;
+    let with_original_metadata = |mime, encoded| AssetPreview {
+        data_url: format!("data:{mime};base64,{encoded}"),
+        width: orig_w,
+        height: orig_h,
+        file_size_bytes: Some(file_size),
+    };
 
     if matches!(format, Some(ImageFormat::Gif))
         || (orig_w <= max_edge && orig_h <= max_edge && file_size <= 512 * 1024)
@@ -235,37 +245,24 @@ pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult
         let raw = fs::read(path)?;
         let mime = image_mime_for_path(path, format);
         let encoded = base64::engine::general_purpose::STANDARD.encode(raw);
-        return Ok(AssetPreview {
-            data_url: format!("data:{mime};base64,{encoded}"),
-            width: orig_w,
-            height: orig_h,
-        });
+        return Ok(with_original_metadata(mime, encoded));
     }
 
     let key = preview_cache_key(path, file_size, mtime_nanos, max_edge);
     let jpg_cache = cache_dir.join(format!("{key}.jpg"));
     if let Ok(cached) = fs::read(&jpg_cache) {
         let encoded = base64::engine::general_purpose::STANDARD.encode(cached);
-        return Ok(AssetPreview {
-            data_url: format!("data:image/jpeg;base64,{encoded}"),
-            width: orig_w,
-            height: orig_h,
-        });
+        return Ok(with_original_metadata("image/jpeg", encoded));
     }
     let png_cache = cache_dir.join(format!("{key}.png"));
     if let Ok(cached) = fs::read(&png_cache) {
         let encoded = base64::engine::general_purpose::STANDARD.encode(cached);
-        return Ok(AssetPreview {
-            data_url: format!("data:image/png;base64,{encoded}"),
-            width: orig_w,
-            height: orig_h,
-        });
+        return Ok(with_original_metadata("image/png", encoded));
     }
 
     let mut decode_reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
+    // 长图可以超过单边 16K，解码仍受内存上限约束。
     limits.max_alloc = Some(256 * 1024 * 1024);
     decode_reader.limits(limits);
     let decoded = decode_reader.decode().map_err(render_error)?;
@@ -297,11 +294,7 @@ pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult
     }
 
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(AssetPreview {
-        data_url: format!("data:{mime};base64,{encoded}"),
-        width: orig_w,
-        height: orig_h,
-    })
+    Ok(with_original_metadata(mime, encoded))
 }
 
 pub fn indexed_paths(conn: &Connection) -> AppResult<HashSet<PathBuf>> {
@@ -839,10 +832,21 @@ mod tests {
     }
 
     #[test]
-    fn canvas_preview_downscales_and_caches_while_preserving_original_dimensions() {
+    fn canvas_preview_preserves_original_dimensions_and_file_size() {
         let root = std::env::temp_dir().join(format!("xm-preview-{}", uuid::Uuid::new_v4()));
         let cache = root.join("cache");
         fs::create_dir_all(&root).unwrap();
+
+        let small_path = root.join("small.png");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([220, 140, 80]))
+            .save(&small_path)
+            .unwrap();
+        let small = canvas_preview(&small_path, &cache, 1024).unwrap();
+        assert_eq!((small.width, small.height), (32, 24));
+        assert_eq!(
+            small.file_size_bytes,
+            Some(fs::metadata(&small_path).unwrap().len())
+        );
 
         let opaque_path = root.join("large-opaque.png");
         let mut opaque_img = image::RgbaImage::from_pixel(2400, 1600, image::Rgba([220, 140, 80, 255]));
@@ -853,6 +857,10 @@ mod tests {
 
         let first = canvas_preview(&opaque_path, &cache, 1024).unwrap();
         assert_eq!((first.width, first.height), (2400, 1600));
+        assert_eq!(
+            first.file_size_bytes,
+            Some(fs::metadata(&opaque_path).unwrap().len())
+        );
         assert!(first.data_url.starts_with("data:image/jpeg;base64,"));
         let decoded = image::load_from_memory(
             &base64::engine::general_purpose::STANDARD
@@ -864,6 +872,7 @@ mod tests {
 
         let cached = canvas_preview(&opaque_path, &cache, 1024).unwrap();
         assert_eq!((cached.width, cached.height), (2400, 1600));
+        assert_eq!(cached.file_size_bytes, first.file_size_bytes);
         assert_eq!(cached.data_url, first.data_url);
 
         let transparent_path = root.join("large-alpha.png");
@@ -874,6 +883,10 @@ mod tests {
             .unwrap();
         let alpha_preview = canvas_preview(&transparent_path, &cache, 1024).unwrap();
         assert_eq!((alpha_preview.width, alpha_preview.height), (1600, 1600));
+        assert_eq!(
+            alpha_preview.file_size_bytes,
+            Some(fs::metadata(&transparent_path).unwrap().len())
+        );
         assert!(alpha_preview.data_url.starts_with("data:image/png;base64,"));
 
         fs::remove_dir_all(root).unwrap();

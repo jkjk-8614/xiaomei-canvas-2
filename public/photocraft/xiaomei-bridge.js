@@ -74,6 +74,7 @@
   let lastDocName = 'PS修图';
   let lastExported = null;
   let pendingCanvasCapture = false;
+  let pendingFillCapture = null;
   let readyNotified = false;
   let queuedOpenImage = null;
   let desiredHostTheme = 'light';
@@ -258,12 +259,16 @@
     if (isPng && blob) {
       const cleanName = (downloadName || lastDocName || 'PS修图').replace(/\.[^.]+$/, '');
       const captureNow = pendingCanvasCapture;
+      const fillRequest = pendingFillCapture;
       if (captureNow) pendingCanvasCapture = false;
+      if (fillRequest) pendingFillCapture = null;
 
       blobToBase64(blob)
         .then(function (pngBase64) {
           lastExported = { name: cleanName, pngBase64: pngBase64, ts: Date.now() };
-          if (captureNow) {
+          if (fillRequest) {
+            postToParent({ type: 'xm-photocraft-fill-source', id: fillRequest, name: cleanName, pngBase64 });
+          } else if (captureNow) {
             postToParent({
               type: 'xm-photocraft-exported',
               name: cleanName,
@@ -277,12 +282,14 @@
           }
         })
         .catch(function (err) {
-          if (captureNow) {
+          if (fillRequest) {
+            postToParent({ type: 'xm-photocraft-fill-source', id: fillRequest, error: String(err) });
+          } else if (captureNow) {
             postToParent({ type: 'xm-photocraft-error', message: String(err) });
           }
         });
 
-      if (captureNow) {
+      if (captureNow || fillRequest) {
         // 回传画布时阻止多余浏览器下载弹窗
         return;
       }
@@ -290,14 +297,14 @@
     return origAnchorClick.apply(this, arguments);
   };
 
-  // 3. 将画布图片通过原生 DragEvent('drop') 注入 PhotoCraft 打开为新文档
-  function dispatchImageDrop(name, mime, bytes) {
+  // PhotoCraft 根据落点打开文件或将其置入活动文档。
+  function dispatchImageDrop(name, mime, bytes, placement) {
     const canvas = document.getElementById('photocraft_canvas');
     if (!canvas) return false;
     try {
       const buffer = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const safeName = name || '画布图片.png';
-      lastDocName = safeName.replace(/\.[^.]+$/, '');
+      if (!placement) lastDocName = safeName.replace(/\.[^.]+$/, '');
       const file = new File([buffer], safeName, { type: mime || 'image/png' });
       const dt = new DataTransfer();
       dt.items.add(file);
@@ -306,16 +313,18 @@
         bubbles: true,
         cancelable: true,
         dataTransfer: dt,
-        clientX: Math.round(window.innerWidth * 0.5),
-        clientY: Math.round(window.innerHeight * 0.5),
+        // 在编辑器顶部派发打开文件的拖放，避开活动文档的置入区域。
+        clientX: placement?.x ?? 0,
+        clientY: placement?.y ?? 0,
       };
+      if (placement) canvas.focus({ preventScroll: true });
       canvas.dispatchEvent(new DragEvent('dragenter', common));
       canvas.dispatchEvent(new DragEvent('dragover', common));
       canvas.dispatchEvent(new DragEvent('drop', common));
-      postToParent({ type: 'xm-photocraft-image-opened', name: safeName });
+      if (!placement) postToParent({ type: 'xm-photocraft-image-opened', name: safeName });
       return true;
     } catch (err) {
-      postToParent({ type: 'xm-photocraft-error', message: '打开画布图片失败：' + String(err) });
+      if (!placement) postToParent({ type: 'xm-photocraft-error', message: '打开画布图片失败：' + String(err) });
       return false;
     }
   }
@@ -346,7 +355,7 @@
 
   // 5. 接收宿主父窗口指令
   window.addEventListener('message', function (event) {
-    if (event.origin !== PARENT_ORIGIN) return;
+    if (event.origin !== PARENT_ORIGIN || event.source !== window.parent) return;
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
 
@@ -360,6 +369,7 @@
     }
 
     if (msg.type === 'xm-photocraft-request-save') {
+      pendingFillCapture = null;
       pendingCanvasCapture = true;
       const canvas = document.getElementById('photocraft_canvas');
       if (canvas) {
@@ -379,6 +389,23 @@
           });
         }
       }, 260);
+      return;
+    }
+
+    if (msg.type === 'xm-photocraft-request-fill' && typeof msg.id === 'string') {
+      pendingCanvasCapture = false;
+      pendingFillCapture = msg.id;
+      return;
+    }
+
+    if (msg.type === 'xm-photocraft-cancel-fill' && msg.id === pendingFillCapture) {
+      pendingFillCapture = null;
+      return;
+    }
+
+    if (msg.type === 'xm-photocraft-place-fill' && msg.bytes instanceof ArrayBuffer && Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
+      const sent = dispatchImageDrop(msg.name, 'image/png', msg.bytes, msg);
+      postToParent({ type: 'xm-photocraft-fill-sent', id: msg.id, error: sent ? undefined : '无法将填充结果送入 PhotoCraft' });
       return;
     }
 

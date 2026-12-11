@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useReactFlow } from '@xyflow/react'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
+import { imageTaskFailureReason } from '../imageTaskFailure'
 import type { Task } from '../types'
 import { NodeError, NodeImage } from './CanvasNodeTools'
+import { formatChatElapsed } from './canvasChatUtils'
 
 export type BatchScreenItem = {
   headline: string
@@ -11,14 +14,21 @@ export type BatchScreenItem = {
   skuImagePath?: string
 }
 
+type OverviewSize = { width?: number; height?: number }
+
+const MIN_OVERVIEW_SIZE = { width: 540, height: 280 }
+
 type BatchOverviewProps = {
   mode: 'screens' | 'sku'
   items: BatchScreenItem[]
   tasks: Task[]
   locked: boolean
   ratio: string
+  outputSize: string
   generationType: string
   canDragImage?: boolean
+  size: OverviewSize
+  onSizeChange: (size: OverviewSize) => void
   onAddItem: () => void
   onUpdateItem: (index: number, patch: Partial<BatchScreenItem>) => void
   onRemoveItem: (index: number) => void
@@ -36,8 +46,11 @@ export function CanvasBatchOverview({
   tasks,
   locked,
   ratio,
+  outputSize,
   generationType,
   canDragImage,
+  size,
+  onSizeChange,
   onAddItem,
   onUpdateItem,
   onRemoveItem,
@@ -48,10 +61,22 @@ export function CanvasBatchOverview({
   onStitchLong,
   onSwitchToVerticalRatio,
 }: BatchOverviewProps) {
+  const flow = useReactFlow()
+  const panel = useRef<HTMLElement>(null)
+  const resize = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    startWidth: number
+    startHeight: number
+    next?: OverviewSize
+  } | null>(null)
+  const [dragSize, setDragSize] = useState<OverviewSize>()
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'stitch' | null>(null)
   const [actionError, setActionError] = useState('')
   const [actionNotice, setActionNotice] = useState('')
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
   const isSku = mode === 'sku'
   const itemUnit = isSku ? '款' : '屏'
@@ -60,15 +85,44 @@ export function CanvasBatchOverview({
     const task = item.taskId ? tasks.find(candidate => candidate.id === item.taskId) : undefined
     const resultPath = task?.resultPaths[0]
     const status = task?.status
-    return { item, index, task, resultPath, status }
+    const isWorking = status === 'queued' || status === 'running'
+    return { item, index, task, resultPath, status, isWorking }
   })
+
+  const hasActivePreviews = entries.some(entry => entry.isWorking && !entry.resultPath)
+  useEffect(() => {
+    if (!hasActivePreviews) return
+    const tick = () => setNowSec(Math.floor(Date.now() / 1000))
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [hasActivePreviews])
 
   const completedPaths = entries.flatMap(entry => entry.resultPath ? [entry.resultPath] : [])
   const doneCount = completedPaths.length
   const totalCount = items.length
+  const [previewWidth, previewHeight] = outputSize.toLowerCase().split('x').map(Number)
+  const previewRatio = previewWidth > 0 && previewHeight > 0 && Number.isFinite(previewWidth / previewHeight)
+    ? `${previewWidth} / ${previewHeight}`
+    : '1 / 1'
   const canDownload = doneCount > 0 && !busyAction
   const isDetailVertical = !isSku && generationType === '详情页' && ratio === '9:16'
   const canStitch = !isSku && doneCount >= 2 && !busyAction
+  const panelSize = dragSize ?? size
+  const canScroll = panelSize.width !== undefined || panelSize.height !== undefined
+
+  function finishResize(pointerId: number, commit: boolean) {
+    const gesture = resize.current
+    if (gesture?.pointerId !== pointerId) return
+    resize.current = null
+    const next = gesture.next
+    if (commit && next && (next.width !== size.width || next.height !== size.height)) onSizeChange(next)
+    setDragSize(undefined)
+  }
+
+  function resetSize() {
+    if (size.width !== undefined || size.height !== undefined) onSizeChange({})
+  }
 
   async function handleDownloadAll() {
     if (!completedPaths.length) return
@@ -100,10 +154,13 @@ export function CanvasBatchOverview({
     }
   }
 
-  const editingEntry = editingIndex !== null && editingIndex < items.length ? items[editingIndex] : null
-
   return (
-    <aside className="canvas-batch-overview nodrag nopan" aria-label="结果总览">
+    <aside
+      ref={panel}
+      className="canvas-batch-overview nodrag nopan"
+      aria-label="结果总览"
+      style={{ inlineSize: panelSize.width, minInlineSize: MIN_OVERVIEW_SIZE.width, blockSize: panelSize.height }}
+    >
       <svg className="canvas-batch-overview-wire" viewBox="0 0 48 220" preserveAspectRatio="none" aria-hidden="true">
         <path d="M 0 212 C 26 212, 20 14, 48 14" />
       </svg>
@@ -147,26 +204,28 @@ export function CanvasBatchOverview({
         </div>
       </header>
 
-      <div className={`canvas-batch-overview-stage nowheel${totalCount <= 1 ? ' is-single' : ' is-grid'}`}>
+      <div className={`canvas-batch-overview-stage${canScroll ? ' nowheel' : ''}`}>
         {totalCount === 0 ? (
           <div className="canvas-batch-overview-empty">
             <IconImage size={26} />
             <span>{isSku ? '添加产品图或点击「+ 添加 SKU」开始编排' : '点击左侧「生成分屏提示词」或顶部「+ 添加屏」开始编排'}</span>
           </div>
         ) : (
-          entries.map(({ item, index, task, resultPath, status }) => {
+          entries.map(({ item, index, task, resultPath, status, isWorking }) => {
             const label = isSku ? `SKU ${index + 1}` : `第 ${index + 1} 屏`
-            const isWorking = status === 'queued' || status === 'running'
             const isFailed = status === 'failed' || status === 'cancelled'
+            const phaseStartedAt = status === 'running' ? task?.startedAt ?? task?.updatedAt : task?.updatedAt
+            const elapsedSec = Math.max(0, nowSec - (phaseStartedAt ?? nowSec))
             return (
               <article key={index} className={`canvas-batch-overview-card${resultPath ? ' has-result' : ''}${isWorking ? ' is-working' : ''}`}>
-                <div className="canvas-batch-overview-preview">
+                <div className="canvas-batch-overview-preview" style={{ aspectRatio: previewRatio }}>
                   <span className="canvas-batch-overview-badge">{label}</span>
                   <div className="canvas-batch-overview-card-top-actions">
                     <button
                       type="button"
                       className="canvas-batch-overview-pill"
                       onClick={() => setEditingIndex(editingIndex === index ? null : index)}
+                      aria-expanded={editingIndex === index}
                       disabled={locked}
                     >
                       <IconImageTool tool="edit" size={11} />
@@ -180,7 +239,10 @@ export function CanvasBatchOverview({
                         title={`移除${label}`}
                         disabled={locked}
                         onClick={() => {
-                          if (editingIndex === index) setEditingIndex(null)
+                          setEditingIndex(current => {
+                            if (current === null || current === index) return null
+                            return index < current ? current - 1 : current
+                          })
                           onRemoveItem(index)
                         }}
                       >
@@ -194,7 +256,12 @@ export function CanvasBatchOverview({
                   ) : isWorking ? (
                     <div className="canvas-batch-overview-placeholder is-working">
                       <span className="canvas-batch-spinner" aria-hidden="true" />
-                      <span>{status === 'running' ? '正在生成…' : '排队中…'}</span>
+                      <span>
+                        {status === 'running' ? '正在生成' : '排队中'} ·{' '}
+                        <time className="canvas-batch-overview-elapsed" dateTime={`PT${elapsedSec}S`}>
+                          {formatChatElapsed(elapsedSec)}
+                        </time>
+                      </span>
                     </div>
                   ) : (
                     <div className="canvas-batch-overview-placeholder">
@@ -227,7 +294,7 @@ export function CanvasBatchOverview({
                   {item.prompt.trim() && (
                     <p className="canvas-batch-overview-prompt-snippet" title={item.prompt}>{item.prompt}</p>
                   )}
-                  {task?.error && <NodeError error={task.error} />}
+                  {task?.error && <NodeError error={imageTaskFailureReason(task.error)} />}
                   <div className="canvas-batch-overview-card-foot">
                     <button
                       type="button"
@@ -250,38 +317,38 @@ export function CanvasBatchOverview({
                     )}
                   </div>
                 </div>
+                {editingIndex === index && (
+                  <div className="canvas-batch-overview-editor">
+                    <div className="canvas-batch-overview-editor-head">
+                      <strong>{isSku ? `编辑 SKU ${index + 1} 文案与提示词` : `编辑第 ${index + 1} 屏提示词`}</strong>
+                      <button type="button" onClick={() => setEditingIndex(null)}>完成</button>
+                    </div>
+                    <label>
+                      <span>{isSku ? 'SKU 名称 / 卖点标签' : '分屏标题'}</span>
+                      <input
+                        value={item.headline}
+                        disabled={locked}
+                        onChange={event => onUpdateItem(index, { headline: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span>{isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
+                      <textarea
+                        className="nowheel"
+                        rows={4}
+                        value={item.prompt}
+                        disabled={locked}
+                        placeholder={isSku ? '描述该款 SKU 的卖点标签、版式与画面要求' : '描述这一屏的构图、卖点文案与光影要求'}
+                        onChange={event => onUpdateItem(index, { prompt: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                )}
               </article>
             )
           })
         )}
       </div>
-
-      {editingEntry && editingIndex !== null && (
-        <div className="canvas-batch-overview-editor">
-          <div className="canvas-batch-overview-editor-head">
-            <strong>{isSku ? `编辑 SKU ${editingIndex + 1} 文案与提示词` : `编辑第 ${editingIndex + 1} 屏提示词`}</strong>
-            <button type="button" onClick={() => setEditingIndex(null)}>完成</button>
-          </div>
-          <label>
-            <span>{isSku ? 'SKU 名称 / 卖点标签' : '分屏标题'}</span>
-            <input
-              value={editingEntry.headline}
-              disabled={locked}
-              onChange={event => onUpdateItem(editingIndex, { headline: event.target.value })}
-            />
-          </label>
-          <label>
-            <span>{isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
-            <textarea
-              rows={4}
-              value={editingEntry.prompt}
-              disabled={locked}
-              placeholder={isSku ? '描述该款 SKU 的卖点标签、版式与画面要求' : '描述这一屏的构图、卖点文案与光影要求'}
-              onChange={event => onUpdateItem(editingIndex, { prompt: event.target.value })}
-            />
-          </label>
-        </div>
-      )}
 
       {actionError && <div className="canvas-batch-overview-banner is-error"><NodeError error={actionError} /></div>}
       {actionNotice && (
@@ -315,6 +382,54 @@ export function CanvasBatchOverview({
             '长图拼接：完成 2 屏及以上后可一键拼接'
           )}
         </span>
+        <button
+          type="button"
+          className="canvas-batch-overview-resize"
+          aria-label="调整结果总览宽度和高度"
+          aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home"
+          title="拖动或使用方向键调整大小，双击或按 Home 恢复自动尺寸"
+          onPointerDown={event => {
+            if (event.button !== 0 || resize.current || !panel.current) return
+            resize.current = {
+              pointerId: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              startWidth: panel.current.offsetWidth,
+              startHeight: panel.current.offsetHeight,
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={event => {
+            const gesture = resize.current
+            if (gesture?.pointerId !== event.pointerId) return
+            const zoom = flow.getZoom()
+            const width = Math.max(MIN_OVERVIEW_SIZE.width, Math.round(gesture.startWidth + (event.clientX - gesture.x) / zoom))
+            const height = Math.max(MIN_OVERVIEW_SIZE.height, Math.round(gesture.startHeight + (event.clientY - gesture.y) / zoom))
+            gesture.next = {
+              width: width === gesture.startWidth ? size.width : width,
+              height: height === gesture.startHeight ? size.height : height,
+            }
+            setDragSize(gesture.next)
+          }}
+          onPointerUp={event => finishResize(event.pointerId, true)}
+          onPointerCancel={event => finishResize(event.pointerId, false)}
+          onLostPointerCapture={event => finishResize(event.pointerId, false)}
+          onDoubleClick={resetSize}
+          onKeyDown={event => {
+            if (!panel.current || resize.current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (event.key === 'Home') {
+              resetSize()
+              return
+            }
+            const axis = event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? 'width' : 'height'
+            const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -32 : 32
+            const start = axis === 'width' ? panel.current.offsetWidth : panel.current.offsetHeight
+            const next = Math.max(MIN_OVERVIEW_SIZE[axis], start + step)
+            if (next !== start) onSizeChange({ ...size, [axis]: next })
+          }}
+        />
       </footer>
     </aside>
   )

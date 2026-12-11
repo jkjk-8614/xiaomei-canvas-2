@@ -1,9 +1,16 @@
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use base64::Engine;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::chat_stream::{
+    completion_error, completion_reasoning, completion_text, consume_stream_chunks,
+};
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -174,25 +181,6 @@ pub fn build_chat_payload(
 }
 
 #[derive(Deserialize)]
-struct CompletionEnvelope {
-    choices: Vec<ChoiceItem>,
-}
-
-#[derive(Deserialize)]
-struct ChoiceItem {
-    message: ChoiceMessage,
-}
-
-#[derive(Deserialize)]
-struct ChoiceMessage {
-    content: Option<String>,
-    #[serde(default)]
-    reasoning_content: Option<String>,
-    #[serde(default)]
-    reasoning: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct ErrorEnvelope {
     error: Option<ErrorDetail>,
 }
@@ -202,10 +190,62 @@ struct ErrorDetail {
     message: Option<String>,
 }
 
+fn read_completion_body(mut reader: impl BufRead) -> Result<(String, String), String> {
+    let mut first_line = String::new();
+    // 部分兼容网关即使收到 stream: false，仍然会发送 SSE。
+    let start = loop {
+        first_line.clear();
+        let bytes = reader
+            .read_line(&mut first_line)
+            .map_err(|err| format!("读取对话响应失败：{err}"))?;
+        if bytes == 0 {
+            return Err("文本模型接口返回了空响应，请重试或切换文本模型".into());
+        }
+        let head = first_line.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
+        if !head.is_empty() {
+            break first_line.len() - head.len();
+        }
+    };
+    let head = &first_line[start..];
+    let body = head.as_bytes().chain(reader);
+    if ["data:", "event:", ":", "id:", "retry:"]
+        .iter()
+        .any(|prefix| head.starts_with(prefix))
+    {
+        let outcome = consume_stream_chunks(body, &AtomicBool::new(false), &mut |_| true);
+        if let Some(error) = outcome.error {
+            return Err(error);
+        }
+        return Ok((outcome.content, outcome.reasoning));
+    }
+    if head.starts_with('<') {
+        return Err(
+            "文本模型接口返回了网页，请重试或切换文本模型。若持续失败，请在 API 设置中验证连接。"
+                .into(),
+        );
+    }
+
+    let response: Value = serde_json::from_reader(body)
+        .map_err(|_| "文本模型接口返回了无法识别的数据，请重试或检查 API 平台地址")?;
+    if let Some(error) = completion_error(&response) {
+        return Err(error);
+    }
+    let choices = response
+        .get("choices")
+        .and_then(Value::as_array)
+        .ok_or("文本模型接口的响应缺少回复，请重试或切换文本模型")?;
+    Ok(choices
+        .first()
+        .and_then(|choice| choice.get("message"))
+        .map(|message| (completion_text(message), completion_reasoning(message)))
+        .unwrap_or_default())
+}
+
 pub fn complete_with_options(
     base_url: &str,
     api_key: &str,
     input: &ChatRequest,
+    preview_cache: Option<&Path>,
 ) -> Result<ChatResponse, String> {
     if input.user_prompt.trim().is_empty() {
         return Err("用户要求不能为空".into());
@@ -217,7 +257,11 @@ pub fn complete_with_options(
     for p in &input.image_paths {
         let trimmed = p.trim();
         if !trimmed.is_empty() {
-            data_urls.push(file_to_data_url(trimmed)?);
+            let data_url = match preview_cache {
+                Some(cache_dir) => canvas_chat_image_data_url(trimmed, cache_dir)?,
+                None => file_to_data_url(trimmed)?,
+            };
+            data_urls.push(data_url);
         }
     }
     let messages = build_multimodal_messages(
@@ -229,6 +273,7 @@ pub fn complete_with_options(
     let mut payload = serde_json::json!({
         "model": input.model.trim(),
         "messages": messages,
+        "stream": false,
     });
     if let Some(obj) = payload.as_object_mut() {
         if let Some(temp) = input.temperature.filter(|t| t.is_finite()) {
@@ -251,8 +296,11 @@ pub fn complete_with_options(
         .map_err(|e| format!("对话请求失败：{e}"))?;
 
     let status = resp.status();
-    let text = resp.text().map_err(|e| format!("读取对话响应失败：{e}"))?;
+    if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+        return Err("文本模型接口拒绝了过大的请求（413），请减少参考图或先用「长图切片」裁短参考图。".into());
+    }
     if !status.is_success() {
+        let text = resp.text().map_err(|e| format!("读取对话响应失败：{e}"))?;
         if let Ok(env) = serde_json::from_str::<ErrorEnvelope>(&text)
             && let Some(msg) = env.error.and_then(|d| d.message)
         {
@@ -262,21 +310,9 @@ pub fn complete_with_options(
         return Err(format!("对话接口返回 {}：{snippet}", status.as_u16()));
     }
 
-    let parsed: CompletionEnvelope =
-        serde_json::from_str(&text).map_err(|e| format!("解析对话响应失败：{e}"))?;
-    let msg = parsed.choices.into_iter().next().map(|c| c.message);
-    let raw_content = msg
-        .as_ref()
-        .and_then(|m| m.content.as_deref())
-        .unwrap_or_default();
-    let explicit_reasoning = msg
-        .as_ref()
-        .and_then(|m| m.reasoning_content.as_deref().or(m.reasoning.as_deref()))
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let (inline_reasoning, reply) = split_think_blocks(raw_content);
-    let reasoning = [explicit_reasoning, inline_reasoning]
+    let (raw_content, explicit_reasoning) = read_completion_body(BufReader::new(resp))?;
+    let (inline_reasoning, reply) = split_think_blocks(&raw_content);
+    let reasoning = [explicit_reasoning.trim(), &inline_reasoning]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -294,7 +330,6 @@ pub fn complete_with_options(
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 pub fn complete(
     base_url: &str,
     api_key: &str,
@@ -314,12 +349,44 @@ pub fn complete(
         temperature: None,
         max_tokens: None,
     };
-    complete_with_options(base_url, api_key, &request)
+    complete_with_options(base_url, api_key, &request, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_json_completion_and_keeps_the_first_choice() {
+        let body = r#"
+        {
+            "choices": [
+                {"message": {"content": [{"type": "text", "text": "第一屏"}], "reasoning": "规划布局"}},
+                {"message": {"content": "其他答案"}}
+            ]
+        }
+        "#;
+        let (reply, reasoning) = read_completion_body(body.as_bytes()).unwrap();
+        assert_eq!(reply, "第一屏");
+        assert_eq!(reasoning, "规划布局");
+    }
+
+    #[test]
+    fn explains_unusable_gateway_responses() {
+        for (body, expected) in [
+            ("\r\n ", "文本模型接口返回了空响应"),
+            (
+                "<!DOCTYPE html><title>Gateway</title>",
+                "文本模型接口返回了网页",
+            ),
+            ("Bad Gateway", "文本模型接口返回了无法识别的数据"),
+            (r#"{"error":{"message":"模型不可用"}}"#, "模型不可用"),
+            (r#"{"code":429,"msg":"请求额度不足"}"#, "请求额度不足"),
+        ] {
+            let error = read_completion_body(body.as_bytes()).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
     #[test]
     fn canvas_chat_sends_a_smaller_copy_of_a_large_reference() {

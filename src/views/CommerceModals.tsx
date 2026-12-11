@@ -645,6 +645,7 @@ export function CommerceFeedbackModal({
   reviews,
   qa,
   totalHint,
+  totalLabel,
   canvases,
   selectedCanvasId,
   onSelectCanvasId,
@@ -666,6 +667,7 @@ export function CommerceFeedbackModal({
   reviews: CommerceReviewItem[]
   qa: CommerceQaItem[]
   totalHint?: number | null
+  totalLabel?: string
   canvases: CanvasProject[]
   selectedCanvasId: string
   onSelectCanvasId: (id: string) => void
@@ -723,9 +725,10 @@ export function CommerceFeedbackModal({
   const visibleCount = isReviews ? visibleReviews.length : visibleQa.length
   const totalCount = isReviews ? reviews.length : qa.length
   const headingText = isReviews ? '用户评价档案' : '问大家档案'
+  const pageTotal = totalLabel ? `（页面显示 ${totalLabel} 条）` : totalHint ? `（页面显示约 ${totalHint} 条）` : ''
   const subtitleText = isReviews
-    ? `已采集 ${reviews.length} 条${totalHint ? `（页面显示约 ${totalHint} 条）` : ''} · 含图 ${reviewStats.withImages} · 追评 ${reviewStats.withAppend}`
-    : `已采集 ${qa.length} 个问题${totalHint ? `（页面显示约 ${totalHint} 条）` : ''} · 已回复 ${qaStats.answered}`
+    ? `已采集 ${reviews.length} 条${pageTotal} · 含图 ${reviewStats.withImages} · 追评 ${reviewStats.withAppend}`
+    : `已采集 ${qa.length} 个问题${pageTotal} · 已回复 ${qaStats.answered}`
 
   return (
     <dialog

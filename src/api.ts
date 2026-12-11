@@ -15,7 +15,9 @@ import type {
   CanvasCreateInput,
   CanvasAction,
   CanvasFolderAction,
+  CanvasMaskStroke,
   CanvasProject,
+  CanvasRegion,
   CanvasWorkflow,
   CanvasWorkspace,
   ChatRequest,
@@ -118,6 +120,7 @@ export interface CommerceProductSnapshot {
   reviews: string[]
   reviewItems?: CommerceReviewItem[]
   reviewTotalHint?: number | null
+  reviewTotalLabel?: string
   qa: string[]
   qaItems?: CommerceQaItem[]
   qaTotalHint?: number | null
@@ -140,10 +143,10 @@ export interface CommerceExportResult {
   files: string[]
   count: number
 }
-type AssetPreview = { dataUrl: string; width: number; height: number }
+type AssetPreview = { dataUrl: string; width: number; height: number; fileSizeBytes?: number }
 export type CanvasDocumentPreview = { text: string; truncated: boolean }
 
-export type CanvasRegion = { x: number; y: number; width: number; height: number }
+export type { CanvasMaskStroke, CanvasRegion } from './types'
 export type CanvasPerspectivePoint = readonly [number, number]
 export type CanvasPerspectiveQuad = readonly [CanvasPerspectivePoint, CanvasPerspectivePoint, CanvasPerspectivePoint, CanvasPerspectivePoint]
 export type CanvasPerspectiveRepair = { region: CanvasRegion; reference: string; corners: CanvasPerspectiveQuad }
@@ -153,7 +156,6 @@ export type CanvasFusionAdjustment = {
 export type CanvasFusionPatch = { path: string; region?: CanvasRegion; adjustment?: CanvasFusionAdjustment; mask?: CanvasMaskStroke[] }
 export type CanvasFusionOverlap = 'reject' | 'ordered'
 export type CanvasFusionBlend = 'feather' | 'poisson'
-export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
 export type CanvasExpansion = {
   providerId: string; model: string
   margins: { left: number; right: number; top: number; bottom: number }
@@ -413,8 +415,8 @@ export const api = {
   updateSkill: (id: string, input: SkillUpdate) => call<Skill>('update_skill', { id, input }),
   deleteSkill: (id: string) => call<void>('delete_skill', { id }),
 
-  runMultimodalChat: (input: ChatRequest) =>
-    call<ChatResponse>('run_multimodal_chat', { input }),
+  runMultimodalChat: (input: ChatRequest, options?: { previewLargeImages?: boolean }) =>
+    call<ChatResponse>('run_multimodal_chat', { input, previewLargeImages: options?.previewLargeImages }),
   runCanvasChatStream: (input: ChatRequest) =>
     call<ChatResponse>('run_canvas_chat_stream', { input }),
   cancelCanvasChat: (runId: string) =>

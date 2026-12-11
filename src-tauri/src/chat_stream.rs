@@ -81,8 +81,8 @@ fn error_message(body: &str, status: u16) -> String {
     }
 }
 
-fn delta_text(delta: &Value) -> String {
-    match delta.get("content") {
+pub(crate) fn completion_text(message: &Value) -> String {
+    match message.get("content") {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(parts)) => parts
             .iter()
@@ -92,9 +92,9 @@ fn delta_text(delta: &Value) -> String {
     }
 }
 
-fn delta_reasoning(delta: &Value) -> String {
+pub(crate) fn completion_reasoning(message: &Value) -> String {
     for key in ["reasoning_content", "reasoning"] {
-        match delta.get(key) {
+        match message.get(key) {
             Some(Value::String(text)) if !text.is_empty() => return text.clone(),
             Some(Value::Array(parts)) => {
                 let text = parts
@@ -127,25 +127,31 @@ fn usage_from(value: &Value) -> ChatUsage {
     }
 }
 
-fn apply_completion_chunk(
-    chunk: &Value,
-    outcome: &mut StreamOutcome,
-    on_chunk: &mut dyn FnMut(StreamChunk<'_>) -> bool,
-) -> bool {
+pub(crate) fn completion_error(chunk: &Value) -> Option<String> {
     if let Some(err) = chunk.get("error").filter(|err| !err.is_null()) {
         let message = err
             .get("message")
             .and_then(Value::as_str)
             .or_else(|| err.as_str())
             .unwrap_or("模型返回错误");
-        outcome.error = Some(message.to_string());
-        return false;
+        return Some(message.to_string());
     }
     if let Some(code) = chunk.get("code").and_then(Value::as_i64)
         && code != 200
         && let Some(message) = chunk.get("msg").and_then(Value::as_str)
     {
-        outcome.error = Some(format!("对话接口返回错误（{code}）：{message}"));
+        return Some(format!("对话接口返回错误（{code}）：{message}"));
+    }
+    None
+}
+
+fn apply_completion_chunk(
+    chunk: &Value,
+    outcome: &mut StreamOutcome,
+    on_chunk: &mut dyn FnMut(StreamChunk<'_>) -> bool,
+) -> bool {
+    if let Some(error) = completion_error(chunk) {
+        outcome.error = Some(error);
         return false;
     }
     if let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) {
@@ -159,7 +165,7 @@ fn apply_completion_chunk(
             .into_iter()
             .filter_map(|key| choice.get(key))
         {
-            let thought = delta_reasoning(node);
+            let thought = completion_reasoning(node);
             if !thought.is_empty() {
                 outcome.reasoning.push_str(&thought);
                 if !on_chunk(StreamChunk::Reasoning(&thought)) {
@@ -167,7 +173,7 @@ fn apply_completion_chunk(
                     return false;
                 }
             }
-            let piece = delta_text(node);
+            let piece = completion_text(node);
             if !piece.is_empty() {
                 outcome.content.push_str(&piece);
                 if !on_chunk(StreamChunk::Content(&piece)) {
@@ -495,6 +501,7 @@ mod tests {
                 }
                 request.push_str(&line);
             }
+            request.push_str("\r\n");
             let mut body = vec![0u8; content_length];
             reader.read_exact(&mut body).unwrap();
             request.push_str(&String::from_utf8_lossy(&body));
@@ -534,6 +541,85 @@ mod tests {
         assert!(request.contains("authorization: bearer test-key"));
         assert!(request.contains("\"stream\":true"));
         assert!(request.contains("你好"));
+    }
+
+    #[test]
+    fn reads_sse_screen_plan_returned_to_non_streaming_request() {
+        let (url, server) = serve_completion(
+            "application/json",
+            concat!(
+                "\u{feff}\r\n: keep-alive\r\n\r\n",
+                r#"data: {"choices":[{"delta":{"reasoning_content":"规划布局"}}]}"#,
+                "\r\n\r\n",
+                r#"data: {"choices":[{"delta":{"content":"[{\"headline\":\"第一屏\","}}]}"#,
+                "\r\n\r\n",
+                r#"data: {"choices":[{"delta":{"content":"\"prompt\":\"商品主视觉\"}]"}}]}"#,
+                "\r\n\r\ndata: [DONE]\r\n\r\n",
+            ),
+        );
+        let response =
+            crate::chat_client::complete(&url, "test-key", "m1", "", "分屏", &[]).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&response.reply).unwrap(),
+            json!([{"headline": "第一屏", "prompt": "商品主视觉"}])
+        );
+        assert_eq!(response.reasoning.as_deref(), Some("规划布局"));
+        assert!(server.join().unwrap().contains("\"stream\":false"));
+    }
+
+    #[test]
+    fn sends_bounded_previews_for_screen_plan_references() {
+        let root = std::env::temp_dir().join(format!("xm-screen-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source_bytes = 12 * 1024 * 1024;
+        let mut image_paths = Vec::new();
+        for (name, width, height) in [("product", 2304, 4096), ("long-reference", 512, 25_770)] {
+            let path = root.join(format!("{name}.png"));
+            image::RgbImage::from_pixel(width, height, image::Rgb([220, 170, 20]))
+                .save(&path)
+                .unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(source_bytes)
+                .unwrap();
+            image_paths.push(path);
+        }
+
+        let input = serde_json::from_value(json!({
+            "providerId": "test-provider",
+            "model": "m1",
+            "userPrompt": "分屏",
+            "imagePaths": image_paths,
+        }))
+        .unwrap();
+        let (url, server) = serve_completion(
+            "application/json",
+            r#"{"choices":[{"message":{"content":"第一屏"}}]}"#,
+        );
+        let response = crate::chat_client::complete_with_options(
+            &url,
+            "test-key",
+            &input,
+            Some(&root.join("cache")),
+        )
+        .unwrap();
+        assert_eq!(response.reply, "第一屏");
+        assert_eq!(response.image_count, 2);
+
+        let request = server.join().unwrap();
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        let payload: Value = serde_json::from_str(body).unwrap();
+        let parts = payload["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        for (part, path) in parts[1..].iter().zip(&image_paths) {
+            let image_url = part["image_url"]["url"].as_str().unwrap();
+            assert!(image_url.starts_with("data:image/jpeg;base64,"));
+            assert!(image_url.len() < 1024 * 1024);
+            assert_eq!(path.metadata().unwrap().len(), source_bytes);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

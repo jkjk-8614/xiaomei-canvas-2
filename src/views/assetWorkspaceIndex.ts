@@ -4,10 +4,10 @@ export type MediaKind = 'image' | 'video' | 'audio'
 export type OrientationKind = 'landscape' | 'portrait' | 'square' | 'unknown'
 export type AssetBucket = 'uploaded' | 'generated' | 'local'
 
-export function formatAssetSize(bytes: number): string {
+export function formatAssetSize(bytes: number, decimals = 1): string {
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(decimals)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(decimals)} MB`
 }
 
 export interface CanvasPathLink {

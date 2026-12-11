@@ -835,13 +835,16 @@
       };
     },
 
-    collectDetailStep(action, restoreY) {
+    collectDetailStep(action, restoreY, taobaoImageReader) {
+      const readDetailImages = taobaoImageReader.isProductPage
+        ? () => taobaoImageReader.read().detailImages
+        : collectDetailImagesNow;
       if (action === 'restore') {
         if (typeof restoreY === 'number' && Number.isFinite(restoreY)) {
           window.scrollTo(0, Math.max(0, restoreY));
         }
         return {
-          images: collectDetailImagesNow(),
+          images: readDetailImages(),
           scrollY: window.scrollY,
           atBottom: true,
           initialY: window.scrollY,
@@ -854,7 +857,9 @@
         if (/^(item\.jd\.com|item\.yiyaojd\.com)$/.test(location.hostname)) {
           clickControlByPattern(document, /^商品详情$/, null);
         } else {
-          const anchor = document.querySelector('[class*="descV8"], [class*="Desc--"], #J-detail-content, #description');
+          const anchor = taobaoImageReader.isProductPage
+            ? taobaoImageReader.detailAnchor()
+            : document.querySelector('[class*="descV8"], [class*="Desc--"], #J-detail-content, #description');
           if (anchor && typeof anchor.scrollIntoView === 'function') {
             try { anchor.scrollIntoView({ behavior: 'instant', block: 'start' }); } catch {}
           } else {
@@ -872,7 +877,7 @@
       );
       const atBottom = window.scrollY >= maxScrollY - 32;
       return {
-        images: collectDetailImagesNow(),
+        images: readDetailImages(),
         scrollY: window.scrollY,
         atBottom,
         initialY,

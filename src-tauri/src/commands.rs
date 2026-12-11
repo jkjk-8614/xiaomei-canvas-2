@@ -102,7 +102,7 @@ impl AppState {
     }
 
     pub fn notify(&self) {
-        self.0.wake.notify_one();
+        self.0.wake.notify_all();
     }
 
     pub fn current_output_dir(&self) -> PathBuf {
@@ -127,12 +127,35 @@ fn new_id() -> String {
 }
 
 pub fn spawn_worker(state: AppState) {
+    const IMAGE_WORKER_COUNT: usize = 8;
+    let in_flight = Arc::new(Mutex::new(Vec::with_capacity(IMAGE_WORKER_COUNT)));
+    for worker in 0..IMAGE_WORKER_COUNT {
+        // The first worker also handles ordinary jobs in queue order.
+        spawn_image_worker(state.clone(), worker > 0, in_flight.clone());
+    }
+}
+
+fn spawn_image_worker(
+    state: AppState,
+    concurrent_batch_only: bool,
+    in_flight: Arc<Mutex<Vec<String>>>,
+) {
     std::thread::spawn(move || loop {
         let claimed = {
             let Ok(guard) = state.0.db.lock() else {
                 return;
             };
-            match tasks::claim_next(&guard) {
+            let next = {
+                let Ok(mut in_flight) = in_flight.lock() else {
+                    return;
+                };
+                tasks::claim_next(&guard, concurrent_batch_only, &in_flight).inspect(|claimed| {
+                    if let Some(task) = claimed {
+                        in_flight.push(task.id.clone());
+                    }
+                })
+            };
+            match next {
                 Ok(Some(task)) => {
                     let provider = providers::get(&guard, &task.provider_id);
                     let key = if provider.as_ref().is_ok_and(|p| p.transport == Transport::Http) {
@@ -185,11 +208,17 @@ pub fn spawn_worker(state: AppState) {
             Ok(_) => Err("此平台不支持生图".into()),
         };
 
-        if let Ok(guard) = state.0.db.lock()
-            && let Err(err) = tasks::finish(&guard, &task.id, outcome)
-        {
+        let Ok(guard) = state.0.db.lock() else {
+            return;
+        };
+        if let Err(err) = tasks::finish(&guard, &task.id, outcome) {
             log::error!("写回任务结果失败：{err}");
         }
+        let Ok(mut in_flight) = in_flight.lock() else {
+            return;
+        };
+        in_flight.retain(|id| id != &task.id);
+        state.notify();
     });
 }
 
@@ -945,10 +974,17 @@ struct CanvasChatStreamEvent {
 pub async fn run_multimodal_chat(
     state: State<'_, AppState>,
     input: ChatRequest,
+    preview_large_images: Option<bool>,
 ) -> AppResult<ChatResponse> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || request_chat(&state, input))
-        .await.map_err(|err| AppError::State(err.to_string()))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let preview_cache = preview_large_images
+            .unwrap_or_default()
+            .then(|| state.0.data_dir.join("preview-cache"));
+        request_chat(&state, input, preview_cache.as_deref())
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -1100,7 +1136,11 @@ pub async fn run_canvas_chat_stream(
     join.map_err(|err| AppError::State(err.to_string()))?
 }
 
-pub(crate) fn request_chat(state: &AppState, input: ChatRequest) -> AppResult<ChatResponse> {
+pub(crate) fn request_chat(
+    state: &AppState,
+    input: ChatRequest,
+    preview_cache: Option<&Path>,
+) -> AppResult<ChatResponse> {
     let (provider, key) = {
         let conn = lock(state)?;
         let provider = providers::get(&conn, &input.provider_id)?;
@@ -1114,16 +1154,12 @@ pub(crate) fn request_chat(state: &AppState, input: ChatRequest) -> AppResult<Ch
         };
         (provider, key)
     };
-    complete_chat(provider, input, key)
-}
-
-fn complete_chat(provider: Provider, input: ChatRequest, key: Option<String>) -> AppResult<ChatResponse> {
     if provider.transport != Transport::Http {
         return local_cli::chat(provider.transport, &input).map_err(AppError::Invalid);
     }
     let api_key = key
         .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
-    chat_client::complete_with_options(&provider.base_url, &api_key, &input)
+    chat_client::complete_with_options(&provider.base_url, &api_key, &input, preview_cache)
         .map_err(AppError::Invalid)
 }
 

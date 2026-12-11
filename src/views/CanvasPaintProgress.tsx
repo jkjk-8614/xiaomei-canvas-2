@@ -2,16 +2,12 @@ import { useState } from 'react'
 import { useWorkbench } from '../store'
 import type { PaintProgressState } from './paintProgressState'
 
-export function PaintRunButtonSpinner({ label }: { label?: string }) {
-  return <span className="paint-btn-spinner" aria-hidden="true" title={label} />
-}
-
 export function PaintProgressPanel({
   progress,
   variant = 'stage',
 }: {
   progress: PaintProgressState
-  variant?: 'stage' | 'overlay' | 'render-card'
+  variant?: 'stage' | 'result' | 'render-card'
 }) {
   const cancelTask = useWorkbench(state => state.cancelTask)
   const [cancellingId, setCancellingId] = useState<string>()
@@ -33,13 +29,15 @@ export function PaintProgressPanel({
       className={`canvas-paint-progress is-${variant}`}
       data-paint-progress-phase={progress.phase}
     >
-      <div className="canvas-paint-progress-time" role="timer" aria-label="已用时间">
-        <time dateTime={`PT${progress.elapsedSec}S`}>{progress.elapsedLabel}</time>
+      {variant === 'result' && <span className="canvas-activity-border" aria-hidden="true" />}
+      <div className="canvas-paint-progress-info">
+        <div className="canvas-paint-progress-time" role="timer" aria-label="已用时间">
+          <time dateTime={`PT${progress.elapsedSec}S`}>{progress.elapsedLabel}</time>
+        </div>
+        <div className="canvas-paint-progress-label" role="status" title={progress.label}>
+          {progress.label}
+        </div>
       </div>
-
-      <span className="canvas-paint-progress-label" role="status">
-        {progress.label}
-      </span>
 
       {progress.taskId && (
         <button
@@ -51,7 +49,7 @@ export function PaintProgressPanel({
             void handleCancel()
           }}
         >
-          {cancelling ? '取消中…' : '取消'}
+          {cancelling ? '取消中…' : '取消生图'}
         </button>
       )}
     </div>

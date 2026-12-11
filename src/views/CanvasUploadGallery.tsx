@@ -6,6 +6,7 @@ import { useWorkbench } from '../store'
 import { CanvasDocumentIcon, CanvasDocumentText } from './CanvasDocumentCard'
 import { CloneRunBadge } from './CanvasCloneRun'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
+import { CanvasImageInfo } from './CanvasImageInfo'
 import { CanvasNodeResize } from './CanvasNodeResize'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeDialogFrame, NodeError, NodeImage, NodeMedia } from './CanvasNodeTools'
@@ -31,8 +32,7 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
   const url = preview?.url ?? fallback
   const tile = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
-  const [loadedDimensions, setLoadedDimensions] = useState('')
-  const dimensions = kind === 'image' && preview?.width && preview?.height ? `${preview.width} × ${preview.height} px` : loadedDimensions
+  const [loadedDimensions, setLoadedDimensions] = useState<{ width: number; height: number }>()
   useEffect(() => {
     if (kind === 'image') void ensureCanvasPreview(item.path)
   }, [item.path, kind, ensureCanvasPreview])
@@ -75,7 +75,7 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
       {url ? <img src={url} alt={item.label} draggable={false} decoding="async" onLoad={event => {
         if (kind !== 'image' || (preview?.width && preview?.height)) return
         const { naturalWidth, naturalHeight } = event.currentTarget
-        if (naturalWidth && naturalHeight) setLoadedDimensions(`${naturalWidth} × ${naturalHeight} px`)
+        if (naturalWidth && naturalHeight) setLoadedDimensions({ width: naturalWidth, height: naturalHeight })
       }} /> : kind !== 'image' ? <span className="canvas-upload-tile-file">
         {kind === 'video' ? (!canPlay && <IconFilm size={20} />) :
           kind === 'audio' ? <span className="canvas-upload-audio-symbol" aria-hidden="true" /> :
@@ -86,7 +86,7 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
     {showVideo && <div className="canvas-upload-tile-media nodrag nopan" onLoadedMetadata={event => {
       const media = event.target
       if (media instanceof HTMLVideoElement && media.videoWidth && media.videoHeight) {
-        setLoadedDimensions(`${media.videoWidth} × ${media.videoHeight} px`)
+        setLoadedDimensions({ width: media.videoWidth, height: media.videoHeight })
       }
     }}>
       <NodeMedia path={item.path} inline play videoSize={videoSize} />
@@ -95,7 +95,9 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
       <span className="canvas-upload-tile-order">{index}</span>
       <small className="canvas-upload-tile-picked">{count > 1 ? `已选 ${count} 张` : `已选第 ${index} 张`}</small>
     </>}
-    {(showSize || index > 0) && dimensions && <span className="canvas-uploaded-size">{dimensions}</span>}
+    {(showSize || index > 0) && (kind === 'image'
+      ? url && <CanvasImageInfo path={item.path} width={loadedDimensions?.width} height={loadedDimensions?.height} />
+      : kind === 'video' && loadedDimensions && <span className="canvas-uploaded-size">{loadedDimensions.width} × {loadedDimensions.height} px</span>)}
     {canPlay && <button type="button" className={`canvas-upload-tile-play nodrag nopan${showVideo ? ' is-playing' : ''}`}
       aria-label={`${showVideo ? '关闭播放' : '播放'} ${item.label}`} onClick={event => {
         event.stopPropagation()
@@ -281,7 +283,8 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
           <CanvasDocumentIcon path={item.path} />
           <span>{item.label}</span>
         </span></div>)}
-      <UploadGalleryTile key={cover.path} item={cover} index={0} count={0} showSize={mixed} onSelect={() =>
+      <UploadGalleryTile key={cover.path} item={cover} index={0} count={0}
+        showSize={canvasFileKind(cover.path) === 'image' ? selected : mixed} onSelect={() =>
         data.onManageUploads?.(id, { uploadFolded: false })} />
       {!clone && <div className="canvas-upload-stack-bar nodrag nopan"
         style={mixed ? {
@@ -311,7 +314,7 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
           gridAutoRows: mixed ? `${tile.height}px` : `minmax(90px, ${tile.height}px)` }}>
         {items.map((item, position) => <UploadGalleryTile key={item.path} item={item}
           index={selected && selection.includes(item.path) ? (clone ? position : selection.indexOf(item.path)) + 1 : 0}
-          count={selection.length} showSize={!!clone}
+          count={selection.length}
           onSelect={extend => data.onManageUploads?.(id, { uploadSelection: extend
             ? selection.includes(item.path) ? selection.filter(path => path !== item.path) : [...selection, item.path]
             : [item.path] })}

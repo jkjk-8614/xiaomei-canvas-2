@@ -17,3 +17,8 @@ test('HTTP failures preserve specific reasons or explain the status in Chinese',
   assert.equal(imageTaskFailureReason('接口返回 400：参考图格式不支持'), '接口返回 400：参考图格式不支持')
   assert.match(imageTaskFailureReason('模型未返回图片（finishReason: IMAGE_SAFETY）'), /内容审核/)
 })
+
+test('the direct API permission error explains how to check the image provider', () => {
+  const reason = imageTaskFailureReason('接口返回 403：Direct language-model API access is not enabled for this user')
+  assert.match(reason, /生图密钥和模型权限.*403/)
+})

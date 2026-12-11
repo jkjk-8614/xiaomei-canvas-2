@@ -260,11 +260,19 @@ pub fn list(conn: &Connection, status: Option<TaskStatus>) -> AppResult<Vec<Task
     Ok(rows)
 }
 
-pub fn next_queued(conn: &Connection) -> AppResult<Option<Task>> {
+fn next_queued(
+    conn: &Connection,
+    concurrent_batch_only: bool,
+    in_flight: &[String],
+) -> AppResult<Option<Task>> {
     Ok(conn
         .query_row(
-            "SELECT * FROM tasks WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1",
-            [],
+            "SELECT * FROM tasks
+             WHERE status = 'queued'
+               AND (?1 = 0 OR json_type(params, '$.concurrentBatch') = 'true')
+               AND id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY created_at ASC, rowid ASC LIMIT 1",
+            params![concurrent_batch_only, serde_json::json!(in_flight).to_string()],
             row_to_task,
         )
         .optional()?)
@@ -364,8 +372,12 @@ pub fn remove_canvas_log(conn: &Connection, id: &str, clean_media: bool) -> AppR
     Ok(())
 }
 
-pub fn claim_next(conn: &Connection) -> AppResult<Option<Task>> {
-    let Some(queued) = next_queued(conn)? else {
+pub fn claim_next(
+    conn: &Connection,
+    concurrent_batch_only: bool,
+    in_flight: &[String],
+) -> AppResult<Option<Task>> {
+    let Some(queued) = next_queued(conn, concurrent_batch_only, in_flight)? else {
         return Ok(None);
     };
     transition(conn, &queued.id, TaskStatus::Running, None).map(Some)
@@ -381,7 +393,8 @@ pub fn remember_remote_id(conn: &Connection, id: &str, remote_id: &str) -> AppRe
 
 pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>) -> AppResult<Task> {
     let current = get(conn, id)?;
-    if current.status == TaskStatus::Cancelled {
+    // A cancelled task may already be queued again when its previous request returns.
+    if matches!(current.status, TaskStatus::Cancelled | TaskStatus::Queued) {
         return Ok(current);
     }
     match outcome {
@@ -398,7 +411,7 @@ pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>)
 
 #[cfg(test)]
 pub fn run_once(conn: &Connection, runner: &dyn Runner) -> AppResult<Option<Task>> {
-    let Some(running) = claim_next(conn)? else {
+    let Some(running) = claim_next(conn, false, &[])? else {
         return Ok(None);
     };
     let outcome = runner.run(&running);
@@ -501,7 +514,7 @@ mod tests {
         let conn = setup();
         create(&conn, "task", text_input("a")).unwrap();
         assert!(remove_canvas_log(&conn, "task", false).is_err());
-        claim_next(&conn).unwrap();
+        claim_next(&conn, false, &[]).unwrap();
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let result = dir.join("task-0.png");
@@ -534,7 +547,7 @@ mod tests {
     fn canvas_log_cleanup_retries_remaining_files_after_partial_failure() {
         let conn = setup();
         create(&conn, "task", text_input("a")).unwrap();
-        claim_next(&conn).unwrap();
+        claim_next(&conn, false, &[]).unwrap();
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let first = dir.join("task-0.png");
         let blocked = dir.join("task-0.svg");
@@ -585,11 +598,58 @@ mod tests {
     }
 
     #[test]
+    fn batch_workers_claim_multiple_screens_while_the_ordinary_queue_is_busy() {
+        let conn = setup();
+        create(&conn, "ordinary-first", text_input("first")).unwrap();
+        create(&conn, "ordinary-next", text_input("next")).unwrap();
+        let ordinary = claim_next(&conn, false, &[]).unwrap().unwrap();
+        assert_eq!(ordinary.id, "ordinary-first");
+        let mut in_flight = vec![ordinary.id];
+
+        for screen in 1..=7 {
+            let input = TaskInput {
+                params: serde_json::json!({"concurrentBatch": true}),
+                ..text_input("screen")
+            };
+            create(&conn, &format!("screen-{screen}"), input).unwrap();
+        }
+        for screen in 1..=7 {
+            let task = claim_next(&conn, true, &in_flight).unwrap().unwrap();
+            assert_eq!(task.id, format!("screen-{screen}"));
+            in_flight.push(task.id);
+        }
+        assert_eq!(list(&conn, Some(TaskStatus::Running)).unwrap().len(), 8);
+        assert!(claim_next(&conn, true, &in_flight).unwrap().is_none());
+        assert_eq!(get(&conn, "ordinary-next").unwrap().status, TaskStatus::Queued);
+    }
+
+    #[test]
+    fn cancelled_batch_retry_waits_for_the_previous_attempt_to_return() {
+        let conn = setup();
+        let input = TaskInput {
+            params: serde_json::json!({"concurrentBatch": true}),
+            ..text_input("screen")
+        };
+        create(&conn, "screen", input).unwrap();
+        let first = claim_next(&conn, true, &[]).unwrap().unwrap();
+        cancel(&conn, &first.id).unwrap();
+        retry(&conn, &first.id).unwrap();
+        assert!(claim_next(&conn, true, std::slice::from_ref(&first.id)).unwrap().is_none());
+
+        let queued = finish(&conn, &first.id, Ok(vec!["old-result.png".into()])).unwrap();
+        assert_eq!(queued.status, TaskStatus::Queued);
+        assert!(queued.result_paths.is_empty());
+        let retried = claim_next(&conn, true, &[]).unwrap().unwrap();
+        assert_eq!(retried.id, first.id);
+        assert_eq!(retried.attempts, 2);
+    }
+
+    #[test]
     fn fifo_order() {
         let conn = setup();
         create(&conn, "a", text_input("1")).unwrap();
         create(&conn, "b", text_input("2")).unwrap();
-        assert_eq!(next_queued(&conn).unwrap().unwrap().id, "a");
+        assert_eq!(next_queued(&conn, false, &[]).unwrap().unwrap().id, "a");
         assert_eq!(list(&conn, Some(TaskStatus::Queued)).unwrap().len(), 2);
         delete(&conn, "a").unwrap();
         assert_eq!(list(&conn, None).unwrap().len(), 1);

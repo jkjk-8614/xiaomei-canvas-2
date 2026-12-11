@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
 import { IconCheck, IconImageTool, IconRefresh, IconTrash } from '../components/NavIcons'
+import { CanvasImageInfo } from './CanvasImageInfo'
 import { NodeImage, NodePorts } from './CanvasNodeTools'
 import { cloneResultSize, type CloneRunState } from './canvasNodeData'
 import { fileName } from './canvasNodePorts'
@@ -68,7 +69,7 @@ function CloneResultImage({ path, index, picked, canDrag, onSelect, onPreview, i
     }}>
     <NodeImage path={path} label={fileName(path)} canDrag={canDrag}
       onLoad={(width, height) => setSize([width, height])} style={imageStyle?.(path, size ? size[0] / size[1] : 1)} />
-    {size && <span className="canvas-uploaded-size">{size[0]} × {size[1]} px</span>}
+    {size && <CanvasImageInfo path={path} width={size[0]} height={size[1]} />}
   </button>
 }
 

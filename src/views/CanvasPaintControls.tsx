@@ -362,7 +362,8 @@ export function CanvasPaintParameters({
   rememberDefaults: boolean
   onPatch: (patch: Record<string, unknown>) => void
 }) {
-  const caps = paintCapabilities(activeProvider, modelName, allowNativeOptions)
+  const smartEdit = Boolean(fields.smartEdit)
+  const caps = paintCapabilities(activeProvider, modelName, allowNativeOptions, smartEdit)
   const resolved = resolvePaintParams(fields, activeProvider, modelName, inputSize, allowNativeOptions)
   const supportsOutput = allowNativeOptions && supportsNanoBanana3Output(activeProvider, modelName)
   const outputFormat = supportsOutput ? fields.outputFormat : undefined
@@ -373,12 +374,13 @@ export function CanvasPaintParameters({
   const tiers = caps.supports8K ? ['1K', '2K', '4K', '8K'] as const : ['1K', '2K', '4K'] as const
   const resolutionItems: { value: PaintResolution; label: string; sub?: string }[] = [
     ...(caps.supportsAutoResolution ? [{ value: 'auto' as const, label: '自动' }] : []),
-    ...tiers.map(tier => ({ value: tier, label: tier, sub: formatResolutionSubLabel(tier, resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize) })),
+    ...tiers.map(tier => ({ value: tier, label: tier, sub: formatResolutionSubLabel(tier, resolved.ratio, resolved.ratioW, resolved.ratioH, inputSize, smartEdit) })),
+    ...(smartEdit ? [{ value: 'source' as const, label: '原图尺寸' }] : []),
     { value: 'custom', label: '自定义尺寸' },
   ]
 
   function apply(next: Partial<typeof resolved>) {
-    const patch = buildPaintParamPatch(next, resolved, inputSize)
+    const patch = buildPaintParamPatch(next, resolved, inputSize, smartEdit)
     onPatch(patch)
     if (rememberDefaults && next.quality === undefined) saveCanvasPaintDefaults(patch)
   }
@@ -438,7 +440,7 @@ export function CanvasPaintParameters({
           )}
         </div>
 
-        {resolved.resolution === 'custom' ? (
+        {resolved.resolution !== 'source' && !(smartEdit && resolved.resolution === 'auto') && (resolved.resolution === 'custom' ? (
           <div className="paint-params-section">
             <div className="paint-params-heading">
               <span>输出尺寸 (px)</span>
@@ -508,7 +510,7 @@ export function CanvasPaintParameters({
               </div>
             )}
           </div>
-        )}
+        ))}
       </div>
     </PaintPopover>
   )

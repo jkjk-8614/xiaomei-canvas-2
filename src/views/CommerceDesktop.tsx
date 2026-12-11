@@ -229,6 +229,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
                 reviews: Array.from(new Set([...previous.reviews, ...snap.reviews])),
                 reviewItems: mergedReviewItems,
                 reviewTotalHint: snap.reviewTotalHint ?? previous.reviewTotalHint ?? null,
+                reviewTotalLabel: snap.reviewTotalLabel || previous.reviewTotalLabel,
                 qa: Array.from(new Set([...previous.qa, ...snap.qa])),
                 qaItems: mergedQaItems,
                 qaTotalHint: snap.qaTotalHint ?? previous.qaTotalHint ?? null,

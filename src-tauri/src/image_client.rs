@@ -440,6 +440,7 @@ struct UnifiedImageRequest<'a> {
     prompt: &'a str,
     kind: TaskKind,
     size: Option<&'a str>,
+    gemini_image_size: Option<&'a str>,
     quality: Option<&'a str>,
     output_format: Option<ImageOutputFormat>,
     count: usize,
@@ -646,6 +647,7 @@ pub fn execute(
         prompt: &task.prompt,
         kind: task.kind,
         size: task.params.get("size").and_then(|v| v.as_str()),
+        gemini_image_size: None,
         quality: task.params.get("quality").and_then(|v| v.as_str()),
         output_format: ImageOutputFormat::from_params(&task.params)?,
         count,
@@ -678,6 +680,7 @@ pub fn inpaint_marked_region(
         model,
         prompt: instruction,
         size: None,
+        gemini_image_size: None,
         quality: None,
         count: 1,
         source,
@@ -701,6 +704,7 @@ pub struct CanvasImageRequest<'a> {
     pub model: &'a str,
     pub prompt: &'a str,
     pub size: Option<&'a str>,
+    pub gemini_image_size: Option<&'a str>,
     pub quality: Option<&'a str>,
     pub count: u8,
     pub source: Vec<u8>,
@@ -719,6 +723,7 @@ pub fn edit_canvas_image_bytes(
         prompt: edit.prompt,
         kind: TaskKind::Image2Image,
         size: edit.size,
+        gemini_image_size: edit.gemini_image_size,
         quality: edit.quality,
         output_format: None,
         count,
@@ -760,6 +765,8 @@ fn execute_with_protocol_fallback(
             ImageProtocol::OpenAiImages,
             ImageProtocol::OpenAiChatCompletions,
         ]
+    } else if req.model.rsplit('/').next().is_some_and(|model| model.to_ascii_lowercase().contains("gpt-image")) {
+        &[ImageProtocol::OpenAiImages]
     } else {
         &[
             ImageProtocol::OpenAiImages,
@@ -1198,7 +1205,10 @@ fn build_gemini_payload(req: &UnifiedImageRequest<'_>, include_image_config: boo
     let mut image_config = serde_json::Map::new();
     if include_image_config && let Some((aspect_ratio, image_size)) = infer_gemini_image_config(req.size, req.model) {
         image_config.insert("aspectRatio".into(), aspect_ratio.into());
-        image_config.insert("imageSize".into(), image_size.into());
+        let image_size = req.gemini_image_size.unwrap_or(&image_size);
+        if image_size != "auto" {
+            image_config.insert("imageSize".into(), image_size.into());
+        }
     }
     match req.output_format {
         Some(ImageOutputFormat::TransparentPng) => {
@@ -1952,6 +1962,59 @@ mod tests {
     }
 
     #[test]
+    fn smart_edit_sends_adaptive_ratio_and_resolution_to_gemini() {
+        use std::fs;
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let working_dir = std::env::temp_dir().join(format!("xm-smart-edit-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&working_dir).unwrap();
+        let source = working_dir.join("source.png");
+        image::RgbImage::new(160, 120).save(&source).unwrap();
+        let mut generated = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(240, 320))
+            .write_to(&mut generated, image::ImageFormat::Png).unwrap();
+        let response = serde_json::json!({"candidates": [{"content": {"parts": [{"inlineData": {
+            "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(generated.into_inner()),
+        }}]}}]}).to_string();
+
+        for (size, resolution, expected_ratio, expected_size, expected_dimensions) in [
+            ("3312x2480", Some("4K"), "4:3", serde_json::json!("4K"), (3312, 2480)),
+            ("2880x2880", Some("4K"), "1:1", serde_json::json!("4K"), (2880, 2880)),
+            ("auto", None, "4:3", serde_json::Value::Null, (320, 240)),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let response = response.clone();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut stream);
+                assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:generateContent "));
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let config = &body["generationConfig"]["imageConfig"];
+                assert_eq!(config["aspectRatio"], expected_ratio);
+                assert_eq!(config["imageSize"], expected_size);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            });
+
+            let mut task = sample_task(serde_json::json!({
+                "size": size, "canvasSmartEdit": { "regions": [], "resolution": resolution },
+            }));
+            task.kind = TaskKind::Image2Image;
+            task.model = "gemini-nano-banana-3".into();
+            task.reference_paths.push(source.to_string_lossy().into_owned());
+            let result = crate::canvas_nodes::run_smart_edit_task(
+                &format!("http://{address}"), "test-key", &task, &working_dir,
+            ).unwrap();
+            assert_eq!(image::image_dimensions(&result[0]).unwrap(), expected_dimensions);
+            fs::remove_file(&result[0]).unwrap();
+            server.join().unwrap();
+        }
+        fs::remove_file(source).unwrap();
+        fs::remove_dir(working_dir).unwrap();
+    }
+
+    #[test]
     fn nano_banana_native_outputs_keep_alpha_and_pair_svg_with_png() {
         use std::io::Write;
         use std::net::TcpListener;
@@ -2093,7 +2156,7 @@ mod tests {
 
         let req = UnifiedImageRequest {
             model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
-            size: Some("8192x8192"), quality: None, output_format: None, count: 1, references: vec![], mask: None,
+            size: Some("8192x8192"), gemini_image_size: None, quality: None, output_format: None, count: 1, references: vec![], mask: None,
         };
         let outcome = execute_with_protocol_fallback(&image_request_client(&req).unwrap(), &format!("http://{address}"), "test-key", &req);
         assert_eq!(outcome.err().as_deref(), Some("接口返回 400：unsupported size: imageSize 8K"));
@@ -2179,6 +2242,36 @@ mod tests {
         assert!(routes[2].starts_with("POST /v1/chat/completions "));
         assert_eq!(std::fs::read(&out[0]).unwrap(), b"chat-image");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gpt_image_preserves_the_images_endpoint_error() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (headers, _) = read_http_request(&mut stream);
+            assert!(headers.starts_with("POST /v1/images/edits "));
+            let body = r#"{"error":{"message":"model not found"}}"#;
+            write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        });
+
+        let dir = std::env::temp_dir().join(format!("xm-gpt-image-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reference = dir.join("input.png");
+        std::fs::write(&reference, b"reference-image").unwrap();
+        let mut task = sample_task(serde_json::json!({"size": "2160x3840", "n": 1}));
+        task.kind = TaskKind::Image2Image;
+        task.model = "gpt-image-2-medium".into();
+        task.reference_paths = vec![reference.to_string_lossy().into_owned()];
+
+        let result = execute(&format!("http://{address}"), "test-key", &task, &dir);
+        server.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap_err(), "接口返回 404：model not found");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconCheck,
@@ -11,16 +11,13 @@ import {
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import { NodeImage } from './CanvasNodeTools'
+import { fileName } from './canvasNodePorts'
+import { moveReferenceImage } from './canvasReferenceImages'
 import {
   DEFAULT_CHAT_CONTEXT_TURNS,
   formatChatElapsed,
-  reorderChatImages,
   type ChatConversationTurn,
 } from './canvasChatUtils'
-
-function fileBaseName(path: string) {
-  return path.split(/[\\/]/).pop() || path
-}
 
 async function copyTextSafe(text: string): Promise<boolean> {
   if (!text) return false
@@ -259,67 +256,68 @@ export function ChatParamsPopover({
   )
 }
 
-function ChatImagePreviewDialog({
+function ReferenceImagePreviewDialog({
   images,
   index,
+  variant,
   onIndexChange,
   onClose,
 }: {
   images: string[]
-  index: number | null
+  index: number
+  variant: 'chat' | 'paint'
   onIndexChange: (next: number) => void
   onClose: () => void
 }) {
-  const open = index !== null && images.length > 0 && index >= 0 && index < images.length
+  const path = images[index]
+  const open = !!path
+  const canNavigate = variant === 'chat' && images.length > 1
   const dialogRef = useModalDialogControl(open, onClose)
   const titleId = useId()
-  const path = open ? images[index] : undefined
+  const [failedPath, setFailedPath] = useState<string>()
   const preview = useWorkbench((state) => (path ? state.canvasPreviewCache[path] : undefined))
   const fallback = useWorkbench((state) => (path ? state.imageCache[path] : undefined))
   const ensureImageUrl = useWorkbench((state) => state.ensureImageUrl)
   const url = fallback ?? preview?.url
 
   useEffect(() => {
-    if (open && path) void ensureImageUrl(path)
-  }, [open, path, ensureImageUrl])
+    if (!path) return
+    let active = true
+    void ensureImageUrl(path).then(() => {
+      if (active && !useWorkbench.getState().imageCache[path]) setFailedPath(path)
+    })
+    return () => { active = false }
+  }, [path, ensureImageUrl])
 
-  useEffect(() => {
-    if (!open || index === null) return
-    const onKey = (event: KeyboardEvent) => {
-      if (images.length <= 1) return
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault()
-        onIndexChange((index - 1 + images.length) % images.length)
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault()
-        onIndexChange((index + 1) % images.length)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, index, images.length, onIndexChange])
-
-  if (!open || index === null || !path) return null
+  if (!path) return null
 
   return createPortal(
     <dialog
       ref={dialogRef}
       {...({ closedby: 'any' } as Record<string, unknown>)}
       aria-labelledby={titleId}
-      className="chat-modal-dialog chat-image-lightbox"
+      className={`chat-modal-dialog chat-image-lightbox${variant === 'paint' ? ' canvas-paint-reference-lightbox' : ''}`}
+      onKeyDown={event => {
+        // The portal still bubbles to the React Flow node that opened it.
+        event.stopPropagation()
+        if (!canNavigate || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+        event.preventDefault()
+        const step = event.key === 'ArrowLeft' ? -1 : 1
+        onIndexChange((index + step + images.length) % images.length)
+      }}
     >
       <div className="chat-modal-head">
         <div className="chat-modal-title-group">
           <span className="chat-modal-badge">图{index + 1}</span>
-          <strong id={titleId} title={path}>{fileBaseName(path)}</strong>
+          <strong id={titleId} title={path}>{fileName(path)}</strong>
           <span className="chat-modal-meta">{index + 1} / {images.length}</span>
         </div>
-        <button type="button" className="chat-icon-btn" aria-label="关闭参考图预览" onClick={onClose}>
+        <button type="button" className="chat-icon-btn" aria-label="关闭参考图预览" onClick={() => dialogRef.current?.close()}>
           <IconX size={15} />
         </button>
       </div>
       <div className="chat-lightbox-stage">
-        {images.length > 1 && (
+        {canNavigate && (
           <button
             type="button"
             className="chat-lightbox-nav prev"
@@ -330,11 +328,11 @@ function ChatImagePreviewDialog({
           </button>
         )}
         {url ? (
-          <img src={url} alt={`图${index + 1} ${fileBaseName(path)}`} draggable={false} />
+          <img src={url} alt={`图${index + 1} ${fileName(path)}`} draggable={false} />
         ) : (
-          <span className="muted">正在加载图片…</span>
+          <span className="muted">{failedPath === path ? '无法打开图片' : '正在加载图片…'}</span>
         )}
-        {images.length > 1 && (
+        {canNavigate && (
           <button
             type="button"
             className="chat-lightbox-nav next"
@@ -350,143 +348,201 @@ function ChatImagePreviewDialog({
   )
 }
 
-export function ChatRefStrip({
+type ReferenceDrag = {
+  path: string
+  pointerId: number
+  startX: number
+  startY: number
+  active: boolean
+}
+
+const CANVAS_NODE_KEYS = ['Enter', ' ', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']
+
+function ReferenceHoverPreview({ path, anchor }: { path: string; anchor: HTMLElement }) {
+  const preview = useWorkbench(state => state.canvasPreviewCache[path])
+  if (!preview) return null
+
+  const rect = anchor.getBoundingClientRect()
+  const margin = 8
+  const gap = 12
+  const availableAbove = rect.top - gap - margin
+  const availableBelow = window.innerHeight - rect.bottom - gap - margin
+  const limit = Math.min(370, window.innerWidth - 2 * margin, Math.max(availableAbove, availableBelow))
+  if (limit <= 0) return null
+  const aspect = preview.width && preview.height ? preview.width / preview.height : 1
+  const width = Math.min(limit, limit * aspect)
+  const height = Math.min(limit, limit / aspect)
+  const left = Math.min(window.innerWidth - width - margin, Math.max(margin, (rect.left + rect.right - width) / 2))
+  const top = availableAbove >= height ? rect.top - height - gap : rect.bottom + gap
+
+  return createPortal(
+    <img className="canvas-reference-hover-preview" src={preview.url} alt="" aria-hidden="true" draggable={false}
+      style={{ left, top, width, height }} />,
+    document.body,
+  )
+}
+
+export function CanvasReferenceStrip({
   images,
+  variant = 'chat',
   onReorder,
   onRemove,
 }: {
   images: string[]
-  onReorder: (nextOrder: string[]) => void
-  onRemove: (path: string) => void
+  variant?: 'chat' | 'paint'
+  onReorder?: (nextOrder: string[]) => void
+  onRemove?: (path: string) => void
 }) {
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
-  const [dragState, setDragState] = useState<{
-    fromIndex: number
-    overIndex: number
-    x: number
-    y: number
-    path: string
-  } | null>(null)
-  const suppressClickRef = useRef(false)
+  const [previewPath, setPreviewPath] = useState<string>()
+  const [hovered, setHovered] = useState<{ path: string; anchor: HTMLElement }>()
+  const [dragState, setDragState] = useState<{ path: string; target?: number; x: number; y: number }>()
+  const [announcement, setAnnouncement] = useState('')
   const stripRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<ReferenceDrag>(null)
+  const suppressClick = useRef(false)
+  const restoreFocus = useRef<HTMLButtonElement>(null)
+  const hoverTimer = useRef<number>(undefined)
+  const canReorder = !!onReorder && images.length > 1
+  const previewIndex = previewPath === undefined ? -1 : images.indexOf(previewPath)
 
-  const handleThumbPointerDown = (event: ReactPointerEvent<HTMLDivElement>, index: number, path: string) => {
-    if (event.button !== 0) return
-    if ((event.target as HTMLElement).closest('button')) return
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
+  useLayoutEffect(() => {
+    restoreFocus.current?.focus({ preventScroll: true })
+    restoreFocus.current = null
+  }, [images])
+
+  function hideHover() {
+    window.clearTimeout(hoverTimer.current)
+    setHovered(undefined)
+  }
+
+  function showHover(event: ReactPointerEvent<HTMLDivElement>, path: string) {
+    if (variant !== 'paint' || event.pointerType === 'touch' || dragRef.current || previewIndex >= 0) return
+    const anchor = event.currentTarget
+    hoverTimer.current = window.setTimeout(() => setHovered({ path, anchor }), 180)
+  }
+
+  function targetAt(x: number, y: number): number | undefined {
+    const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-reference-index]')
+    if (hit && stripRef.current?.contains(hit)) return Number(hit.dataset.referenceIndex)
+  }
+
+  function reorder(from: number, to: number) {
+    if (!onReorder || from < 0 || to < 0 || to >= images.length || from === to) return
+    onReorder(moveReferenceImage(images, from, to))
+    setAnnouncement(`${fileName(images[from])}已移至图${to + 1}`)
+  }
+
+  function startDrag(event: ReactPointerEvent<HTMLButtonElement>, path: string) {
+    if (!event.isPrimary || event.button !== 0) return
     event.stopPropagation()
-    const startX = event.clientX
-    const startY = event.clientY
-    let activated = false
-    let latestOver = index
+    suppressClick.current = false
+    if (!canReorder || dragRef.current) return
+    dragRef.current = { path, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, active: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
 
-    const onMove = (moveEvent: PointerEvent) => {
-      const dx = moveEvent.clientX - startX
-      const dy = moveEvent.clientY - startY
-      if (!activated && Math.hypot(dx, dy) < 5) return
-      activated = true
-      suppressClickRef.current = true
-      const hit = document
-        .elementsFromPoint(moveEvent.clientX, moveEvent.clientY)
-        .find((el) => el instanceof HTMLElement && el.dataset.chatRefIndex !== undefined && stripRef.current?.contains(el)) as
-        | HTMLElement
-        | undefined
-      if (hit?.dataset.chatRefIndex !== undefined) {
-        const parsed = Number(hit.dataset.chatRefIndex)
-        if (Number.isInteger(parsed)) latestOver = parsed
-      }
-      setDragState({
-        fromIndex: index,
-        overIndex: latestOver,
-        x: Math.max(8, Math.min(window.innerWidth - 68, moveEvent.clientX - 28)),
-        y: Math.max(8, Math.min(window.innerHeight - 68, moveEvent.clientY - 28)),
-        path,
-      })
+  function moveDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return
+    if (!drag.active) {
+      drag.active = true
+      suppressClick.current = true
+      hideHover()
     }
+    setDragState({
+      path: drag.path,
+      target: targetAt(event.clientX, event.clientY),
+      x: Math.max(8, Math.min(window.innerWidth - 64, event.clientX - 28)),
+      y: Math.max(8, Math.min(window.innerHeight - 64, event.clientY - 28)),
+    })
+  }
 
-    const onEnd = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onEnd)
-      window.removeEventListener('pointercancel', onEnd)
-      setDragState(null)
-      if (activated) {
-        if (latestOver !== index) {
-          onReorder(reorderChatImages(images, index, latestOver))
-        }
-        window.setTimeout(() => {
-          suppressClickRef.current = false
-        }, 0)
-      }
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onEnd)
-    window.addEventListener('pointercancel', onEnd)
+  function finishDrag(event: ReactPointerEvent<HTMLButtonElement>, drop: boolean) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    setDragState(undefined)
+    if (!drag.active || !drop) return
+    const target = targetAt(event.clientX, event.clientY)
+    if (target !== undefined) reorder(images.indexOf(drag.path), target)
   }
 
   return (
     <>
-      <div
-        ref={stripRef}
-        className="chat-ref-strip nodrag"
-        aria-label={`参考图序列（共 ${images.length} 张，拖动可调整图序，单击预览）`}
-      >
-        {images.map((path, idx) => {
-          const isSource = dragState?.fromIndex === idx
-          const isDropTarget = dragState !== null && dragState.overIndex === idx && dragState.fromIndex !== idx
+      <div ref={stripRef} className={`canvas-reference-strip canvas-reference-strip--${variant} nodrag`}
+        role="group" aria-label="参考图" onKeyDown={event => {
+          if (CANVAS_NODE_KEYS.includes(event.key)) event.stopPropagation()
+        }}>
+        {images.map((path, index) => {
+          const source = dragState?.path === path
+          const target = dragState?.target === index && !source
+          const label = `图${index + 1}`
           return (
-            <div
-              key={path}
-              data-chat-ref-index={idx}
-              className={`chat-ref-thumb${isSource ? ' is-dragging' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
-              title={`图${idx + 1}：${fileBaseName(path)}（单击查看大图，拖动调整顺序）`}
-              onPointerDown={(e) => handleThumbPointerDown(e, idx, path)}
-              onClick={(e) => {
-                if ((e.target as HTMLElement).closest('button')) return
-                if (suppressClickRef.current) {
-                  suppressClickRef.current = false
-                  return
-                }
-                setPreviewIndex(idx)
-              }}
-            >
-              <NodeImage path={path} label={`图${idx + 1}`} />
-              <span className="chat-ref-badge" aria-hidden="true">图{idx + 1}</span>
-              <button
-                type="button"
-                className="chat-ref-remove nodrag"
-                aria-label={`移除图${idx + 1}`}
-                title={`移除图${idx + 1}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onRemove(path)
+            <div key={path} data-reference-index={index}
+              className={`canvas-reference-thumb${source ? ' is-dragging' : ''}${target ? ' is-drop-target' : ''}`}
+              onPointerEnter={event => showHover(event, path)} onPointerLeave={hideHover}>
+              <button type="button" className={`canvas-reference-open${canReorder ? ' is-sortable' : ''}`}
+                aria-label={`预览${label} ${fileName(path)}`}
+                aria-haspopup="dialog"
+                aria-keyshortcuts={canReorder ? 'Alt+ArrowLeft Alt+ArrowRight' : undefined}
+                onPointerDown={event => startDrag(event, path)} onPointerMove={moveDrag}
+                onPointerUp={event => finishDrag(event, true)}
+                onPointerCancel={event => finishDrag(event, false)}
+                onLostPointerCapture={event => finishDrag(event, false)}
+                onKeyDown={event => {
+                  if (event.key === 'Escape' && (dragRef.current || hovered)) {
+                    const drag = dragRef.current
+                    if (drag && event.currentTarget.hasPointerCapture(drag.pointerId)) {
+                      event.currentTarget.releasePointerCapture(drag.pointerId)
+                    }
+                    dragRef.current = null
+                    setDragState(undefined)
+                    hideHover()
+                    return
+                  }
+                  if (!canReorder || !event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+                  event.preventDefault()
+                  const to = index + (event.key === 'ArrowLeft' ? -1 : 1)
+                  if (to < 0 || to >= images.length) return
+                  hideHover()
+                  restoreFocus.current = event.currentTarget
+                  reorder(index, to)
                 }}
-              >
-                ×
+                onClick={event => {
+                  event.stopPropagation()
+                  if (suppressClick.current && event.detail !== 0) return
+                  hideHover()
+                  setPreviewPath(path)
+                }}>
+                <NodeImage path={path} label="" />
+                <span className="chat-ref-badge" aria-hidden="true">{label}</span>
               </button>
+              {onRemove && (
+                <button type="button" className="canvas-reference-remove"
+                  aria-label={`移除${label}`} title={`移除${label}`} onClick={event => {
+                    event.stopPropagation()
+                    hideHover()
+                    onRemove(path)
+                  }}>×</button>
+              )}
             </div>
           )
         })}
+        <span className="canvas-reference-announcement" role="status">{announcement}</span>
       </div>
-
-      {dragState &&
-        createPortal(
-          <div
-            className="chat-ref-drag-ghost"
-            style={{ left: dragState.x, top: dragState.y } as CSSProperties}
-            aria-hidden="true"
-          >
-            <NodeImage path={dragState.path} label={`图${dragState.fromIndex + 1}`} />
-            <span className="chat-ref-badge">图{dragState.fromIndex + 1}</span>
-          </div>,
-          document.body,
-        )}
-
-      <ChatImagePreviewDialog
-        images={images}
-        index={previewIndex}
-        onIndexChange={setPreviewIndex}
-        onClose={() => setPreviewIndex(null)}
-      />
+      {hovered && previewIndex < 0 && !dragState && images.includes(hovered.path) &&
+        <ReferenceHoverPreview path={hovered.path} anchor={hovered.anchor} />}
+      {dragState && createPortal(
+        <div className="chat-ref-drag-ghost" style={{ left: dragState.x, top: dragState.y }} aria-hidden="true">
+          <NodeImage path={dragState.path} label="" />
+          <span className="chat-ref-badge">图{images.indexOf(dragState.path) + 1}</span>
+        </div>,
+        document.body,
+      )}
+      <ReferenceImagePreviewDialog images={images} index={previewIndex} variant={variant}
+        onIndexChange={index => setPreviewPath(images[index])} onClose={() => setPreviewPath(undefined)} />
     </>
   )
 }

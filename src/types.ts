@@ -52,16 +52,20 @@ export interface DiscoveredModel {
 
 export type ImageOutputFormat = 'transparent_png' | 'layered_svg'
 
+export type CanvasRegion = { x: number; y: number; width: number; height: number }
+export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
+
 export interface TaskParams {
   size?: string
   n?: number
   quality?: 'auto' | 'low' | 'medium' | 'high'
+  concurrentBatch?: boolean
   outputFormat?: ImageOutputFormat
   canvasExpansion?: {
     margins: { left: number; right: number; top: number; bottom: number }
     resolution?: number
   }
-  canvasSmartEdit?: { regions: Array<{ x: number; y: number; width: number; height: number }> }
+  canvasSmartEdit?: { regions: CanvasRegion[]; strokes?: CanvasMaskStroke[]; transparentLayer?: boolean; resolution?: '1K' | '2K' | '4K' }
 }
 
 export interface Task {

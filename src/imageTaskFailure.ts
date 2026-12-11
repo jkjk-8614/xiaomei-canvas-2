@@ -30,6 +30,9 @@ export function imageTaskFailureReason(error?: string | null): string {
   if (/\b(?:insufficient[_ ](?:quota|balance|credits)|quota exceeded|out of credits)\b/i.test(detail)) {
     return '平台余额或额度不足，请检查账户用量。'
   }
+  if (http?.[1] === '403' && /direct language-model API access is not enabled/i.test(detail)) {
+    return '平台未向当前账号开放此接口。请在 API 设置检查生图密钥和模型权限，或切换可用的生图模型（HTTP 403）。'
+  }
   if (http) {
     const code = http[1]
     const reason = HTTP_FAILURES[code] ?? (Number(code) >= 500

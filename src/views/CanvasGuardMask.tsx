@@ -89,9 +89,10 @@ export function CanvasGuardSurface({ path, strokes, onChange, inline, erase, con
   </div>
 }
 
-export function CanvasMaskOverlay({ width, height, brushDiameter, erase, rectangle, color, strokes, onChange, label }: {
+export function CanvasMaskOverlay({ width, height, brushDiameter, erase, rectangle, color, strokes, onChange, label, className, editable = true }: {
   width: number; height: number; brushDiameter: number; erase: boolean; rectangle?: boolean; color: string
   strokes: CanvasMaskStroke[]; onChange: (strokes: CanvasMaskStroke[]) => void; label: string
+  className?: string; editable?: boolean
 }) {
   const overlay = useRef<HTMLCanvasElement>(null)
   const current = useRef<{ pointer: number; stroke: CanvasMaskStroke } | null>(null)
@@ -114,9 +115,9 @@ export function CanvasMaskOverlay({ width, height, brushDiameter, erase, rectang
       y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)) }
   }
 
-  return <canvas ref={overlay} width={width} height={height} aria-label={label}
+  return <canvas ref={overlay} width={width} height={height} className={className} aria-label={editable ? label : undefined} aria-hidden={!editable}
     onPointerDown={event => {
-      if (event.button !== 0 || current.current || pointCount >= 8192) return
+      if (!editable || event.button !== 0 || current.current || pointCount >= 8192) return
       const stroke = { erase, size: brushDiameter, points: [pointAt(event)] }
       current.current = { pointer: event.pointerId, stroke }
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -125,7 +126,7 @@ export function CanvasMaskOverlay({ width, height, brushDiameter, erase, rectang
     }}
     onPointerMove={event => {
       const active = current.current
-      if (!active || active.pointer !== event.pointerId || pointCount + active.stroke.points.length >= 8192) return
+      if (!editable || !active || active.pointer !== event.pointerId || pointCount + active.stroke.points.length >= 8192) return
       const point = pointAt(event)
       const context = event.currentTarget.getContext('2d')
       if (rectangle) {
@@ -153,6 +154,11 @@ export function CanvasMaskOverlay({ width, height, brushDiameter, erase, rectang
       const active = current.current
       if (!active || active.pointer !== event.pointerId) return
       current.current = null
+      if (!editable) {
+        const context = event.currentTarget.getContext('2d')
+        if (context) redraw(context)
+        return
+      }
       if (rectangle) {
         const region = active.stroke.region
         if (!region || region.width * width < 2 || region.height * height < 2) {

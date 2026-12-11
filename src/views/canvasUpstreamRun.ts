@@ -61,7 +61,7 @@ export function nodeDisplayName(node: Node): string {
   return '上游节点'
 }
 
-import { resolveOrderedChatImages } from './canvasChatUtils'
+import { resolveOrderedReferenceImages } from './canvasReferenceImages'
 
 export function chatNodeInputSignature(
   data: Record<string, unknown>,
@@ -84,7 +84,7 @@ export function chatNodeInputSignature(
     temperature: typeof data.temperature === 'number' ? data.temperature : null,
     maxTokens: typeof data.maxTokens === 'number' ? data.maxTokens : null,
     promptParts,
-    imagePaths: resolveOrderedChatImages(imagePaths, refs, order, excluded),
+    imagePaths: resolveOrderedReferenceImages(imagePaths, refs, order, excluded),
     files,
   })
 }

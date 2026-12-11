@@ -14,11 +14,11 @@ export interface PaintProgressState {
   elapsedSec: number
   elapsedLabel: string
   label: string
-  ariaText: string
   taskId?: string
 }
 
 function formatElapsedLabel(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor(seconds / 60) % 60
   const parts = hours > 0 ? [hours, minutes, seconds % 60] : [minutes, seconds % 60]
@@ -34,9 +34,8 @@ export function computePaintProgress(
     return {
       phase: 'submitting',
       elapsedSec: 0,
-      elapsedLabel: '00:00',
+      elapsedLabel: '0s',
       label: '',
-      ariaText: '',
     }
   }
 
@@ -54,7 +53,7 @@ export function computePaintProgress(
     taskId = input.task.id
   } else if (input.task?.status === 'running') {
     phase = 'running'
-    label = '生成中'
+    label = '生成中 · 等待结果'
     taskStartSec = input.task.startedAt
     taskId = input.task.id
   }
@@ -63,13 +62,11 @@ export function computePaintProgress(
   const anchorMs = taskStartSec == null ? localStartMs : taskStartSec * 1000
   const elapsedSec = Math.max(0, Math.floor((clock.nowMs - anchorMs) / 1000))
   const elapsedLabel = formatElapsedLabel(elapsedSec)
-  const waiting = phase === 'upstream' || phase === 'queued'
   return {
     phase,
     elapsedSec,
     elapsedLabel,
     label,
-    ariaText: `${label}，${waiting ? '已等待' : '已用'} ${elapsedLabel}`,
     taskId,
   }
 }

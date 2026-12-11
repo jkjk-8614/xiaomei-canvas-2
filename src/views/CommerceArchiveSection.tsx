@@ -159,6 +159,7 @@ export function CommerceArchiveSection({
   const reviewCount = structuredReviews.length
   const qaCount = structuredQa.length
   const reviewTotalHint = snap?.reviewTotalHint ?? null
+  const reviewTotalLabel = snap?.reviewTotalLabel?.trim()
   const qaTotalHint = snap?.qaTotalHint ?? null
 
   const infoReady = Boolean(
@@ -454,6 +455,11 @@ export function CommerceArchiveSection({
         : structuredQa
 
       const countNow = kind === 'reviews' ? nextReviews.length : nextQa.length
+      const noNewFeedback = Boolean(jdKey) && (
+        kind === 'reviews'
+          ? JSON.stringify(nextReviews) === JSON.stringify(structuredReviews)
+          : JSON.stringify(nextQa) === JSON.stringify(structuredQa)
+      )
 
       if (!(jdKey && countNow === 0)) {
         onUpdateTab((curr) => {
@@ -498,8 +504,12 @@ export function CommerceArchiveSection({
 
       if (countNow > 0) {
         pushToast({
-          title: res.stopped ? `已停止采集${label}，保留 ${countNow} 条` : `已深度采集${label} ${countNow} 条`,
-          body: '已为你打开结构化浏览窗口，支持筛选、导出 Excel CSV 与一键诊断',
+          title: res.stopped
+            ? `已停止采集${label}，保留 ${countNow} 条`
+            : noNewFeedback
+              ? `本次没有新增${label}，保留 ${countNow} 条`
+              : `已深度采集${label} ${countNow} 条`,
+          body: noNewFeedback ? '可在档案中继续查看和筛选。' : '已为你打开结构化浏览窗口，支持筛选、导出 Excel CSV 与一键诊断',
           tone: 'success',
         })
         openFeedbackModal(kind)
@@ -619,13 +629,17 @@ export function CommerceArchiveSection({
 
   const reviewSubLabel = collectingKind === 'reviews'
     ? '深度采集中…'
-    : reviewCount > 0
-      ? reviewTotalHint && reviewTotalHint > reviewCount
-        ? `已采集 ${reviewCount} / ${reviewTotalHint} 条`
-        : `已采集 ${reviewCount} 条`
-      : reviewTotalHint
-        ? `约 ${reviewTotalHint} 条 · 点采集`
-        : '点击采集正文'
+    : reviewTotalLabel
+      ? reviewCount > 0
+        ? `已采集 ${reviewCount} 条 · 页面 ${reviewTotalLabel}`
+        : `页面 ${reviewTotalLabel} 条 · 点击采集`
+      : reviewCount > 0
+        ? reviewTotalHint && reviewTotalHint > reviewCount
+          ? `已采集 ${reviewCount} / ${reviewTotalHint} 条`
+          : `已采集 ${reviewCount} 条`
+        : reviewTotalHint
+          ? `约 ${reviewTotalHint} 条 · 点采集`
+          : '点击采集正文'
 
   const qaSubLabel = collectingKind === 'qa'
     ? '深度采集中…'
@@ -1385,6 +1399,7 @@ export function CommerceArchiveSection({
         reviews={structuredReviews}
         qa={structuredQa}
         totalHint={feedbackModalKind === 'qa' ? qaTotalHint : reviewTotalHint}
+        totalLabel={feedbackModalKind === 'reviews' ? reviewTotalLabel : undefined}
         canvases={canvases}
         selectedCanvasId={selectedCanvasId}
         onSelectCanvasId={handleSelectCanvasId}

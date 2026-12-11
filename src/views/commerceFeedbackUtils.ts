@@ -54,18 +54,30 @@ export function mergeStructuredReviews(
 ): CommerceReviewItem[] {
   const out: CommerceReviewItem[] = []
   const byKey = new Map<string, number>()
+  const isJdPreview = (item: CommerceReviewItem) => item.author === '京东买家' && !item.date.trim()
 
   function upsert(item: CommerceReviewItem) {
     const content = item.content.trim()
     if (!content && item.images.length === 0) return
-    const key = `${item.date.trim()}|${content.slice(0, 80)}`
-    const hit = byKey.get(key)
-    if (hit !== undefined) {
+    const snippet = content.slice(0, 80)
+    const key = `${item.date.trim()}|${snippet}`
+    const hit = byKey.get(key) ?? (snippet ? out.findIndex(
+      (prev) => (isJdPreview(prev) || isJdPreview(item)) && prev.content.slice(0, 80) === snippet,
+    ) : -1)
+    if (hit >= 0) {
       const prev = out[hit]
       const mergedImages = Array.from(new Set([...prev.images, ...item.images].filter(Boolean))).slice(0, 9)
+      const enrichPreview = isJdPreview(prev) && !isJdPreview(item)
+      if (enrichPreview) {
+        byKey.delete(`|${snippet}`)
+        byKey.set(key, hit)
+      }
       out[hit] = {
         ...prev,
-        author: prev.author === '匿名买家' && item.author.trim() ? item.author.trim() : prev.author,
+        id: enrichPreview ? item.id || prev.id : prev.id,
+        author: (enrichPreview || prev.author === '匿名买家') && item.author.trim() ? item.author.trim() : prev.author,
+        date: enrichPreview ? item.date.trim() : prev.date,
+        content: enrichPreview ? content : prev.content,
         vipTag: prev.vipTag || item.vipTag.trim(),
         sku: prev.sku || item.sku.trim(),
         rating: prev.rating || item.rating.trim(),

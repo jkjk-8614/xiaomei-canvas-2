@@ -79,6 +79,7 @@ export interface CanvasImagePreview {
   url: string
   width?: number
   height?: number
+  fileSizeBytes?: number
 }
 
 interface WorkbenchStore {
@@ -200,20 +201,20 @@ let activeAssetScan: Promise<void> | undefined
 const inFlightImageUrls = new Map<string, Promise<void>>()
 const inFlightCanvasPreviews = new Map<string, Promise<void>>()
 
-function dataUrlToBlobUrl(dataUrl: string): string {
-  if (!dataUrl.startsWith('data:') || typeof URL.createObjectURL !== 'function') return dataUrl
+function decodePreviewDataUrl(dataUrl: string): { url: string; bytes?: number } {
+  if (!dataUrl.startsWith('data:') || typeof URL.createObjectURL !== 'function') return { url: dataUrl }
   const comma = dataUrl.indexOf(',')
-  if (comma < 0) return dataUrl
+  if (comma < 0) return { url: dataUrl }
   const header = dataUrl.slice(5, comma)
-  if (!header.includes(';base64')) return dataUrl
+  if (!header.includes(';base64')) return { url: dataUrl }
   try {
     const mime = header.split(';')[0] || 'image/jpeg'
     const binary = atob(dataUrl.slice(comma + 1))
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-    return URL.createObjectURL(new Blob([bytes], { type: mime }))
+    return { url: URL.createObjectURL(new Blob([bytes], { type: mime })), bytes: bytes.length }
   } catch {
-    return dataUrl
+    return { url: dataUrl }
   }
 }
 
@@ -704,11 +705,11 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     const task = (async () => {
       try {
         const preview = kind === 'video' ? await api.readCanvasVideoPoster(path) : await api.readCanvasImagePreview(path, 1200)
-        const url = dataUrlToBlobUrl(preview.dataUrl)
+        const { url } = decodePreviewDataUrl(preview.dataUrl)
         set((state) => (state.canvasPreviewCache[path] ? state : {
           canvasPreviewCache: {
             ...state.canvasPreviewCache,
-            [path]: { url, width: preview.width, height: preview.height },
+            [path]: { url, width: preview.width, height: preview.height, fileSizeBytes: preview.fileSizeBytes },
           },
         }))
       } catch {
@@ -716,11 +717,11 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
         try {
           const cached = get().imageCache[path]
           const dataUrl = cached ?? await api.readImageDataUrl(path)
-          const url = dataUrlToBlobUrl(dataUrl)
+          const { url, bytes } = decodePreviewDataUrl(dataUrl)
           set((state) => (state.canvasPreviewCache[path] ? state : {
             canvasPreviewCache: {
               ...state.canvasPreviewCache,
-              [path]: { url },
+              [path]: { url, fileSizeBytes: bytes },
             },
           }))
         } catch {

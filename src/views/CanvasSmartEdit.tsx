@@ -1,27 +1,23 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import type { CanvasRegion } from '../api'
+import type { CanvasMaskStroke, CanvasRegion } from '../api'
 import { IconCheck, IconImageTool, IconX } from '../components/NavIcons'
-import { canvasImageEditProviders, imageModelsForProvider, supportsImageTasks } from '../providerCapabilities'
+import { canvasImageEditProviders } from '../providerCapabilities'
 import { useWorkbench } from '../store'
+import { CanvasMaskOverlay } from './CanvasGuardMask'
 import { NodeError } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
+import { pickDefaultImageModel, smartEditDimensions, type PaintInputSize, type SmartEditResolution } from './canvasPaintParams'
 import './CanvasSmartEdit.css'
 
 type Point = { x: number; y: number }
 type EditRegion = { box: CanvasRegion; text: string }
 type Selection = EditRegion & { index: number }
-const resolutions = { auto: '自动', '1k': '1K', '2k': '2K', '4k': '4K', source: '原图尺寸' } as const
-type Resolution = keyof typeof resolutions
+type SelectionDraft = { regions: EditRegion[]; strokes: CanvasMaskStroke[] }
+const resolutions: Record<SmartEditResolution, string> = { auto: '自动', '1K': '1K', '2K': '2K', '4K': '4K', source: '原图尺寸' }
 
-export type SmartEdit = { providerId: string; model: string; prompt: string; size: string; aspectRatio: number; mask?: CanvasRegion[] }
-
-function sizeForEdit(resolution: Resolution, { width, height }: { width: number; height: number }) {
-  if (resolution === 'auto') return 'auto'
-  if (resolution === 'source') return `${width}x${height}`
-  const longEdge = { '1k': 1024, '2k': 2048, '4k': 3840 }[resolution]
-  const scale = Math.min(longEdge / Math.max(width, height), Math.sqrt(8_294_400 / (width * height)))
-  const snap = (value: number) => Math.max(16, Math.floor(value * scale / 16) * 16)
-  return `${snap(width)}x${snap(height)}`
+export type SmartEdit = {
+  providerId: string; model: string; prompt: string; size: string; sourceSize: PaintInputSize; resolution: SmartEditResolution
+  mask?: CanvasRegion[]; strokes?: CanvasMaskStroke[]
 }
 
 function selectionBox(start: Point, end: Point): CanvasRegion {
@@ -32,28 +28,26 @@ function displayBox(box: CanvasRegion) {
   return { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }
 }
 
-export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
-  path: string; preferred?: { providerId?: string; model?: string }
+export function CanvasSmartEdit({ path, sourceUrl, documentFill = false, preferred, onClose, onSubmit }: {
+  path?: string; sourceUrl?: string; documentFill?: boolean; preferred?: { providerId?: string; model?: string }
   onClose: () => void; onSubmit: (options: SmartEdit) => Promise<void>
 }) {
-  const imageUrl = useWorkbench(state => state.imageCache[path])
+  const imageUrl = useWorkbench(state => sourceUrl ?? (path ? state.imageCache[path] : undefined))
   const ensureImage = useWorkbench(state => state.ensureImageUrl)
   const allProviders = useWorkbench(state => state.providers)
-  const available = canvasImageEditProviders(allProviders)
-  const configured = [
-    ...available,
-    ...allProviders
-      .filter(p => supportsImageTasks(p) && p.transport === 'dreamina')
-      .map(p => ({ ...p, models: imageModelsForProvider(p) }))
-      .filter(p => p.models.length > 0),
-  ]
   const [globalPrompt, setGlobalPrompt] = useState('')
-  const [resolution, setResolution] = useState<Resolution>('4k')
-  const [choice, setChoice] = useState<string>()
-  const [regions, setRegions] = useState<EditRegion[]>([])
+  const [resolution, setResolution] = useState<SmartEditResolution>('4K')
+  const [choice, setChoice] = useState<{ providerId: string; model?: string }>()
+  const [{ draft, history }, setSelections] = useState<{ draft: SelectionDraft; history: SelectionDraft[] }>({
+    draft: { regions: [], strokes: [] }, history: [],
+  })
+  const { regions, strokes } = draft
+  const [tool, setTool] = useState<'box' | 'brush'>('box')
+  const [brushSize, setBrushSize] = useState(6)
+  const [brushPrompt, setBrushPrompt] = useState('')
   const [active, setActive] = useState<Selection>()
   const [preview, setPreview] = useState<CanvasRegion>()
-  const [dimensions, setDimensions] = useState<{ width: number; height: number }>()
+  const [dimensions, setDimensions] = useState<PaintInputSize>()
   const [viewport, setViewport] = useState({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight })
   const [loadFailed, setLoadFailed] = useState(false)
   const [validation, setValidation] = useState('')
@@ -61,21 +55,37 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   const stage = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLButtonElement>(null)
+  const brushTool = useRef<HTMLButtonElement>(null)
+  const brushInput = useRef<HTMLTextAreaElement>(null)
   const areaInput = useRef<HTMLTextAreaElement>(null)
   const editForm = useRef<HTMLElement>(null)
   const gesture = useRef<{ id: number; point: Point } | undefined>(undefined)
   const regionLabel = useId()
   const action = useNodeAction()
 
-  const options = (regions.length && !globalPrompt.trim() ? available : configured).flatMap(provider => provider.models.map(model => ({
-    providerId: provider.id, name: provider.name, model, key: JSON.stringify([provider.id, model]),
-  })))
-  const selected = options.find(option => option.key === choice)
-    ?? options.find(option => option.providerId === preferred?.providerId && option.model === preferred?.model) ?? options[0]
+  const hasSelection = Boolean(regions.length || strokes.length)
+  const localOnly = documentFill || Boolean(strokes.length) || (hasSelection && !globalPrompt.trim())
+  const brushing = tool === 'brush'
+  const pointLimitReached = strokes.reduce((total, stroke) => total + stroke.points.length, 0) >= 8192
+  const previewScale = dimensions ? Math.min(1, 1024 / Math.max(dimensions.width, dimensions.height)) : 1
+  const brushPixels = dimensions ? Math.max(1, Math.round(Math.min(dimensions.width, dimensions.height) * brushSize / 100)) : 0
+  const editProviders = canvasImageEditProviders(allProviders, { includeDreamina: !localOnly })
+  const preferredProvider = editProviders.find(provider => provider.id === preferred?.providerId)
+  const defaultProvider = documentFill && editProviders.length > 1
+    ? undefined
+    : editProviders.find(provider => provider.transport === 'http') ?? editProviders[0]
+  const selectedProvider = choice
+    ? editProviders.find(provider => provider.id === choice.providerId)
+    : preferredProvider ?? defaultProvider
+  const models = selectedProvider?.models ?? []
+  const savedModel = choice?.model ?? (selectedProvider === preferredProvider ? preferred?.model : undefined)
+  const selectedModel = selectedProvider ? pickDefaultImageModel(selectedProvider, savedModel) : ''
+  const cliEdit = selectedProvider?.transport === 'dreamina'
+  const outputResolution = documentFill ? 'source' : cliEdit && resolution === 'auto' ? '2K' : resolution
 
   useLayoutEffect(() => {
     const dialog = modal.current
-    const canvas = dialog?.closest('.canvas-fullscreen')
+    const canvas = dialog?.closest('.canvas-fullscreen, [data-smart-edit-host]')
     if (!dialog || !canvas) return
     const measure = () => {
       const { left, top, width, height } = canvas.getBoundingClientRect()
@@ -89,7 +99,7 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   }, [])
 
   useLayoutEffect(() => {
-    if (!imageUrl) void ensureImage(path).catch(() => setLoadFailed(true))
+    if (!imageUrl && path) void ensureImage(path).catch(() => setLoadFailed(true))
   }, [ensureImage, imageUrl, path])
 
   const editingIndex = active?.index
@@ -104,7 +114,20 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   function closeEditor() {
     setActive(undefined)
     setValidation('')
-    requestAnimationFrame(() => surface.current?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => (brushing ? brushTool : surface).current?.focus({ preventScroll: true }))
+  }
+
+  function updateSelection(change: Partial<SelectionDraft>) {
+    setSelections(({ draft, history }) => ({ draft: { ...draft, ...change }, history: [...history.slice(-49), draft] }))
+    setValidation('')
+  }
+
+  function undoSelection() {
+    setSelections(current => {
+      const previous = current.history.at(-1)
+      return previous ? { draft: previous, history: current.history.slice(0, -1) } : current
+    })
+    setValidation('')
   }
 
   function clearGesture() {
@@ -115,7 +138,7 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   const confirmRegion = () => {
     if (!active?.text.trim()) return
     const next = { box: active.box, text: active.text.trim() }
-    setRegions(current => active.index === current.length ? [...current, next] : current.map((item, i) => i === active.index ? next : item))
+    updateSelection({ regions: active.index === regions.length ? [...regions, next] : regions.map((item, i) => i === active.index ? next : item) })
     closeEditor()
   }
 
@@ -144,14 +167,19 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
   }, [activeBox, formWidth, viewport.width, viewport.height])
 
   function submit() {
-    if (!selected || !dimensions || action.busy) return
+    if (!selectedProvider || !selectedModel || !dimensions || action.busy) return
     if (active) {
       setValidation('请先确认当前区域的修改要求')
       areaInput.current?.focus()
       return
     }
-    if (!globalPrompt.trim() && !regions.length) {
-      setValidation('请填写整图修改要求或框选区域')
+    if (!hasSelection && (documentFill || !globalPrompt.trim())) {
+      setValidation(documentFill ? '请先框选或涂抹需要填充的区域' : '请选择要修改的区域，或填写整图修改要求')
+      return
+    }
+    if (strokes.length && !brushPrompt.trim()) {
+      setValidation('请填写画笔选区的修改要求')
+      brushInput.current?.focus()
       return
     }
     setValidation('')
@@ -161,36 +189,67 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
       const regionalPrompts = regions.map(({ box, text }, index) =>
         `区域 ${index + 1}（左 ${px(box.x, width)}，上 ${px(box.y, height)}，右 ${px(box.x + box.width, width)}，下 ${px(box.y + box.height, height)}）：${text}`)
       const prompt = [`按要求编辑输入图，原图尺寸 ${width} × ${height}。`, ...regionalPrompts,
-        globalPrompt.trim() && `整图要求：${globalPrompt.trim()}`, '保留其余内容和构图，输出完整图片。'].filter(Boolean).join('\n')
-      await onSubmit({ providerId: selected.providerId, model: selected.model, prompt, size: sizeForEdit(resolution, dimensions), aspectRatio: width / height,
-        mask: !globalPrompt.trim() && regions.length ? regions.map(region => region.box) : undefined })
+        strokes.length && `画笔选区要求：${brushPrompt.trim()}`,
+        globalPrompt.trim() && `${localOnly ? '补充选区要求' : '整图要求'}：${globalPrompt.trim()}`,
+        '保留其余内容和构图，输出完整图片。'].filter(Boolean).join('\n')
+      await onSubmit({ providerId: selectedProvider.id, model: selectedModel, prompt,
+        resolution: outputResolution, size: smartEditDimensions(outputResolution, dimensions).size, sourceSize: dimensions,
+        mask: localOnly && regions.length ? regions.map(region => region.box) : undefined,
+        strokes: localOnly && strokes.length ? strokes : undefined })
       modal.current?.close()
     })
   }
 
-  return <dialog ref={modal} className="canvas-smart-edit nodrag nopan nowheel" aria-label="智能改图"
+  const title = documentFill ? '创成式填充' : '智能改图'
+  const supplemental = documentFill || Boolean(strokes.length)
+
+  return <dialog ref={modal} className="canvas-smart-edit nodrag nopan nowheel" aria-label={title}
     style={{ left: viewport.left, top: viewport.top, width: viewport.width, height: viewport.height }}
     aria-busy={action.busy} onClose={onClose} onCancel={event => {
       if (action.busy || active) event.preventDefault()
       if (!action.busy && active) closeEditor()
-    }} onKeyDown={event => event.stopPropagation()}>
+    }} onKeyDown={event => {
+      event.stopPropagation()
+      if (action.busy || active || !history.length || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        undoSelection()
+      }
+    }}>
     <header className="smart-edit-top">
-      <div className="smart-edit-hint"><IconImageTool tool="repair" size={16} />拖动框选区域
-        <button type="button" aria-label="清空全部区域" title="清空全部区域" disabled={action.busy || (!regions.length && !active)}
-          onClick={() => { setRegions([]); closeEditor() }}><IconImageTool tool="eraser" size={14} /></button>
+      <div className="smart-edit-toolbar" role="group" aria-label="选区工具">
+        <button type="button" aria-pressed={!brushing} disabled={action.busy || Boolean(active)}
+          onClick={() => setTool('box')}><IconImageTool tool="repair" size={15} />框选</button>
+        <button type="button" ref={brushTool} aria-pressed={brushing} disabled={action.busy || Boolean(active)}
+          onClick={() => setTool('brush')}><IconImageTool tool="brush" size={15} />画笔</button>
+        {brushing && <label className="smart-edit-brush-size">笔刷
+          <input type="range" min={1} max={20} value={brushSize} disabled={!dimensions || action.busy || Boolean(active)}
+            aria-label="笔刷大小" aria-valuetext={`${brushPixels} 像素`} onChange={event => setBrushSize(event.target.valueAsNumber)} />
+          <span aria-hidden="true">{brushPixels || '—'} px</span>
+        </label>}
+        <button type="button" disabled={!history.length || action.busy || Boolean(active)} onClick={undoSelection}>撤销选区</button>
+        <button type="button" aria-label="清空选区" title="清空选区" disabled={action.busy || (!hasSelection && !active)}
+          onClick={() => { if (hasSelection) updateSelection({ regions: [], strokes: [] }); closeEditor() }}>
+          <IconImageTool tool="eraser" size={15} />
+        </button>
       </div>
-      <button type="button" autoFocus className="smart-edit-close" aria-label="关闭智能改图" disabled={action.busy}
+      <button type="button" autoFocus className="smart-edit-close" aria-label={`关闭${title}`} disabled={action.busy}
         onClick={() => modal.current?.close()}><IconX size={18} /></button>
     </header>
 
     <div ref={stage} className="smart-edit-stage">
-      {imageUrl && !loadFailed ? <div ref={image} className="smart-edit-image">
+      {imageUrl && !loadFailed ? <div ref={image} className={`smart-edit-image${brushing ? ' is-brushing' : ''}`}>
         <img src={imageUrl} alt="智能改图原图" draggable={false}
-          style={{ maxWidth: viewport.width * .88, maxHeight: Math.max(100, viewport.height - 300) }}
           onError={() => setLoadFailed(true)}
           onLoad={event => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
+        {dimensions && (brushing || strokes.length > 0) && <CanvasMaskOverlay
+          width={Math.max(1, Math.round(dimensions.width * previewScale))} height={Math.max(1, Math.round(dimensions.height * previewScale))}
+          className="smart-edit-mask" editable={brushing && !action.busy && !active} label="在原图涂抹要修改的区域"
+          brushDiameter={brushSize / 100} erase={false} color="#2c8dff" strokes={strokes}
+          onChange={next => updateSelection({ strokes: next })} />}
         <button type="button" ref={surface} className="smart-edit-surface" aria-label="在原图框选区域，按回车从中心添加"
-          disabled={action.busy || Boolean(active)} onClick={event => {
+          disabled={brushing || action.busy || Boolean(active)} onClick={event => {
             if (event.detail === 0) {
               setValidation('')
               setActive({ index: regions.length, box: { x: .2, y: .2, width: .6, height: .6 }, text: '' })
@@ -230,7 +289,10 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); confirmRegion() }
         }} />
       <div>
-        <button type="button" onClick={() => { setRegions(current => current.filter((_, index) => index !== active.index)); closeEditor() }}>删除区域</button>
+        <button type="button" onClick={() => {
+          if (active.index < regions.length) updateSelection({ regions: regions.filter((_, index) => index !== active.index) })
+          closeEditor()
+        }}>删除区域</button>
         <button type="button" className="smart-edit-confirm" aria-label="确认区域修改" onClick={confirmRegion}><IconCheck size={13} />确认</button>
       </div>
     </section>}
@@ -240,30 +302,49 @@ export function CanvasSmartEdit({ path, preferred, onClose, onSubmit }: {
         {regions.map((region, index) => <button type="button" key={index} disabled={Boolean(active) || action.busy}
           onClick={() => setActive({ ...region, index })}>区域 {index + 1} · {region.text}</button>)}
       </div>}
+      {!!strokes.length && <label className="smart-edit-brush-prompt">画笔选区要求
+        <textarea ref={brushInput} placeholder="例如：把涂抹的位置替换为金色边框" value={brushPrompt} disabled={action.busy}
+          onChange={event => { setBrushPrompt(event.target.value); setValidation('') }} />
+      </label>}
       <div className="smart-edit-prompt">
-        <textarea name="prompt" placeholder="补充整图修改要求（可选）" aria-label="整图修改要求" value={globalPrompt} disabled={action.busy}
+        <textarea name="prompt" placeholder={supplemental ? '补充选区要求（可选）' : '补充整图修改要求（可选）'}
+          aria-label={supplemental ? '补充选区要求' : '整图修改要求'} value={globalPrompt} disabled={action.busy}
           onChange={event => { setGlobalPrompt(event.target.value); setValidation('') }} />
-        <button type="submit" disabled={!selected || !dimensions || action.busy}>
-          <IconImageTool tool="diagonalArrow" size={13} />{action.busy ? '正在提交…' : '发送改图'}
+        <button type="submit" disabled={!selectedModel || !dimensions || action.busy}>
+          <IconImageTool tool="diagonalArrow" size={13} />{action.busy ? '正在提交…' : documentFill ? '生成填充' : '发送改图'}
         </button>
       </div>
       <div className="smart-edit-fields">
-        <label>模型<select name="model" aria-label="智能改图模型" title={selected?.name} value={selected?.key ?? ''}
-          disabled={!options.length || action.busy} onChange={event => setChoice(event.target.value)}>
-          {!options.length && <option value="">请选择支持图片编辑的模型</option>}
-          {options.map(option => <option key={option.key} title={option.name} value={option.key}>{option.model}</option>)}
-        </select></label>
-        <label>分辨率<select name="resolution" aria-label="智能改图分辨率" value={resolution} disabled={action.busy}
-          onChange={event => setResolution(event.target.value as Resolution)}>
-          {Object.entries(resolutions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
-        <span>输出 1 张</span>
+        <label>API 平台
+          <select name="provider" title={selectedProvider?.name} value={selectedProvider?.id ?? ''}
+            required disabled={!editProviders.length || action.busy}
+            onChange={event => setChoice({ providerId: event.target.value })}>
+            {!selectedProvider && <option value="" disabled>{editProviders.length ? '请选择 API 平台' : '请先配置图片编辑 API'}</option>}
+            {editProviders.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+          </select>
+        </label>
+        <label>模型
+          <select name="model" title={selectedModel} value={selectedModel}
+            required disabled={!selectedProvider || action.busy}
+            onChange={event => setChoice({ providerId: selectedProvider?.id ?? '', model: event.target.value })}>
+            {!selectedProvider && <option value="">请先选择 API 平台</option>}
+            {models.map(model => <option key={model} value={model}>{model}</option>)}
+          </select>
+        </label>
+        {documentFill ? <span>原图尺寸</span> : <label>分辨率<select name="resolution" aria-label="智能改图分辨率" value={outputResolution} disabled={action.busy}
+          onChange={event => setResolution(event.target.value as SmartEditResolution)}>
+          {Object.entries(resolutions).filter(([value]) => value !== 'auto' || !cliEdit)
+            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>}
+        <span>{documentFill ? '输出 1 层' : '输出 1 张'}</span>
       </div>
       <div className="smart-edit-feedback">
         <NodeError error={validation || action.error} />
-        {!validation && !action.error && <span role="status">{active ? '填写这一区域的修改要求，确认后可继续框选。'
-          : regions.length ? `已确认 ${regions.length} 条修改，可点击条目编辑，发送后统一生成。`
-            : '在图片上拖动框选区域，也可直接输入整图修改要求。'}</span>}
+        {!validation && !action.error && <span role="status">{active ? '填写这一区域的修改要求。'
+          : pointLimitReached ? '画笔笔迹已达上限，请撤销或清空选区。'
+            : hasSelection ? (localOnly ? '局部填充只应用到选区。' : '已填写整图要求，整张图都可能改变。')
+              : brushing ? '在图片上涂抹要修改的位置。' : documentFill ? '在图片上拖动框选需要填充的位置。'
+                : '在图片上拖动框选，也可直接填写整图要求。'}</span>}
       </div>
     </form>
   </dialog>

@@ -104,7 +104,7 @@ export function CanvasMagneticAddButton({
           type="button"
           className={`${buttonClassName} nodrag nopan`}
           aria-label={ariaLabel}
-          title={title}
+          title={title ?? '拖出连线，或单击添加下游节点'}
           onClick={onClick}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}

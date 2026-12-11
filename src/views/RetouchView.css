@@ -71,6 +71,14 @@ html[data-theme='dark'] .retouch-bridge-banner {
   cursor: pointer;
 }
 .retouch-save-btn:hover:not(:disabled) { background: #1f2430; }
+.retouch-fill-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  white-space: nowrap;
+}
 .retouch-save-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 html[data-theme='dark'] .retouch-save-btn {
   background: #edf1f6;
@@ -91,4 +99,20 @@ html[data-theme='dark'] .retouch-save-btn:hover:not(:disabled) { background: #ff
   width: 100%;
   height: 100%;
   border: 0;
+}
+
+.retouch-fill-placement {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+
+.retouch-fill-placement:focus-visible {
+  outline: 2px solid var(--desktop-accent, #4187f0);
+  outline-offset: -2px;
 }

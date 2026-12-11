@@ -2,7 +2,8 @@ import { imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProv
 import type { Provider, TaskParams } from '../types'
 
 type PaintResolutionTier = '1K' | '2K' | '4K' | '8K'
-export type PaintResolution = 'auto' | PaintResolutionTier | 'custom'
+export type PaintResolution = 'auto' | PaintResolutionTier | 'custom' | 'source'
+export type SmartEditResolution = Exclude<PaintResolution, '8K' | 'custom'>
 export type PaintRatioKey =
   | '1:1'
   | '2:3'
@@ -23,6 +24,7 @@ export interface PaintInputSize {
 
 export interface PaintParamFields {
   size?: string
+  smartEdit?: { sourceSize?: PaintInputSize }
   ratioLabel?: string
   quality?: TaskParams['quality']
   outputFormat?: TaskParams['outputFormat']
@@ -107,12 +109,12 @@ const NANO_BANANA_8K_SIZES = [
   [21, 9, 12244, 5248],
 ] as const
 
-export function paintCapabilities(provider?: Provider, modelName = '', allow8K = true) {
+export function paintCapabilities(provider?: Provider, modelName = '', allow8K = true, smartEdit = false) {
   const isDreamina = provider?.transport === 'dreamina'
   const lower = modelName.trim().toLowerCase()
   const isGptImage = /gpt-image|dall-e/i.test(lower)
   const isAutoModel = lower === 'auto' || lower === ''
-  const supportsAutoResolution = isGptImage && !isDreamina
+  const supportsAutoResolution = (isGptImage || smartEdit) && !isDreamina
   const supports8K = allow8K && (!provider || provider.transport === 'http')
     && isNanoBanana3ImageModel(modelName)
   // 仅 GPT Image / DALL-E / auto 模型显示生成质量分段（nano-banana / gemini / seedream / 即梦均不显示质量行）
@@ -166,6 +168,16 @@ function parseRatioTuple(
   return [1, 1]
 }
 
+export function smartEditDimensions(resolution: SmartEditResolution, { width, height }: PaintInputSize) {
+  if (resolution === 'auto') return { width, height, size: 'auto' }
+  if (resolution === 'source') return { width, height, size: `${width}x${height}` }
+  const longEdge = resolution === '4K' ? 3840 : resolution === '2K' ? 2048 : 1024
+  const scale = Math.min(longEdge / Math.max(width, height), Math.sqrt(8_294_400 / (width * height)))
+  const snap = (value: number) => Math.max(16, Math.floor(value * scale / 16) * 16)
+  const w = snap(width), h = snap(height)
+  return { width: w, height: h, size: `${w}x${h}` }
+}
+
 export function computePaintDimensions(
   resolution: PaintResolution,
   ratio: PaintRatioKey,
@@ -174,12 +186,19 @@ export function computePaintDimensions(
   ratioW: number,
   ratioH: number,
   inputSize?: PaintInputSize,
+  smartEdit = false,
 ): { width: number; height: number; size: string } {
   if (resolution === 'custom') {
     const w = clampInt(customWidth, 256, 4096, 2048)
     const h = clampInt(customHeight, 256, 4096, 2048)
     return { width: w, height: h, size: `${w}x${h}` }
   }
+
+  if (smartEdit && inputSize && resolution === 'source') return smartEditDimensions(resolution, inputSize)
+  if (smartEdit && ratio === 'match_input' && inputSize && resolution !== '8K') {
+    return smartEditDimensions(resolution, inputSize)
+  }
+  if (smartEdit && resolution === 'auto') return { width: 0, height: 0, size: 'auto' }
 
   const [rw, rh] = parseRatioTuple(ratio, ratioW, ratioH, inputSize)
   if (resolution === '8K') {
@@ -218,8 +237,9 @@ export function formatResolutionSubLabel(
   ratioW: number,
   ratioH: number,
   inputSize?: PaintInputSize,
+  smartEdit = false,
 ): string {
-  const dims = computePaintDimensions(tier, ratio, 2048, 2048, ratioW, ratioH, inputSize)
+  const dims = computePaintDimensions(tier, ratio, 2048, 2048, ratioW, ratioH, inputSize, smartEdit)
   return `${dims.width} × ${dims.height}`
 }
 
@@ -271,18 +291,19 @@ export function resolvePaintParams(
   inputSize?: PaintInputSize,
   allow8K = true,
 ): ResolvedPaintParams {
-  const caps = paintCapabilities(provider, modelName, allow8K)
+  const caps = paintCapabilities(provider, modelName, allow8K, Boolean(fields.smartEdit))
   const inferred = inferFromLegacySize(fields.size)
 
-  let resolution: PaintResolution = fields.paintResolution ?? inferred.resolution
+  let resolution: PaintResolution = fields.paintResolution ?? (fields.smartEdit && fields.size === 'auto' ? 'auto' : inferred.resolution)
   if (resolution === 'auto' && !caps.supportsAutoResolution) {
     resolution = '1K'
   }
   if (resolution === '8K' && !caps.supports8K) {
     resolution = '4K'
   }
+  if (resolution === 'source' && !fields.smartEdit) resolution = inferred.resolution
 
-  let ratio: PaintRatioKey = fields.paintRatio ?? inferred.ratio
+  let ratio: PaintRatioKey = fields.paintRatio ?? (fields.smartEdit ? 'match_input' : inferred.ratio)
   if (fields.ratioLabel === '适配输入' && !fields.paintRatio) {
     ratio = 'match_input'
   }
@@ -298,7 +319,8 @@ export function resolvePaintParams(
 
   const savedInputSize = inferred.ratioW && inferred.ratioH
     ? { width: inferred.ratioW, height: inferred.ratioH } : undefined
-  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH, inputSize ?? savedInputSize)
+  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH,
+    fields.smartEdit?.sourceSize ?? inputSize ?? savedInputSize, Boolean(fields.smartEdit))
   return {
     resolution,
     ratio,
@@ -319,6 +341,7 @@ export function formatPaintParamSummary(
   inputSize?: PaintInputSize,
 ): string {
   const qualityPart = supportsQuality ? ` · ${QUALITY_LABEL_MAP[resolved.quality]}` : ''
+  if (resolved.resolution === 'source') return `原图尺寸${qualityPart}`
   if (resolved.resolution === 'custom') {
     return `自定义 · ${resolved.width} × ${resolved.height}${qualityPart}`
   }
@@ -339,15 +362,16 @@ export function buildPaintParamPatch(
   next: Partial<ResolvedPaintParams>,
   current: ResolvedPaintParams,
   inputSize?: PaintInputSize,
+  smartEdit = false,
 ) {
   const resolution = next.resolution ?? current.resolution
-  const ratio = next.ratio ?? current.ratio
+  const ratio = smartEdit && (resolution === 'auto' || resolution === 'source') ? 'match_input' : next.ratio ?? current.ratio
   const customWidth = clampInt(next.customWidth ?? current.customWidth, 256, 4096, current.customWidth)
   const customHeight = clampInt(next.customHeight ?? current.customHeight, 256, 4096, current.customHeight)
   const ratioW = clampInt(next.ratioW ?? current.ratioW, 1, 99, current.ratioW)
   const ratioH = clampInt(next.ratioH ?? current.ratioH, 1, 99, current.ratioH)
   const quality = next.quality ?? current.quality
-  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH, inputSize)
+  const dims = computePaintDimensions(resolution, ratio, customWidth, customHeight, ratioW, ratioH, inputSize, smartEdit)
 
   const ratioLabel = resolution === 'custom'
     ? '自定义'

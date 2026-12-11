@@ -11,7 +11,7 @@ registerHooks({
   },
 })
 
-const { buildPaintParamPatch, newCanvasPaintDefaults, resolvePaintParams, saveCanvasPaintDefaults } =
+const { buildPaintParamPatch, newCanvasPaintDefaults, resolvePaintParams, saveCanvasPaintDefaults, smartEditDimensions } =
   await import('../src/views/canvasPaintParams.ts')
 
 const seedream = { id: 'test', transport: 'http', models: ['seedream-5.5'] }
@@ -80,4 +80,29 @@ test('new nodes use 1K square when the saved defaults cannot be read', t => {
     localStorage.set(key, value)
     assert.equal(newCanvasPaintDefaults(seedream).size, '1024x1024')
   }
+})
+
+test('smart edit keeps the input ratio and resolution in the result parameters', () => {
+  for (const [sourceSize, expected] of [
+    [{ width: 2070, height: 1553 }, '3312x2480'],
+    [{ width: 1553, height: 2070 }, '2480x3312'],
+  ]) {
+    const fields = { smartEdit: { sourceSize }, paintRatio: 'match_input', paintResolution: '4K' }
+    const resolved = resolvePaintParams(fields, banana, banana.models[0])
+    assert.equal(smartEditDimensions('4K', sourceSize).size, expected)
+    assert.equal(resolved.ratio, 'match_input')
+    assert.equal(resolved.size, expected)
+    assert.equal(buildPaintParamPatch({ resolution: '2K' }, resolved, sourceSize, true).size,
+      smartEditDimensions('2K', sourceSize).size)
+    assert.equal(buildPaintParamPatch({ resolution: 'auto', ratio: '1:1' }, resolved, sourceSize, true).size, 'auto')
+  }
+})
+
+test('smart edit recognizes legacy automatic sizes and preserves exact source dimensions', () => {
+  const sourceSize = { width: 6001, height: 3399 }
+  const fields = { smartEdit: { sourceSize }, size: 'auto' }
+  const automatic = resolvePaintParams(fields, banana, banana.models[0])
+  assert.equal(automatic.ratio, 'match_input')
+  assert.equal(automatic.size, 'auto')
+  assert.equal(resolvePaintParams({ ...fields, paintResolution: 'source' }, banana, banana.models[0]).size, '6001x3399')
 })

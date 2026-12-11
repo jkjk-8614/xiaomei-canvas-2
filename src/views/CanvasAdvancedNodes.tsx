@@ -25,6 +25,7 @@ import { CloneRunBadge, CloneRunDetails } from './CanvasCloneRun'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasReversePromptNode, type ReversePromptNodeData } from './CanvasReversePromptNode'
 import { CanvasVideoNode } from './CanvasVideoNode'
+import { formatChatElapsed } from './canvasChatUtils'
 import { canvasNodeMinimumSize } from './canvasGraph'
 import { planBatchLoop, type BatchLoopJob, type BatchLoopSettings, type BatchLoopTask, type RunBatchLoop,
   type SubmitBatchLoopTask } from './batchLoopPlan'
@@ -141,6 +142,8 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   giftNote?: string
   skuTemplatePath?: string
   batchOverviewOpen?: boolean
+  batchOverviewWidth?: number
+  batchOverviewHeight?: number
   batchRatio?: string
   batchCustomRatioW?: number
   batchCustomRatioH?: number
@@ -1395,6 +1398,15 @@ function BatchImageSlotRow({
   )
 }
 
+function BatchPlanElapsed({ startedAt }: { startedAt: number }) {
+  const [seconds, setSeconds] = useState(() => Math.floor((performance.now() - startedAt) / 1000))
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - startedAt) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  return <time dateTime={`PT${seconds}S`}>{formatChatElapsed(seconds)}</time>
+}
+
 function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch: NodePatch }) {
   const providers = useWorkbench(state => state.providers)
   const tasks = useWorkbench(state => state.tasks)
@@ -1405,8 +1417,10 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const [maskOpen, setMaskOpen] = useState(false)
   const [eraseMask, setEraseMask] = useState(false)
   const [runningBatch, setRunningBatch] = useState(false)
+  const [planning, setPlanning] = useState<{ startedAt: number; label: string }>()
   const [templateCandidate, setTemplateCandidate] = useState('')
   const stopBatch = useRef(false)
+  const submittedBatchIds = useRef<string[]>([])
   const sequential = data.batchOrder !== '同时生成'
   useEffect(() => () => { stopBatch.current = true }, [])
 
@@ -1507,7 +1521,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         data.visual].filter(Boolean).join('\n'),
       imagePaths: [...products, ...references],
-    })
+    }, { previewLargeImages: true })
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     const arrayMatch = raw.match(/\[[\s\S]*\]/)
     const json = arrayMatch ? arrayMatch[0] : raw
@@ -1545,7 +1559,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         activeSkuTemplate && '已附带风格参考模板，请保持每款背景、光线与排版节奏高度一致。',
       ].filter(Boolean).join('\n'),
       imagePaths: [...products, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])],
-    })
+    }, { previewLargeImages: true })
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     const arrayMatch = raw.match(/\[[\s\S]*\]/)
     const json = arrayMatch ? arrayMatch[0] : raw
@@ -1565,12 +1579,14 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   async function submitBatch(jobs: BatchLoopJob[], submit: SubmitBatchLoopTask, record: (position: number, taskId: string) => Record<string, unknown>) {
     const ids = [...(data.taskIds ?? [])]
+    submittedBatchIds.current = []
     stopBatch.current = false
     setRunningBatch(true)
     try {
       for (const [position, job] of jobs.entries()) {
         if (stopBatch.current) break
-        const task = await submit(job)
+        const task = await submit(job, !sequential && jobs.length > 1)
+        submittedBatchIds.current.push(task.id)
         ids.push(task.id)
         patch({ ...record(position, task.id), taskIds: [...ids] }, false)
         if (stopBatch.current && (task.status === 'queued' || task.status === 'running')) {
@@ -1590,8 +1606,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         }
       }
     } finally {
-      setRunningBatch(false)
       await refreshTasks()
+      submittedBatchIds.current = []
+      setRunningBatch(false)
     }
   }
 
@@ -1611,12 +1628,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         references.length && `随后 ${references.length} 张参考图仅用于风格和配色。`,
         protection && '最后一张图是商品保护参考。保留标记区域的形状、比例、边缘和细节。'].filter(Boolean).join('\n')
       return { paths, prompt }
-    }), job => api.createTask({
+    }), (job, concurrentBatch) => api.createTask({
       kind: 'image2image',
       ...model,
       prompt: job.prompt,
       referencePaths: job.paths,
-      params: { size: outputSize, n: 1, quality: qualityValue },
+      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined },
     }), (position, taskId) => {
       const index = indexes[position]
       updated[index] = { ...updated[index], taskId }
@@ -1644,12 +1661,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         activeSkuTemplate && '最后一张为风格参考模板，提取背景、配色、光线与版式结构。',
       ].filter(Boolean).join('\n')
       return { paths, prompt }
-    }), job => api.createTask({
+    }), (job, concurrentBatch) => api.createTask({
       kind: 'image2image',
       ...model,
       prompt: job.prompt,
       referencePaths: job.paths,
-      params: { size: outputSize, n: 1, quality: qualityValue },
+      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined },
     }), (position, taskId) => {
       const index = indexes[position]
       updated[index] = { ...updated[index], taskId }
@@ -1676,7 +1693,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   function stop() {
     stopBatch.current = true
-    void Promise.all(working.map(cancelTask))
+    const currentTasks = useWorkbench.getState().tasks
+    const activeIds = [...new Set([...working, ...submittedBatchIds.current])].filter(id => {
+      const task = currentTasks.find(item => item.id === id)
+      return !task || task.status === 'queued' || task.status === 'running'
+    })
+    void Promise.all(activeIds.map(cancelTask))
   }
 
   function addItem() {
@@ -1792,7 +1814,31 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     ? new Set([...products, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])]).size
     : new Set([...products, ...references]).size
   const missingInputs = isSku ? !products.length && !activeSkuTemplate : !products.length && !references.length
-  const showOverview = Boolean(data.batchOverviewOpen) || activeItems.length > 0
+  const showOverview = data.batchOverviewOpen ?? (activeItems.length > 0)
+  const planButton = (
+    <>
+      <button
+        type="button"
+        className="canvas-batch-plan-btn"
+        aria-busy={Boolean(planning)}
+        disabled={locked || (isSku && !products.length && !skuItems.length)}
+        onClick={() => void action.run(async () => {
+          setPlanning({ startedAt: performance.now(), label: isSku ? '正在生成 SKU 文案' : '正在生成分屏提示词' })
+          try {
+            if (isSku) await planSkuCopy()
+            else await planScreens()
+          } finally {
+            setPlanning(undefined)
+          }
+        })}
+      >
+        <IconImageTool tool="generate" size={14} />
+        <span>{planning ? <>{planning.label} · <BatchPlanElapsed startedAt={planning.startedAt} /></>
+          : isSku ? 'AI 分析并生成 SKU 文案' : '生成分屏提示词'}</span>
+      </button>
+      <span className="canvas-batch-plan-announcement" role="status">{planning?.label}</span>
+    </>
+  )
 
   const batchImage = canvasImageOptions(providers, data.imageModel)
   const outputSection = (
@@ -1854,7 +1900,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
               disabled={locked}
               onChange={batchOrder => patch({ batchOrder })}
             />
-            <small>{sequential ? '一张完成后，再处理下一张' : '一次提交全部任务，由任务队列调度'}</small>
+            <small>{sequential ? '一张结束后，再生成下一张' : '多张一起生成，超过并发上限的任务排队'}</small>
           </div>
           <button
             type="button"
@@ -1882,6 +1928,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         <button
           type="button"
           className="canvas-batch-summary-overview-btn"
+          aria-expanded={showOverview}
           onClick={() => {
             if (!showOverview && activeItems.length === 0) {
               addItem()
@@ -2071,15 +2118,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
             <span className="canvas-batch-hint-note">
               选择支持图片理解的文本模型，用于资料分析和逐款成图检查，在右侧核对文案；制作样板时会补齐分析。
             </span>
-            <button
-              type="button"
-              className="canvas-batch-plan-btn"
-              disabled={locked || (!products.length && !skuItems.length)}
-              onClick={() => void action.run(planSkuCopy)}
-            >
-              <IconImageTool tool="generate" size={14} />
-              <span>AI 分析并生成 SKU 文案</span>
-            </button>
+            {planButton}
           </section>
 
           {outputSection}
@@ -2194,15 +2233,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                 onChange={event => patch({ visual: event.target.value })}
               />
             </label>
-            <button
-              type="button"
-              className="canvas-batch-plan-btn"
-              disabled={locked}
-              onClick={() => void action.run(planScreens)}
-            >
-              <IconImageTool tool="generate" size={14} />
-              <span>生成分屏提示词</span>
-            </button>
+            {planButton}
             {screens.length > 0 && (
               <div className="canvas-batch-ready-line">
                 <span>
@@ -2315,8 +2346,11 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           tasks={tasks}
           locked={locked}
           ratio={batchRatioValue}
+          outputSize={outputSize}
           generationType={generationType}
           canDragImage={data.canDragImage}
+          size={{ width: data.batchOverviewWidth, height: data.batchOverviewHeight }}
+          onSizeChange={({ width, height }) => patch({ batchOverviewWidth: width, batchOverviewHeight: height })}
           onAddItem={addItem}
           onUpdateItem={updateItem}
           onRemoveItem={removeItem}
@@ -2487,7 +2521,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       outputs={ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       imageOutputTop={clone ? 178 : retouch ? 148 : undefined}
-      separateImageOutputShortcut={retouch} />
+      separateOutputShortcut={retouch ? 'image' : undefined} />
     {camera ? (
       <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`}
         className="node-close canvas-camera-floating-delete nodrag" onClick={() => data.onDelete?.(id)}>

@@ -35,6 +35,9 @@ const JD_FEEDBACK_SCRIPT: &str = include_str!("commerce_jd_feedback.js");
 const FEEDBACK_COLLECT_SCRIPT: &str = include_str!("commerce_feedback_collect.js");
 
 #[cfg(windows)]
+const TAOBAO_IMAGES_SCRIPT: &str = include_str!("commerce_taobao_images.js");
+
+#[cfg(windows)]
 const OPEN_JD_DETAILS_SCRIPT: &str = r#"
 (() => {
   if (!/^(item\.jd\.com|item\.yiyaojd\.com)$/.test(location.hostname)) return false;
@@ -128,6 +131,8 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     include_str!("commerce_jd_feedback.js"),
     ";\nconst commerceCollector = ",
     include_str!("commerce_feedback_collect.js"),
+    ";\nconst taobaoImageReader = ",
+    include_str!("commerce_taobao_images.js"),
     ";\n",
     r#"
   function cleanText(s, limit) {
@@ -348,7 +353,8 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
   }
 
   // 主图提取
-  var mainImages = [];
+  var taobaoImages = taobaoImageReader.isProductPage ? taobaoImageReader.read() : null;
+  var mainImages = taobaoImages?.mainImages ?? [];
   var mainSelectors = isJd ? [
     '#spec-n1 .image-area img, #spec-n1 img.main-img, #spec-img',
     '[class*="_gallery_"] .thumbnails .item > img.image, #spec-list img',
@@ -362,7 +368,7 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     '#landingImage',
     '.img-list img'
   ];
-  for (var mi = 0; mi < mainSelectors.length; mi++) {
+  for (var mi = 0; !taobaoImages && mi < mainSelectors.length; mi++) {
     var mNodes = document.querySelectorAll(mainSelectors[mi]);
     for (var mj = 0; mj < mNodes.length; mj++) {
       var img = mNodes[mj];
@@ -375,10 +381,10 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     }
   }
   var ogImg = document.querySelector('meta[property="og:image"]');
-  if (ogImg && (!isJd || mainImages.length === 0)) pushProductImage(mainImages, absUrl(ogImg.getAttribute('content')), 12);
+  if (!taobaoImages && ogImg && (!isJd || mainImages.length === 0)) pushProductImage(mainImages, absUrl(ogImg.getAttribute('content')), 12);
 
   // 详情图提取
-  var detailImages = [];
+  var detailImages = taobaoImages?.detailImages ?? [];
   var detailSelectors = isJd ? [
     ':is(#detail-top, #detail-main, #detail-footer, #J-detail-content, #description) :is(img, .ssd-module), #detail .ssd-module, #detail .ssd-module img',
   ] : [
@@ -389,7 +395,7 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     '#description img',
     '[id*="detail"] img'
   ];
-  for (var di = 0; di < detailSelectors.length; di++) {
+  for (var di = 0; !taobaoImages && di < detailSelectors.length; di++) {
     var dNodes = document.querySelectorAll(detailSelectors[di]);
     for (var dj = 0; dj < dNodes.length; dj++) {
       var dImg = dNodes[dj];
@@ -413,7 +419,7 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     }
   }
   // 兜底：若页面尚未滚到详情区，收集页面内大尺寸商品图
-  if (!isJd && (mainImages.length < 2 || detailImages.length === 0)) {
+  if (!taobaoImages && !isJd && (mainImages.length < 2 || detailImages.length === 0)) {
     var allImgs = document.querySelectorAll('img');
     for (var ai = 0; ai < allImgs.length; ai++) {
       var aImg = allImgs[ai];
@@ -441,6 +447,13 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
   var reviews = Array.isArray(reviewStage && reviewStage.items) ? reviewStage.items : [];
   var reviewItems = Array.isArray(reviewStage && reviewStage.reviews) ? reviewStage.reviews : [];
   var reviewTotalHint = typeof (reviewStage && reviewStage.totalHint) === 'number' ? reviewStage.totalHint : null;
+  var reviewTotalLabel = '';
+  if (isJd) {
+    var pageText = document.body?.innerText || '';
+    var total = pageText.match(/累计评价\s*[（(]?\s*(\d[\d,.]*(?:\s*[万千亿])?\s*[+＋]?)/)
+      || pageText.match(/买家评价\s*[（(]\s*(\d[\d,.]*(?:\s*[万千亿])?\s*[+＋]?)/);
+    if (total) reviewTotalLabel = total[1].replace(/\s/g, '');
+  }
   var qa = Array.isArray(qaStage && qaStage.items) ? qaStage.items : [];
   var qaItems = Array.isArray(qaStage && qaStage.qa) ? qaStage.qa : [];
   var qaTotalHint = typeof (qaStage && qaStage.totalHint) === 'number' ? qaStage.totalHint : null;
@@ -490,6 +503,7 @@ const EXTRACT_PRODUCT_DOM_SCRIPT: &str = concat!(
     reviews: reviews,
     reviewItems: reviewItems,
     reviewTotalHint: reviewTotalHint,
+    reviewTotalLabel: reviewTotalLabel,
     qa: qa,
     qaItems: qaItems,
     qaTotalHint: qaTotalHint,
@@ -734,6 +748,7 @@ pub struct CommerceProductSnapshot {
     pub reviews: Vec<String>,
     pub review_items: Vec<CommerceReviewItem>,
     pub review_total_hint: Option<u32>,
+    pub review_total_label: String,
     pub qa: Vec<String>,
     pub qa_items: Vec<CommerceQaItem>,
     pub qa_total_hint: Option<u32>,
@@ -1285,7 +1300,7 @@ pub async fn commerce_collect_detail_images(
                 .map(|v| format!("{v:.1}"))
                 .unwrap_or_else(|| "null".to_string());
             let script = format!(
-                "(() => {{ const collector = {FEEDBACK_COLLECT_SCRIPT}; return collector.collectDetailStep('{action}', {restore_arg}); }})()"
+                "(() => {{ const collector = {FEEDBACK_COLLECT_SCRIPT}; const taobaoImages = {TAOBAO_IMAGES_SCRIPT}; return collector.collectDetailStep('{action}', {restore_arg}, taobaoImages); }})()"
             );
             let page = page.clone();
             async move { parse_detail_step_json(&eval_webview_json(page, &script).await?) }
@@ -1483,7 +1498,14 @@ async fn collect_jd_feedback(
         if current_count >= limit || (!stage.clicked && round > 0 && stale_rounds >= 2) {
             break;
         }
-        if delay_interruptible(if round == 0 { 950 } else { 780 }, cancel).await {
+        let delay = if matches!(kind, FeedbackKind::Reviews) && stage.clicked {
+            2200
+        } else if round == 0 {
+            950
+        } else {
+            780
+        };
+        if delay_interruptible(delay, cancel).await {
             stopped = true;
             break;
         }
@@ -2467,6 +2489,10 @@ fn push_unique_image(base: &Url, raw: &str, out: &mut Vec<String>) {
 }
 
 fn extract_page_meta(base_url: &Url, html: &str) -> CommercePageMeta {
+    let taobao_item = matches!(
+        base_url.host_str(),
+        Some("detail.tmall.com" | "detail.tmall.hk" | "item.taobao.com")
+    ) && base_url.path().eq_ignore_ascii_case("/item.htm");
     let mut og_title = None;
     let mut og_desc = None;
     let mut meta_desc = None;
@@ -2507,6 +2533,7 @@ fn extract_page_meta(base_url: &Url, html: &str) -> CommercePageMeta {
                 _ => {}
             }
         } else if lower_prefix.starts_with("img")
+            && !taobao_item
             && trimmed
                 .as_bytes()
                 .get(3)
@@ -2686,7 +2713,7 @@ mod tests {
 
     #[test]
     fn extract_page_meta_parses_og_tags_and_resolves_relative_images() {
-        let base = Url::parse("https://item.taobao.com/item.htm?id=42").unwrap();
+        let base = Url::parse("https://detail.1688.com/offer/42.html").unwrap();
         let html = r#"
           <html>
             <head>
@@ -2710,9 +2737,13 @@ mod tests {
             vec![
                 "https://img.alicdn.com/main1.jpg",
                 "https://img.alicdn.com/detail1.jpg",
-                "https://item.taobao.com/assets/detail2.png",
+                "https://detail.1688.com/assets/detail2.png",
             ]
         );
+
+        let taobao = Url::parse("https://item.taobao.com/item.htm?id=42").unwrap();
+        let meta = extract_page_meta(&taobao, html);
+        assert_eq!(meta.images, ["https://img.alicdn.com/main1.jpg"]);
     }
 
     #[test]

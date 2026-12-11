@@ -438,6 +438,7 @@ fn chat(
             temperature: None,
             max_tokens: None,
         },
+        None,
     )
     .map(|response| response.reply)
 }
@@ -590,6 +591,7 @@ fn render_attempt(
             model: &render.settings.image.model,
             prompt,
             size: None,
+            gemini_image_size: None,
             quality: None,
             count: 1,
             source: render.image.to_vec(),

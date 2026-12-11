@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import { api, type CanvasRegion } from '../api'
 import { IconCheck, IconCube, IconImage, IconImageTool, IconPalette } from '../components/NavIcons'
@@ -86,11 +86,11 @@ export function NodeChoices<T extends string>({ label, values, value, onChange, 
   </div>
 }
 
-export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutputTop, separateImageOutputShortcut }: {
+export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutputTop, separateOutputShortcut }: {
   inputs: string[]; outputs: string[]; labels?: Record<string, string>
   onAddImageOutput?: (x: number, y: number, sourceHandle?: string) => void
   imageOutputTop?: number
-  separateImageOutputShortcut?: boolean
+  separateOutputShortcut?: string
 }) {
   const defaultLabels: Record<string, string> = {
     image: '图片', prompt: '文本', video: '视频', audio: '音频', file: '文档',
@@ -106,23 +106,18 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
     {outputs.map((id, index) => {
       const add = onAddImageOutput && (outputs.length === 1 || id === 'image' || id === 'mixed') ? onAddImageOutput : undefined
       const top = (id === 'image' || outputs.length === 1 ? imageOutputTop : undefined) ?? `${(index + 1) / (outputs.length + 1) * 100}%`
-      const separateShortcut = separateImageOutputShortcut && id === 'image'
-      const shortcut = add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
-        zoneClassName={separateShortcut ? 'canvas-output-shortcut-zone' : undefined}
-        zoneStyle={separateShortcut ? { top } : undefined}
-        onClick={event => {
-          event.stopPropagation()
-          const point = event.currentTarget.getBoundingClientRect()
-          add(point.right + 24, point.top + point.height / 2, id)
-        }} />
-      return <Fragment key={id}>
-        <Handle id={id} type="source" position={Position.Right}
-          title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
-          style={{ top }} className={add && !separateShortcut ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
-          {!separateShortcut && shortcut}
-        </Handle>
-        {separateShortcut && shortcut}
-      </Fragment>
+      const separateShortcut = id === separateOutputShortcut
+      return <Handle key={id} id={id} type="source" position={Position.Right}
+        title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
+        style={{ top }} className={add && !separateShortcut ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
+        {add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
+          zoneClassName={separateShortcut ? 'canvas-output-shortcut-zone' : undefined}
+          onClick={event => {
+            event.stopPropagation()
+            const point = event.currentTarget.getBoundingClientRect()
+            add(point.right + 24, point.top + point.height / 2, id)
+          }} />}
+      </Handle>
     })}
   </>
 }

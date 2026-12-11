@@ -2,8 +2,9 @@
   const jdFeedbackSections = {
     reviews: {
       selector: '#comment-root, #comment',
+      list: '[class*="_rateListContainer_"], #rateList',
       loading: '.comment-ske',
-      heading: /买家评价|用户评价|全部评价|追评|差评/,
+      heading: /买家评价|用户评价|商品评价|全部评价|追评|差评/,
       openLabel: /^(?:全部评价|查看全部评价|查看更多评价|全部评论|查看全部评论)$/,
     },
     qa: {
@@ -38,6 +39,11 @@
   }
 
   function jdFeedbackDialog(kind) {
+    const listSelector = jdFeedbackSections[kind].list;
+    if (listSelector) {
+      const list = [...document.querySelectorAll(listSelector)].find(jdVisible);
+      if (list) return list;
+    }
     const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [class*="drawer" i], [class*="modal" i], [class*="popup" i]');
     for (let index = dialogs.length - 1; index >= 0; index--) {
       const dialog = dialogs[index];
@@ -59,20 +65,23 @@
     for (const root of roots) {
       if (!root) continue;
       if (kind === 'reviews') {
-        const cards = root.querySelectorAll('.list > .item, .comment-item, [class*="commentItem" i]');
+        const modernCards = root.querySelectorAll('.jdc-pc-rate-card');
+        const cards = modernCards.length ? modernCards : root.querySelectorAll(
+          '[class*="_listItem_"]:has(.jdc-pc-rate-card-main-desc), .list > .item, .comment-item, [class*="commentItem" i]',
+        );
         for (const card of cards) {
           if (!jdVisible(card)) continue;
-          const bodyEl = card.querySelector('.info, .info.text-ellipsis-2, .comment-con, .comment-content, [class*="commentContent" i], [class*="review-content" i]');
+          const bodyEl = card.querySelector('.jdc-pc-rate-card-main-desc, .info, .comment-con, .comment-content, [class*="commentContent" i], [class*="review-content" i]');
           const content = jdFeedbackText(bodyEl, 600);
           if (!content || content.length < 2 || /^(?:此用户没有填写评价|系统默认好评)[。.]?$/.test(content)) continue;
-          const author = jdFeedbackText(card.querySelector('.user-info, .name, .user-name, [class*="userName" i]'), 32) || '京东买家';
+          const author = jdFeedbackText(card.querySelector('.jdc-pc-rate-card-nick, .user-info, .name, .user-name, [class*="userName" i]'), 32) || '京东买家';
           const date = jdFeedbackText(card.querySelector('.date, .time, .order-info span:last-child, [class*="date" i]'), 24);
           const sku = jdFeedbackText(card.querySelector('.sku, .order-info, [class*="sku" i]'), 72);
           const appendContent = jdFeedbackText(card.querySelector('.append-comment, [class*="append" i]'), 400);
           const merchantReply = jdFeedbackText(card.querySelector('.reply-con, .recomment-con, [class*="reply" i]'), 400);
           const images = [];
-          for (const img of card.querySelectorAll('.pic-list img, .img-list img, [class*="pic" i] img, [class*="image" i] img')) {
-            if (!jdVisible(img)) continue;
+          for (const img of card.querySelectorAll('[class*="jdc-pc-rate-card-main"] img, .pic-list img, .img-list img, [class*="pic" i] img, [class*="image" i] img')) {
+            if (!jdVisible(img) || img.closest('[class*="avatar" i], [class*="icon" i]')) continue;
             const src = jdAbsUrl(img.getAttribute('data-origin') || img.getAttribute('data-src') || img.currentSrc || img.getAttribute('src'));
             if (src && !images.includes(src)) images.push(src);
             if (images.length >= 9) break;
@@ -166,7 +175,7 @@
     const config = jdFeedbackSections[kind];
     const section = document.querySelector(config.selector);
     const dialog = jdFeedbackDialog(kind);
-    const parsed = readJdFeedback(kind, [dialog, section], limit);
+    const parsed = readJdFeedback(kind, [dialog || section], limit);
     if (action === 'read') return { clicked: false, totalHint: null, ...parsed };
     if (dialog) return { clicked: scrollJdFeedbackDialog(dialog), totalHint: null, ...parsed };
     if (action === 'scroll') return { clicked: false, totalHint: null, ...parsed };
@@ -177,6 +186,7 @@
     const buttons = [...controls].filter(control => config.openLabel.test(jdFeedbackText(control, 28)));
     const button = buttons.find(control => control.classList.contains('all-btn')) ?? buttons[0];
     button?.click();
+    if (button && kind === 'reviews') return { clicked: true, totalHint: null, items: [], reviews: [], qa: [] };
     return { clicked: Boolean(button), totalHint: null, ...parsed };
   };
 })();

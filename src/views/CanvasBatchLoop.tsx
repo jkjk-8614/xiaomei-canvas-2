@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { IconImageTool, IconImage } from '../components/NavIcons'
+import { imageTaskFailureReason } from '../imageTaskFailure'
 import type { Task } from '../types'
 import { BATCH_IMAGE_NUMBER, type BatchLoopSettings, type BatchLoopTask, type planBatchLoop } from './batchLoopPlan'
 import { NodeChoices, NodeError, NodeImage } from './CanvasNodeTools'
@@ -274,7 +275,7 @@ export function CanvasBatchLoop({
       <fieldset disabled={locked}>
         <NodeChoices label="生成顺序" values={['同时生成', '按顺序生成']} value={sequential ? '按顺序生成' : '同时生成'} onChange={onOrderChange} />
       </fieldset>
-      <small>{sequential ? '一张完成后，再处理下一张' : '一次提交全部任务，由任务队列调度'}</small>
+      <small>{sequential ? '一张结束后，再生成下一张' : '多张一起生成，超过并发上限的任务排队'}</small>
     </div>
     <div className="canvas-node-tools canvas-loop-toggles">
       <strong>每轮要换什么？可同时打开</strong>
@@ -373,7 +374,7 @@ export function CanvasBatchLoop({
         return <div className="canvas-node-tools canvas-loop-panel" key={taskId}>
           <strong>{title} · {task?.status === 'succeeded' ? '已生成' : task?.status === 'failed' ? '生成失败'
             : task?.status === 'cancelled' ? '已取消' : task?.status === 'running' ? '生成中' : '排队中'}</strong>
-          <NodeError error={task?.error ?? undefined} />
+          <NodeError error={task?.error ? imageTaskFailureReason(task.error) : undefined} />
           {task?.resultPaths.map((path, index) => <NodeImage key={path} path={path} label={`${title}的结果 ${index + 1}`} />)}
         </div>
       })}
