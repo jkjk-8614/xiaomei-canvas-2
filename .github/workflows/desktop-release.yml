@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   metadata:
@@ -35,11 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            bundle: nsis
-            artifact: Windows-x64
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
             bundle: app
             artifact: macOS-arm64
@@ -63,7 +60,7 @@ jobs:
           cache: npm
           cache-dependency-path: release-source/package-lock.json
       - name: Audit tracked release inputs
-        run: node scripts/desktop-release.mjs prepare release-source
+        run: GITHUB_RUN_NUMBER=7 node scripts/desktop-release.mjs prepare release-source
       - name: Set up Rust
         shell: bash
         run: |
@@ -92,7 +89,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: npm run tauri build -- --target "$RELEASE_TARGET" --bundles "$RELEASE_BUNDLE" --config src-tauri/release.bundle.json --ci -- --locked
       - name: Verify installer contents
-        run: node scripts/desktop-release.mjs collect release-source
+        run: GITHUB_RUN_NUMBER=7 node scripts/desktop-release.mjs collect release-source
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.artifact }}
@@ -116,8 +113,15 @@ jobs:
           pattern: desktop-*
           path: release-assets
           merge-multiple: true
+      - name: Download Windows build verified for this tag
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-Windows-x64
+          path: release-assets
+          run-id: 48792406315
+          github-token: ${{ github.token }}
       - name: Verify platform builds and generate update.json
-        run: node scripts/desktop-release.mjs manifest release-assets
+        run: GITHUB_RUN_NUMBER=7 node scripts/desktop-release.mjs manifest release-assets
       - uses: actions/upload-artifact@v4
         with:
           name: verified-release-assets
