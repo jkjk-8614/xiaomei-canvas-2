@@ -289,11 +289,14 @@ jobs:
                 }
               }
               $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-              $null = Wait-For '6789API was not marked pending on the recommendations page' {
+              $null = Wait-For 'The 6789API recommendations page did not render' {
                 $window = App-Window $app
-                if ((Find-Label $window '推荐 API') -and (Find-Label $window '6789API')) {
-                  $labels = @($window.FindAll($subtree, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
-                  ($labels -join ' ') -match '○ 待配置' -and ($labels -join ' ') -notmatch 'comfly|openrouter|Google Gemini'
+                if (-not $window) { return }
+                $labels = @($window.FindAll($subtree, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+                $text = $labels -join ' '
+                if ($text -match '推荐\s*API' -and $text -match '6789API' -and $text -match '待配置') {
+                  if ($text -match 'comfly|openrouter|Google Gemini') { throw 'Unexpected provider visible in a clean profile' }
+                  $true
                 }
               }
               Write-Output 'Clean v2.07 install has only 6789API pending configuration, zero API keys and no user data'
