@@ -188,111 +188,21 @@ pub fn ensure_default_providers(conn: &Connection) -> AppResult<()> {
     if seeded.is_some() {
         return Ok(());
     }
-    let existing_count: i64 =
-        conn.query_row("SELECT COUNT(*) FROM providers", [], |row| row.get(0))?;
-    if existing_count == 0 {
-        let defaults: &[(&str, &str, &str, &str, &[&str])] = &[
-            (
-                "preset-6789api",
-                "6789API",
-                "https://www.6789api.top",
-                "http",
-                &["gpt-image-1", "gemini-2.5-flash", "gpt-4o"],
-            ),
-            (
-                "preset-comfly",
-                "comfly",
-                "https://ai.comfly.org",
-                "http",
-                &["gpt-image-1", "flux-kontext-pro", "gpt-4o"],
-            ),
-            (
-                "antigravity",
-                "Antigravity CLI",
-                "",
-                "antigravity",
-                local_cli::profile(Transport::Antigravity).1,
-            ),
-            (
-                "codex",
-                "GPT CLI",
-                "",
-                "codex",
-                local_cli::profile(Transport::Codex).1,
-            ),
-            (
-                "preset-openrouter",
-                "openrouter",
-                "https://openrouter.ai/api/v1",
-                "http",
-                &["openai/gpt-4o", "google/gemini-2.5-pro"],
-            ),
-            (
-                "preset-qianwen",
-                "千问",
-                "https://maas.qianwenaiapi.com/compatible-mode/v1",
-                "http",
-                &["qwen-vl-max", "qwen-plus"],
-            ),
-            (
-                "preset-soon",
-                "soon",
-                "https://api.soonstudio.ai/v1",
-                "http",
-                &["gpt-image-1"],
-            ),
-            (
-                "preset-scnet",
-                "超算互联网",
-                "https://api.scnet.cn/api/llm/v1",
-                "http",
-                &["DeepSeek-R1", "Qwen2.5-VL-72B"],
-            ),
-            (
-                "preset-amd",
-                "amd",
-                "https://developer.amd.com.cn/radeon/api/v1",
-                "http",
-                &["DeepSeek-R1"],
-            ),
-            (
-                "preset-inferx",
-                "inferx",
-                "https://model.inferx.net/endpoints/v1",
-                "http",
-                &["DeepSeek-V3"],
-            ),
-            (
-                "dreamina",
-                "即梦 CLI",
-                "",
-                "dreamina",
-                local_cli::profile(Transport::Dreamina).1,
-            ),
-        ];
-        let base_ts = now();
-        for (idx, (id, name, url, transport, models)) in defaults.iter().enumerate() {
-            let ts = base_ts + idx as i64;
-            conn.execute(
-                "INSERT OR IGNORE INTO providers (id, name, base_url, transport, models, has_key, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?6)",
-                params![
-                    id,
-                    name,
-                    url,
-                    transport,
-                    serde_json::to_string(models).unwrap_or_else(|_| "[]".into()),
-                    ts
-                ],
-            )?;
-        }
-    }
-    conn.execute(
-        "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES ('default_providers_seeded_v1', '1', ?1)",
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO providers (id, name, base_url, created_at, updated_at)
+         SELECT 'preset-6789api', '6789API', 'https://www.6789api.top', ?1, ?1
+         WHERE NOT EXISTS (SELECT 1 FROM providers)",
         params![now()],
     )?;
+    tx.execute(
+        "INSERT INTO kv_store (key, value, updated_at) VALUES ('default_providers_seeded_v1', '1', ?1)",
+        params![now()],
+    )?;
+    tx.commit()?;
     Ok(())
 }
+
 
 pub fn get(conn: &Connection, id: &str) -> AppResult<Provider> {
     let mut provider = conn
@@ -540,6 +450,32 @@ mod tests {
             models: vec!["m1".into(), " m1 ".into(), "m2".into()],
             model_kinds: None,
         }
+    }
+
+    #[test]
+    fn a_clean_profile_starts_with_only_the_public_6789_api() {
+        let conn = open_in_memory().unwrap();
+        ensure_default_providers(&conn).unwrap();
+        ensure_default_providers(&conn).unwrap();
+
+        let providers = list(&conn).unwrap();
+        assert_eq!(providers.len(), 1);
+        let provider = &providers[0];
+        assert_eq!(provider.id, "preset-6789api");
+        assert_eq!(provider.name, "6789API");
+        assert_eq!(provider.base_url, "https://www.6789api.top");
+        assert_eq!(provider.transport, Transport::Http);
+        assert!(provider.models.is_empty());
+        assert!(!provider.has_key);
+        assert!(provider.keys.is_empty());
+    }
+
+    #[test]
+    fn changing_the_default_catalog_preserves_existing_local_providers() {
+        let conn = open_in_memory().unwrap();
+        let existing = create(&conn, "custom", input("自定义平台", "https://api.example.com")).unwrap();
+        ensure_default_providers(&conn).unwrap();
+        assert_eq!(list(&conn).unwrap(), vec![existing]);
     }
 
     #[test]

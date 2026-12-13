@@ -5,16 +5,7 @@ import { useWorkbench } from '../store'
 import type { CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
-type PresetKey =
-  | '6789api'
-  | 'comfly'
-  | 'gemini'
-  | 'openrouter'
-  | 'qianwen'
-  | 'soon'
-  | 'scnet'
-  | 'amd'
-  | 'inferx'
+type PresetKey = '6789api'
 
 interface PresetItem {
   key: PresetKey
@@ -25,14 +16,6 @@ interface PresetItem {
 
 const presets: PresetItem[] = [
   { key: '6789api', name: '6789API', address: 'https://www.6789api.top', types: ['图像', '视频', 'LLM'] },
-  { key: 'comfly', name: 'comfly', address: 'https://ai.comfly.org', types: ['图像', '视频', 'LLM'] },
-  { key: 'gemini', name: 'Google Gemini', address: 'https://generativelanguage.googleapis.com/v1beta/openai', types: ['图像', '视频', 'LLM'] },
-  { key: 'openrouter', name: 'openrouter', address: 'https://openrouter.ai/api/v1', types: ['视频', 'LLM'] },
-  { key: 'qianwen', name: '千问', address: 'https://maas.qianwenaiapi.com/compatible-mode/v1', types: ['LLM'] },
-  { key: 'soon', name: 'soon', address: 'https://api.soonstudio.ai/v1', types: ['图像'] },
-  { key: 'scnet', name: '超算互联网', address: 'https://api.scnet.cn/api/llm/v1', types: ['视频'] },
-  { key: 'amd', name: 'amd', address: 'https://developer.amd.com.cn/radeon/api/v1', types: ['LLM'] },
-  { key: 'inferx', name: 'inferx', address: 'https://model.inferx.net/endpoints/v1', types: ['LLM'] },
 ]
 
 const cliMeta = {
@@ -81,98 +64,26 @@ function BrandIcon({ presetKey, isCli }: { presetKey?: PresetKey; isCli?: boolea
     )
   }
 
-  switch (presetKey) {
-    case '6789api':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <defs>
-              <linearGradient id="g6789" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#ff4db8" />
-                <stop offset="0.5" stopColor="#7c4dff" />
-                <stop offset="1" stopColor="#00d2ff" />
-              </linearGradient>
-            </defs>
-            <circle cx="12" cy="12" r="7.5" stroke="url(#g6789)" strokeWidth="3.2" />
-            <circle cx="15" cy="9" r="2" fill="#ff4db8" />
-          </svg>
-        </span>
-      )
-    case 'comfly':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <circle cx="12" cy="12" r="8" fill="#18181b" />
-            <circle cx="12" cy="12" r="4.8" stroke="#facc15" strokeWidth="2.4" />
-            <circle cx="12" cy="12" r="1.6" fill="#facc15" />
-          </svg>
-        </span>
-      )
-    case 'gemini':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <path d="M12 3c1.6 4.5 4.5 7.4 9 9-4.5 1.6-7.4 4.5-9 9-1.6-4.5-4.5-7.4-9-9 4.5-1.6 7.4-4.5 9-9Z" fill="#2563eb" />
-          </svg>
-        </span>
-      )
-    case 'openrouter':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" fill="#111317" />
-            <path d="M7.5 12a4.5 4.5 0 0 1 7.6-3.2L17 10.5M16.5 12a4.5 4.5 0 0 1-7.6 3.2L7 13.5" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </span>
-      )
-    case 'qianwen':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <path d="M12 3.5l2.7 4.7 5.3.9-3.8 3.9.9 5.3L12 15.8l-5.1 2.5.9-5.3-3.8-3.9 5.3-.9L12 3.5z" stroke="#3b49df" strokeWidth="2" fill="#e0e7ff" />
-          </svg>
-        </span>
-      )
-    case 'soon':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <circle cx="12" cy="12" r="8.5" fill="#facc15" />
-            <path d="M8.5 10.2c1.2-1.4 5.8-1.4 7 0M8.2 13.8c1.5 1.4 6.1 1.4 7.6 0" stroke="#18181b" strokeWidth="2.2" strokeLinecap="round" />
-          </svg>
-        </span>
-      )
-    case 'scnet':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="26" height="24" viewBox="0 0 28 24" fill="none">
-            <text x="2" y="15" fontSize="8.2" fontWeight="800" fill="#dc2626">SC</text>
-            <text x="13.5" y="15" fontSize="7.6" fontWeight="700" fill="#1f2937">Net</text>
-          </svg>
-        </span>
-      )
-    case 'amd':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#141414" />
-            <path d="M7 7h10v10l-3.2-3.2V10.2H10.2L7 7zM9.5 11.8l-2.5 2.5V17h2.7l2.5-2.5-2.7-2.7z" fill="#ffffff" />
-          </svg>
-        </span>
-      )
-    case 'inferx':
-      return (
-        <span className="api-platform-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <rect x="2.5" y="2.5" width="19" height="19" rx="4" fill="#4b5563" />
-            <text x="5.5" y="16" fontSize="10.5" fontWeight="800" fill="#ffffff">iX</text>
-          </svg>
-        </span>
-      )
-    default:
-      return <span className="api-platform-icon" aria-hidden="true">↗</span>
+  if (presetKey === '6789api') {
+    return (
+      <span className="api-platform-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <defs>
+            <linearGradient id="g6789" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#ff4db8" />
+              <stop offset="0.5" stopColor="#7c4dff" />
+              <stop offset="1" stopColor="#00d2ff" />
+            </linearGradient>
+          </defs>
+          <circle cx="12" cy="12" r="7.5" stroke="url(#g6789)" strokeWidth="3.2" />
+          <circle cx="15" cy="9" r="2" fill="#ff4db8" />
+        </svg>
+      </span>
+    )
   }
+  return <span className="api-platform-icon" aria-hidden="true">↗</span>
 }
+
 
 type Panel =
   | { kind: 'recommend' }
@@ -237,7 +148,7 @@ export function SettingsView() {
         item.transport === 'http' &&
         normalizedAddress(item.baseUrl) === normalizedAddress(preset.address),
     )
-    return { preset, provider, configured: Boolean(provider) }
+    return { preset, provider, configured: provider?.hasKey === true }
   })
 
   const configuredCount = catalog.filter((item) => item.configured).length
