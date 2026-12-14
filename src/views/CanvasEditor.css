@@ -4547,6 +4547,9 @@ button[aria-expanded='true'] > .paint-control-chevron {
 }
 .paint-find-bar > button:disabled { opacity: 0.38; cursor: default; }
 .paint-popover {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  margin: 0;
   box-sizing: border-box;
   width: min(356px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
@@ -4558,8 +4561,9 @@ button[aria-expanded='true'] > .paint-control-chevron {
   color: var(--desktop-fg);
   box-shadow: 0 14px 40px rgb(15 23 42 / 14%), 0 2px 6px rgb(15 23 42 / 6%);
 }
-.paint-popover:popover-open { position: fixed; inset: 8px auto auto 8px; margin: 0; }
-.paint-popover:is(:popover-open, [open]) { display: flex; flex-direction: column; }
+.paint-popover:is(:popover-open, [open]) { display: flex; flex-direction: column; user-select: none; }
+.paint-popover :is(input, textarea) { user-select: text; }
+.paint-popover[open]::backdrop { background: transparent; }
 .paint-popover > header {
   display: flex;
   flex: none;

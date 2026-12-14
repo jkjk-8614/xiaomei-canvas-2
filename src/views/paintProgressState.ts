@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { Task } from '../types'
+import type { Task, TaskStatus } from '../types'
 
 export type PaintProgressPhase = 'upstream' | 'submitting' | 'queued' | 'running'
+
+export function isPaintBusy(submitting: boolean | undefined, status?: TaskStatus): boolean {
+  return Boolean(submitting || status === 'queued' || status === 'running')
+}
 
 export interface PaintProgressInput {
   busy: boolean

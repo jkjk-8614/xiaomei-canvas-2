@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconImage, IconImageTool } from '../components/NavIcons'
-import { closeDialogOrPopover } from '../components/dialogLightDismiss'
+import { closeDialogOrPopover, dismissOnMouseLeave, useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { imageModelsForProvider, isNonImageModelForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
 import type { ImageOutputFormat, Provider } from '../types'
 import {
@@ -25,6 +25,7 @@ export function PaintPopover({
   kind,
   disabled,
   showChevron = true,
+  closeOnMouseLeave = false,
   title,
   children,
 }: {
@@ -35,6 +36,7 @@ export function PaintPopover({
   kind: 'model' | 'parameters' | 'count'
   disabled?: boolean
   showChevron?: boolean
+  closeOnMouseLeave?: boolean
   title?: string
   children: ReactNode
 }) {
@@ -42,11 +44,15 @@ export function PaintPopover({
   const trigger = useRef<HTMLButtonElement>(null)
   const pane = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
+  const lightDismiss = useDialogLightDismiss()
 
   const position = useCallback(() => {
     const anchor = trigger.current
     const panel = pane.current
-    if (!anchor || !panel || panel.open) return
+    if (!anchor || !panel) return
+    // showModal 回退时 open 为真。按实际布局判断，避免开合期间用零尺寸覆盖坐标。
+    const panelW = panel.offsetWidth
+    if (!panelW) return
     const rect = anchor.getBoundingClientRect()
     const { clientWidth, clientHeight } = document.documentElement
     const above = Math.max(0, rect.top - 16)
@@ -55,7 +61,6 @@ export function PaintPopover({
     const preferAbove = above >= estimated || above >= below
     panel.style.maxHeight = `${Math.max(above, below)}px`
 
-    const panelW = panel.offsetWidth
     let idealLeft = rect.left
     if (kind === 'model') {
       idealLeft = rect.left - 84
@@ -74,7 +79,7 @@ export function PaintPopover({
   useLayoutEffect(() => {
     const anchor = trigger.current
     const panel = pane.current
-    if (!open || !anchor || !panel || panel.open) return
+    if (!open || !anchor || !panel) return
     const observer = new ResizeObserver(position)
     observer.observe(anchor)
     observer.observe(panel)
@@ -86,6 +91,13 @@ export function PaintPopover({
       window.removeEventListener('scroll', position, true)
     }
   }, [open, position])
+
+  useLayoutEffect(() => {
+    const anchor = trigger.current
+    const panel = pane.current
+    if (!open || !closeOnMouseLeave || !anchor || !panel) return
+    return dismissOnMouseLeave(anchor, panel)
+  }, [open, closeOnMouseLeave])
 
   const heading = title ?? (kind === 'model' ? '生图模型' : kind === 'count' ? '生成数量' : '生成参数')
 
@@ -115,6 +127,8 @@ export function PaintPopover({
         ref={pane}
         id={id}
         popover="auto"
+        closedby="any"
+        {...lightDismiss}
         aria-labelledby={`${id}-title`}
         className={`paint-popover paint-${kind}-popover nodrag nopan nowheel${panelClassName ? ` ${panelClassName}` : ''}`}
         onBeforeToggle={(event) => setOpen(event.newState === 'open')}
@@ -390,6 +404,7 @@ export function CanvasPaintParameters({
       label={`生成参数：${summary}`}
       title="生成参数"
       kind="parameters"
+      closeOnMouseLeave
       className="composer-parameter-btn"
       panelClassName={caps.supports8K ? 'has-8k' : undefined}
       button={

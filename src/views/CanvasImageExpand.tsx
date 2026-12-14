@@ -77,7 +77,7 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
   function restoreStageFocus(event: MouseEvent) {
     const button = (event.target as Element).closest('button')
     if (!event.detail || !button || button.hasAttribute('popovertarget')) return
-    if (button.closest('.paint-popover')?.matches(':popover-open, [open]')) return
+    if (button.closest('.paint-popover')?.matches(':is(:popover-open, [open])')) return
     stage.current?.focus({ preventScroll: true })
   }
 

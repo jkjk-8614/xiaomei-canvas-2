@@ -519,7 +519,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       onBlur={event => {
         const next = event.relatedTarget as HTMLElement | null
         if (next && composerRef.current?.contains(next)) return
-        if (composerRef.current?.querySelector('dialog[open], [popover]:popover-open')) return
+        if (composerRef.current?.querySelector(':is(dialog[open], [popover]:popover-open)')) return
         if (findOpen) return
         setExpandedPromptId(null)
       }}

@@ -100,7 +100,7 @@ import { CanvasPromptActions } from './CanvasPromptActions'
 import { CanvasPromptEditor } from './CanvasPromptEditor'
 import { CanvasPaintCount, CanvasPaintModel, CanvasPaintParameters } from './CanvasPaintControls'
 import { PaintProgressPanel } from './CanvasPaintProgress'
-import { usePaintProgress } from './paintProgressState'
+import { isPaintBusy, usePaintProgress } from './paintProgressState'
 import { imageTaskFailureReason } from '../imageTaskFailure'
 import { is8KPaintSize, parsePaintSize, newCanvasPaintDefaults, paintCapabilities, pickDefaultImageModel, resolvePaintParams, smartEditDimensions, type PaintInputSize, type PaintRatioKey, type PaintResolution } from './canvasPaintParams'
 import type { BatchLoopTask, RunBatchLoop } from './batchLoopPlan'
@@ -2964,7 +2964,7 @@ function PaintNodeFloatingOverlays({
         onBlur={event => {
           const next = event.relatedTarget as HTMLElement | null
           if (next && composerRef.current?.contains(next)) return
-          if (composerRef.current?.querySelector('dialog[open], [popover]:popover-open')) return
+          if (composerRef.current?.querySelector(':is(dialog[open], [popover]:popover-open)')) return
           if (findOpen) return
           setExpandedPromptId(null)
         }}
@@ -3133,7 +3133,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
   const importedMedia = data.importedMedia ?? []
   const archivedResults = importedMedia.flatMap(media =>
     media.path && media.previewPath && !media.missing ? [media.path] : [])
-  const busy = Boolean(data.running || linkedTask?.status === 'queued' || linkedTask?.status === 'running')
+  const busy = isPaintBusy(data.running, linkedTask?.status)
   const submissionError = paintSubmissionError(data)
   const showPaintStatus = !busy && !comfyOutcome && !data.renderResult &&
     (Boolean(submissionError) || linkedTask?.status === 'failed' || linkedTask?.status === 'cancelled')
@@ -6663,9 +6663,19 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     .map(node => node.id)
     .join('\0')
 
+  const busyPaintKey = useMemo(() => contentNodes
+    .filter(node => {
+      if (node.type !== 'paintNode' && node.type !== 'generatorNode') return false
+      const data = node.data as PaintNodeData
+      return !data.comfyOutcome && isPaintBusy(data.running, taskById.get(data.lastTaskId ?? '')?.status)
+    })
+    .map(node => node.id)
+    .join('\0'), [contentNodes, taskById])
+
   const movingNodeIds = altDraggedIds ?? draggedNodeIds
   const decoratedEdges = useMemo(() => {
     const focusedResults = new Set(focusedPaintResultKey ? focusedPaintResultKey.split('\0') : [])
+    const busyPaintIds = new Set(busyPaintKey ? busyPaintKey.split('\0') : [])
     const erasingHits = new Set(eraserTrail?.hitIds ?? [])
     return edges.map(edge => {
       const classes = [
@@ -6676,7 +6686,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       return {
         ...edge,
         className: classes || undefined,
-        animated: edge.animated || comfyResults.origins.get(edge.target) === edge.source && comfyResults.waiting.has(edge.target),
+        animated: edge.animated || busyPaintIds.has(edge.target)
+          || (comfyResults.origins.get(edge.target) === edge.source && comfyResults.waiting.has(edge.target)),
         type: 'removable',
         data: {
           onRemove: removeEdgeById,
@@ -6684,7 +6695,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         },
       }
     })
-  }, [edges, focusedPaintResultKey, eraserTrail, removeEdgeById, comfyResults, movingNodeIds])
+  }, [edges, focusedPaintResultKey, busyPaintKey, eraserTrail, removeEdgeById, comfyResults, movingNodeIds])
 
   const resizeSelectionNodes = useCallback((patches: MultiResizePatch[]) => {
     if (!patches.length) return
