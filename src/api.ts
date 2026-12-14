@@ -440,6 +440,8 @@ export const api = {
   manageCanvasFolder: (action: CanvasFolderAction) =>
     call<string | null>('manage_canvas_folder', { action }),
   listCanvasWorkflows: () => call<CanvasWorkflow[]>('list_canvas_workflows'),
+  resolveWorkflowMedia: async (refs: string[]): Promise<Record<string, string>> =>
+    isTauri() ? call('resolve_workflow_media', { refs }) : {},
   readCanvasWorkflowZip: (bytes: ArrayBuffer) =>
     invoke<{ json: string; images: Record<string, string> }>('read_canvas_workflow_zip', bytes),
   saveCanvasWorkflow: (title: string, graphJson: string) =>

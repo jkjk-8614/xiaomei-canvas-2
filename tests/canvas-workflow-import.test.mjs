@@ -77,6 +77,26 @@ test('invalid files fail before persisting any images', async t => {
   assert.equal(save.mock.callCount(), 0)
 })
 
+test('direct workflow import resolves old local media in one batch for uploads and manual references', async t => {
+  const ref = '/api/storage-files/upload/sample.png'
+  const lookup = t.mock.method(api, 'resolveWorkflowMedia', async refs => {
+    assert.deepEqual(refs, [ref])
+    return { [ref]: 'D:/images/sample.png' }
+  })
+  const { graph, missing } = await parse({
+    nodes: [
+      { id: 0, type: 'smart-upload', x: 0, y: 0, images: [{ url: 'http://127.0.0.1:6789' + ref }] },
+      { ...paint, manualInputRefs: [{ url: ref }] },
+    ],
+    connections: workflow.connections,
+  })
+  assert.equal(lookup.mock.callCount(), 1)
+  assert.equal(missing, 0)
+  assert.equal(graph.nodes[0].data.path, 'D:/images/sample.png')
+  assert.deepEqual(graph.nodes[1].data.referencePaths, ['D:/images/sample.png'])
+  assert.equal(graph.edges[0].sourceHandle, 'image')
+})
+
 test('project mode supports empty canvases and uses only resolved local media', async () => {
   const project = nodes => parseCanvasWorkflow(JSON.stringify({ nodes, connections: [] }), {}, true)
   assert.deepEqual((await project([])).graph, { nodes: [], edges: [] })

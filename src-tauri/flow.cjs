@@ -86,7 +86,29 @@ async function disconnect() {
   clearTimeout(idleTimer)
   const previous = session
   session = undefined
-  if (previous) await previous.connection.close().catch(() => {})
+  if (!previous) return
+  if (previous.completed && reusablePage(previous)) await previous.page.close().catch(() => {})
+  await previous.connection.close().catch(() => {})
+}
+
+function reusablePage({ page, lastUrl }) {
+  return page && !page.isClosed() && page.url() === lastUrl &&
+    (lastUrl === 'about:blank' || lastUrl.startsWith(home))
+}
+
+async function taskPage(active) {
+  if (reusablePage(active)) return active.page
+  const context = active.connection.contexts()[0]
+  if (!context) throw Error('未获得浏览器窗口，请在普通窗口中打开 Flow')
+  // Only consider the extension's initial blank tab once. Never search other tabs for projects.
+  if (!active.page) {
+    const pages = context.pages()
+    const first = pages[0]
+    if (pages.length === 1 && first.url() === 'about:blank' &&
+        await first.evaluate(() => !document.title && !document.body?.hasChildNodes()).catch(() => false) &&
+        !first.isClosed() && first.url() === 'about:blank') return first
+  }
+  return context.newPage()
 }
 
 function connectionError(error) {
@@ -110,23 +132,25 @@ async function sharedTask(target, job, connect = chromium.connectOverCDP.bind(ch
       noDefaults: true, isLocal: true, timeout: 90000,
       headers: {
         'x-playwright-extension-client-name': 'Xiaomei Canvas - Google Flow',
-        'x-playwright-extension-tab-group-title': 'Google Flow',
+        'x-playwright-extension-tab-group': 'false',
       },
     }).catch(error => { throw connectionError(error) })
     session = { key, connection }
   }
-  const { connection } = session
+  const active = session
+  active.completed = false
+  let page
   try {
-    const browserContext = connection.contexts()[0]
-    if (!browserContext) throw Error('未获得浏览器窗口，请在普通窗口中打开 Flow')
-    const sharedPage = await browserContext.newPage()
-    const result = await perform(sharedPage, job, true)
-    if (new URL(sharedPage.url()).origin === new URL(home).origin) await sharedPage.close().catch(() => {})
+    page = await taskPage(active)
+    active.page = page
+    const result = await perform(page, job, true)
+    active.completed = true
     return result
   } catch (error) {
-    if (!connection.isConnected()) throw Error('扩展连接已断开，请先检查 Flow 项目是否已提交，再决定是否重试。')
+    if (!active.connection.isConnected()) throw Error('扩展连接已断开，请先检查 Flow 项目是否已提交，再决定是否重试。')
     throw error
   } finally {
+    if (page) active.lastUrl = page.url()
     idleTimer = setTimeout(disconnect, idleMs)
     idleTimer.unref()
   }
@@ -151,7 +175,7 @@ async function configure(page, job) {
     el.matches('[aria-checked=true],[aria-pressed=true],[data-state=checked]') || /\bON\b|已开启/i.test(el.innerText))) {
     await agent.click()
   }
-  await click(page, /Settings trigger|Generation settings|生成设置|生成参数|(?:视频|图片|Video|Image|Omni|Nano Banana|Veo).*[x×]\s*[1-4]/i, '生成设置')
+  await click(page, /Settings trigger|Generation settings|设置触发器|生成设置|生成参数|(?:视频|图片|Video|Image|Omni|Nano Banana|Veo).*[x×]\s*[1-4]/i, '生成设置')
   const tab = job.video ? /^(?:videocam\s*)?(?:Video|视频)$/i : /^(?:image\s*)?(?:Image|图片|图像)$/i
   const tabs = page.getByRole('tab', { name: tab }).or(page.getByRole('button', { name: tab }))
   if (await tabs.count()) await tabs.last().click()
@@ -193,12 +217,21 @@ async function configure(page, job) {
   if (job.video) {
     await click(page, new RegExp('^' + job.resolution + '(?:\\s|$)', 'i'), job.resolution)
     const slider = page.getByRole('slider').filter({ visible: true }).last()
-    await slider.waitFor()
-    const read = () => slider.evaluate(el => Number(el.getAttribute('aria-valuenow') ?? el.value))
+    await slider.waitFor().catch(() => { throw Error('未找到 Flow 视频时长滑块，未提交生成') })
+    // Flow's 0–12 slider represents 3–15 seconds. Read the displayed seconds
+    // to also support sliders that already use seconds as their value.
+    const read = () => slider.evaluate(el => {
+      const label = el.closest('flow-duration-slider')?.innerText ?? ''
+      const seconds = label.match(/(\d+)\s*(?:秒|s\b|seconds?\b)/i)
+      if (seconds) return Number(seconds[1])
+      const value = Number(el.getAttribute('aria-valuenow') ?? el.value)
+      return el.min === '0' && el.max === '12' ? value + 3 : value
+    })
     for (let step = 0; step < 16; step++) {
       const current = await read()
       if (current === job.duration || !Number.isFinite(current)) break
       await slider.press(current < job.duration ? 'ArrowRight' : 'ArrowLeft')
+      for (let retry = 0; retry < 10 && await read() === current; retry++) await pause(50)
       if (await read() === current) break
     }
     if (await read() !== job.duration) throw Error('Flow 当前模型不支持所选时长，请调整后重试')
@@ -210,17 +243,71 @@ async function configure(page, job) {
   await page.keyboard.press('Escape')
 }
 
-async function attach(page, file, project, slot) {
+async function attach(page, file, project, slot, shared = false) {
   const initial = await page.locator('img:visible,video:visible,audio:visible').count()
+  const prompt = page.locator('flow-base-prompt-box:visible').last()
+  const scoped = await prompt.isVisible()
+  const chips = prompt.locator('flow-ingredient-chip:visible')
+  const attached = scoped ? await chips.count() : 0
+  const filename = shared && scoped ? 'flow-' + randomUUID() + path.extname(file) : path.basename(file)
+  async function openIngredients() {
+    // The first "add" icon opens the project library, not the prompt.
+    const add = page.getByRole('button', { name: /Add ingredients to the prompt box|Add to prompt|添加到提示词|向提示框添加|添加素材/i }).first()
+    if (await add.isVisible()) await add.click()
+    else await click(page.locator('flow-base-prompt-box'), /^add$|^添加$/i, '添加素材')
+  }
   if (slot === 0) await click(page, /^(?:Start|Start frame|起始帧|首帧|开始)$/i, '首帧')
   else if (slot === 1) await click(page, /^(?:End|End frame|结束帧|尾帧|结束)$/i, '尾帧')
-  else await click(page, /Add ingredients to the prompt box|Add to prompt|添加到提示词|向提示框添加|添加素材|^add$|^添加$/i, '添加素材')
+  else await openIngredients()
   const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser', { timeout: 12000 }),
+    page.waitForEvent('filechooser', { timeout: 12000 }).catch(() => { throw Error('Flow 未打开素材选择窗口，未提交生成') }),
     click(page, /^(?:upload\s*)?(Upload media|Upload|上传媒体|上传)$/i, '上传媒体'),
   ])
   if (page.url().split(/[?#]/)[0] !== project) throw Error('项目已切换，已停止上传')
-  await chooser.setFiles(file)
+  if (shared) {
+    const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4' }
+    const mimeType = mime[path.extname(file).slice(1).toLowerCase()]
+    if (!mimeType) throw Error('Flow 不支持该素材格式，未提交生成')
+    if ((await fs.promises.stat(file)).size >= 50 * 1024 * 1024) {
+      throw Error('浏览器扩展上传的单个素材须小于 50 MB，请压缩素材或使用独立 Chrome 窗口，未提交生成')
+    }
+    const buffer = await fs.promises.readFile(file)
+    if (page.url().split(/[?#]/)[0] !== project) throw Error('项目已切换，已停止上传')
+    await chooser.setFiles({ name: filename, mimeType, buffer })
+      .catch(() => { throw Error('Flow 未能接收素材文件，未提交生成') })
+  } else await chooser.setFiles(file)
+  if (scoped && slot === undefined) {
+    // Uploading adds a library entry. Some Flow versions require explicitly
+    // selecting that entry before the prompt contains the new ingredient.
+    const chip = chips.nth(attached)
+    const entry = page.getByRole('option').filter({ has: page.getByText(filename, { exact: true }) }).first()
+      .filter({ hasNotText: /正在上传|上传中|Uploading/i })
+    // Pending entries show an image icon before the thumbnail is ready.
+    const option = /\.(png|jpe?g|webp)$/i.test(file)
+      ? entry.filter({ has: page.locator('img:visible') }) : entry
+    const ready = chip.or(option).first()
+    if (!await ready.waitFor({ timeout: 15000 }).then(() => true, () => false)
+      && await entry.isVisible() && !await chip.isVisible()) {
+      // Reopen a stale picker without uploading the same reference again.
+      if (page.url().split(/[?#]/)[0] !== project) throw Error('项目已切换，已停止添加素材')
+      await page.keyboard.press('Escape')
+      if (await entry.waitFor({ state: 'hidden', timeout: 2000 }).then(() => true, () => false)
+        && !await chip.isVisible()) await openIngredients()
+    }
+    // Flow can stay at 99% for over a minute while processing a large PNG.
+    await ready.waitFor({ timeout: 165000 }).catch(() => {
+      throw Error('未找到上传的 Flow 素材，未提交生成')
+    })
+    if (!await chip.isVisible()) {
+      if (page.url().split(/[?#]/)[0] !== project) throw Error('项目已切换，已停止添加素材')
+      await option.click().catch(() => { throw Error('无法将上传的素材添加到提示框，未提交生成') })
+      if (!await chip.waitFor({ timeout: 4000 }).then(() => true, () => false)
+        && await option.isVisible() && page.url().split(/[?#]/)[0] === project) await option.click()
+    }
+    await chip.waitFor({ timeout: 30000 }).catch(() => { throw Error('Flow 提示框中未出现参考素材，未提交生成') })
+    return
+  }
   await page.waitForFunction(count => [...document.querySelectorAll('img,video,audio')].filter(img =>
     (img.tagName !== 'IMG' || (img.complete && img.naturalWidth)) && img.getClientRects().length).length > count,
   initial, { timeout: 60000 }).catch(() => { throw Error('未确认参考图上传成功，请检查 Flow 上传提示') })
@@ -335,24 +422,43 @@ async function downloadCard(page, card, out, shared, video) {
   await card.hover()
   const more = card.getByRole('button', { name: /More options|更多选项|更多操作|more_vert/i }).first()
   const menu = await more.isVisible()
-  if (menu) await more.click()
   const downloadName = /^(?:download\s*)?(Download(?: media)?|下载(?:媒体)?)$/i
   const menuItem = page.getByRole('menuitem', { name: downloadName }).first()
-  const item = menu && await menuItem.waitFor({ timeout: 1500 }).then(() => true, () => false)
-    ? menuItem : control(menu ? page : card, downloadName)
-  const trigger = async () => {
-    await item.hover()
+  const openDownload = async () => {
+    if (menu) await more.click()
+    const item = menu && await menuItem.waitFor({ timeout: 2500 }).then(() => true, () => false)
+      ? menuItem : control(menu ? page : card, downloadName)
     const originalName = /Original size|Original resolution|^Original$|原始尺寸|原始大小|原始分辨率|原图|原视频/i
-    if (await item.getAttribute('aria-haspopup') === 'menu') {
-      const original = page.getByRole('menuitem', { name: originalName }).first()
-      if (!await original.waitFor({ timeout: 4000 }).then(() => true, () => false)
-        && await item.getAttribute('aria-expanded') !== 'true') await item.click()
-      await original.click({ timeout: 12000 })
-      return
+    if (await item.getAttribute('aria-haspopup', { timeout: 3000 }) === 'menu') {
+      const original = page.getByRole('menuitem', { name: originalName }).filter({ visible: true }).first()
+      // Moving the pointer across a cascading menu can dismiss it. Open it
+      // with the keyboard and activate the visible original in place.
+      if (!await original.isVisible()) await item.press('ArrowRight')
+      if (!await original.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+        await item.hover()
+        if (!await original.waitFor({ timeout: 4000 }).then(() => true, () => false)
+          && await item.getAttribute('aria-expanded') !== 'true') await item.evaluate(el => el.click())
+      }
+      await original.waitFor({ timeout: 5000 })
+      return () => original.evaluate(el => el.click(), undefined, { timeout: 3000 })
     }
-    const original = control(page, originalName)
-    if (!await original.waitFor({ timeout: 1000 }).then(() => true, () => false)) await item.click()
-    if (await original.waitFor({ timeout: 1200 }).then(() => true, () => false)) await original.click()
+    return async () => {
+      await item.hover()
+      const original = control(page, originalName)
+      if (!await original.waitFor({ timeout: 1000 }).then(() => true, () => false)) await item.click()
+      if (await original.waitFor({ timeout: 1200 }).then(() => true, () => false)) await original.click()
+    }
+  }
+  const trigger = async () => {
+    // Only retry opening the menu, never replay a download or generation.
+    const activate = await openDownload().catch(async error => {
+      if (!menu || !await card.isVisible()) throw error
+      await page.keyboard.press('Escape')
+      if (await menuItem.isVisible()) await page.keyboard.press('Escape')
+      await card.hover()
+      return openDownload()
+    })
+    await activate()
   }
   if (shared) {
     const file = await tabDownload(page, out, trigger, video)
@@ -386,7 +492,7 @@ async function generate(page, job, shared = false) {
   }
   for (const [index, file] of job.refs.entries()) {
     checkProject()
-    await attach(page, file, project, job.mode === 'frames' ? index : undefined)
+    await attach(page, file, project, job.mode === 'frames' ? index : undefined, shared)
   }
   checkProject()
   await editor.click()
@@ -491,4 +597,4 @@ if (require.main === module) {
         ? 'Flow 网页操作超时或页面已变化，请检查登录、验证和项目状态' : error.message }))
   })
 }
-module.exports = { activeProfile, extensionInstalled, openStore, configure, generate, saveOriginal, sharedTask, disconnect, loginArgs, tabDownload, downloadCard }
+module.exports = { activeProfile, extensionInstalled, openStore, configure, generate, attach, saveOriginal, sharedTask, disconnect, loginArgs, tabDownload, downloadCard }

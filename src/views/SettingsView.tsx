@@ -1596,8 +1596,8 @@ function CliSettings({
         {system && !browser ? null : shared && browser ? (
           <>
             {!status?.extensionInstalled && <p>首次生成图片或视频会自动打开 Playwright Extension 商店页。请在 2 分钟内确认添加，画布会继续当前任务。{browser === 'edge' && 'Edge 可能先提示允许来自其他商店的扩展。'}</p>}
-            <p>请使用已登录 Flow 的浏览器个人资料，只批准自己发起的 Xiaomei Canvas - Google Flow 连接。画布会在新标签页提交提示词和素材，使用当前账号额度。</p>
-            <p>连续生成会复用连接，空闲 15 分钟后自动断开。扩展授权可能允许访问整个浏览器，包括其他标签页和登录会话。如需隔离，请选择独立 Chrome 窗口。</p>
+            <p>请使用已登录 Flow 的浏览器个人资料，只批准自己发起的 Xiaomei Canvas - Google Flow 连接。画布会在任务标签页提交提示词和素材，使用当前账号额度。</p>
+            <p>连续生成会复用连接和任务标签页，每次新建项目。空闲 15 分钟后自动断开。扩展授权可能允许访问整个浏览器，包括其他标签页和登录会话。如需隔离，请选择独立 Chrome 窗口。</p>
             {disconnectMessage && <p role="status">{disconnectMessage}</p>}
           </>
         ) : flow ? (

@@ -13,6 +13,21 @@ const HTTP_FAILURES: Record<string, string> = {
 
 export function imageTaskFailureReason(error?: string | null): string {
   const message = error?.trim() ?? ''
+  if (message.includes('Protocol error (DOM.setFileInputFiles): Not allowed')) {
+    return '浏览器扩展拒绝了 Flow 参考图上传，生成尚未提交。请重启画布后重试。'
+  }
+  if ([
+    'Flow 未打开素材选择窗口，未提交生成',
+    'Flow 未能接收素材文件，未提交生成',
+    'Flow 不支持该素材格式，未提交生成',
+    '浏览器扩展上传的单个素材须小于 50 MB，请压缩素材或使用独立 Chrome 窗口，未提交生成',
+    '未找到上传的 Flow 素材，未提交生成',
+    '无法将上传的素材添加到提示框，未提交生成',
+    'Flow 提示框中未出现参考素材，未提交生成',
+    '未确认参考图上传成功，请检查 Flow 上传提示',
+  ].includes(message)) {
+    return message
+  }
   if (message.includes('Protocol error (Target.attachToBrowserTarget): Not allowed')) {
     return '浏览器扩展未能下载 Flow 原图。请先到 Flow 项目查看并下载结果，避免重复生成。'
   }

@@ -106,7 +106,13 @@ function classicEdges(nodes: Node[], connections: unknown[]): Edge[] {
   })
 }
 
-function mediaLookup(images: Record<string, string>) {
+function mediaRef(value: unknown) {
+  const item = fields(value)
+  const ref = str(value) || str(item.path) || str(item.url) || str(item.src)
+  return ref.replace(/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?=\/(?:api\/storage-files|assets)\/)/i, '')
+}
+
+function mediaLookup(images: Record<string, string>, local: Record<string, string>) {
   const byName = new Map<string, string | undefined>()
   for (const path of Object.keys(images)) {
     const name = fileName(path)
@@ -115,7 +121,7 @@ function mediaLookup(images: Record<string, string>) {
   const saved = new Map<string, string>()
   return async (value: unknown) => {
     const item = fields(value)
-    const ref = str(value) || str(item.path) || str(item.url) || str(item.src)
+    const ref = mediaRef(value)
     let key = ref.replace(/\\/g, '/').replace(/^\.?\//, '').split(/[?#]/)[0]
     try { key = decodeURIComponent(key) } catch { /* Literal % in a file name. */ }
     const name = str(item.name) || (ref.startsWith('data:') ? '图片' : fileName(key)) || '图片'
@@ -129,6 +135,7 @@ function mediaLookup(images: Record<string, string>) {
       }
       return { name, path, previewPath: path }
     }
+    if (Object.hasOwn(local, ref)) return { name, path: local[ref], previewPath: local[ref] }
     if (/^[A-Za-z]:[\\/]/.test(ref)) return { name, path: ref, previewPath: ref }
     return { name, missing: true }
   }
@@ -149,11 +156,12 @@ export async function parseCanvasWorkflow(text: string, images: Record<string, s
   const title = (str(root.title) || str(root.name) || str(raw.title) || str(raw.name)).trim()
   const classic = project || records.some(item => str(fields(item).type).startsWith('smart-') || fields(item).type === 'oneClickReplica') ||
     (Array.isArray(raw.connections) && records.every(item => 'x' in fields(item) && 'y' in fields(item)))
+  const local: Record<string, string> = {}
   const resolve = project ? (item: unknown) => {
     const path = str(fields(item).path)
     const name = str(fields(item).name) || fileName(path) || '未命名素材'
     return path ? { name, path, previewPath: path } : { name, missing: true }
-  } : mediaLookup(images)
+  } : mediaLookup(images, local)
   let graph: CanvasGraph
   let missing = 0
   const missingNames = new Set<string>()
@@ -175,6 +183,11 @@ export async function parseCanvasWorkflow(text: string, images: Record<string, s
     }
     // Validate the complete graph before persisting any bundled images.
     graph = readCanvasGraph(JSON.stringify({ nodes, edges: project ? [] : classicEdges(nodes, links) }))
+    if (!project) {
+      const refs = records.flatMap(item => [...list(fields(item).images), ...list(fields(item).manualInputRefs)])
+        .map(mediaRef).filter(ref => ref.startsWith('/api/storage-files/') || ref.startsWith('/assets/'))
+      if (refs.length) Object.assign(local, await api.resolveWorkflowMedia([...new Set(refs)]))
+    }
     for (const [index, node] of graph.nodes.entries()) {
       const n = fields(records[index])
       const media = []
@@ -186,7 +199,7 @@ export async function parseCanvasWorkflow(text: string, images: Record<string, s
         Object.assign(node.data, items[0], { uploadImages: items })
         if (project && media.some(item => item.missing)) node.data.importedMedia = media
       } else if (media.length) node.data.importedMedia = media
-      if (node.type === 'paintNode' || (project && node.type === 'promptNode')) {
+      if (node.type === 'paintNode' || node.type === 'promptNode') {
         const paths = []
         for (const ref of list(n.manualInputRefs)) {
           const item = await resolve(ref)
@@ -199,8 +212,8 @@ export async function parseCanvasWorkflow(text: string, images: Record<string, s
         if (paths.length) node.data.referencePaths = paths
       }
     }
-    // Project files already have local media. Infer video/audio ports from the resolved paths.
-    if (project) graph = readCanvasGraph(JSON.stringify({ nodes: graph.nodes, edges: classicEdges(graph.nodes, links) }))
+    // Infer video/audio ports only after resolving the media on disk.
+    graph = readCanvasGraph(JSON.stringify({ nodes: graph.nodes, edges: classicEdges(graph.nodes, links) }))
   } else {
     if (list(raw.connections).length || list(raw.links).length) throw new Error('无法识别此工作流的连线格式。')
     graph = readCanvasGraph(JSON.stringify({ nodes: records, edges: raw.edges ?? [] }))

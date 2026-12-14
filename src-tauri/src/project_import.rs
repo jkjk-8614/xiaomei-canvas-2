@@ -252,6 +252,22 @@ fn resolve(root: &Path, settings: &Value, raw: &str) -> Option<PathBuf> {
     None
 }
 
+#[tauri::command]
+pub async fn resolve_workflow_media(refs: Vec<String>) -> Result<HashMap<String, PathBuf>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(root) = data_dir(None) else {
+            return HashMap::new();
+        };
+        let settings: Value = read(&root.join("storage_settings.json")).unwrap_or_default();
+        refs.into_iter()
+            .filter(|s| s.starts_with("/api/storage-files/") || s.starts_with("/assets/"))
+            .filter_map(|s| resolve(&root, &settings, &s).map(|path| (s, path)))
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn load(root: &Path, id: &str, project: &str) -> Result<Value> {
     if !valid(id) {
         return Err("画布标识无效".into());

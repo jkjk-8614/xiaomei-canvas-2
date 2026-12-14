@@ -103,6 +103,7 @@ pub fn run() {
       updates::check_app_update,
       project_import::scan_classic_projects,
       project_import::read_classic_canvas,
+      project_import::resolve_workflow_media,
       project_import::import_classic_projects,
       media_storage::get_media_storage,
       media_storage::gallery::list_media_storage_images,

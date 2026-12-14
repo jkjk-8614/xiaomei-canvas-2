@@ -41,7 +41,18 @@ for (const shared of [false, true]) test(`Flow uploads in order and downloads or
   })
   const refs = ['32x32.png', '128x128.png'].map(name => resolve('src-tauri/icons', name))
   const job = { refs, model: 'Nano Banana 3', ratio: '9:16', count: 2, out, prompt: '测试中文' }
-  if (shared) page.context().newCDPSession = assert.fail
+  if (shared) {
+    page.context().newCDPSession = assert.fail
+    // A normal test browser accepts paths, but the extension rejects DOM.setFileInputFiles.
+    page.on('filechooser', chooser => {
+      const setFiles = chooser.setFiles.bind(chooser)
+      chooser.setFiles = async payload => {
+        assert.equal(payload.mimeType, 'image/png')
+        assert.deepEqual(payload.buffer, await readFile(refs.find(file => file.endsWith(payload.name))))
+        return setFiles(payload)
+      }
+    })
+  }
   const { paths } = await flow.generate(page, job, shared)
   assert.equal(new Set(paths).size, 2)
   for (const file of paths) assert.deepEqual(await readFile(file), png)
@@ -104,6 +115,34 @@ test('Flow waits for the delayed 2K submenu and saves its blob without fetching 
   assert.ok(await page.evaluate(() => URL.createObjectURL === window.makeUrl))
 })
 
+test('Flow reopens a dismissed menu and activates only the original once', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'flow-reopen-'))
+  t.after(() => rm(out, { recursive: true, force: true }))
+  const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent(`
+    <div id="card"><button onclick="if (++opens === 2) panel.hidden=false">更多选项</button></div>
+    <section hidden id="panel"><button role="menuitem" aria-haspopup="menu"
+      onkeydown="if(event.key==='ArrowRight') original.hidden=false">下载</button>
+    <button hidden id="original" role="menuitem" onmouseenter="panel.hidden=true"
+      onclick="save()">原始大小 (2K)</button></section>
+    <script>
+      window.opens=0; window.saves=0
+      function save() {
+        saves++
+        const a=document.createElement('a')
+        a.download='original.jpg'
+        a.href=URL.createObjectURL(new Blob([new Uint8Array([255,216,255,1,2,3])]))
+        a.click()
+        URL.revokeObjectURL(a.href)
+      }
+    </script>`)
+  const file = await flow.downloadCard(page, page.locator('#card'), out, true, false)
+  assert.deepEqual(await readFile(file), Buffer.from([255,216,255,1,2,3]))
+  assert.deepEqual(await page.evaluate(() => [opens, saves]), [2, 1])
+})
+
 test('Flow rejects a non-image download', async t => {
   const out = await mkdtemp(join(tmpdir(), 'flow-invalid-'))
   t.after(() => rm(out, { recursive: true, force: true }))
@@ -131,6 +170,8 @@ test('personal mode opens Flow without changing profiles and requires approval',
     assert.equal(decodeURIComponent(endpoint.pathname), '/Profile 2')
     assert.equal(endpoint.searchParams.get('executablePath'), target.exe)
     assert.equal(options.headers['x-playwright-extension-token'], undefined)
+    assert.equal(options.headers['x-playwright-extension-tab-group'], 'false')
+    assert.equal(options.headers['x-playwright-extension-tab-group-title'], undefined)
     events.push('approval')
     throw Error('denied')
   }
@@ -149,20 +190,37 @@ test('personal mode opens Flow without changing profiles and requires approval',
   assert.deepEqual(events, ['store','approval','approval'])
   let approvals = 0
   let closed = 0
+  let created = 0
+  let url = 'about:blank'
+  let removed = false
+  const initial = {
+    url: () => url, evaluate: async () => true,
+    isClosed: () => removed, close: async () => { removed = true }
+  }
   const approve = async () => {
     approvals++
     return {
       isConnected: () => true,
-      contexts: () => [{ newPage: async () => ({
-        url: () => 'https://flow.google.com/project/mock', close: async () => {}
-      }) }],
+      contexts: () => [{ pages: () => removed ? [] : [initial], newPage: async () => {
+        created++
+        return { url: () => 'https://flow.google.com/project/mock', isClosed: () => false, close: async () => {} }
+      } }],
       close: async () => { closed++ }
     }
   }
   const run = perform => flow.sharedTask(target, {}, approve, open, install, perform)
-  await assert.rejects(run(async () => { throw Error('模型选择失败') }), /模型选择失败/)
+  await assert.rejects(run(async page => {
+    assert.equal(page, initial)
+    url = 'https://flow.google.com/project/first'
+    throw Error('模型选择失败')
+  }), /模型选择失败/)
   assert.equal(await run(async () => 1), 1)
   assert.equal(await run(async () => 2), 2)
+  assert.equal(created, 0)
+  url = 'https://example.org/'
+  await run(async page => assert.notEqual(page, initial))
+  assert.equal(created, 1)
+  assert.equal(removed, false)
   assert.equal(approvals, 1)
   await flow.disconnect()
   assert.equal(closed, 1)
@@ -203,10 +261,13 @@ test('attached browser downloads original and preserves other tabs', { timeout: 
   await mkdir(extension, { recursive: true })
   await writeFile(join(extension, 'manifest.json'), '{}')
   let calls = 0
+  let taskTab
   const connect = async () => { calls++; return attached }
   try {
     for (let i = 0; i < 2; i++) {
       const title = await flow.sharedTask(target, {}, connect, assert.fail, undefined, async tab => {
+        if (i) assert.equal(tab, taskTab)
+        taskTab = tab
         await tab.route('https://flow.google.com/**', route => route.fulfill({
           contentType: 'text/html', body: '<title>Job ' + i + '</title>'
         }))
@@ -215,14 +276,20 @@ test('attached browser downloads original and preserves other tabs', { timeout: 
       })
       assert.equal(title, 'Job ' + i)
       const remaining = attached.contexts()[0].pages()
-      assert.equal(remaining.length, originalTabs.length, remaining.map(tab => tab.url()).join(', '))
+      assert.equal(remaining.length, originalTabs.length + 1, remaining.map(tab => tab.url()).join(', '))
       assert.ok(originalTabs.every(tab => remaining.includes(tab)))
     }
     assert.equal(calls, 1)
+    await taskTab.close()
+    await flow.sharedTask(target, {}, connect, assert.fail, undefined, async tab => {
+      assert.notEqual(tab, taskTab)
+      assert.ok(!originalTabs.includes(tab))
+    })
   } finally {
     await flow.disconnect()
   }
   assert.equal(attached.isConnected(), false)
+  assert.equal(owner.pages().length, originalTabs.length)
   assert.equal(await other.title(), 'Existing document')
 })
 
@@ -247,6 +314,32 @@ test('Flow configures Chinese ratio dropdown, video modes, duration, quality and
     assert.deepEqual(await page.evaluate(() => window.clicks.slice(1)), ['视频', mode === 'frames' ? '帧' : '素材', '9:16', '720p', '×4'])
     assert.equal(await page.locator('input').inputValue(), '8')
   }
+})
+
+test('Flow uses displayed seconds and selects the uploaded option in the prompt', async t => {
+  const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent(`
+    <button aria-label="添加媒体菜单" onclick="wrong=true"><span>add</span></button>
+    <button aria-label="设置触发器"></button><button>视频</button><button>素材</button>
+    <button>Omni 1.2 Flash</button><button>16:9</button><button>720p</button>
+    <flow-duration-slider><span>11 秒</span><input type="range" min="0" max="12" value="8"
+      oninput="this.previousElementSibling.innerText=(3+Number(this.value))+' 秒'"></flow-duration-slider>
+    <button>x1</button>
+    <flow-base-prompt-box>
+      <button aria-label="在提示框中添加素材" onclick="upload.hidden=false">add</button>
+    </flow-base-prompt-box>
+    <button hidden id="upload" onclick="picker.click()">上传媒体</button>
+    <input type="file" id="picker" hidden onchange="asset.hidden=false;asset.firstChild.textContent=this.files[0].name;asset.lastChild.textContent='正在上传';setTimeout(()=>asset.lastChild.textContent='图片',500);setTimeout(()=>asset.insertAdjacentHTML('beforeend','<img width=32 height=32>'),800)">
+    <button hidden id="asset" role="option" onclick="document.querySelector('flow-base-prompt-box').insertAdjacentHTML('beforeend','<flow-ingredient-chip>素材</flow-ingredient-chip>')"><span>icon.png</span>图片</button>
+    <script>window.wrong=false</script>`)
+  const job = {video:true, mode:'ingredients', model:'Omni 1.2 Flash', ratio:'16:9', resolution:'720P', duration:8, count:1}
+  await flow.configure(page, job)
+  assert.equal(await page.locator('flow-duration-slider span').innerText(), '8 秒')
+  await flow.attach(page, resolve('src-tauri/icons/icon.png'), page.url(), undefined, true)
+  assert.equal(await page.evaluate(() => window.wrong), false)
+  assert.equal(await page.locator('flow-ingredient-chip').count(), 1)
 })
 
 test('Flow sends ordered frames once and returns two distinct MP4 paths', { timeout: 35000 }, async t => {

@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { imageTaskFailureReason } from '../src/imageTaskFailure.ts'
 
+test('Flow reference upload failures are distinguished from post-generation failures', () => {
+  assert.match(imageTaskFailureReason('fileChooser.setFiles: Protocol error (DOM.setFileInputFiles): Not allowed'), /参考图上传.*尚未提交/)
+  assert.equal(imageTaskFailureReason('Flow 未能接收素材文件，未提交生成'), 'Flow 未能接收素材文件，未提交生成')
+})
+
 test('Flow download permission errors direct users to the existing project', () => {
   assert.match(imageTaskFailureReason('browserContext.newCDPSession: Protocol error (Target.attachToBrowserTarget): Not allowed'), /Flow 项目.*避免重复生成/)
 })
