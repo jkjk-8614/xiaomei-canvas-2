@@ -278,6 +278,7 @@ jobs:
               assert conn.execute("SELECT COUNT(*) FROM canvases").fetchone() == (0,)
           '@ | python -
               if ($LASTEXITCODE -ne 0) { throw 'The clean v2.08 profile contains unexpected defaults or test data' }
+              Start-Sleep -Seconds 5
               $settings = Wait-For 'API Settings did not appear' {
                 $window = App-Window $app
                 if ($window) {
@@ -294,6 +295,7 @@ jobs:
                 if (-not $window) { return }
                 $labels = @($window.FindAll($subtree, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
                 $text = $labels -join ' '
+                if (!$script:sampled) { $script:sampled=$true; Write-Host ("Clean UI: " + $text.Substring(0,[Math]::Min(900,$text.Length))) }
                 if ($text -match '推荐\s*API' -and $text -match '6789API' -and $text -match '待配置') {
                   if ($text -match 'comfly|openrouter|Google Gemini') { throw 'Unexpected provider visible in a clean profile' }
                   $true
