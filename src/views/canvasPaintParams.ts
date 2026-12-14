@@ -123,7 +123,7 @@ export function paintCapabilities(provider?: Provider, modelName = '', allow8K =
   return { isDreamina, supportsAutoResolution, supports8K, supportsQuality, ratios }
 }
 
-function parsePaintSize(size?: string): [number, number] {
+export function parsePaintSize(size?: string): [number, number] {
   const match = size?.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i)
   return match ? [Number(match[1]), Number(match[2])] : [0, 0]
 }

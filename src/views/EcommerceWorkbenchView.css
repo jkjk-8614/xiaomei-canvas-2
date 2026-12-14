@@ -48,7 +48,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: var(--c-font-small);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 
@@ -74,7 +74,7 @@
   background: var(--desktop-neutral);
   color: var(--desktop-muted);
   font-size: var(--c-font-caption);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 
 .ec-body {
@@ -99,7 +99,7 @@
   margin: 0.6rem 0.35rem 0.25rem;
   color: var(--desktop-muted);
   font-size: var(--c-font-caption);
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
 }
 
 .ec-nav-group-label:first-child {
@@ -118,7 +118,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: var(--c-font-body);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   text-align: left;
   cursor: pointer;
 }
@@ -222,7 +222,7 @@
   background: var(--ui-accent);
   color: var(--c-on-accent);
   font-size: var(--c-font-caption);
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
@@ -320,7 +320,7 @@
   background: var(--desktop-neutral);
   color: var(--desktop-muted);
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
@@ -357,7 +357,7 @@
   background: rgb(15 23 42 / 72%);
   color: #fff;
   font-size: 0.65rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
 }
 
 .ec-thumb-del {
@@ -429,7 +429,7 @@
 .ec-submit-btn {
   width: 100%;
   min-height: 2.75rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -510,7 +510,7 @@
 .ec-plan-head input {
   flex: 1;
   min-width: 10rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-regular);
 }
 
 .ec-queue-grid {

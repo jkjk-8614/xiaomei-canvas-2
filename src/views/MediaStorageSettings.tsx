@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, type MediaStorageConfig, type MediaStorageInput, type MediaStorageProvider, type MediaStorageSettings } from '../api'
 import { IconUpload } from '../components/NavIcons'
+import { useWorkbench } from '../store'
+import { PROVIDERS } from './videoStorage'
 import './MediaStorageSettings.css'
-
-const PROVIDERS = [
-  { id: 'r2', label: 'Cloudflare R2', endpoint: 'https://<账户 ID>.r2.cloudflarestorage.com' },
-  { id: 'alibabaOss', label: '阿里云 OSS', endpoint: 'https://oss-cn-hangzhou.aliyuncs.com' },
-  { id: 'cloudinary', label: 'Cloudinary', endpoint: '' },
-  { id: 'qiniu', label: '七牛云', endpoint: 'https://upload-z2.qiniup.com' },
-] as const
 
 type Draft = MediaStorageConfig & { accessKey: string; secretKey: string }
 
@@ -97,6 +92,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
         setTestUrl(await api.testMediaStorage(input))
       } else {
         const saved = await api.saveMediaStorage(input)
+        useWorkbench.setState({ mediaStorage: saved })
         setSettings(saved)
         setDraft(makeDraft(saved.provider, saved, currentPrefix))
         setShowSecret(false)
@@ -129,7 +125,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
           <label className="media-storage-routing">
             <div>
               <strong>全局素材上传</strong>
-              <small className="muted">开启后，新加入画布的图片、视频、音频会上传到图床。视频节点也可以单独选择上传。</small>
+              <small className="muted">开启后，新加入画布的图片、视频、音频和视频工作台提交的参考图会上传到图床。视频节点也可以单独选择上传。</small>
             </div>
             <input name="autoUpload" type="checkbox" role="switch" checked={autoUpload} disabled={Boolean(busy)}
               onChange={(event) => { clearFeedback(); setAutoUpload(event.target.checked) }} />

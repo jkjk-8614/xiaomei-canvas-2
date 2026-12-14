@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -21,6 +21,7 @@ use crate::providers::{self, Provider, ProviderInput, Transport};
 use crate::secrets;
 use crate::skills::{self, Skill, SkillInput, SkillUpdate};
 use crate::tasks::{self, Task, TaskInput, TaskStatus};
+use crate::video_workbench::{self, CreateVideoJobInput, SubmitError, VideoWorkbenchJob};
 
 pub struct SharedState {
     pub db: Mutex<Connection>,
@@ -29,6 +30,7 @@ pub struct SharedState {
     pub data_dir: PathBuf,
     pub chat_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub commerce_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    video_polls: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -50,6 +52,7 @@ impl AppState {
             data_dir,
             chat_cancels: Mutex::new(HashMap::new()),
             commerce_cancels: Mutex::new(HashMap::new()),
+            video_polls: Mutex::new(HashSet::new()),
         })))
     }
 
@@ -188,7 +191,7 @@ fn spawn_image_worker(
                 &task, &out_dir,
                 |remote_id| {
                     let conn = lock(&state).map_err(|err| err.to_string())?;
-                    tasks::remember_remote_id(&conn, &task.id, remote_id).map_err(|err| err.to_string())
+                    tasks::set_remote_id(&conn, &task.id, remote_id).map_err(|err| err.to_string())
                 },
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
@@ -211,14 +214,28 @@ fn spawn_image_worker(
         let Ok(guard) = state.0.db.lock() else {
             return;
         };
-        if let Err(err) = tasks::finish(&guard, &task.id, outcome) {
-            log::error!("写回任务结果失败：{err}");
-        }
+        let finished = tasks::finish(&guard, &task.id, outcome);
         let Ok(mut in_flight) = in_flight.lock() else {
             return;
         };
         in_flight.retain(|id| id != &task.id);
         state.notify();
+        drop(in_flight);
+        drop(guard);
+
+        match finished {
+            Err(err) => log::error!("写回任务结果失败：{err}"),
+            #[cfg(windows)]
+            Ok(done) => {
+                if let Some(message) = done.completion_message()
+                    && let Err(err) = crate::image_notifications::show(&message)
+                {
+                    log::warn!("发送生图完成通知失败：{err}");
+                }
+            }
+            #[cfg(not(windows))]
+            Ok(_) => {}
+        }
     });
 }
 
@@ -2348,133 +2365,185 @@ pub fn list_video_jobs(state: State<'_, AppState>) -> AppResult<Vec<crate::video
     crate::video_workbench::list_jobs(&conn)
 }
 
+fn validate_video_model(provider: &Provider, model: &str) -> AppResult<()> {
+    let runway_default = provider.models.is_empty()
+        && matches!(provider.base_url.trim_end_matches('/'), "https://api.dev.runwayml.com" | "https://api.dev.runwayml.com/v1")
+        && matches!(model, "gen4.5" | "seedance2_5");
+    let configured = provider.model_kinds.get(model) == Some(&image_client::ModelKind::Video);
+    if provider.transport != Transport::Http || !(configured || runway_default) {
+        return Err(AppError::Invalid("请选择已配置的视频 API 平台与模型".into()));
+    }
+    Ok(())
+}
+
+fn video_output_dir(prefs: &AppPreferences, default: &Path) -> PathBuf {
+    if prefs.video_output_dir.trim().is_empty() {
+        default.join("video_workbench").join("outputs")
+    } else {
+        PathBuf::from(prefs.video_output_dir.trim())
+    }
+}
+
+fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Option<String>, Option<String>), SubmitError> {
+    let config = (|| -> AppResult<_> {
+        let conn = lock(state)?;
+        let provider = providers::get(&conn, &job.provider_id)?;
+        validate_video_model(&provider, &job.model)?;
+        let key = providers::read_active_key(&conn, &provider.id)?
+            .ok_or_else(|| AppError::Invalid("请先在 API 设置为所选视频平台配置密钥".into()))?;
+        let default_dir = state.current_output_dir();
+        let prefs = read_app_preferences(&conn, &default_dir)?;
+        let output_dir = video_output_dir(&prefs, &default_dir);
+        Ok((provider.base_url, key, prefs.video_asset_public_base_url, output_dir))
+    })().map_err(|error| error.to_string())?;
+    let (base_url, key, public_base_url, output_dir) = config;
+    let uploader = if job.image_paths.is_empty() {
+        None
+    } else {
+        crate::media_storage::active_uploader(state, false).map_err(|error| error.to_string())?
+    };
+    video_workbench::submit_remote_video_job(
+        &base_url, &key, job, &public_base_url, &output_dir, uploader.as_ref(),
+    )
+}
+
+async fn run_video_submission(state: &AppState, mut job: VideoWorkbenchJob) -> AppResult<VideoWorkbenchJob> {
+    let mut delay = Duration::ZERO;
+    loop {
+        let state_for_request = state.clone();
+        let job_for_request = job.clone();
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            let current = lock(&state_for_request).and_then(|conn| video_workbench::get_job(&conn, &job_for_request.id))
+                .map_err(|error| error.to_string())?;
+            if current.status != "queued" || current.attempts != job_for_request.attempts {
+                return Err(SubmitError::from("视频提交已取消".to_string()));
+            }
+            submit_video_attempt(&state_for_request, &job_for_request)
+        }).await.unwrap_or_else(|error| Err(SubmitError::from(error.to_string())));
+
+        let (status, remote_id, result_path, error, retryable) = match outcome {
+            Ok((remote_id, result_path)) => {
+                let status = if result_path.is_some() { "succeeded" } else { "running" };
+                (status, remote_id, result_path, None, false)
+            }
+            Err(error) => {
+                delay = error.retry_delay;
+                ("failed", None, None, Some(error.message), error.retryable)
+            }
+        };
+        let (updated, should_submit) = record_video_outcome(
+            state, &job, status, remote_id.as_deref(), result_path.as_deref(), error.as_deref(), retryable,
+        )?;
+        if !should_submit {
+            return Ok(updated);
+        }
+        job = updated;
+    }
+}
+
+fn record_video_outcome(
+    state: &AppState,
+    job: &VideoWorkbenchJob,
+    status: &str,
+    remote_id: Option<&str>,
+    result_path: Option<&str>,
+    error: Option<&str>,
+    retryable: bool,
+) -> AppResult<(VideoWorkbenchJob, bool)> {
+    let updated = lock(state).and_then(|conn| {
+        video_workbench::update_job_state(&conn, job, status, remote_id, result_path, error, retryable)
+    });
+    if let Some(path) = result_path
+        && updated.as_ref().ok().and_then(|(job, _)| job.result_path.as_deref()) != Some(path)
+        && let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("清理未采用的视频输出失败：{error}");
+    }
+    updated
+}
+
 #[tauri::command]
 pub async fn submit_video_workbench_job(
     state: State<'_, AppState>,
-    input: crate::video_workbench::CreateVideoJobInput,
-) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
-    let state = state.inner().clone();
-    let job_id = new_id();
-    let (job, base_url, api_key, public_base_url, output_dir) = {
+    input: CreateVideoJobInput,
+) -> AppResult<VideoWorkbenchJob> {
+    let job = {
         let conn = lock(&state)?;
         let provider = providers::get(&conn, &input.provider_id)?;
-        let key = providers::read_active_key(&conn, &provider.id)?
-            .ok_or_else(|| AppError::Invalid("请先在 API 设置为所选视频平台配置密钥".into()))?;
-        let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
-        let out_dir = if prefs.video_output_dir.trim().is_empty() {
-            state.current_output_dir().join("video_workbench").join("outputs")
-        } else {
-            PathBuf::from(prefs.video_output_dir.trim())
-        };
-        let created = crate::video_workbench::create_job(&conn, &job_id, input)?;
-        (created, provider.base_url, key, prefs.video_asset_public_base_url, out_dir)
+        validate_video_model(&provider, input.model.trim())?;
+        video_workbench::create_job(&conn, &new_id(), input)?
     };
+    run_video_submission(&state, job).await
+}
 
-    let job_clone = job.clone();
-    let upload_state = state.clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let uploader = if job_clone.image_paths.is_empty() {
-            None
-        } else {
-            crate::media_storage::active_uploader(&upload_state, false).map_err(|error| error.to_string())?
-        };
-        crate::video_workbench::submit_remote_video_job(
-            &base_url,
-            &api_key,
-            &job_clone,
-            &public_base_url,
-            &output_dir,
-            uploader.as_ref(),
-        )
-    })
-    .await
-    .map_err(|e| AppError::State(e.to_string()))?;
+#[tauri::command]
+pub async fn retry_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
+    let job = video_workbench::retry_job(&*lock(&state)?, &id)?;
+    run_video_submission(&state, job).await
+}
 
-    let conn = lock(&state)?;
-    match outcome {
-        Ok((remote_id, Some(result_path))) => crate::video_workbench::update_job_state(
-            &conn,
-            &job.id,
-            "succeeded",
-            remote_id.as_deref(),
-            Some(&result_path),
-            None,
-        ),
-        Ok((remote_id, None)) => crate::video_workbench::update_job_state(
-            &conn,
-            &job.id,
-            "running",
-            remote_id.as_deref(),
-            None,
-            None,
-        ),
-        Err(err) => crate::video_workbench::update_job_state(
-            &conn,
-            &job.id,
-            "failed",
-            None,
-            None,
-            Some(&err),
-        ),
+struct VideoPoll<'a> {
+    active: &'a Mutex<HashSet<String>>,
+    id: &'a str,
+}
+
+impl Drop for VideoPoll<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(self.id);
+        }
     }
 }
 
 #[tauri::command]
-pub async fn poll_video_workbench_job(
-    state: State<'_, AppState>,
-    id: String,
-) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
-    let state = state.inner().clone();
+pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
     let (job, base_url, api_key, output_dir) = {
         let conn = lock(&state)?;
-        let job = crate::video_workbench::get_job(&conn, &id)?;
+        let job = video_workbench::get_job(&conn, &id)?;
+        if job.status != "running" || job.remote_id.is_none() {
+            return Ok(job);
+        }
         let provider = providers::get(&conn, &job.provider_id)?;
         let key = providers::read_active_key(&conn, &provider.id)?
             .ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?;
-        let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
-        let out_dir = if prefs.video_output_dir.trim().is_empty() {
-            state.current_output_dir().join("video_workbench").join("outputs")
-        } else {
-            PathBuf::from(prefs.video_output_dir.trim())
-        };
-        (job, provider.base_url, key, out_dir)
+        let default_dir = state.current_output_dir();
+        let prefs = read_app_preferences(&conn, &default_dir)?;
+        (job, provider.base_url, key, video_output_dir(&prefs, &default_dir))
     };
 
-    let job_clone = job.clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        crate::video_workbench::poll_remote_video_job(&base_url, &api_key, &job_clone, &output_dir)
-    })
-    .await
-    .map_err(|e| AppError::State(e.to_string()))?;
-
-    let conn = lock(&state)?;
-    match outcome {
-        Ok((status, result_path, error)) => crate::video_workbench::update_job_state(
-            &conn,
-            &job.id,
-            &status,
-            None,
-            result_path.as_deref(),
-            error.as_deref(),
-        ),
-        Err(err) => crate::video_workbench::update_job_state(
-            &conn,
-            &job.id,
-            "failed",
-            None,
-            None,
-            Some(&err),
-        ),
+    let active = &state.0.video_polls;
+    let inserted = active.lock().map_err(|_| AppError::State("视频任务查询不可用".into()))?.insert(id.clone());
+    if !inserted {
+        return video_workbench::get_job(&*lock(&state)?, &id);
     }
+    let _poll = VideoPoll { active, id: &id };
+
+    let job_for_request = job.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        video_workbench::poll_remote_video_job(&base_url, &api_key, &job_for_request, &output_dir)
+    }).await.unwrap_or_else(|error| Err(error.to_string()));
+
+    let (status, result_path, error) = match outcome {
+        Ok(outcome) => outcome,
+        // Re-query the same job after a network or download error.
+        Err(error) => ("running".into(), None, Some(error)),
+    };
+    let (updated, should_submit) = record_video_outcome(
+        &state, &job, &status, None, result_path.as_deref(), error.as_deref(), status == "failed",
+    )?;
+    if should_submit {
+        return run_video_submission(&state, updated).await;
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
-pub fn cancel_video_workbench_job(
-    state: State<'_, AppState>,
-    id: String,
-) -> AppResult<crate::video_workbench::VideoWorkbenchJob> {
-    let conn = lock(&state)?;
-    crate::video_workbench::update_job_state(&conn, &id, "cancelled", None, None, None)
+pub fn cancel_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
+    video_workbench::cancel_job(&*lock(&state)?, &id)
 }
 
 #[tauri::command]

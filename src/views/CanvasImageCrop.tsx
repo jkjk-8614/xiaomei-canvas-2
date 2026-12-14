@@ -7,6 +7,7 @@ import { useNodeAction } from './canvasNodeData'
 import { NodeError } from './CanvasNodeTools'
 import { CanvasMaskOverlay } from './CanvasGuardMask'
 import { copyCanvasImage } from './canvasImageClipboard'
+import { previewAnchor, previewLayout, zoomPreview } from './canvasImagePreview'
 import { ImageBrushSurface, ImageBrushToolbar } from './CanvasImageBrush'
 import { CanvasImageExpand } from './CanvasImageExpand'
 import { CanvasGridEditor } from './CanvasGroupGrid'
@@ -146,7 +147,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const [view, setView] = useState(initialView)
   const [region, setRegion] = useState(initial)
   const [ratio, setRatio] = useState<Ratio>('自由')
-  const [mode, setMode] = useState<CanvasImageEditorMode>(initialMode === 'expand' ? 'crop' : initialMode)
+  const [mode, setEditorMode] = useState<CanvasImageEditorMode>(initialMode === 'expand' ? 'crop' : initialMode)
   const [openedGrid, setOpenedGrid] = useState(initialMode === 'grid')
   const pendingExpand = useRef(initialMode === 'expand')
   const [panorama, setPanorama] = useState(false)
@@ -171,16 +172,32 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const marking = mode === 'mask' || erasing
   const brush = erasing ? eraseBrush : maskBrush
   const annotations = useImageBrush()
+  const centered = !!galleryPaths
+  const layout = preview && dimensions && viewport ? previewLayout(dimensions, viewport, centered) : undefined
+  const maxZoom = layout?.maxZoom ?? 4
+  const widthView = layout?.fitWidth
+
+  function setMode(next: CanvasImageEditorMode) {
+    if (preview && next !== 'preview' && view.zoom > 4) setView(initialView)
+    setEditorMode(next)
+  }
+
+  function stepZoom(factor: number) {
+    const bounds = stage.current?.getBoundingClientRect()
+    if (!bounds) return
+    const anchor = previewAnchor(picture.current, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2, centered)
+    setView(current => zoomPreview(current, factor, maxZoom, anchor))
+  }
 
   useEffect(() => {
     const bar = tabs.current
-    if (!grid || !bar) return
+    if ((!grid && !expanding) || !bar) return
     const showTab = () => bar.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     showTab()
     const observer = new ResizeObserver(showTab)
     observer.observe(bar)
     return () => observer.disconnect()
-  }, [grid])
+  }, [grid, expanding])
 
   useEffect(() => {
     let current = true
@@ -201,17 +218,8 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     function wheel(event: WheelEvent) {
       if (!event.deltaY) return
       event.preventDefault()
-      const bounds = picture.current?.getBoundingClientRect()
-      setView(current => {
-        const zoom = clamp(current.zoom * (event.deltaY < 0 ? 1.12 : 1 / 1.12), .25, 4)
-        if (!preview || !bounds) return { ...current, zoom }
-        const scale = 1 - zoom / current.zoom
-        return {
-          zoom,
-          x: current.x + scale * (event.clientX - bounds.left - bounds.width / 2),
-          y: current.y + scale * (event.clientY - bounds.top),
-        }
-      })
+      const anchor: Direction = preview ? previewAnchor(picture.current, event.clientX, event.clientY, centered) : [0, 0]
+      setView(current => zoomPreview(current, event.deltaY < 0 ? 1.12 : 1 / 1.12, maxZoom, anchor))
     }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => {
@@ -219,14 +227,14 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
       element.removeEventListener('wheel', wheel)
       cancelAnimationFrame(frame.current)
     }
-  }, [expanding, grid, preview, showPanorama])
+  }, [expanding, grid, preview, showPanorama, centered, maxZoom])
 
   const aspect = dimensions ? dimensions[0] / dimensions[1] : 1
   const cropHeight = galleryPaths ? 840 : 750
   const fitWidth = viewport ? Math.max(120, viewport[0] - 28) : 0
   const fitHeight = viewport ? Math.max(120, viewport[1] - 28) : 0
   const box = dimensions && viewport
-    ? (preview ? Math.min(dimensions[0], 1120, viewport[0], Math.min(750, viewport[1] + 10) * aspect)
+    ? (preview ? layout?.baseWidth ?? 0
       : Math.min(1120, fitWidth, Math.min(cropHeight, fitHeight) * aspect)) * view.zoom
     : undefined
   const fixedRatio = cropRatio(ratio, aspect)
@@ -333,13 +341,20 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
 
   const galleryIndex = galleryPaths ? galleryPaths.indexOf(path) : -1
   const showGalleryIndex = preview && galleryPaths && galleryPaths.length > 1 && galleryIndex >= 0
+  const gridButton = outputGrid && <button type="button" aria-pressed={grid} disabled={action.busy || failed} onClick={() => {
+    setMode('grid')
+    setOpenedGrid(true)
+  }}><IconImageTool tool="grid" size={14} />宫格切分</button>
+  const ocrButton = openOcr && <button type="button" disabled={action.busy || !dimensions || failed}
+    onClick={() => { cancel(); openOcr() }}>
+    <IconImageTool tool={expanding ? 'scanText' : 'text'} size={14} />OCR 改字</button>
 
   return <section className="canvas-image-crop-editor" aria-labelledby={heading} aria-busy={(erasing || expanding || grid) && action.busy} data-mode={mode}>
     <header>
       <div><h2 id={heading}>{grid ? '宫格切分'
         : expanding ? '扩图' : erasing ? '遮罩编辑' : annotating ? '画笔编辑' : masking ? '保护蒙版' : repairing ? '局部修复' : editing ? '裁剪图片' : '预览图片'}
         {showGalleryIndex && <span className="canvas-preview-counter">{galleryIndex + 1} / {galleryPaths.length}</span>}</h2>
-        <span>{expanding ? '拖动原图定位，拖动四边或四角扩展；按住 Alt 从中心调整'
+        <span>{expanding ? '拖动原图定位，拖动边框或角点调整扩展范围'
           : erasing ? '涂抹要清理的位置，生成抹除结果' : masking ? '涂抹要保留的区域，生成后可下载并用于产品保护'
           : repairing ? '选择正确参考图，调整四点透视后生成修复参考'
             : grid ? '按切分线分割图片，间隔会从线两侧扣除'
@@ -355,30 +370,28 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
           <IconImageTool tool="crop" size={14} />裁剪</button>
         <button type="button" aria-pressed={expanding} disabled={action.busy || !dimensions || failed} onClick={() => setMode('expand')}>
           <IconImageTool tool="expand" size={14} />扩图</button>
+        {expanding && gridButton}
         <button type="button" aria-pressed={erasing} disabled={action.busy} onClick={() => setMode('erase')}>
           <IconImageTool tool="eraser" size={14} />抹除</button>
         <button type="button" aria-pressed={masking} disabled={action.busy} onClick={() => setMode('mask')}>
           <IconImageTool tool="repair" size={14} />蒙版</button>
-        {openOcr && <button type="button" disabled={action.busy || !dimensions || failed} onClick={() => { cancel(); openOcr() }}>
-          <IconImageTool tool="text" size={14} />OCR 改字</button>}
+        {!expanding && ocrButton}
         <button type="button" aria-pressed={annotating} disabled={action.busy} onClick={() => setMode('brush')}>
           <IconImageTool tool="brush" size={14} />画笔</button>
+        {expanding && ocrButton}
         <button type="button" aria-pressed={repairing} disabled={action.busy} onClick={() => setMode('repair')}>
           <IconImageTool tool="edit" size={14} />局部修复</button>
         {openSmartEdit && <button type="button" disabled={action.busy || !dimensions || failed} onClick={() => { cancel(); openSmartEdit() }}>
           <IconImageTool tool="edit" size={14} />智能改图</button>}
-        {outputGrid && <button type="button" aria-pressed={grid} disabled={action.busy || failed} onClick={() => {
-          setMode('grid')
-          setOpenedGrid(true)
-        }}><IconImageTool tool="grid" size={14} />宫格切分</button>}
+        {!expanding && gridButton}
       </div>
       {expanding && <button className="outpaint-download" type="button" title="下载原图" disabled={action.busy}
         onClick={() => void action.run(async () => { await api.saveCanvasFiles([path]) })}>
-        <IconImageTool tool="download" size={14} />下载</button>}
+        <IconImageTool tool="download" size={14} />下载原图</button>}
       <button type="button" aria-label="关闭" autoFocus={!galleryPaths} disabled={action.busy} onClick={cancel}><IconX size={16} /></button>
     </header>
     {expanding && url && dimensions && <CanvasImageExpand url={url} dimensions={dimensions} preferred={preferred}
-      action={action} onExpand={async input => { await expandImage(input); cancel() }} close={cancel} />}
+      action={action} onExpand={async input => { await expandImage(input); cancel() }} />}
     {openedGrid && outputGrid && <CanvasGridEditor action={action} paths={gridImages?.length ? gridImages : [path]} splitSource={path}
       hidden={!grid} initialGap={gridGap} onSplit={(paths, gap) => outputGrid(paths, undefined, gap)}
       onOutput={(output, layout) => outputGrid([output], layout)} />}
@@ -487,12 +500,14 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     <footer>
       <div className="canvas-preview-zoom-controls" role="group" aria-label="缩放预览">
         {preview && <button type="button" className="canvas-image-crop-zoom-step" aria-label="缩小预览" title="缩小"
-          disabled={view.zoom <= 0.25} onClick={() => setView(current => ({ ...current, zoom: clamp(Math.round(current.zoom * 80) / 100, 0.25, 4) }))}>−</button>}
+          disabled={view.zoom <= 0.25} onClick={() => stepZoom(.8)}>−</button>}
         <button type="button" className="canvas-image-crop-zoom" aria-label="恢复预览缩放"
           title={preview ? '点击重置 100% 缩放' : undefined}
           onClick={() => { setView(initialView) }}>{Math.round(view.zoom * 100)}%</button>
         {preview && <button type="button" className="canvas-image-crop-zoom-step" aria-label="放大预览" title="放大"
-          disabled={view.zoom >= 4} onClick={() => setView(current => ({ ...current, zoom: clamp(Math.round(current.zoom * 125) / 100, 0.25, 4) }))}>+</button>}
+          disabled={view.zoom >= maxZoom} onClick={() => stepZoom(1.25)}>+</button>}
+        {widthView && !showPanorama && !failed && <button type="button" className="canvas-image-crop-zoom"
+          title="按预览区宽度从顶部查看" onClick={() => setView(widthView)}>适宽</button>}
       </div>
       <NodeError error={action.error} />
       {repairing && !validCorners && <NodeError error="请调整橙色角点，使四条边不交叉" />}

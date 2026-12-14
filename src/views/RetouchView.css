@@ -50,7 +50,7 @@
   background: #e6f4f6;
   color: #0e7490;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 html[data-theme='dark'] .retouch-bridge-banner {
   background: var(--desktop-tint);
@@ -67,7 +67,7 @@ html[data-theme='dark'] .retouch-bridge-banner {
   color: #ffffff;
   font: inherit;
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .retouch-save-btn:hover:not(:disabled) { background: #1f2430; }

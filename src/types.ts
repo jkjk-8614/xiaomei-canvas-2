@@ -387,6 +387,7 @@ export interface VideoWorkbenchJob {
   error: string | null
   createdAt: number
   updatedAt: number
+  attempts: number
 }
 
 export interface CreateVideoJobInput {

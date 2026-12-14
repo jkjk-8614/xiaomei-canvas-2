@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::BufReader,
+    io::{BufRead, BufReader, Cursor, Seek},
     path::Path,
     ptr, slice,
 };
@@ -84,7 +84,11 @@ impl Source {
         let file =
             File::open(source).map_err(|error| invalid(format!("无法打开压缩原图：{error}")))?;
         let bytes = file.metadata()?.len();
-        let reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
+        Self::read(BufReader::new(file), bytes)
+    }
+
+    fn read(reader: impl BufRead + Seek + 'static, bytes: u64) -> AppResult<Self> {
+        let reader = ImageReader::new(reader).with_guessed_format()?;
         let format = reader.format();
         let reader = reader.into_inner();
         let animated = || invalid("压缩体积仅支持静态 PNG、JPEG 和 WebP 图片");
@@ -134,13 +138,21 @@ impl Source {
             },
         })
     }
+
+    fn decode(mut self) -> AppResult<(DynamicImage, Option<Vec<u8>>)> {
+        let profile = self.decoder.icc_profile().map_err(read_error)?;
+        let mut image = DynamicImage::from_decoder(self.decoder).map_err(read_error)?;
+        image.apply_orientation(self.orientation);
+        Ok((image, profile))
+    }
 }
 
 fn best_fit(
     limit: usize,
+    max_quality: u8,
     mut encode: impl FnMut(u8) -> AppResult<Vec<u8>>,
 ) -> AppResult<Option<Vec<u8>>> {
-    let high = encode(100)?;
+    let high = encode(max_quality)?;
     if high.len() <= limit {
         return Ok(Some(high));
     }
@@ -149,7 +161,7 @@ fn best_fit(
     if best.len() > limit {
         return Ok(None);
     }
-    let (mut low, mut high) = (1, 100);
+    let (mut low, mut high) = (1, max_quality);
     while high - low > 1 {
         let quality = low + (high - low) / 2;
         let bytes = encode(quality)?;
@@ -236,6 +248,7 @@ fn encode_within_limit(
     format: Format,
     profile: Option<Vec<u8>>,
     limit: usize,
+    max_quality: u8,
 ) -> AppResult<(Vec<u8>, Format)> {
     let (width, height) = (image.width(), image.height());
     if matches!(format, Format::Png) {
@@ -265,7 +278,7 @@ fn encode_within_limit(
         } else {
             (image.to_rgb8().into_raw(), ExtendedColorType::Rgb8)
         };
-        let jpeg = best_fit(limit, |quality| {
+        let jpeg = best_fit(limit, max_quality, |quality| {
             let mut bytes = Vec::new();
             let mut encoder = JpegEncoder::new_with_quality(&mut bytes, quality);
             if let Some(profile) = &profile {
@@ -288,7 +301,7 @@ fn encode_within_limit(
         let profile = profile
             .as_deref()
             .filter(|profile| profile.get(16..20) == Some(b"RGB "));
-        let webp = best_fit(limit, |quality| encode_webp(&rgba, quality, profile))?;
+        let webp = best_fit(limit, max_quality, |quality| encode_webp(&rgba, quality, profile))?;
         if let Some(webp) = webp {
             return Ok((webp, Format::Webp));
         }
@@ -297,15 +310,31 @@ fn encode_within_limit(
     Err(invalid("保持原尺寸时无法压到指定体积，请提高体积上限"))
 }
 
-fn encode_source(mut source: Source, max_bytes: u64) -> AppResult<(Vec<u8>, Format)> {
+fn encode_source(source: Source, max_bytes: u64) -> AppResult<(Vec<u8>, Format)> {
     if max_bytes == 0 || max_bytes >= source.info.bytes {
         return Err(invalid("请输入大于 0 且小于原文件的体积上限"));
     }
     let limit = usize::try_from(max_bytes).map_err(|_| invalid("体积上限超出支持范围"))?;
-    let profile = source.decoder.icc_profile().map_err(read_error)?;
-    let mut image = DynamicImage::from_decoder(source.decoder).map_err(read_error)?;
-    image.apply_orientation(source.orientation);
-    encode_within_limit(image, source.info.format, profile, limit)
+    let format = source.info.format;
+    let (image, profile) = source.decode()?;
+    encode_within_limit(image, format, profile, limit, 100)
+}
+
+pub(crate) fn compress_upload_image(
+    bytes: Vec<u8>,
+    limit: usize,
+) -> AppResult<(Vec<u8>, &'static str)> {
+    let length = bytes.len() as u64;
+    let source = Source::read(Cursor::new(bytes), length)?;
+    let original_format = source.info.format;
+    let (image, profile) = source.decode()?;
+    let format = if matches!(original_format, Format::Png) && !has_transparency(&image) {
+        Format::Jpeg
+    } else {
+        original_format
+    };
+    let (bytes, format) = encode_within_limit(image, format, profile, limit, 94)?;
+    Ok((bytes, format.suffix()))
 }
 
 #[tauri::command]
@@ -356,7 +385,7 @@ mod tests {
     fn prefers_lossless_png_when_it_fits() {
         let original = RgbaImage::from_pixel(128, 96, Rgba([40, 80, 200, 140]));
         let (bytes, format) =
-            encode_within_limit(original.clone().into(), Format::Png, None, 2048).unwrap();
+            encode_within_limit(original.clone().into(), Format::Png, None, 2048, 100).unwrap();
         assert!(matches!(format, Format::Png));
         assert!(bytes.len() <= 2048);
         assert_eq!(
@@ -369,7 +398,7 @@ mod tests {
     fn compresses_an_opaque_png_to_jpeg_within_the_limit() {
         let limit = 35_000;
         let (bytes, format) =
-            encode_within_limit(sample(false).into(), Format::Png, None, limit).unwrap();
+            encode_within_limit(sample(false).into(), Format::Png, None, limit, 100).unwrap();
         assert!(matches!(format, Format::Jpeg));
         assert!(bytes.len() <= limit);
         let decoded = image::load_from_memory(&bytes).unwrap();
@@ -387,6 +416,7 @@ mod tests {
             Format::Png,
             Some(profile.clone()),
             limit,
+            100,
         )
         .unwrap();
         assert!(matches!(format, Format::Webp));
@@ -405,6 +435,6 @@ mod tests {
 
     #[test]
     fn rejects_a_target_below_the_encoding_overhead() {
-        assert!(encode_within_limit(sample(true).into(), Format::Png, None, 1).is_err());
+        assert!(encode_within_limit(sample(true).into(), Format::Png, None, 1, 100).is_err());
     }
 }

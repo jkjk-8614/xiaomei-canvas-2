@@ -40,7 +40,8 @@
 | `quick-xml` | MIT | Johann Tuffe and contributors (https://github.com/tafia/quick-xml) |
 | `calamine` | MIT | Johann Tuffe and contributors (https://github.com/tafia/calamine) |
 | `lopdf` | MIT | Copyright (c) 2016 Junfeng Liu (https://github.com/J-F-Liu/lopdf) |
-| `windows-sys` / `windows-core` | MIT OR Apache-2.0 | Microsoft Corporation (https://github.com/microsoft/windows-rs) |
+| `windows` / `windows-sys` / `windows-core` | MIT OR Apache-2.0 | Microsoft Corporation (https://github.com/microsoft/windows-rs) |
+| `winreg` | MIT | Igor Shaula and contributors (https://github.com/gentoo90/winreg-rs) |
 | `webview2-com` | MIT | Copyright (c) Microsoft Corporation / wry contributors (https://github.com/wravery/webview2-rs) |
 | `dunce` | CC0-1.0 OR MIT-0 OR Apache-2.0 | Kornel Lesiński and contributors (https://gitlab.com/kornelski/dunce) |
 | `ort` / `ort-sys` | Apache-2.0 OR MIT | pyke.io and contributors (https://github.com/pykeio/ort) |

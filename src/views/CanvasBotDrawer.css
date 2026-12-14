@@ -85,7 +85,7 @@ html[data-theme='dark'] .cb-team-card.active {
   background: #ccecf2;
   color: #0e7490;
   font-size: 0.625rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
 }
 .cb-team-card-copy small {
   color: var(--desktop-muted);
@@ -165,7 +165,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cb-new-session-btn:hover { background: var(--desktop-neutral); }
@@ -242,8 +242,8 @@ html[data-theme='dark'] .cb-team-card.active {
   font-size: 0.6875rem;
   color: var(--desktop-muted);
 }
-.cb-ref-warn { color: #b45309; font-weight: 600; }
-.cb-ref-ok { color: #0e7490; font-weight: 600; }
+.cb-ref-warn { color: #b45309; font-weight: var(--c-weight-medium); }
+.cb-ref-ok { color: #0e7490; font-weight: var(--c-weight-medium); }
 .cb-composer textarea {
   field-sizing: content;
   width: 100%;
@@ -281,7 +281,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: #dc2626;
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cb-stop-btn:disabled { opacity: 0.45; cursor: default; }
@@ -294,7 +294,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: #ffffff;
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cb-send-btn:disabled,
@@ -333,7 +333,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-muted);
   font: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cb-settings-tabs button.active {
@@ -349,7 +349,7 @@ html[data-theme='dark'] .cb-team-card.active {
 }
 .cb-form-stack { display: grid; gap: 10px; }
 .cb-field { display: grid; gap: 4px; }
-.cb-field > span { font-size: 0.72rem; color: var(--desktop-muted); font-weight: 600; }
+.cb-field > span { font-size: 0.72rem; color: var(--desktop-muted); font-weight: var(--c-weight-medium); }
 .cb-field input,
 .cb-field select,
 .cb-field textarea {
@@ -431,7 +431,7 @@ html[data-theme='dark'] .cb-team-card.active {
 .cca-online-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; flex: none; }
 .cca-head-left strong { font-size: 0.8125rem; white-space: nowrap; flex: none; }
 .cca-project-meta { display: grid; max-width: 72px; min-width: 0; }
-.cca-project-meta span { font-size: 0.75rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cca-project-meta span { font-size: 0.75rem; font-weight: var(--c-weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cca-project-meta small { font-size: 0.625rem; color: var(--desktop-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cca-chip-btn {
   flex: none;
@@ -443,7 +443,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cca-chip-btn.active { background: var(--desktop-tint); color: var(--desktop-accent); border-color: var(--desktop-accent); }
@@ -467,7 +467,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-muted);
   font: inherit;
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cca-mode-seg button:hover,
@@ -520,7 +520,7 @@ html[data-theme='dark'] .cb-team-card.active {
   border-radius: 9px;
   font-size: 0.78125rem;
 }
-.cca-tag { padding: 1px 6px; border-radius: 6px; background: var(--desktop-tint); color: var(--desktop-accent); font-size: 0.6875rem; font-weight: 600; }
+.cca-tag { padding: 1px 6px; border-radius: 6px; background: var(--desktop-tint); color: var(--desktop-accent); font-size: 0.6875rem; font-weight: var(--c-weight-medium); }
 .cca-check-row { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; }
 .cca-skill-list { display: grid; gap: 6px; }
 .cca-skill-row,
@@ -554,7 +554,7 @@ html[data-theme='dark'] .cb-team-card.active {
   gap: 5px;
   font-size: 0.72rem;
   color: #0e7490;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .cca-input-box textarea {
   field-sizing: content;
@@ -686,7 +686,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-muted);
   font: inherit;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cca-seg-mini button.active,
@@ -710,7 +710,7 @@ html[data-theme='dark'] .cb-team-card.active {
 .cca-switch-card.active { border-color: #0e7490; background: #e6f4f6; }
 .cca-switch-card strong { display: block; font-size: 0.78125rem; }
 .cca-switch-card small { display: block; color: var(--desktop-muted); font-size: 0.6875rem; }
-.cca-pref-label { font-size: 0.72rem; color: var(--desktop-muted); font-weight: 600; }
+.cca-pref-label { font-size: 0.72rem; color: var(--desktop-muted); font-weight: var(--c-weight-medium); }
 .cca-ratio-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
 .cca-ratio-grid button {
   padding: 7px 2px;
@@ -720,7 +720,7 @@ html[data-theme='dark'] .cb-team-card.active {
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.65rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -746,4 +746,4 @@ html[data-theme='dark'] .cb-team-card.active {
   cursor: pointer;
 }
 .cca-model-col button:hover { background: var(--desktop-neutral); }
-.cca-model-col button.active { border-color: #0e7490; background: #e6f4f6; color: #0e7490; font-weight: 600; }
+.cca-model-col button.active { border-color: #0e7490; background: #e6f4f6; color: #0e7490; font-weight: var(--c-weight-medium); }

@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (['./canvasReferenceImages', './canvasChatUtils'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
+      return next(`${specifier}.ts`, context)
+    }
+    return next(specifier, context)
+  },
+})
+
+const { chatNodeInputSignature, shouldRunUpstreamNode } = await import('../src/views/canvasUpstreamRun.ts')
+
+const context = {
+  promptParts: ['linked product brief'],
+  imagePaths: [],
+  connectedFiles: [],
+  pathsByNode: new Map(),
+  taskById: new Map(),
+}
+const signature = data => chatNodeInputSignature(data, context.promptParts, [], [])
+const needsRun = (data, inputs = context) => shouldRunUpstreamNode({ id: 'chat', type: 'chatNode', data }, inputs)
+
+const { chatReplyText, splitStreamingThinkContent, buildChatHistoryPayload } = await import('../src/views/canvasChatUtils.ts')
+
+test('image data cannot become a cached prompt or leak from a partial stream', () => {
+  const image = '![image]\n(data:image/jpeg;base64,/9j/AAA==)'
+  assert.equal(needsRun({ outputText: image }), true)
+  assert.equal(splitStreamingThinkContent(image.slice(0, -1)).content, '')
+  assert.equal(chatReplyText('前' + image + '后' + image), '前后')
+  assert.equal(chatReplyText('![图](https://example.com/a.jpg)'), '![图](https://example.com/a.jpg)')
+  assert.deepEqual(buildChatHistoryPayload([
+    { userPrompt: '图', reply: image }, { userPrompt: '写文案', reply: image + '相框' },
+  ], true), [{ role: 'user', content: '写文案' }, { role: 'assistant', content: '相框' }])
+})
+
+test('a completed multi-turn reply is reused until the inputs change', () => {
+  const data = {
+    multiTurn: true,
+    userPrompt: '',
+    turns: [{ userPrompt: 'Show the texture', reply: 'First response' }],
+    outputText: 'First response',
+  }
+  data.chatRunSignature = signature(data)
+  assert.equal(needsRun(data), false)
+  assert.equal(needsRun({ ...data, userPrompt: 'Make the texture finer' }), true)
+  assert.equal(needsRun({ ...data, maxContextTurns: 2 }), true)
+})
+
+test('older multi-turn replies already stored with a pre-run signature remain reusable', () => {
+  const before = { multiTurn: true, userPrompt: 'Show the texture', turns: [] }
+  const { maxContextTurns: _contextLimit, ...legacySignature } = JSON.parse(signature(before))
+  const completed = {
+    ...before,
+    userPrompt: '',
+    turns: [{ userPrompt: before.userPrompt, reply: 'First response' }],
+    outputText: 'First response',
+    chatRunSignature: JSON.stringify(legacySignature),
+  }
+  assert.equal(needsRun(completed), false)
+  assert.equal(needsRun(completed, { ...context, promptParts: ['updated product brief'] }), true)
+})

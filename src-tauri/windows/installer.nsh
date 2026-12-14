@@ -3,6 +3,14 @@
 !define XIAOMEI_NEW_LOCATION "Software\xiaomei\小美画布2.0"
 !define XIAOMEI_OLD_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\小美画布"
 
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Classes\AppUserModelId\com.xiaomei.canvas" "DisplayName"
+    DeleteRegValue HKCU "Software\Classes\AppUserModelId\com.xiaomei.canvas" "IconUri"
+    DeleteRegKey /ifempty HKCU "Software\Classes\AppUserModelId\com.xiaomei.canvas"
+  ${EndIf}
+!macroend
+
 Var XiaomeiPreviousInstallDir
 
 ; The product name is part of the NSIS installation registry keys.

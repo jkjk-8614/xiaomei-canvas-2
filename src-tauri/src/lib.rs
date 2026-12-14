@@ -21,6 +21,8 @@ mod db;
 mod ecommerce;
 mod error;
 mod image_client;
+#[cfg(windows)]
+mod image_notifications;
 mod local_cli;
 mod media_storage;
 mod prompts;
@@ -60,7 +62,21 @@ pub fn run() {
       updates::cleanup_installed_package(app.handle());
       let data_dir = app.path().app_data_dir()?;
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
-      canvas_layers::recover(&conn)?;
+      let running = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(data_dir.join("canvas-runtime.lock"))?;
+      // Recover after the last app instance exits, without changing jobs another instance owns.
+      match running.try_lock() {
+        Ok(()) => {
+          canvas_layers::recover(&conn)?;
+          tasks::recover_interrupted(&conn)?;
+          video_workbench::recover_interrupted(&conn)?;
+          running.unlock()?;
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {}
+        Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+      }
+      running.lock_shared()?;
+      app.manage(running);
       let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone())?;
       commands::spawn_worker(state.clone());
       app.manage(state);
@@ -228,6 +244,7 @@ pub fn run() {
       commands::scan_video_groups,
       commands::list_video_jobs,
       commands::submit_video_workbench_job,
+      commands::retry_video_workbench_job,
       commands::poll_video_workbench_job,
       commands::cancel_video_workbench_job,
       commands::delete_video_workbench_job,

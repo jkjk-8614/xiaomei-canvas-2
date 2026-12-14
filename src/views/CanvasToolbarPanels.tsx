@@ -43,7 +43,7 @@ const shortcuts: readonly CanvasShortcutItem[] = [
   { id: 'redo', keys: ['Ctrl', 'Shift', 'Z'], action: '恢复上一步操作' },
   { id: 'copy', keys: ['Ctrl', 'C'], action: '复制选中的节点' },
   { id: 'paste', keys: ['Ctrl', 'V'], action: '粘贴节点或剪贴板图片' },
-  { id: 'alt_drag', keys: ['Alt'], action: 'Alt + 左键拖动：带输入连线复制；Alt + 右键拖动：不带连线复制', gesture: true },
+  { id: 'alt_drag', keys: ['Alt'], action: '左键拖动保留输入连线，右键拖动将结果图复制为上传节点', gesture: true },
   { id: 'library', keys: ['A'], action: '打开/关闭资源库' },
   { id: 'zoom_out', keys: ['Z'], action: '缩小画布视图' },
   { id: 'picker', keys: ['双击'], action: '打开快捷菜单' },

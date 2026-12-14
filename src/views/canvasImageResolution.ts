@@ -1,0 +1,16 @@
+type Size = { width: number; height: number }
+
+export function isDownscaledPreview(original: Partial<Size> | undefined, preview: Size) {
+  return Boolean(original?.width && original.height && preview.width && preview.height &&
+    (preview.width < original.width || preview.height < original.height))
+}
+
+// React Flow scales nodes after layout. Compare the fitted image, including any
+// part outside the viewport, with the pixels actually decoded from the preview.
+export function previewZoomLimit(preview: Size, box: Size, pixelRatio: number, fit: string) {
+  if (!box.width || !box.height) return Infinity
+  const scaleX = box.width / preview.width
+  const scaleY = box.height / preview.height
+  const scale = fit === 'contain' ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY)
+  return 1 / (scale * pixelRatio)
+}

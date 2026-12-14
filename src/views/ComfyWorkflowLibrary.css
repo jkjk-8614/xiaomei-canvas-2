@@ -29,7 +29,7 @@
 .comfy-form-save { margin-top: 8px; }
 .comfy-runner-columns { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 1.85fr); gap: 18px; align-items: start; }
 .nx-comfy-node-fields { padding: 9px 0; border-top: 1px solid var(--desktop-line); overflow-wrap: anywhere; }
-.nx-comfy-node-fields summary { cursor: pointer; font-weight: 650; }
+.nx-comfy-node-fields summary { cursor: pointer; font-weight: var(--c-weight-medium); }
 .nx-comfy-node-fields small { color: var(--desktop-muted); }
 .nx-comfy-node-fields .field, .nx-comfy-node-fields > .row { margin-top: 8px; }
 .nx-comfy-node-fields .field input[type='checkbox'] { justify-self: start; }

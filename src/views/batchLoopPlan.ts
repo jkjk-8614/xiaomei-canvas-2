@@ -16,7 +16,10 @@ export type BatchLoopSettings = {
 export type BatchLoopTask = { title: string; taskId: string }
 export type BatchLoopJob = { prompt: string; paths: string[] }
 export type SubmitBatchLoopTask = (job: BatchLoopJob, concurrentBatch: boolean) => Promise<Task>
-export type RunBatchLoop = (run: (submit: SubmitBatchLoopTask) => Promise<void>) => Promise<void>
+export type RunBatchLoop = (run: (
+  submit: SubmitBatchLoopTask,
+  inputs: { connected: Record<string, string[]>; promptParts: string[] },
+) => Promise<void>) => Promise<void>
 
 export function planBatchLoop(settings: BatchLoopSettings, images: string[], sharedPrompt: string) {
   const swapImages = settings.swapImages ?? true

@@ -239,7 +239,7 @@ function LoopCount({ label, before, after, value, maximum, disabled, fullWidth, 
 }
 
 export function CanvasBatchLoop({
-  settings, imagePaths, jobs, tasks, runs, sequential, locked, running, error, hasLoopTarget,
+  settings, imagePaths, jobs, tasks, runs, sequential, locked, running, waitingLabel, error, hasLoopTarget,
   onChange, onOrderChange, onRun, onStop, onEnsureLoopPaint,
 }: {
   settings: BatchLoopSettings
@@ -250,6 +250,7 @@ export function CanvasBatchLoop({
   sequential: boolean
   locked: boolean
   running: boolean
+  waitingLabel?: string
   error: string
   hasLoopTarget?: boolean
   onChange: (change: Partial<BatchLoopSettings>) => void
@@ -363,7 +364,8 @@ export function CanvasBatchLoop({
         />
       )}
       <button type="button" disabled={locked} className="primary" onClick={onRun}>
-        <IconImageTool tool="flow" size={14} />{running ? '正在生成' : '开始生成'}
+        <IconImageTool tool="flow" size={14} />
+        <span role="status">{waitingLabel || (running ? '正在生成' : '开始生成')}</span>
       </button>
       {running && <button type="button" onClick={onStop}>取消剩余任务</button>}
     </div>

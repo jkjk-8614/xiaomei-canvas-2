@@ -314,8 +314,7 @@ export function App() {
           </div>
         )}
 
-        {(tab === 'canvas' || tab === 'comfyui') &&
-          <div className="canvas-view-host" hidden={tab !== 'canvas'}><CanvasView /></div>}
+        <div className="canvas-view-host" hidden={tab !== 'canvas'}><CanvasView /></div>
         {tab === 'deepseek' && <DeepSeekView />}
         <div className="commerce-view-host" hidden={tab !== 'commerce'}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></div>
         {tab === 'ecommerce' && <EcommerceWorkbenchView />}

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api } from './api'
+import { api, type MediaStorageSettings } from './api'
 import { imageTaskFailureReason } from './imageTaskFailure'
 import { canvasImageOptions, supportsNanoBanana3Output } from './providerCapabilities'
 import type {
@@ -86,6 +86,7 @@ interface WorkbenchStore {
   themeMode: AppearancePreferences['themeMode']
   canvasGridStyle: AppearancePreferences['canvasGridStyle']
   videoAssetPublicBaseUrl?: string
+  mediaStorage?: MediaStorageSettings | null
   historyOpen: boolean
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
@@ -183,9 +184,10 @@ export function applyPreferencesToDom(prefs: AppearancePreferences) {
 const FONT_BASES = [14, 16, 18, 20]
 
 export function resolveFontBase(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 16
   if (FONT_BASES.includes(value)) return value
-  // 兼容旧的百分比写法（90/100/110）
-  if (value > 0 && value < 12) {
+  // 兼容旧的百分比写法（例如 90 / 100 / 110 / 125）
+  if (value >= 50 && value <= 200) {
     const px = (value / 100) * 16
     return FONT_BASES.reduce((best, cur) =>
       Math.abs(cur - px) < Math.abs(best - px) ? cur : best,

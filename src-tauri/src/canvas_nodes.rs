@@ -383,6 +383,9 @@ pub enum ImageEdit {
         #[serde(flatten)]
         layout: GridLayout,
     },
+    StitchVertical {
+        sources: Vec<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -1063,6 +1066,63 @@ fn image_grid(sources: Vec<String>, layout: GridLayout) -> AppResult<RgbaImage> 
     Ok(grid)
 }
 
+fn vertical_strip_size(dimensions: &[(u32, u32)]) -> AppResult<(u32, Vec<u32>)> {
+    const MAX_PIXELS: u64 = 64_000_000;
+    if dimensions.is_empty() || dimensions.iter().any(|&(w, h)| w == 0 || h == 0) {
+        return Err(failed("分屏图片尺寸无效"));
+    }
+    let scaled_height = |(w, h): (u32, u32), width: u32| {
+        let divisor = u64::from(w);
+        ((u64::from(h) * u64::from(width) + divisor / 2) / divisor).max(1)
+    };
+    let fits = |width: u32| {
+        let height = dimensions.iter().fold(0u64, |total, &size| {
+            total.saturating_add(scaled_height(size, width))
+        });
+        height <= MAX_PIXELS / u64::from(width)
+    };
+    if !fits(1) {
+        return Err(failed("分屏图片过高，无法拼接成长图"));
+    }
+    // Find the widest common size that fits every screen, including rounding per row.
+    let mut width = 1;
+    let mut upper = dimensions.iter().map(|&(w, _)| w).max().unwrap_or(1);
+    while width < upper {
+        let trial = width + (upper - width).div_ceil(2);
+        if fits(trial) {
+            width = trial;
+        } else {
+            upper = trial - 1;
+        }
+    }
+    let heights = dimensions.iter().map(|&size| scaled_height(size, width) as u32).collect();
+    Ok((width, heights))
+}
+
+fn stitch_vertical_strip(sources: &[String]) -> AppResult<RgbaImage> {
+    if !(2..=100).contains(&sources.len()) {
+        return Err(failed("请选择 2–100 屏成图拼接"));
+    }
+    let dimensions: Vec<_> = sources.iter().enumerate().map(|(index, path)| {
+        image::image_dimensions(path)
+            .map_err(|err| failed(format!("无法读取第 {} 屏成图：{err}", index + 1)))
+    }).collect::<AppResult<_>>()?;
+    let (width, heights) = vertical_strip_size(&dimensions)?;
+    let mut output = RgbaImage::new(width, heights.iter().sum());
+    let mut y = 0;
+    for (path, height) in sources.iter().zip(heights) {
+        let image = open_image(path)?;
+        let image = if image.dimensions() == (width, height) {
+            image.into_rgba8()
+        } else {
+            image.resize_exact(width, height, image::imageops::FilterType::Lanczos3).into_rgba8()
+        };
+        image::imageops::replace(&mut output, &image, 0, i64::from(y));
+        y += height;
+    }
+    Ok(output)
+}
+
 fn split_intervals(mut lines: Vec<f64>, length: u32, gap: u32) -> AppResult<Vec<(u32, u32)>> {
     if lines.len() > 20 || lines.iter().any(|&line| !(0.0..1.0).contains(&line) || line == 0.0) {
         return Err(failed("每个方向最多可设置 20 条图内切割线"));
@@ -1282,26 +1342,80 @@ impl ExpansionFrame {
         Self { width, height, x, y, source_width: right - x, source_height: bottom - y }
     }
 
-    fn place(self, canvas: &mut RgbaImage, source: &RgbaImage) {
-        let anchor = (i64::from(self.x), i64::from(self.y));
+    fn scaled_source(self, source: &RgbaImage) -> std::borrow::Cow<'_, RgbaImage> {
         if source.dimensions() == (self.source_width, self.source_height) {
-            image::imageops::replace(canvas, source, anchor.0, anchor.1);
+            std::borrow::Cow::Borrowed(source)
         } else {
-            let resized = image::imageops::resize(source, self.source_width, self.source_height, image::imageops::FilterType::Lanczos3);
-            image::imageops::replace(canvas, &resized, anchor.0, anchor.1);
+            std::borrow::Cow::Owned(image::imageops::resize(
+                source, self.source_width, self.source_height, image::imageops::FilterType::Lanczos3,
+            ))
         }
     }
-}
 
-fn expansion_inputs(source: &RgbaImage, frame: ExpansionFrame) -> (RgbaImage, RgbaImage) {
-    let mut padded = RgbaImage::new(frame.width, frame.height);
-    frame.place(&mut padded, source);
-    let mask = RgbaImage::from_fn(frame.width, frame.height, |x, y| {
-        let preserve = x >= frame.x && x < frame.x + frame.source_width
-            && y >= frame.y && y < frame.y + frame.source_height;
-        Rgba([255, 255, 255, if preserve { 255 } else { 0 }])
-    });
-    (padded, mask)
+    fn reference(self, source: &RgbaImage) -> RgbaImage {
+        let mut padded = RgbaImage::new(self.width, self.height);
+        image::imageops::replace(&mut padded, self.scaled_source(source).as_ref(), self.x.into(), self.y.into());
+        padded
+    }
+
+    // Only edges with extra canvas need a transition. Coordinates are local to the source.
+    fn edge_distance(self, x: u32, y: u32) -> u32 {
+        let mut distance = u32::MAX;
+        if self.x > 0 { distance = distance.min(x); }
+        if self.y > 0 { distance = distance.min(y); }
+        if self.x + self.source_width < self.width { distance = distance.min(self.source_width - 1 - x); }
+        if self.y + self.source_height < self.height { distance = distance.min(self.source_height - 1 - y); }
+        distance
+    }
+
+    fn overlap(self) -> u32 {
+        // Keep the same relative overlap in the request preview and the final image.
+        self.source_width.min(self.source_height) / 40
+    }
+
+    fn mask(self) -> RgbaImage {
+        let mut mask = RgbaImage::from_pixel(self.width, self.height, Rgba([255, 255, 255, 0]));
+        let overlap = self.overlap();
+        for y in 0..self.source_height {
+            for x in 0..self.source_width {
+                if self.edge_distance(x, y) >= overlap {
+                    mask.get_pixel_mut(self.x + x, self.y + y)[3] = 255;
+                }
+            }
+        }
+        mask
+    }
+
+    fn restore_masked_source(self, canvas: &mut RgbaImage, source: &RgbaImage) {
+        let source = self.scaled_source(source);
+        let overlap = self.overlap();
+        for (x, y, original) in source.enumerate_pixels() {
+            let dest = canvas.get_pixel_mut(self.x + x, self.y + y);
+            let distance = self.edge_distance(x, y);
+            if distance >= overlap || dest[3] == 0 {
+                *dest = *original;
+            } else {
+                let t = distance as f32 / overlap as f32;
+                let weight = t * t * (3.0 - 2.0 * t);
+                for channel in 0..4 {
+                    let generated = f32::from(dest[channel]);
+                    dest[channel] = (generated + (f32::from(original[channel]) - generated) * weight).round() as u8;
+                }
+            }
+        }
+    }
+
+    fn prompt(self, description: &str, masked: bool) -> String {
+        let right = self.width - self.x - self.source_width;
+        let bottom = self.height - self.y - self.source_height;
+        let guide = if masked { "透明遮罩包含边缘过渡区。" } else { "参考图中的外围留白是待补全区域。" };
+        format!(
+            "{}\n按参考图的构图扩图，输出完整的 {}×{} 画面。{}按输出像素计，左侧补 {}、右侧补 {}、上方补 {}、下方补 {}。\
+             保持原图主体的位置、大小、五官、服饰和文字。沿边界接续被截断的物体和人物肢体，匹配原有的轮廓、光线与纹理。\
+             填满外侧留白，画面连续，无边框、分割线、拼贴或重复主体。",
+            description.trim(), self.width, self.height, guide, self.x, right, self.y, bottom,
+        )
+    }
 }
 
 fn expansion_api_size(frame: ExpansionFrame, model: &str, explicit_size: bool) -> Option<String> {
@@ -1347,9 +1461,15 @@ pub(crate) fn run_expansion_task(
     let original_frame = ExpansionFrame::new(&source, margins)?;
     let output_frame = resolution.map_or(original_frame, |edge| original_frame.at_long_edge(edge));
     let request_frame = original_frame.at_long_edge(output_frame.width.max(output_frame.height).min(2048));
-    let (padded, mask) = expansion_inputs(&source, request_frame);
-    let size = expansion_api_size(output_frame, &task.model, resolution.is_some());
-    let description = format!("{}\n在透明遮罩标记的留白区域续画，保持原图位置不变。", task.prompt.trim());
+    // A separate mask changes the Seedream protocol and becomes a second reference on Gemini.
+    // Both return an entire composition whose subject can move relative to the original.
+    let masked = !image_client::is_seedream_model(&task.model) && !image_client::is_gemini_image_model(&task.model);
+    let size = if masked {
+        expansion_api_size(output_frame, &task.model, resolution.is_some())
+    } else {
+        Some(format!("{}x{}", output_frame.width, output_frame.height))
+    };
+    let description = output_frame.prompt(&task.prompt, masked);
     let generated = image_client::edit_canvas_image_bytes(base_url, key, image_client::CanvasImageRequest {
         model: &task.model,
         prompt: &description,
@@ -1357,8 +1477,8 @@ pub(crate) fn run_expansion_task(
         gemini_image_size: None,
         quality: (quality != "auto").then_some(quality),
         count: count as u8,
-        source: png_bytes(&DynamicImage::ImageRgba8(padded))?,
-        mask: Some(png_bytes(&DynamicImage::ImageRgba8(mask))?),
+        source: png_bytes(&DynamicImage::ImageRgba8(request_frame.reference(&source)))?,
+        mask: masked.then(|| png_bytes(&DynamicImage::ImageRgba8(request_frame.mask()))).transpose()?,
     }).map_err(failed)?;
     if generated.len() != count as usize {
         return Err(failed(format!("平台仅返回 {} 张扩图结果，请调小生成张数后重试", generated.len())));
@@ -1373,7 +1493,9 @@ pub(crate) fn run_expansion_task(
             } else {
                 image::imageops::resize(&rgba, output_frame.width, output_frame.height, image::imageops::FilterType::Lanczos3)
             };
-            output_frame.place(&mut image, &source);
+            if masked {
+                output_frame.restore_masked_source(&mut image, &source);
+            }
             let path = output_dir.join(format!("{}-{index}.png", task.id));
             save_canvas_edit(&DynamicImage::ImageRgba8(image), &path, None)?;
             Ok(path)
@@ -1596,6 +1718,9 @@ pub async fn edit_canvas_image(
             ImageEdit::ProtectionMask { source, strokes } => protection_mask(&source, &strokes)?,
             ImageEdit::Grid { sources, layout } => {
                 DynamicImage::ImageRgba8(image_grid(sources, layout)?)
+            }
+            ImageEdit::StitchVertical { sources } => {
+                DynamicImage::ImageRgba8(stitch_vertical_strip(&sources)?)
             }
         };
         ensure_fusion_running(cancel)?;
@@ -2396,16 +2521,42 @@ mod tests {
         let frame = ExpansionFrame::new(&source, ExpansionMargins {
             left: 2, top: 1, right: 1, bottom: 2,
         }).unwrap();
-        let (padded, mask) = expansion_inputs(&source, frame);
+        let padded = frame.reference(&source);
+        let mask = frame.mask();
         assert_eq!(padded.dimensions(), (6, 5));
         assert_eq!(padded.get_pixel(4, 2), source.get_pixel(2, 1));
         assert_eq!(padded.get_pixel(1, 1)[3], 0);
         assert_eq!(mask.get_pixel(4, 2)[3], 255);
         assert_eq!(mask.get_pixel(1, 1)[3], 0);
         let mut edited = RgbaImage::from_pixel(6, 5, Rgba([10, 11, 12, 255]));
-        frame.place(&mut edited, &source);
+        frame.restore_masked_source(&mut edited, &source);
         assert_eq!(image::imageops::crop_imm(&edited, 2, 1, 3, 2).to_image(), source);
         assert_eq!(edited.get_pixel(0, 0).0, [10, 11, 12, 255]);
+    }
+
+    #[test]
+    fn expansion_blends_only_the_sides_being_extended() {
+        let original = Rgba([220, 120, 60, 255]);
+        let generated = Rgba([20, 40, 80, 255]);
+        let source = RgbaImage::from_pixel(200, 160, original);
+        let frame = ExpansionFrame::new(&source, ExpansionMargins {
+            left: 36, top: 0, right: 24, bottom: 0,
+        }).unwrap();
+        let mask = frame.mask();
+        let mut edited = RgbaImage::from_pixel(frame.width, frame.height, generated);
+        frame.restore_masked_source(&mut edited, &source);
+        for y in [0, 80, 159] {
+            for (edge, step) in [(36_i32, 1), (235, -1)] {
+                let at = |offset: i32| (edge + step * offset) as u32;
+                assert_eq!(mask.get_pixel(at(0), y)[3], 0);
+                assert_eq!(mask.get_pixel(at(3), y)[3], 0);
+                assert_eq!(mask.get_pixel(at(4), y)[3], 255);
+                assert_eq!(*edited.get_pixel(at(-1), y), generated);
+                assert_eq!(*edited.get_pixel(at(0), y), generated);
+                assert_eq!(edited.get_pixel(at(2), y).0, [120, 80, 70, 255]);
+                assert_eq!(*edited.get_pixel(at(4), y), original);
+            }
+        }
     }
 
     #[test]
@@ -2920,6 +3071,49 @@ mod tests {
         fs::remove_file(red).unwrap();
         fs::remove_file(green).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_stitch_joins_different_screen_sizes_in_order_without_padding() {
+        let dir = std::env::temp_dir().join(format!("canvas-strip-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let sections = [
+            ("first.png", 160, 120, Rgba([180, 10, 20, 255])),
+            ("second.png", 80, 120, Rgba([5, 175, 30, 255])),
+            ("last.png", 160, 32, Rgba([20, 50, 180, 128])),
+        ];
+        let paths: Vec<_> = sections.iter().map(|(name, width, height, color)| {
+            let path = dir.join(name);
+            RgbaImage::from_pixel(*width, *height, *color).save(&path).unwrap();
+            path.to_string_lossy().into_owned()
+        }).collect();
+        let input = serde_json::from_value(json!({"operation":"stitch_vertical","sources":paths})).unwrap();
+        let ImageEdit::StitchVertical { sources } = input else {
+            panic!("expected vertical stitch operation");
+        };
+        assert!(stitch_vertical_strip(&sources[..1]).is_err());
+        let stitched = stitch_vertical_strip(&sources).unwrap();
+        let png = dir.join("stitched.png");
+        save_canvas_edit(&stitched.into(), &png, None).unwrap();
+        let result = image::open(&png).unwrap().into_rgba8();
+        assert_eq!(result.dimensions(), (160, 392));
+        for (start, end, color) in [(0, 120, sections[0].3), (120, 360, sections[1].3), (360, 392, sections[2].3)] {
+            assert!((start..end).all(|y| (0..160).all(|x| *result.get_pixel(x, y) == color)));
+        }
+        fs::remove_file(png).unwrap();
+        for path in sources {
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_stitch_fits_all_twenty_screens_with_one_scale() {
+        let (width, heights) = vertical_strip_size(&[(2304, 4096); 20]).unwrap();
+        assert!(width < 2304);
+        assert_eq!(heights.len(), 20);
+        assert!(heights.iter().all(|&h| h == heights[0] && h > 0));
+        assert!(u64::from(width) * u64::from(heights.iter().sum::<u32>()) <= 64_000_000);
     }
 
     #[test]

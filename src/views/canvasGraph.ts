@@ -737,6 +737,46 @@ export function canvasSelectionIds(nodes: Node[], selectedIds: string[]) {
   return ids
 }
 
+const chatRunFields = ['chatRun', 'chatStartedAt', 'activeRunId', 'thinkingActive', 'reasoningText']
+const paintRunFields = [
+  'lastTaskId', 'taskIds', 'paintSubmissionError', 'resultPath', 'resultReplacements', 'resultDisplayWidth',
+  'importedMedia', 'gridSlices', 'gridSlicesFolded', 'gridSliceGap',
+]
+
+// 复制可编辑的流程时保留输入和对话正文，任务和出图记录只属于原节点。
+export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
+  const copies = nodes.map(node => {
+    const editablePaint = (node.type === 'paintNode' || node.type === 'generatorNode')
+      && !node.data.renderResult && !node.data.comfyOutcome && !node.data.retouchRunId
+    if (!editablePaint && node.type !== 'chatNode') return node
+    const data = { ...node.data }
+    for (const field of editablePaint ? paintRunFields : chatRunFields) delete data[field]
+    return { ...node, data }
+  })
+  return serializeCanvasGraph(copies, edges)
+}
+
+type AltDragImage = { path: string; position?: XYPosition; width?: number; height?: number }
+
+export function prepareAltDragNodes(nodes: Node[], ids: ReadonlySet<string>, getPaintResult?: (node: Node) => AltDragImage | undefined) {
+  const copies = nodes.filter(node => ids.has(node.id)).map(node => {
+    let copy = node
+    if (getPaintResult && (node.type === 'paintNode' || node.type === 'generatorNode')) {
+      const result = getPaintResult(node)
+      if (result && canvasFileKind(result.path) === 'image') {
+        const { path, ...bounds } = result
+        copy = { ...node, ...bounds, type: 'uploadNode', data: { path, label: fileName(path) } }
+      }
+    } else if (node.type === 'uploadNode' && node.data.path && node.data.retouchTask) {
+      const { retouchRunId: _runId, retouchTask: _task, retouchSubmissionError: _err, lastTaskId: _taskId, ...data } = node.data
+      copy = { ...node, data }
+    }
+    if (!copy.parentId || ids.has(copy.parentId)) return copy
+    return { ...copy, parentId: undefined, extent: undefined, position: canvasNodePosition(copy, nodes) }
+  })
+  return readCanvasGraph(serializeCanvasCopy(copies, [])).nodes
+}
+
 export function selectedCanvasGraph(nodes: Node[], edges: Edge[]): CanvasGraph {
   const ids = canvasSelectionIds(nodes, nodes.filter((node) => node.selected).map((node) => node.id))
   return {

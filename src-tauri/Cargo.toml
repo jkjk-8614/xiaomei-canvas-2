@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.0.7"
+version = "2.0.8"
 description = "小美画布 (Xiaomei Canvas Next)"
 authors = ["Xiaomei Studio"]
 license = "LicenseRef-Proprietary"
@@ -45,6 +45,8 @@ chrono = { version = "0.4", default-features = false, features = ["now"] }
 ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_WinRT"] }
+winreg = "0.56"
 windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
 windows-core = "0.62"
 webview2-com = "0.39"

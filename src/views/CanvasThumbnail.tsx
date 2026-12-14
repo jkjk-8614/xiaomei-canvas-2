@@ -65,12 +65,18 @@ function CanvasThumbnail({ graph }: { graph?: CanvasGraph }) {
   )
 }
 
-export const CanvasCardContent = memo(function CanvasCardContent({ canvas }: { canvas: CanvasProject }) {
+export const CanvasCardContent = memo(function CanvasCardContent({ canvas, project, timestamp = canvas.updatedAt }: {
+  canvas: CanvasProject
+  project?: string
+  timestamp?: number
+}) {
   const graph = previewGraph(canvas.graphJson)
   return <>
     <CanvasThumbnail graph={graph} />
     <strong className="workspace-tile-title">{canvas.title}</strong>
-    <small className="workspace-tile-meta">{graph?.nodes.length ?? 0} 节点 · {formatCanvasDate(canvas.updatedAt)}</small>
+    <small className="workspace-tile-meta">
+      {project ? <span title={project}>{project}</span> : `${graph?.nodes.length ?? 0} 节点`} · {formatCanvasDate(timestamp)}
+    </small>
   </>
 })
 

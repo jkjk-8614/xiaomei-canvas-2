@@ -128,7 +128,7 @@ html[data-theme='dark'] .api-settings {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.api-provider-name strong { font-weight: 650; }
+.api-provider-name strong { font-weight: var(--c-weight-semibold); }
 .api-provider-name small { margin-top: 2px; font-size: var(--c-font-caption); }
 
 .api-platform-icon {
@@ -170,7 +170,7 @@ html[data-theme='dark'] .api-settings {
   margin: 7px 9px 2px;
   color: var(--api-muted);
   font-size: var(--c-font-small);
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
 }
 .api-settings-panel { overflow: hidden; }
 .api-panel-heading {
@@ -200,7 +200,7 @@ html[data-theme='dark'] .api-settings {
 .api-model-types span { border: 1px solid var(--api-line); background: var(--api-bg); color: var(--api-muted); border-radius: 5px; padding: 3px 6px; font-size: 0.75rem; }
 .api-catalog-action { justify-content: space-between; }
 .api-configured, .api-pending { color: var(--api-muted); font-size: 0.75rem; white-space: nowrap; }
-.api-configured { color: var(--api-success); font-weight: 650; }
+.api-configured { color: var(--api-success); font-weight: var(--c-weight-medium); }
 .api-button {
   display: inline-flex;
   align-items: center;
@@ -218,7 +218,7 @@ html[data-theme='dark'] .api-settings {
   background: var(--api-accent);
   border-color: var(--api-accent);
   color: var(--api-paper);
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
 }
 .api-settings .api-button-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--api-accent) 86%, var(--api-text));
@@ -297,7 +297,7 @@ html[data-theme='dark'] .api-settings {
   border-color: var(--api-line);
   background: var(--api-paper);
   color: var(--api-text);
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
   box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
 }
 .api-model-mode-switch button span {
@@ -306,7 +306,7 @@ html[data-theme='dark'] .api-settings {
   background: color-mix(in srgb, var(--api-text) 7%, transparent);
   color: var(--api-muted);
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 .api-model-mode-switch button[aria-pressed='true'] span {
@@ -434,7 +434,7 @@ html[data-theme='dark'] .api-settings .api-discovered-search input {
   border-color: var(--c-accent-line);
   background: var(--api-blue);
   color: var(--api-text);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .api-discovered-tabs button span {
   padding: 0 5px;
@@ -571,7 +571,7 @@ html[data-theme='dark'] .api-catalog-scroller::after {
 }
 .api-catalog-group-name strong {
   font-size: var(--c-font-small);
-  font-weight: 650;
+  font-weight: var(--c-weight-semibold);
   color: var(--api-text);
 }
 .api-catalog-group-name small {
@@ -586,7 +586,7 @@ html[data-theme='dark'] .api-catalog-scroller::after {
   background: transparent;
   color: var(--api-accent);
   font-size: var(--c-font-caption);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 .api-group-toggle-btn:hover:not(:disabled) {
@@ -708,7 +708,7 @@ html[data-theme='dark'] .api-catalog-row:has(input[type='checkbox']:checked):hov
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--c-font-mono);
   font-size: 0.8125rem;
   letter-spacing: -0.01em;
   color: var(--api-text);
@@ -718,7 +718,7 @@ html[data-theme='dark'] .api-catalog-row:has(input[type='checkbox']:checked):hov
   color: var(--api-text);
   border-radius: 3px;
   padding-inline: 2px;
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
 }
 html[data-theme='dark'] .api-catalog-match {
   background: color-mix(in srgb, var(--api-accent) 34%, transparent);
@@ -776,7 +776,7 @@ html[data-theme='dark'] .api-settings .api-catalog-row select.api-catalog-kind-s
 }
 .api-catalog-summary strong {
   color: var(--api-text);
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
 }
 .api-catalog-summary small {
   font-size: var(--c-font-caption);
@@ -788,7 +788,7 @@ html[data-theme='dark'] .api-settings .api-catalog-row select.api-catalog-kind-s
   padding: 1px 6px;
   border-radius: 999px;
   font-size: var(--c-font-caption);
-  font-weight: 650;
+  font-weight: var(--c-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 .api-diff-badge.is-add {
@@ -871,7 +871,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
 .api-save-status[data-state='error'] { color: var(--api-error); }
 .api-provider-form-http .api-form-body { gap: 12px; padding: 0; }
 .api-provider-form-http .api-form-body section { padding: var(--api-inset); }
-.api-provider-form-http :is(h3, h4) { font-size: var(--c-font-body); font-weight: 700; line-height: 1.35; }
+.api-provider-form-http :is(h3, h4) { font-size: var(--c-font-body); font-weight: var(--c-weight-semibold); line-height: 1.35; }
 
 .api-basic-heading {
   display: flex;
@@ -887,7 +887,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 12px;
 }
-.api-provider-fields label { min-width: 0; font-weight: 600; }
+.api-provider-fields label { min-width: 0; font-weight: var(--c-weight-medium); }
 .api-provider-fields input { min-height: 38px; font-weight: 400; }
 .api-credentials {
   display: grid;
@@ -978,7 +978,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   flex: none;
   width: 14px;
   color: var(--api-success);
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
 }
 .api-key-dot {
   flex: none;
@@ -991,7 +991,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .api-key-trigger code,
 .api-key-menu-select code {
@@ -1041,7 +1041,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   border-color: var(--c-accent-line);
   background: var(--api-blue);
   color: var(--api-text);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .api-model-kinds button[aria-pressed='true'] span {
   background: var(--api-paper);
@@ -1058,7 +1058,7 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
 }
 .api-model-row + .api-model-row { border-top: 1px solid var(--api-line); }
 .api-model-row input {
-  font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--c-font-mono);
   font-size: var(--c-font-small);
   min-height: 34px;
   border-color: var(--api-line);

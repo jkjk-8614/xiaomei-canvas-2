@@ -14,8 +14,21 @@ const HTTP_FAILURES: Record<string, string> = {
 export function imageTaskFailureReason(error?: string | null): string {
   const message = error?.trim() ?? ''
   const http = /^接口返回\s+(\d{3})\s*[：:]\s*([\s\S]*)/.exec(message)
-  const detail = http ? http[2].trim() : message
+  const raw = http ? http[2].trim() : message
+  // Saved tasks can contain an HTML error page with a Chinese title.
+  const html = /<(?:!doctype\s+html|html|head|title|body|style|script)\b/i.test(raw)
+  if (html && http?.[1] === '403') {
+    return '平台拦截了生图请求（HTTP 403）。请检查 API 地址和模型权限，或联系平台排查。'
+  }
+  if (html && !http) return '图片服务返回了网页，请检查 API 请求地址。'
+  const detail = html ? '' : raw
 
+  if (message.startsWith('响应格式无法解析：missing field `data`')) {
+    return '平台响应中缺少图片数据，请先在平台查看原任务结果，避免重复生成。'
+  }
+  if (http?.[1].startsWith('2') && /\b(?:HTTP\s*502|502 Bad Gateway)\b/i.test(detail)) {
+    return '生成服务返回 HTTP 502，请先在平台查看原任务结果，避免重复生成。'
+  }
   if (/^(?:(?:请求失败|下载结果图失败)[：:]\s*)?error sending request for url\b/i.test(detail)) {
     return '无法连接图片服务，请检查网络和 API 请求地址后重试。'
   }
@@ -25,6 +38,10 @@ export function imageTaskFailureReason(error?: string | null): string {
   if (/\b(?:finishReason:\s*(?:SAFETY|IMAGE_SAFETY|PROHIBITED_CONTENT)|content_policy_violation|moderation_blocked|prohibited[_ ]content|safety[_ ]block)\b/i.test(detail)) {
     return '平台的内容审核拦截了请求，请调整提示词或参考图后重试。'
   }
+  const imageUploadLimit = /\bimage upload field exceeds the (\d+)\s*(MiB|MB)\b/i.exec(detail)
+  if ((http?.[1] === '400' || http?.[1] === '413') && imageUploadLimit) {
+    return `参考图超过平台的 ${imageUploadLimit[1]} ${imageUploadLimit[2]} 上传上限，请压缩参考图后重试（HTTP ${http[1]}）。`
+  }
   if (/\p{Script=Han}/u.test(detail)) return message
 
   if (/\b(?:insufficient[_ ](?:quota|balance|credits)|quota exceeded|out of credits)\b/i.test(detail)) {
@@ -32,6 +49,9 @@ export function imageTaskFailureReason(error?: string | null): string {
   }
   if (http?.[1] === '403' && /direct language-model API access is not enabled/i.test(detail)) {
     return '平台未向当前账号开放此接口。请在 API 设置检查生图密钥和模型权限，或切换可用的生图模型（HTTP 403）。'
+  }
+  if (http?.[1].startsWith('2')) {
+    return `平台暂未返回图片，请先在平台查看原任务状态（HTTP ${http[1]}）。`
   }
   if (http) {
     const code = http[1]

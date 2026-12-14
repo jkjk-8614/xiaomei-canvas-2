@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE providers (
@@ -323,6 +323,9 @@ fn migrate(conn: &Connection) -> AppResult<()> {
         ensure_column(conn, "canvas_workflows", "group_name", "TEXT NOT NULL DEFAULT '默认分组'")?;
         ensure_column(conn, "canvas_workflows", "favorite", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "tasks", "source_module", "TEXT NOT NULL DEFAULT 'canvas'")?;
+    }
+    if version < 17 {
+        ensure_column(conn, "video_workbench_jobs", "attempts", "INTEGER NOT NULL DEFAULT 1")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

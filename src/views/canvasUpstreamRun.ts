@@ -1,5 +1,7 @@
 import type { Edge, Node } from '@xyflow/react'
 import type { Task } from '../types'
+import { resolveOrderedReferenceImages } from './canvasReferenceImages'
+import { chatReplyText } from './canvasChatUtils'
 
 export function isResultLinkEdge(source: Node, target: Node | undefined): boolean {
   if (!target) return false
@@ -61,8 +63,6 @@ export function nodeDisplayName(node: Node): string {
   return '上游节点'
 }
 
-import { resolveOrderedReferenceImages } from './canvasReferenceImages'
-
 export function chatNodeInputSignature(
   data: Record<string, unknown>,
   promptParts: string[],
@@ -81,12 +81,32 @@ export function chatNodeInputSignature(
     model: String(data.model ?? ''),
     multiTurn: Boolean(data.multiTurn),
     turns: data.multiTurn ? turns : 0,
+    maxContextTurns: typeof data.maxContextTurns === 'number' ? data.maxContextTurns : null,
     temperature: typeof data.temperature === 'number' ? data.temperature : null,
     maxTokens: typeof data.maxTokens === 'number' ? data.maxTokens : null,
     promptParts,
     imagePaths: resolveOrderedReferenceImages(imagePaths, refs, order, excluded),
     files,
   })
+}
+
+function matchesChatRun(data: Record<string, unknown>, saved: string, current: string) {
+  if (saved === current) return true
+  // Older graphs saved the inputs before appending the completed turn and clearing the prompt.
+  try {
+    const previous = JSON.parse(saved)
+    if (typeof previous !== 'object' || previous === null || 'maxContextTurns' in previous) return false
+    const { maxContextTurns: _context, ...expected } = JSON.parse(current)
+    if (previous.multiTurn && expected.multiTurn) {
+      const lastTurn = Array.isArray(data.turns) ? data.turns.at(-1) : undefined
+      if (lastTurn?.reply !== data.outputText || Math.min(previous.turns + 1, 30) !== expected.turns) return false
+      expected.turns = previous.turns
+      if (!expected.userPrompt && lastTurn?.userPrompt === previous.userPrompt) expected.userPrompt = previous.userPrompt
+    }
+    return saved === JSON.stringify(expected)
+  } catch {
+    return false
+  }
 }
 
 export function promptLlmInputSignature(
@@ -124,6 +144,7 @@ export interface UpstreamNeedCheckContext {
   connectedFiles: string[]
   pathsByNode: ReadonlyMap<string, string[]>
   taskById: ReadonlyMap<string, Task>
+  paintNeedsRefresh?: (node: Node, task: Task, prompts: string[], images: string[]) => boolean
 }
 
 export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext): boolean {
@@ -155,12 +176,12 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
 /** 判断某个上游节点是否需要先运行（或正在运行需要等待） */
 export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext): boolean {
   if (node.type === 'chatNode') {
-    const output = String(node.data.outputText ?? '').trim()
+    const output = chatReplyText(String(node.data.outputText ?? '')).trim()
     if (!output) return nodeHasExecutableInput(node, ctx)
     const savedSig = typeof node.data.chatRunSignature === 'string' ? node.data.chatRunSignature : undefined
     if (savedSig) {
       const currentSig = chatNodeInputSignature(node.data, ctx.promptParts, ctx.imagePaths, ctx.connectedFiles)
-      if (currentSig !== savedSig) return nodeHasExecutableInput(node, ctx)
+      if (!matchesChatRun(node.data, savedSig, currentSig)) return nodeHasExecutableInput(node, ctx)
     }
     return false
   }
@@ -201,7 +222,10 @@ export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext)
     const task = lastTaskId ? ctx.taskById.get(lastTaskId) : undefined
     if (task && (task.status === 'queued' || task.status === 'running')) return true
     const existing = ctx.pathsByNode.get(node.id) ?? []
-    if (existing.length > 0) return false
+    if (existing.length > 0) {
+      return Boolean(task && nodeHasExecutableInput(node, ctx)
+        && ctx.paintNeedsRefresh?.(node, task, ctx.promptParts, ctx.imagePaths))
+    }
     return nodeHasExecutableInput(node, ctx)
   }
   return false
@@ -215,6 +239,7 @@ export function pendingUpstreamDisplayNames(
   pathsByNode: ReadonlyMap<string, string[]>,
   taskById: ReadonlyMap<string, Task>,
   collectInputs: (nodeId: string) => { promptParts: string[]; imagePaths: string[]; connectedFiles: string[] },
+  paintNeedsRefresh?: UpstreamNeedCheckContext['paintNeedsRefresh'],
 ): string[] {
   const ancestors = collectTopologicalUpstream(targetId, nodes, edges)
   if (!ancestors.length) return []
@@ -227,6 +252,7 @@ export function pendingUpstreamDisplayNames(
       ...inputs,
       pathsByNode,
       taskById,
+      paintNeedsRefresh,
     }
     // 如果更上游节点将会产生输出，补充占位以便下游链路判定能识别到间接依赖
     const hasPendingParent = edges.some((edge) =>

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import { useReactFlow } from '@xyflow/react'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
 import { imageTaskFailureReason } from '../imageTaskFailure'
 import type { Task } from '../types'
+import { CanvasNodeImageEditor } from './CanvasImageCrop'
 import { NodeError, NodeImage } from './CanvasNodeTools'
 import { formatChatElapsed } from './canvasChatUtils'
 
@@ -19,13 +20,13 @@ type OverviewSize = { width?: number; height?: number }
 const MIN_OVERVIEW_SIZE = { width: 540, height: 280 }
 
 type BatchOverviewProps = {
+  nodeId: string
+  nodeData: ComponentProps<typeof CanvasNodeImageEditor>['data']
   mode: 'screens' | 'sku'
   items: BatchScreenItem[]
   tasks: Task[]
   locked: boolean
-  ratio: string
   outputSize: string
-  generationType: string
   canDragImage?: boolean
   size: OverviewSize
   onSizeChange: (size: OverviewSize) => void
@@ -35,19 +36,19 @@ type BatchOverviewProps = {
   onClearAll: () => void
   onGenerateItem: (index: number) => void
   onDuplicateGroup?: () => void
-  onSpawnPaint?: (index: number) => void
+  onSpawnPaint?: (index: number, resultPath?: string) => void
   onStitchLong?: (paths: string[]) => Promise<void>
   onSwitchToVerticalRatio?: () => void
 }
 
 export function CanvasBatchOverview({
+  nodeId,
+  nodeData,
   mode,
   items,
   tasks,
   locked,
-  ratio,
   outputSize,
-  generationType,
   canDragImage,
   size,
   onSizeChange,
@@ -72,6 +73,7 @@ export function CanvasBatchOverview({
     next?: OverviewSize
   } | null>(null)
   const [dragSize, setDragSize] = useState<OverviewSize>()
+  const [previewPath, setPreviewPath] = useState<string>()
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'stitch' | null>(null)
   const [actionError, setActionError] = useState('')
@@ -83,8 +85,8 @@ export function CanvasBatchOverview({
 
   const entries = items.map((item, index) => {
     const task = item.taskId ? tasks.find(candidate => candidate.id === item.taskId) : undefined
-    const resultPath = task?.resultPaths[0]
     const status = task?.status
+    const resultPath = task?.status === 'succeeded' ? task.resultPaths[0] : undefined
     const isWorking = status === 'queued' || status === 'running'
     return { item, index, task, resultPath, status, isWorking }
   })
@@ -99,6 +101,7 @@ export function CanvasBatchOverview({
   }, [hasActivePreviews])
 
   const completedPaths = entries.flatMap(entry => entry.resultPath ? [entry.resultPath] : [])
+  const unfinished = entries.flatMap(({ index, resultPath }) => resultPath ? [] : [index + 1])
   const doneCount = completedPaths.length
   const totalCount = items.length
   const [previewWidth, previewHeight] = outputSize.toLowerCase().split('x').map(Number)
@@ -106,8 +109,10 @@ export function CanvasBatchOverview({
     ? `${previewWidth} / ${previewHeight}`
     : '1 / 1'
   const canDownload = doneCount > 0 && !busyAction
-  const isDetailVertical = !isSku && generationType === '详情页' && ratio === '9:16'
-  const canStitch = !isSku && doneCount >= 2 && !busyAction
+  const canStitch = Boolean(onStitchLong) && !isSku && totalCount >= 2 && unfinished.length === 0 && !locked && !busyAction
+  const stitchHint = totalCount < 2
+    ? '至少需要两屏才能拼接长图'
+    : unfinished.length ? `第 ${unfinished.join('、')} 屏尚未完成，请先生成或重试` : '可将全部分屏按顺序拼接为长图'
   const panelSize = dragSize ?? size
   const canScroll = panelSize.width !== undefined || panelSize.height !== undefined
 
@@ -140,7 +145,7 @@ export function CanvasBatchOverview({
   }
 
   async function handleStitch() {
-    if (!onStitchLong || completedPaths.length < 2) return
+    if (!onStitchLong || !canStitch) return
     setBusyAction('stitch')
     setActionError('')
     setActionNotice('')
@@ -159,7 +164,12 @@ export function CanvasBatchOverview({
       ref={panel}
       className="canvas-batch-overview nodrag nopan"
       aria-label="结果总览"
-      style={{ inlineSize: panelSize.width, minInlineSize: MIN_OVERVIEW_SIZE.width, blockSize: panelSize.height }}
+      style={{
+        '--batch-overview-columns': Math.max(1, Math.min(totalCount, 4)),
+        inlineSize: panelSize.width,
+        minInlineSize: MIN_OVERVIEW_SIZE.width,
+        blockSize: panelSize.height,
+      } as CSSProperties}
     >
       <svg className="canvas-batch-overview-wire" viewBox="0 0 48 220" preserveAspectRatio="none" aria-hidden="true">
         <path d="M 0 212 C 26 212, 20 14, 48 14" />
@@ -186,7 +196,7 @@ export function CanvasBatchOverview({
             <span>{busyAction === 'download' ? '下载中' : '下载'}</span>
           </button>
           {!isSku && (
-            <button type="button" onClick={() => void handleStitch()} disabled={!canStitch} title="将已完成各屏无缝纵向拼接为详情长图">
+            <button type="button" onClick={() => void handleStitch()} disabled={!canStitch} title={stitchHint}>
               <IconImageTool tool="grid" size={12} />
               <span>{busyAction === 'stitch' ? '拼接中' : '拼接'}</span>
             </button>
@@ -231,7 +241,7 @@ export function CanvasBatchOverview({
                       <IconImageTool tool="edit" size={11} />
                       <span>编辑提示词</span>
                     </button>
-                    {totalCount > 1 && (
+                    {(isSku || totalCount > 1) && (
                       <button
                         type="button"
                         className="canvas-batch-overview-pill is-icon"
@@ -252,7 +262,17 @@ export function CanvasBatchOverview({
                   </div>
 
                   {resultPath ? (
-                    <NodeImage path={resultPath} label={`${label}成图`} canDrag={canDragImage} />
+                    <button type="button" className="canvas-batch-result-preview"
+                      title="双击放大预览" aria-label={`放大预览${label}成图`} aria-haspopup="dialog"
+                      onClick={event => {
+                        if (event.detail === 0) setPreviewPath(resultPath)
+                      }}
+                      onDoubleClick={event => {
+                        event.stopPropagation()
+                        setPreviewPath(resultPath)
+                      }}>
+                      <NodeImage path={resultPath} label={`${label}成图`} canDrag={canDragImage} />
+                    </button>
                   ) : isWorking ? (
                     <div className="canvas-batch-overview-placeholder is-working">
                       <span className="canvas-batch-spinner" aria-hidden="true" />
@@ -308,7 +328,7 @@ export function CanvasBatchOverview({
                       <button
                         type="button"
                         disabled={locked}
-                        onClick={() => onSpawnPaint(index)}
+                        onClick={() => onSpawnPaint(index, resultPath)}
                         title="在画布中拆出独立绘画节点精修此屏"
                       >
                         <IconImageTool tool="generate" size={11} />
@@ -363,23 +383,12 @@ export function CanvasBatchOverview({
           <i className={doneCount > 0 && doneCount === totalCount ? 'is-done' : ''} aria-hidden="true" />
           {doneCount}/{totalCount} {itemUnit}完成
         </span>
-        <span className="canvas-batch-overview-tip">
-          {isSku ? (
-            '每款 SKU 独立成图，支持单款重绘与画布精修'
-          ) : generationType === '详情页' && !isDetailVertical ? (
-            <button
-              type="button"
-              className="canvas-batch-overview-tip-btn"
-              disabled={locked || !onSwitchToVerticalRatio}
-              onClick={onSwitchToVerticalRatio}
-              title="点击一键将画幅比例切换为 9:16"
-            >
-              长图拼接：先把详情页画幅设为 9:16
+        <span className="canvas-batch-overview-tip" title={isSku ? undefined : stitchHint}>
+          {isSku ? '每款 SKU 独立成图，支持单款重绘与画布精修' : stitchHint}
+          {onSwitchToVerticalRatio && (
+            <button type="button" className="canvas-batch-overview-tip-btn" disabled={locked} onClick={onSwitchToVerticalRatio}>
+              切换为 9:16
             </button>
-          ) : canStitch ? (
-            '可点击顶部「拼接」输出无缝详情长图'
-          ) : (
-            '长图拼接：完成 2 屏及以上后可一键拼接'
           )}
         </span>
         <button
@@ -431,6 +440,10 @@ export function CanvasBatchOverview({
           }}
         />
       </footer>
+      {previewPath && completedPaths.includes(previewPath) && (
+        <CanvasNodeImageEditor id={nodeId} data={nodeData} path={previewPath}
+          galleryPreview={{ paths: completedPaths, onSelect: setPreviewPath, onClose: () => setPreviewPath(undefined) }} />
+      )}
     </aside>
   )
 }

@@ -13,6 +13,12 @@ export interface ChatConversationTurn {
 
 export const DEFAULT_CHAT_CONTEXT_TURNS = 6
 
+export const CHAT_IMAGE_ONLY = '模型只返回了图片。请换用支持看图的对话模型，并要求只输出文字。'
+
+// 部分平台将图片放在文本增量中。未收到右括号时也要隐藏已到达的编码。
+export function chatReplyText(text: string): string {
+  return text.replace(/!\[[^\]\r\n]*\]\s*\(\s*data:image\/[\w.+-]+;base64,[^)]*\)?/gi, '')
+}
 
 /** 根据多轮对话开关与上下文轮数上限，构造传给模型的历史消息数组。 */
 export function buildChatHistoryPayload(
@@ -26,7 +32,8 @@ export function buildChatHistoryPayload(
   const payload: ChatHistoryTurn[] = []
   for (const turn of recent) {
     const userText = turn.userPrompt.trim()
-    const replyText = turn.reply.trim()
+    const replyText = chatReplyText(turn.reply).trim()
+    if (!replyText && turn.reply.trim()) continue
     if (!userText && !replyText) continue
     if (userText) payload.push({ role: 'user', content: userText })
     if (replyText) payload.push({ role: 'assistant', content: replyText })
@@ -70,8 +77,8 @@ export function splitStreamingThinkContent(
 
   const trimmedExplicit = explicitReasoning.trim()
   const reasoning = [trimmedExplicit, ...inlineParts].filter(Boolean).join('\n\n')
-  const content = visible.replace(/^\s*\n+/, '')
-  return { reasoning, content, thinkingActive }
+  const content = chatReplyText(visible).replace(/^\s*\n+/, '')
+  return { reasoning: chatReplyText(reasoning), content, thinkingActive }
 }
 
 /** 将耗时秒数格式化为紧凑状态文案，如 `0s`、`14s`、`1m 08s`。 */

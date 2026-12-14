@@ -853,7 +853,7 @@ fn result_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 pub fn dreamina(
     task: &Task,
     output_dir: &Path,
-    remember: impl Fn(&str) -> Result<(), String>,
+    set_remote_id: impl Fn(Option<&str>) -> Result<(), String>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<String>, String> {
     let (backend, _) = detect(Transport::Dreamina)?;
@@ -912,7 +912,7 @@ pub fn dreamina(
                     output.chars().take(300).collect::<String>()
                 )
             })?;
-        remember(id)?;
+        set_remote_id(Some(id))?;
         id.into()
     };
     let deadline = Instant::now() + Duration::from_secs(300);
@@ -928,8 +928,9 @@ pub fn dreamina(
         let result: Value = serde_json::from_str(&output).map_err(|_| "无法读取即梦任务状态")?;
         let state = result_field(&result, "gen_status")
             .or_else(|| result_field(&result, "status"))
-            .unwrap_or("");
-        if matches!(state, "failed" | "fail" | "cancelled" | "error") {
+            .unwrap_or("").to_ascii_lowercase();
+        if matches!(state.as_str(), "failed" | "fail" | "cancelled" | "canceled" | "error") {
+            set_remote_id(None)?;
             return Err(format!(
                 "即梦任务 {submit_id} 失败：{}",
                 output.chars().take(350).collect::<String>()

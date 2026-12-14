@@ -73,6 +73,13 @@ pub fn is_seedream_model(model: &str) -> bool {
     short.contains("seedream")
 }
 
+fn is_gpt_image_model(model: &str) -> bool {
+    model
+        .rsplit('/')
+        .next()
+        .is_some_and(|short| short.to_ascii_lowercase().contains("gpt-image"))
+}
+
 pub fn supports_openai_quality(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
     let short = lower.rsplit('/').next().unwrap_or(&lower);
@@ -230,6 +237,7 @@ pub fn generation_body(task: &Task) -> serde_json::Value {
 
 #[derive(Deserialize)]
 struct ImageResponse {
+    #[serde(default)]
     data: Vec<ImageItem>,
 }
 
@@ -242,11 +250,7 @@ struct ImageItem {
 
 #[derive(Deserialize)]
 struct ErrorEnvelope {
-    error: Option<ErrorDetail>,
-}
-
-#[derive(Deserialize)]
-struct ErrorDetail {
+    error: Option<serde_json::Value>,
     message: Option<String>,
 }
 
@@ -419,6 +423,90 @@ struct ReferenceImage {
     mime: &'static str,
 }
 
+fn is_6789_api(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url.trim()).is_ok_and(|url| {
+        matches!(url.host_str(), Some("6789api.top" | "www.6789api.top"))
+    })
+}
+
+fn reference_upload_limit(base_url: &str, task: &Task) -> Option<usize> {
+    const UPLOAD_LIMIT_6789: usize = 20 * 1024 * 1024;
+    (task.kind == TaskKind::Image2Image
+        && is_gpt_image_model(&task.model)
+        && is_6789_api(base_url))
+    .then_some(UPLOAD_LIMIT_6789)
+}
+
+fn fit_6789_gpt_image_2_size(base_url: &str, model: &str, size: Option<&str>) -> Option<String> {
+    if !is_6789_api(base_url) {
+        return None;
+    }
+    let model = model.trim().rsplit('/').next()?.to_ascii_lowercase();
+    if model != "gpt-image-2" && !model.starts_with("gpt-image-2-") {
+        return None;
+    }
+
+    const MAX_EDGE: u32 = 3840;
+    const MAX_PIXELS: u64 = 8_294_400;
+    let (width, height) = image_dimensions(size)?;
+    let long_edge = width.max(height);
+    let pixels = u64::from(width) * u64::from(height);
+    if long_edge <= MAX_EDGE && pixels <= MAX_PIXELS {
+        return None;
+    }
+
+    let scale = (f64::from(MAX_EDGE) / f64::from(long_edge))
+        .min((MAX_PIXELS as f64 / pixels as f64).sqrt());
+    let align = |edge: u32| ((f64::from(edge) * scale / 16.0).floor() as u32 * 16).max(16);
+    Some(format!("{}x{}", align(width), align(height)))
+}
+
+fn fit_reference_upload(
+    references: &mut [ReferenceImage],
+    mut remaining: usize,
+) -> Result<(), String> {
+    let mut sizes: Vec<_> = references
+        .iter()
+        .map(|reference| reference.bytes.len())
+        .collect();
+    sizes.sort_unstable();
+    // Preserve small references and split the rest of the budget across the larger ones.
+    let mut pending = sizes.as_slice();
+    let limit = loop {
+        let Some((&size, rest)) = pending.split_first() else {
+            return Ok(());
+        };
+        let limit = remaining / pending.len();
+        if size > limit {
+            break limit;
+        }
+        remaining -= size;
+        pending = rest;
+    };
+    for (index, reference) in references.iter_mut().enumerate() {
+        if reference.bytes.len() <= limit {
+            continue;
+        }
+        let (bytes, extension) = crate::canvas_compression::compress_upload_image(
+            std::mem::take(&mut reference.bytes),
+            limit,
+        )
+        .map_err(|_| {
+            format!(
+                "第 {} 张参考图无法自动压到平台上传上限内，请压缩参考图后重试。",
+                index + 1
+            )
+        })?;
+        reference.file_name = Path::new(&reference.file_name)
+            .with_extension(extension)
+            .to_string_lossy()
+            .into_owned();
+        reference.mime = sniff_image_mime(&bytes, Some(&reference.file_name));
+        reference.bytes = bytes;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ImageOutputFormat {
@@ -479,12 +567,21 @@ impl ProtocolError {
         }
     }
 
-    fn parse(message: String, raw_body: String) -> Self {
+    fn parse(status: u16, message: String, raw_body: String) -> Self {
+        // A gateway can return a service error or an acknowledgement with a 2xx status.
+        // Neither should trigger another generation through a different protocol.
+        let detail = api_error_message(&raw_body);
+        let retryable_fallback = status != 202 && detail.is_none();
+        let message = match detail {
+            Some(reason) => format!("接口返回 {status}：{reason}"),
+            None if status == 202 => "接口返回 202：平台暂未返回图片，请先在平台查看原任务状态。".into(),
+            None => message,
+        };
         Self {
-            status: Some(200),
+            status: Some(status),
             message,
             raw_body,
-            retryable_fallback: true,
+            retryable_fallback,
         }
     }
 
@@ -634,6 +731,9 @@ pub fn execute(
         let mime = sniff_image_mime(&bytes, Some(&file_name));
         references.push(ReferenceImage { bytes, file_name, mime });
     }
+    if let Some(limit) = reference_upload_limit(base_url, task) {
+        fit_reference_upload(&mut references, limit)?;
+    }
 
     let count = task
         .params
@@ -642,6 +742,7 @@ pub fn execute(
         .map(|n| n.clamp(1, 16) as usize)
         .unwrap_or(1);
 
+    let output_format = ImageOutputFormat::from_params(&task.params)?;
     let req = UnifiedImageRequest {
         model: &task.model,
         prompt: &task.prompt,
@@ -649,18 +750,18 @@ pub fn execute(
         size: task.params.get("size").and_then(|v| v.as_str()),
         gemini_image_size: None,
         quality: task.params.get("quality").and_then(|v| v.as_str()),
-        output_format: ImageOutputFormat::from_params(&task.params)?,
+        output_format,
         count,
         references,
         mask: None,
     };
 
     let client = image_request_client(&req)?;
-    let items = match req.output_format {
+    let items = match output_format {
         Some(format) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
-        None => execute_with_protocol_fallback(&client, base_url, api_key, &req)?,
+        None => execute_with_protocol_fallback(&client, base_url, api_key, req)?,
     };
-    save_image_items(&client, &items, output_dir, &task.id, req.output_format)
+    save_image_items(&client, &items, output_dir, &task.id, output_format)
 }
 
 pub fn inpaint_marked_region(
@@ -735,7 +836,7 @@ pub fn edit_canvas_image_bytes(
         mask: edit.mask,
     };
     let client = image_request_client(&req)?;
-    let items = execute_with_protocol_fallback(&client, base_url, api_key, &req)?;
+    let items = execute_with_protocol_fallback(&client, base_url, api_key, req)?;
     items
         .iter()
         .take(count)
@@ -747,8 +848,13 @@ fn execute_with_protocol_fallback(
     client: &Client,
     base_url: &str,
     api_key: &str,
-    req: &UnifiedImageRequest<'_>,
+    req: UnifiedImageRequest<'_>,
 ) -> Result<Vec<ImageItem>, String> {
+    let adjusted_size = fit_6789_gpt_image_2_size(base_url, req.model, req.size);
+    let req = &UnifiedImageRequest {
+        size: adjusted_size.as_deref().or(req.size),
+        ..req
+    };
     let gemini_preferred = is_gemini_image_model(req.model);
     let seedream_preferred = is_seedream_model(req.model) && req.mask.is_none();
     let plan: &[ImageProtocol] = if req.requests_8k() {
@@ -765,7 +871,7 @@ fn execute_with_protocol_fallback(
             ImageProtocol::OpenAiImages,
             ImageProtocol::OpenAiChatCompletions,
         ]
-    } else if req.model.rsplit('/').next().is_some_and(|model| model.to_ascii_lowercase().contains("gpt-image")) {
+    } else if is_gpt_image_model(req.model) {
         &[ImageProtocol::OpenAiImages]
     } else {
         &[
@@ -807,10 +913,11 @@ fn execute_with_protocol_fallback(
     Err(primary_error.unwrap_or_else(|| "生图接口调用失败".to_string()))
 }
 
-fn send_http_body(
+fn read_image_response(
     response: Result<reqwest::blocking::Response, reqwest::Error>,
     gemini_preferred: bool,
-) -> Result<String, ProtocolError> {
+    parse_images: fn(&str) -> Result<Vec<ImageItem>, String>,
+) -> Result<Vec<ImageItem>, ProtocolError> {
     let response = response.map_err(|error| {
         ProtocolError::transport(image_network_error("发送生图请求", error))
     })?;
@@ -821,7 +928,7 @@ fn send_http_body(
     if !status.is_success() {
         return Err(ProtocolError::http(status.as_u16(), text, gemini_preferred));
     }
-    Ok(text)
+    parse_images(&text).map_err(|message| ProtocolError::parse(status.as_u16(), message, text))
 }
 
 fn image_network_error(action: &str, error: reqwest::Error) -> String {
@@ -904,8 +1011,7 @@ fn request_seedream_once(
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let payload = build_seedream_payload(req, data_urls, variant);
     let response = client.post(url).bearer_auth(api_key).json(&payload).send();
-    let body = send_http_body(response, false)?;
-    response_image_items(&body).map_err(|msg| ProtocolError::parse(msg, body))
+    read_image_response(response, false, response_image_items)
 }
 
 fn request_seedream_images(
@@ -1026,8 +1132,7 @@ fn request_openai_images_once(
             client.post(url).bearer_auth(api_key).multipart(form).send()
         }
     };
-    let body = send_http_body(response, gemini_preferred)?;
-    response_image_items(&body).map_err(|msg| ProtocolError::parse(msg, body))
+    read_image_response(response, gemini_preferred, response_image_items)
 }
 
 fn request_openai_images(
@@ -1242,8 +1347,7 @@ fn request_gemini_once(
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let payload = build_gemini_payload(req, include_image_config);
     let response = gemini_request(client, url, api_key).json(&payload).send();
-    let body = send_http_body(response, gemini_preferred)?;
-    extract_gemini_images(&body).map_err(|msg| ProtocolError::parse(msg, body))
+    read_image_response(response, gemini_preferred, extract_gemini_images)
 }
 
 fn gemini_request(client: &Client, url: &str, api_key: &str) -> reqwest::blocking::RequestBuilder {
@@ -1361,8 +1465,7 @@ fn request_openai_chat_images(
         .bearer_auth(api_key)
         .json(&payload)
         .send();
-    let body = send_http_body(response, gemini_preferred)?;
-    extract_chat_images(&body).map_err(|msg| ProtocolError::parse(msg, body))
+    read_image_response(response, gemini_preferred, extract_chat_images)
 }
 
 fn item_from_data_or_url(raw: &str) -> Option<ImageItem> {
@@ -1594,11 +1697,26 @@ fn image_request_client(req: &UnifiedImageRequest<'_>) -> Result<Client, String>
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
 }
 
+fn api_error_message(body: &str) -> Option<String> {
+    let env: ErrorEnvelope = serde_json::from_str(body).ok()?;
+    let detail = env.error.as_ref().and_then(|error| {
+        error.get("message").and_then(serde_json::Value::as_str).or_else(|| error.as_str())
+    });
+    detail.or(env.message.as_deref())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .map(str::to_owned)
+}
+
 fn format_api_error(code: u16, body: &str) -> String {
-    if let Ok(env) = serde_json::from_str::<ErrorEnvelope>(body)
-        && let Some(msg) = env.error.and_then(|d| d.message)
-    {
+    if let Some(msg) = api_error_message(body) {
         return format!("接口返回 {code}：{msg}");
+    }
+    if code == 403 {
+        let start = body.trim_start().chars().take(15).collect::<String>().to_ascii_lowercase();
+        if start.starts_with("<!doctype html") || start.starts_with("<html") {
+            return "接口返回 403，平台拒绝了生图请求。请检查 API 地址和模型权限，或联系平台排查网关拦截。".into();
+        }
     }
     let snippet: String = body.chars().take(200).collect();
     format!("接口返回 {code}：{snippet}")
@@ -1703,7 +1821,7 @@ mod tests {
             .timeout(Duration::from_millis(50))
             .build()
             .unwrap();
-        let Err(error) = send_http_body(client.post(url).send(), false) else {
+        let Err(error) = read_image_response(client.post(url).send(), false, response_image_items) else {
             panic!("image request to an unresponsive listener should time out");
         };
         assert_eq!(error.message, "发送生图请求超时，请稍后重试。");
@@ -1895,6 +2013,27 @@ mod tests {
     }
 
     #[test]
+    fn forbidden_html_does_not_show_page_source() {
+        let message = format_api_error(403, " \n<!DOCTYPE html><title>网站防火墙</title>");
+        assert!(message.contains("403") && !message.contains('<'));
+        assert_eq!(format_api_error(403, r#"{"message":"模型未授权"}"#), "接口返回 403：模型未授权");
+    }
+
+    #[test]
+    fn pending_and_error_responses_do_not_resubmit_an_image_request() {
+        let queued = r#"{"id":"task_mock","status":"queued"}"#;
+        let pending = ProtocolError::parse(202, "接口未返回任何图片".into(), queued.into());
+        assert!(pending.message.contains("查看原任务状态"));
+        assert!(!pending.retryable_fallback);
+
+        for body in [r#"{"error":"上游服务不可用"}"#, r#"{"message":"上游服务不可用"}"#] {
+            let error = ProtocolError::parse(200, "接口未返回任何图片".into(), body.into());
+            assert_eq!(error.message, "接口返回 200：上游服务不可用");
+            assert!(!error.retryable_fallback);
+        }
+    }
+
+    #[test]
     fn builds_gemini_endpoints_and_image_configs() {
         assert_eq!(
             gemini_generate_content_endpoint("https://www.6789api.top", "nano-banana-2.1"),
@@ -1959,6 +2098,80 @@ mod tests {
             reader.read_exact(&mut body).unwrap();
         }
         (headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[test]
+    fn expansion_keeps_continuous_model_output_when_the_subject_moves() {
+        use std::{fs, io::Write, net::TcpListener};
+        use image::{Rgba, RgbaImage};
+
+        let dir = std::env::temp_dir().join(format!("xm-expand-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("source.png");
+        // A sloping sleeve crosses both vertical joins. The model moved it by six pixels.
+        let pixel = |x: u32, y: u32| {
+            if (x / 4 + 10..x / 4 + 36).contains(&y) { Rgba([33, 40, 50, 255u8]) }
+            else { Rgba([232, 233, 234, 255]) }
+        };
+        let source = RgbaImage::from_fn(100, 120, |x, y| pixel(x + 36, y + 6));
+        source.save(&path).unwrap();
+        let generated = RgbaImage::from_fn(160, 120, pixel);
+        let mut png = Cursor::new(Vec::new());
+        generated.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let result = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+
+        for model in ["seedream-5.5", "gemini-nano-banana-3"] {
+            let gemini = is_gemini_image_model(model);
+            let response = if gemini {
+                serde_json::json!({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":result}}]}}]})
+            } else {
+                serde_json::json!({"data":[{"b64_json":result}]})
+            }.to_string();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_http_request(&mut stream);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+                request
+            });
+            let mut task = sample_task(serde_json::json!({
+                "size": "160x120", "canvasExpansion": {
+                    "margins": {"left":36, "right":24, "top":0, "bottom":0}, "resolution":160
+                }
+            }));
+            task.kind = TaskKind::Image2Image;
+            task.model = model.into();
+            task.reference_paths.push(path.to_string_lossy().into_owned());
+            let files = crate::canvas_nodes::run_expansion_task(
+                &format!("http://{address}"), "test-key", &task, &dir,
+            ).unwrap();
+            let (headers, body) = server.join().unwrap();
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let reference = if gemini {
+                assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:generateContent "));
+                assert_eq!(body["generationConfig"]["imageConfig"]["aspectRatio"], "4:3");
+                let parts = body["contents"][0]["parts"].as_array().unwrap();
+                assert_eq!(parts.len(), 2);
+                parts[0]["inlineData"]["data"].as_str().unwrap()
+            } else {
+                assert!(headers.starts_with("POST /v1/images/generations "));
+                assert_eq!(body["size"], "160x120");
+                assert!(body.get("mask").is_none());
+                assert!(body["prompt"].as_str().unwrap().contains("左侧补 36、右侧补 24、上方补 0、下方补 0"));
+                body["image"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap()
+            };
+            let bytes = base64::engine::general_purpose::STANDARD.decode(reference).unwrap();
+            let padded = image::load_from_memory(&bytes).unwrap().into_rgba8();
+            assert_eq!(padded.dimensions(), (160, 120));
+            assert_eq!(padded.get_pixel(35, 0)[3], 0);
+            assert_eq!(padded.get_pixel(136, 119)[3], 0);
+            assert_eq!(image::imageops::crop_imm(&padded, 36, 0, 100, 120).to_image(), source);
+            assert_eq!(image::open(&files[0]).unwrap().into_rgba8(), generated);
+            fs::remove_file(&files[0]).unwrap();
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -2158,7 +2371,7 @@ mod tests {
             model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
             size: Some("8192x8192"), gemini_image_size: None, quality: None, output_format: None, count: 1, references: vec![], mask: None,
         };
-        let outcome = execute_with_protocol_fallback(&image_request_client(&req).unwrap(), &format!("http://{address}"), "test-key", &req);
+        let outcome = execute_with_protocol_fallback(&image_request_client(&req).unwrap(), &format!("http://{address}"), "test-key", req);
         assert_eq!(outcome.err().as_deref(), Some("接口返回 400：unsupported size: imageSize 8K"));
         server.join().unwrap();
     }
@@ -2242,6 +2455,138 @@ mod tests {
         assert!(routes[2].starts_with("POST /v1/chat/completions "));
         assert_eq!(std::fs::read(&out[0]).unwrap(), b"chat-image");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caps_reference_uploads_for_6789_gpt_image_edits() {
+        let mut task = sample_task(serde_json::json!({}));
+        task.model = "gpt-image-2-medium".into();
+        assert_eq!(reference_upload_limit("https://www.6789api.top", &task), None);
+
+        task.kind = TaskKind::Image2Image;
+        assert_eq!(
+            reference_upload_limit("https://www.6789api.top/v1/", &task),
+            Some(20 * 1024 * 1024)
+        );
+        assert_eq!(reference_upload_limit("https://images.example", &task), None);
+        task.model = "seedream-5.5".into();
+        assert_eq!(reference_upload_limit("https://www.6789api.top", &task), None);
+    }
+
+    #[test]
+    fn fits_oversized_gpt_image_2_dimensions_for_6789() {
+        let provider = "https://www.6789api.top/v1";
+        let model = "gpt-image-2-medium";
+        assert_eq!(
+            fit_6789_gpt_image_2_size(provider, model, Some("3840x3840")).as_deref(),
+            Some("2880x2880"),
+        );
+        assert_eq!(fit_6789_gpt_image_2_size(provider, model, Some("2160x3840")), None);
+        assert_eq!(fit_6789_gpt_image_2_size(provider, model, Some("auto")), None);
+        assert_eq!(fit_6789_gpt_image_2_size(provider, "gpt-image-1", Some("2304x4096")), None);
+        assert_eq!(fit_6789_gpt_image_2_size("https://images.example", model, Some("2304x4096")), None);
+    }
+
+    #[test]
+    fn gpt_image_2_6789_sends_4k_portrait_and_preserves_accepted_error() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for (status, response) in [
+                ("200 OK", r#"{"data":[{"b64_json":"aW1hZ2U="}]}"#),
+                ("202 Accepted", r#"{"error":{"message":"生成服务返回 HTTP 502 错误响应","type":"openai_error","code":"bad_response_status_code"}}"#),
+                ("202 Accepted", r#"{"data":[{"b64_json":"aW1hZ2U="}]}"#),
+                ("200 OK", r#"{"error":{"message":"生成服务返回 HTTP 502 错误响应"}}"#),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut stream);
+                assert!(headers.starts_with("POST /v1/images/edits "));
+                assert!(body.contains("name=\"size\"\r\n\r\n2160x3840\r\n"));
+                assert!(body.contains("name=\"quality\"\r\n\r\nhigh\r\n"));
+                assert_eq!(body.matches("name=\"image\";").count(), 2);
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            }
+        });
+
+        let client = Client::builder()
+            .no_proxy()
+            .resolve("www.6789api.top", address)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let base_url = format!("http://www.6789api.top:{}", address.port());
+        let request = || UnifiedImageRequest {
+            model: "gpt-image-2-medium",
+            prompt: "test",
+            kind: TaskKind::Image2Image,
+            size: Some("2304x4096"),
+            gemini_image_size: None,
+            quality: Some("high"),
+            output_format: None,
+            count: 1,
+            references: ["product.png", "reference.png"].map(|file_name| ReferenceImage {
+                bytes: b"test-image".to_vec(),
+                file_name: file_name.to_owned(),
+                mime: "image/png",
+            }).into(),
+            mask: None,
+        };
+
+        for status in [202, 200] {
+            let images = execute_with_protocol_fallback(&client, &base_url, "test-key", request()).unwrap();
+            assert_eq!(image_item_bytes(&client, &images[0]).unwrap(), b"image");
+            let error = execute_with_protocol_fallback(&client, &base_url, "test-key", request()).err();
+            assert_eq!(error.unwrap(), format!("接口返回 {status}：生成服务返回 HTTP 502 错误响应"));
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn compresses_large_references_in_order_without_changing_their_dimensions() {
+        use image::ImageEncoder;
+
+        let mut rng = 0x729b_e68du32;
+        let image = image::RgbImage::from_fn(256, 256, |_, _| {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            let [r, g, b, _] = rng.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(image.as_raw(), 256, 256, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let png_reference = |name: &str| ReferenceImage {
+            bytes: png.clone(),
+            file_name: name.into(),
+            mime: "image/png",
+        };
+        let small = b"already within the budget";
+        let mut references = [
+            png_reference("first.png"),
+            ReferenceImage {
+                bytes: small.to_vec(),
+                file_name: "small.png".into(),
+                mime: "image/png",
+            },
+            png_reference("last.png"),
+        ];
+        let limit = 100_000;
+        fit_reference_upload(&mut references, limit).unwrap();
+
+        assert!(references.iter().map(|item| item.bytes.len()).sum::<usize>() <= limit);
+        assert_eq!(references[1].file_name, "small.png");
+        assert_eq!(references[1].bytes, small);
+        for (reference, name) in [(&references[0], "first.jpg"), (&references[2], "last.jpg")] {
+            assert_eq!(reference.file_name, name);
+            assert_eq!(reference.mime, "image/jpeg");
+            let decoded = image::load_from_memory(&reference.bytes).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), image.dimensions());
+        }
     }
 
     #[test]

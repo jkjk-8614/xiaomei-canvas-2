@@ -215,7 +215,7 @@ html[data-theme='dark'] .canvas-nav-btn.is-on {
   background: #17202a;
   color: #ffffff;
   font-size: 0.6875rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;

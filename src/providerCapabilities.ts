@@ -142,7 +142,7 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
 
 export function videoModelsForProvider(provider: Provider): string[] {
   if (isRunwayProvider(provider)) {
-    return provider.models.length ? provider.models : ['gen4.5', 'seedance2_5']
+    if (!provider.models.length) return ['gen4.5', 'seedance2_5']
   }
   if (provider.transport === 'dreamina') {
     const tagged = provider.models.filter(model =>
@@ -156,7 +156,7 @@ export function videoModelsForProvider(provider: Provider): string[] {
 export function canvasVideoProviders(providers: Provider[]) {
   return providers
     .map(provider => ({ provider, models: videoModelsForProvider(provider) }))
-    .filter(({ provider, models }) => isRunwayProvider(provider) || provider.transport === 'dreamina' || models.length > 0)
+    .filter(({ models }) => models.length > 0)
 }
 
 export function supportsImageTasks(provider: Provider) {
@@ -189,11 +189,15 @@ export function canvasChatOptions(providers: Provider[], saved: { providerId?: s
   const available = providers.filter(supportsChat).flatMap(provider => {
     const cleaned = stripPlaceholderModels(provider.models)
     const kind = (model: string) => provider.modelKinds?.[model]
-    const compatible = (model: string) => kind(model) !== 'image' && kind(model) !== 'video'
+    const compatible = (model: string) => {
+      const explicit = kind(model)
+      return explicit === 'chat' || (explicit !== 'image' && explicit !== 'video'
+        && !isLikelyImageModelName(model) && !isLikelyVideoModelName(model)
+        && !modelWords(shortModelName(model)).some(word => OTHER_NON_IMAGE_WORDS.has(word)))
+    }
     const models = cleaned.filter(compatible)
     const savedModel = saved.providerId === provider.id ? saved.model?.trim() : undefined
-    const hasRealModel = models.some((m) => m !== PLACEHOLDER_MODEL)
-    if (cleaned.length && savedModel && !(hasRealModel && savedModel === PLACEHOLDER_MODEL) && compatible(savedModel) && !models.includes(savedModel)) {
+    if (!cleaned.length && savedModel && compatible(savedModel)) {
       models.push(savedModel)
     }
     if (cleaned.length && !models.length) return []
@@ -206,6 +210,6 @@ export function canvasChatOptions(providers: Provider[], saved: { providerId?: s
     ?? available[0]
   const models = provider?.models ?? []
   const chosen = provider?.id === saved.providerId ? saved.model?.trim() ?? '' : ''
-  const model = models.includes(chosen) ? chosen : models[0] ?? chosen
+  const model = models.includes(chosen) ? chosen : models[0] ?? ''
   return { providers: available, selection: { providerId: provider?.id, model } }
 }

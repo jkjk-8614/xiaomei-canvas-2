@@ -38,6 +38,15 @@ type FusionRun = { prepared: Promise<string>; stop?: Promise<boolean>; disposed?
 export type RenderResultPrompt = { base: string; request: string }
 export type RetouchSubmission = { lastTaskId: string } | { retouchSubmissionError: string }
 export type RetouchResultState = { status: Task['status'] | 'submitting'; paths: string[]; error?: string }
+export type BatchPaintDraft = {
+  title: string
+  prompt: string
+  referencePaths: string[]
+  resultPath?: string
+  size: string
+  quality: TaskParams['quality']
+  model?: ModelConfig
+}
 
 type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   kind: string
@@ -45,6 +54,9 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   connected: ConnectedInputs
   slotPaths?: ConnectedInputs
   upstreamText?: string
+  upstreamWaitingLabel?: string
+  pendingUpstreamNames?: string[]
+  onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs; replacements?: Map<string, string> } | null>
   onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
   onDelete?: (id: string) => void
   onAddFromResult?: (id: string, x: number, y: number, sourceHandle?: string) => void
@@ -139,6 +151,7 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   downstreamMode?: 'text_only' | 'text_and_image'
   screens?: Screen[]
   skuItems?: Screen[]
+  skuExcludedPaths?: string[]
   giftNote?: string
   skuTemplatePath?: string
   batchOverviewOpen?: boolean
@@ -156,7 +169,7 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   runBatchLoop?: RunBatchLoop
   hasLoopTarget?: boolean
   onDuplicateGroup?: (id: string) => void
-  onSpawnBatchPaint?: (id: string, payload: { title: string; prompt: string; referencePaths: string[]; size: string; model?: ModelConfig }) => void
+  onSpawnBatchPaint?: (id: string, payload: BatchPaintDraft) => void
   onBatchStitched?: (id: string, resultPath: string, label?: string) => void
   onEnsureLoopPaint?: (id: string) => void
   productName?: string
@@ -1407,6 +1420,29 @@ function BatchPlanElapsed({ startedAt }: { startedAt: number }) {
   return <time dateTime={`PT${seconds}S`}>{formatChatElapsed(seconds)}</time>
 }
 
+function batchSources(connected: ConnectedInputs, local?: ConnectedInputs, skuTemplatePath?: string) {
+  const paths = (port: string) => connected[port]?.length ? connected[port] : local?.[port] ?? []
+  return {
+    products: paths('image'),
+    references: paths('image:reference'),
+    gifts: paths('image:gift'),
+    activeSkuTemplate: skuTemplatePath ?? connected['image:style']?.[0] ?? '',
+  }
+}
+
+function addNewSkuProducts(items: Screen[], products: string[], excluded: string[] | undefined, productName: string | undefined): Screen[] {
+  const used = new Set([...items.map(item => item.skuImagePath), ...(excluded ?? [])])
+  const additions = [...new Set(products)].filter(path => !used.has(path)).map((path, index) => {
+    const name = fileName(path).replace(/\.[^.]+$/, '') || `SKU ${items.length + index + 1}`
+    return {
+      headline: name,
+      prompt: `${productName ? `${productName} - ` : ''}${name} 规格主展示图，清晰呈现商品主体与卖点标签，整体构图干净统一。`,
+      skuImagePath: path,
+    }
+  })
+  return additions.length ? [...items, ...additions] : items
+}
+
 function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch: NodePatch }) {
   const providers = useWorkbench(state => state.providers)
   const tasks = useWorkbench(state => state.tasks)
@@ -1428,25 +1464,22 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const generationType = rawGenerationType === 'SKU' ? '批量 SKU' : rawGenerationType
   const isSku = generationType === '批量 SKU'
 
-  const linkedProducts = useMemo(() => data.connected.image ?? [], [data.connected.image])
-  const localProducts = useMemo(() => data.slotPaths?.image ?? [], [data.slotPaths?.image])
-  const products = useMemo(() => (linkedProducts.length ? linkedProducts : localProducts), [linkedProducts, localProducts])
-
-  const linkedReferences = useMemo(() => data.connected['image:reference'] ?? [], [data.connected])
-  const localReferences = useMemo(() => data.slotPaths?.['image:reference'] ?? [], [data.slotPaths])
-  const references = useMemo(() => (linkedReferences.length ? linkedReferences : localReferences), [linkedReferences, localReferences])
-
-  const linkedGifts = useMemo(() => data.connected['image:gift'] ?? [], [data.connected])
-  const localGifts = useMemo(() => data.slotPaths?.['image:gift'] ?? [], [data.slotPaths])
-  const gifts = useMemo(() => (linkedGifts.length ? linkedGifts : localGifts), [linkedGifts, localGifts])
+  const { products, references, gifts, activeSkuTemplate } = useMemo(
+    () => batchSources(data.connected, data.slotPaths, data.skuTemplatePath),
+    [data.connected, data.slotPaths, data.skuTemplatePath],
+  )
+  const linkedProducts = data.connected.image ?? []
+  const localProducts = data.slotPaths?.image ?? []
+  const linkedReferences = data.connected['image:reference'] ?? []
+  const localReferences = data.slotPaths?.['image:reference'] ?? []
+  const linkedGifts = data.connected['image:gift'] ?? []
+  const localGifts = data.slotPaths?.['image:gift'] ?? []
 
   const linkedStyleRefs = useMemo(() => data.connected['image:style'] ?? [], [data.connected])
   const skuTemplateChoices = useMemo(() => {
     const merged = [...linkedStyleRefs, ...references, ...(data.canvasImages ?? []).map(item => item.path)]
     return [...new Set(merged.filter(Boolean))]
   }, [linkedStyleRefs, references, data.canvasImages])
-  const activeSkuTemplate = data.skuTemplatePath ?? linkedStyleRefs[0] ?? ''
-
   const product = products[0]
   const strokes = data.guardMask?.source === product ? data.guardMask?.strokes ?? [] : []
   const hasProtection = strokes.some(stroke => !stroke.erase)
@@ -1469,30 +1502,22 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const qualityValue = data.quality ?? 'auto'
 
   const screens = useMemo(() => data.screens ?? [], [data.screens])
-  const skuItems = useMemo(() => data.skuItems ?? [], [data.skuItems])
+  const savedSkuItems = useMemo(() => data.skuItems ?? [], [data.skuItems])
+  const skuItems = useMemo(() => isSku && !action.busy ? addNewSkuProducts(savedSkuItems, products, data.skuExcludedPaths, data.productName) : savedSkuItems,
+    [isSku, action.busy, savedSkuItems, products, data.skuExcludedPaths, data.productName])
   const activeItems = isSku ? skuItems : screens
+  const missingSkuProducts = isSku
+    ? products.filter(path => !skuItems.some(item => item.skuImagePath === path))
+    : []
 
   const patchRef = useRef(patch)
   useEffect(() => { patchRef.current = patch }, [patch])
 
   useEffect(() => {
-    if (!isSku || !products.length) return
-    const existingByPath = new Set(skuItems.map(item => item.skuImagePath).filter(Boolean))
-    const additions: Screen[] = []
-    products.forEach((path, index) => {
-      if (existingByPath.has(path)) return
-      const cleanName = fileName(path).replace(/\.[^.]+$/, '') || `SKU ${skuItems.length + additions.length + 1}`
-      additions.push({
-        headline: cleanName,
-        prompt: `${data.productName ? `${data.productName} - ` : ''}${cleanName} 规格主展示图，清晰呈现商品主体与卖点标签，整体构图干净统一。`,
-        skuImagePath: path,
-      })
-      void index
-    })
-    if (additions.length) {
-      patchRef.current({ skuItems: [...skuItems, ...additions], batchOverviewOpen: true }, false)
+    if (skuItems !== savedSkuItems) {
+      patchRef.current({ skuItems, batchOverviewOpen: true }, false)
     }
-  }, [isSku, products, skuItems, data.productName])
+  }, [savedSkuItems, skuItems])
 
   const loop = data.batchLoop ?? {}
   const loopTasks = data.batchLoopTasks ?? []
@@ -1508,8 +1533,40 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     patch({ slotPaths: { ...data.slotPaths, [slotKey]: nextPaths } })
   }
 
+  async function refreshInputs() {
+    const upstream = await data.onEnsureUpstream?.()
+    return {
+      ...batchSources(upstream?.connected ?? data.connected, data.slotPaths, data.skuTemplatePath),
+      upstreamText: upstream?.upstreamText ?? data.upstreamText,
+      replacements: upstream?.replacements,
+    }
+  }
+
+  async function refreshSkuInputs() {
+    const inputs = await refreshInputs()
+    const { replacements } = inputs
+    const items = skuItems.map(item => {
+      const path = item.skuImagePath && replacements?.get(item.skuImagePath)
+      return path ? { ...item, skuImagePath: path, taskId: undefined } : item
+    })
+    const excluded = data.skuExcludedPaths?.map(path => replacements?.get(path) ?? path)
+    const updated = addNewSkuProducts(items, inputs.products, excluded, data.productName)
+    if (replacements?.size || updated.length !== skuItems.length) {
+      patch({ skuItems: updated, skuExcludedPaths: excluded }, false)
+    }
+    return { ...inputs, skuItems: updated }
+  }
+
+  async function productProtection(product?: string) {
+    const strokes = data.guardMask?.source === product ? data.guardMask?.strokes ?? [] : []
+    if (product && strokes.some(stroke => !stroke.erase)) {
+      return api.editCanvasImage({ operation: 'protect', source: product, strokes })
+    }
+  }
+
   async function planScreens() {
-    const request = [data.productName, data.request, data.upstreamText].filter(Boolean).join('\n').trim()
+    const { products, references, upstreamText } = await refreshInputs()
+    const request = [data.productName, data.request, upstreamText].filter(Boolean).join('\n').trim()
     if (!request) throw new Error('请填写商品卖点或连接提示词节点')
     const count = data.screenCount ?? 7
     const reply = await api.runMultimodalChat({
@@ -1540,25 +1597,23 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   }
 
   async function planSkuCopy() {
-    if (!skuItems.length && !products.length) throw new Error('请先添加产品图或新建 SKU')
-    const targetList: Screen[] = skuItems.length
-      ? skuItems
-      : products.map((path, index) => ({
-          headline: fileName(path).replace(/\.[^.]+$/, '') || `SKU ${index + 1}`,
-          prompt: '',
-          skuImagePath: path,
-        }))
+    const { products, gifts, activeSkuTemplate, upstreamText, skuItems: targetList } = await refreshSkuInputs()
+    if (!targetList.length) throw new Error('请先添加产品图或新建 SKU')
     const reply = await api.runMultimodalChat({
       ...selectedTextModel(providers, data.textModel),
       systemPrompt: `你是资深电商视觉策划，负责为批量 SKU 图生成每款规格的标题与生图提示词。返回恰好 ${targetList.length} 项的 JSON 数组，每项包含 headline 和 prompt 两个字符串。${modelOutputRule}`,
       userPrompt: [
         data.productName && `产品名称：${data.productName}`,
         data.giftNote && `共用赠品说明：${data.giftNote}`,
-        data.upstreamText,
+        upstreamText,
         `需要规划的 SKU 列表：${targetList.map((item, idx) => `${idx + 1}. ${item.headline}`).join('；')}`,
         activeSkuTemplate && '已附带风格参考模板，请保持每款背景、光线与排版节奏高度一致。',
       ].filter(Boolean).join('\n'),
-      imagePaths: [...products, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])],
+      imagePaths: [...new Set([
+        ...targetList.flatMap(item => item.skuImagePath ? [item.skuImagePath] : products.slice(0, 1)),
+        ...gifts,
+        ...(activeSkuTemplate ? [activeSkuTemplate] : []),
+      ])],
     }, { previewLargeImages: true })
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     const arrayMatch = raw.match(/\[[\s\S]*\]/)
@@ -1613,16 +1668,16 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   }
 
   async function generateScreens(indexes: number[]) {
+    const { products, references, upstreamText } = await refreshInputs()
     if (!products.length && !references.length) throw new Error('请先接入商品图或参考图')
     if (!indexes.length || indexes.some(index => !screens[index]?.prompt.trim())) throw new Error('请先为每个待生成分屏填写提示词')
     const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
-    const protection = product && hasProtection
-      ? await api.editCanvasImage({ operation: 'protect', source: product, strokes }) : undefined
+    const protection = await productProtection(products[0])
     const paths = [...products, ...references, ...(protection ? [protection] : [])]
     const updated = [...screens]
     await submitBatch(indexes.map(index => {
       const screen = screens[index]
-      const prompt = [screen.headline, screen.prompt, data.visual, data.upstreamText,
+      const prompt = [screen.headline, screen.prompt, data.visual, upstreamText,
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         products.length && `前 ${products.length} 张图是商品外观依据，保持结构和标识。`,
         references.length && `随后 ${references.length} 张参考图仅用于风格和配色。`,
@@ -1641,7 +1696,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     })
   }
 
-  async function generateSkus(indexes: number[]) {
+  async function generateSkus(selectedIndexes?: number[]) {
+    const { products, gifts, activeSkuTemplate, upstreamText, skuItems } = await refreshSkuInputs()
+    const indexes = selectedIndexes ?? skuItems.map((_, index) => index)
     if (!products.length && !activeSkuTemplate) throw new Error('请先接入产品图或风格参考图')
     if (!indexes.length || indexes.some(index => !skuItems[index]?.prompt.trim())) throw new Error('请先填写 SKU 提示词或点击 AI 分析生成文案')
     const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
@@ -1655,7 +1712,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         `SKU 规格：${sku.headline}`,
         sku.prompt,
         data.giftNote && `共用赠品说明：${data.giftNote}`,
-        data.upstreamText,
+        upstreamText,
         itemProduct.length && '第 1 张图为主体商品原图，严格保留商品外观、结构与文字细节。',
         gifts.length && `随后 ${gifts.length} 张为共用赠品素材，自然组合排版。`,
         activeSkuTemplate && '最后一张为风格参考模板，提取背景、配色、光线与版式结构。',
@@ -1676,16 +1733,20 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   async function generateLoop() {
     if (!data.runBatchLoop) throw new Error('请把批量生成节点连接到下游绘画节点')
-    await data.runBatchLoop(async submit => {
-      if (!loopJobs.length) throw new Error(loop.swapImages ?? true ? '请把图片连接到批量生成节点左侧' : '请选择每轮需要切换的内容')
-      const protection = product && hasProtection && loopJobs.some(job => job.paths.includes(product))
-        ? await api.editCanvasImage({ operation: 'protect', source: product, strokes }) : undefined
+    await data.runBatchLoop(async (submit, { connected, promptParts }) => {
+      const { products, references, gifts } = batchSources(connected, data.slotPaths)
+      const upstreamText = [...new Set(promptParts)].join('\n')
+      const images = [...new Set([...products, ...references, ...gifts])]
+      const jobs = planBatchLoop(loop, images, [data.request, upstreamText].filter(Boolean).join('\n').trim())
+      const product = products[0]
+      if (!jobs.length) throw new Error(loop.swapImages ?? true ? '请把图片连接到批量生成节点左侧' : '请选择每轮需要切换的内容')
+      const protection = jobs.some(job => job.paths.includes(product)) ? await productProtection(product) : undefined
       const updated: BatchLoopTask[] = []
-      await submitBatch(loopJobs.map(job => protection && job.paths.includes(product) ? {
+      await submitBatch(jobs.map(job => protection && job.paths.includes(product) ? {
         paths: [...job.paths, protection],
         prompt: `${job.prompt}\n最后一张图是商品保护参考，保留标记区域的结构和细节。`,
       } : job), submit, (position, taskId) => {
-        updated.push({ title: loopJobs[position].title, taskId })
+        updated.push({ title: jobs[position].title, taskId })
         return { batchLoopTasks: [...updated] }
       })
     })
@@ -1704,15 +1765,17 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   function addItem() {
     if (isSku) {
       const nextIndex = skuItems.length + 1
+      const skuImagePath = missingSkuProducts[0] ?? products[0]
       patch({
         skuItems: [
           ...skuItems,
           {
             headline: `SKU ${nextIndex}`,
             prompt: `${data.productName ? `${data.productName} ` : ''}第 ${nextIndex} 款规格展示图，商品清晰居中，风格与模板统一。`,
-            skuImagePath: products[skuItems.length] ?? products[0],
+            skuImagePath,
           },
         ],
+        skuExcludedPaths: data.skuExcludedPaths?.filter(path => path !== skuImagePath),
         batchOverviewOpen: true,
       })
       return
@@ -1735,7 +1798,13 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   function removeItem(index: number) {
     if (isSku) {
       const next = skuItems.filter((_, i) => i !== index)
-      patch({ skuItems: next, batchOverviewOpen: next.length > 0 })
+      const removed = skuItems[index]?.skuImagePath
+      const exclude = removed && !next.some(item => item.skuImagePath === removed)
+      patch({
+        skuItems: next,
+        skuExcludedPaths: exclude ? [...new Set([...(data.skuExcludedPaths ?? []), removed])] : data.skuExcludedPaths,
+        batchOverviewOpen: next.length > 0,
+      })
     } else {
       const next = screens.filter((_, i) => i !== index)
       patch({ screens: next, batchOverviewOpen: next.length > 0 })
@@ -1743,23 +1812,25 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   }
 
   function clearAllItems() {
-    if (isSku) patch({ skuItems: [], batchOverviewOpen: false })
-    else patch({ screens: [], batchOverviewOpen: false })
+    if (isSku) {
+      const removed = skuItems.flatMap(item => item.skuImagePath ? [item.skuImagePath] : [])
+      patch({
+        skuItems: [],
+        skuExcludedPaths: [...new Set([...(data.skuExcludedPaths ?? []), ...products, ...removed])],
+        batchOverviewOpen: false,
+      })
+    } else patch({ screens: [], batchOverviewOpen: false })
   }
 
   async function handleStitchLong(paths: string[]) {
     const stitched = await api.editCanvasImage({
-      operation: 'grid',
+      operation: 'stitch_vertical',
       sources: paths,
-      columns: 1,
-      gap: 0,
-      automatic: true,
-      whiteCanvas: true,
     })
     data.onBatchStitched?.(id, stitched, `${data.productName?.trim() || '批量生图'}-详情长图.png`)
   }
 
-  function handleSpawnPaint(index: number) {
+  function handleSpawnPaint(index: number, resultPath?: string) {
     const item = activeItems[index]
     if (!item || !data.onSpawnBatchPaint) return
     const refs = isSku
@@ -1768,8 +1839,10 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     data.onSpawnBatchPaint(id, {
       title: item.headline || (isSku ? `SKU ${index + 1}` : `第 ${index + 1} 屏`),
       prompt: item.prompt,
-      referencePaths: refs,
+      referencePaths: resultPath ? [...new Set([resultPath, ...refs])] : refs,
+      resultPath,
       size: outputSize,
+      quality: qualityValue,
       model: data.imageModel,
     })
   }
@@ -1799,6 +1872,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         sequential={sequential}
         locked={locked}
         running={runningBatch || !!working.length}
+        waitingLabel={data.upstreamWaitingLabel}
         error={action.error}
         hasLoopTarget={data.hasLoopTarget}
         onChange={change => patch({ batchLoop: { ...loop, ...change } })}
@@ -1814,6 +1888,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     ? new Set([...products, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])]).size
     : new Set([...products, ...references]).size
   const missingInputs = isSku ? !products.length && !activeSkuTemplate : !products.length && !references.length
+  const pendingUpstream = Boolean(data.pendingUpstreamNames?.length)
+  const canGenerate = (!missingInputs || pendingUpstream) && (activeItems.length > 0 || (isSku && pendingUpstream))
   const showOverview = data.batchOverviewOpen ?? (activeItems.length > 0)
   const planButton = (
     <>
@@ -1821,7 +1897,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         type="button"
         className="canvas-batch-plan-btn"
         aria-busy={Boolean(planning)}
-        disabled={locked || (isSku && !products.length && !skuItems.length)}
+        disabled={locked || (isSku && !skuItems.length && !pendingUpstream)}
         onClick={() => void action.run(async () => {
           setPlanning({ startedAt: performance.now(), label: isSku ? '正在生成 SKU 文案' : '正在生成分屏提示词' })
           try {
@@ -1833,10 +1909,10 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         })}
       >
         <IconImageTool tool="generate" size={14} />
-        <span>{planning ? <>{planning.label} · <BatchPlanElapsed startedAt={planning.startedAt} /></>
+        <span>{planning ? data.upstreamWaitingLabel || <>{planning.label} · <BatchPlanElapsed startedAt={planning.startedAt} /></>
           : isSku ? 'AI 分析并生成 SKU 文案' : '生成分屏提示词'}</span>
       </button>
-      <span className="canvas-batch-plan-announcement" role="status">{planning?.label}</span>
+      <span className="canvas-batch-plan-announcement" role="status">{planning && (data.upstreamWaitingLabel || planning.label)}</span>
     </>
   )
 
@@ -1914,7 +1990,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         </div>
       </details>
 
-      {missingInputs && (
+      {missingInputs && !pendingUpstream && (
         <div className="canvas-batch-warn-bar" role="status">
           <IconImageTool tool="info" size={13} />
           <span>请先接入图片：把图片节点拖到左侧圆点。</span>
@@ -1930,11 +2006,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           className="canvas-batch-summary-overview-btn"
           aria-expanded={showOverview}
           onClick={() => {
-            if (!showOverview && activeItems.length === 0) {
-              addItem()
-            } else {
-              patch({ batchOverviewOpen: !showOverview }, false)
-            }
+            if (!showOverview && !isSku && !screens.length) addItem()
+            else patch({ batchOverviewOpen: !showOverview }, false)
           }}
         >
           {showOverview ? '收起总览' : '结果总览 →'}
@@ -1945,15 +2018,15 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         <button
           type="button"
           className="canvas-batch-primary-run"
-          disabled={locked || !activeItems.length || missingInputs}
+          disabled={locked || !canGenerate}
           onClick={() => void action.run(() =>
             isSku
-              ? generateSkus(skuItems.map((_, i) => i))
+              ? generateSkus()
               : generateScreens(screens.map((_, i) => i)),
           )}
         >
           <IconImageTool tool="play" size={13} />
-          <span>{runningBatch ? '正在生成…' : isSku ? '批量生成 SKU' : '批量生成'}</span>
+          <span role="status">{(!planning && data.upstreamWaitingLabel) || (runningBatch ? '正在生成…' : isSku ? '批量生成 SKU' : '批量生成')}</span>
           <span className="canvas-batch-run-badge">{activeItems.length}</span>
         </button>
         {(runningBatch || !!working.length) && (
@@ -2019,8 +2092,23 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
               商品与赠品直接使用原图：透明底素材可融入背景，带底色的素材保留原底色。
             </span>
             <div className="canvas-batch-sku-empty-row">
-              {!products.length && !skuItems.length && (
-                <span>先添加产品图，SKU 会按图片自动建立。</span>
+              {!skuItems.length && (
+                <span>{products.length ? '可从产品图恢复已删除的款式。' : '先添加产品图，SKU 会按图片自动建立。'}</span>
+              )}
+              {missingSkuProducts.length > 0 && (
+                <button
+                  type="button"
+                  className="canvas-batch-sku-add-btn"
+                  disabled={locked || skuItems.length >= 20}
+                  onClick={() => {
+                    const restored = missingSkuProducts.slice(0, 20 - skuItems.length)
+                    patch({
+                      skuItems: addNewSkuProducts(skuItems, restored, undefined, data.productName),
+                      skuExcludedPaths: data.skuExcludedPaths?.filter(path => !restored.includes(path)),
+                      batchOverviewOpen: true,
+                    })
+                  }}
+                >从产品图补齐 SKU</button>
               )}
               <button
                 type="button"
@@ -2341,13 +2429,13 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
       {showOverview && (
         <CanvasBatchOverview
+          nodeId={id}
+          nodeData={data}
           mode={isSku ? 'sku' : 'screens'}
           items={activeItems}
           tasks={tasks}
           locked={locked}
-          ratio={batchRatioValue}
           outputSize={outputSize}
-          generationType={generationType}
           canDragImage={data.canDragImage}
           size={{ width: data.batchOverviewWidth, height: data.batchOverviewHeight }}
           onSizeChange={({ width, height }) => patch({ batchOverviewWidth: width, batchOverviewHeight: height })}
@@ -2359,7 +2447,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           onDuplicateGroup={data.onDuplicateGroup ? () => data.onDuplicateGroup?.(id) : undefined}
           onSpawnPaint={data.onSpawnBatchPaint ? handleSpawnPaint : undefined}
           onStitchLong={data.onBatchStitched ? handleStitchLong : undefined}
-          onSwitchToVerticalRatio={() => patch({ batchRatio: '9:16' })}
+          onSwitchToVerticalRatio={generationType === '详情页' && batchRatioValue !== '9:16'
+            ? () => patch({ batchRatio: '9:16' }) : undefined}
         />
       )}
     </>
@@ -2517,6 +2606,11 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
     <ArchivedConnectionPorts data={data} />
+    {/* Keep existing wires anchored when the selected batch mode hides their controls. */}
+    {batch && ['image', 'image:gift', 'image:style', 'image:reference', 'prompt', 'paint-input']
+      .filter(port => !ports.inputs.includes(port))
+      .map(port => <Handle key={port} type="target" id={port} position={Position.Left}
+        isConnectable={false} style={{ visibility: 'hidden' }} />)}
     <NodePorts inputs={batch && !batchAdvanced ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
       outputs={ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}

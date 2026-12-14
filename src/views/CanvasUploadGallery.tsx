@@ -7,6 +7,7 @@ import { CanvasDocumentIcon, CanvasDocumentText } from './CanvasDocumentCard'
 import { CloneRunBadge } from './CanvasCloneRun'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { CanvasImageInfo } from './CanvasImageInfo'
+import { CanvasZoomImage } from './CanvasZoomImage'
 import { CanvasNodeResize } from './CanvasNodeResize'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeDialogFrame, NodeError, NodeImage, NodeMedia } from './CanvasNodeTools'
@@ -72,7 +73,8 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
         onSelect(false)
         open()
       } : undefined}>
-      {url ? <img src={url} alt={item.label} draggable={false} decoding="async" onLoad={event => {
+      {url ? <CanvasZoomImage key={item.path} path={item.path} preview={kind === 'image' ? preview : undefined}
+        src={url} alt={item.label} draggable={false} decoding="async" onLoad={event => {
         if (kind !== 'image' || (preview?.width && preview?.height)) return
         const { naturalWidth, naturalHeight } = event.currentTarget
         if (naturalWidth && naturalHeight) setLoadedDimensions({ width: naturalWidth, height: naturalHeight })
@@ -212,6 +214,9 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
   const clone = data.cloneResult
   const layout = data.uploadLayout ?? 'grid'
   const columns = layout === 'vertical' ? 1 : Math.min(layout === 'horizontal' ? 5 : mixed ? 2 : 3, items.length)
+  const gridTemplateColumns = layout === 'grid' && data.cardSized
+    ? 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))'
+    : `repeat(${columns}, minmax(140px, 1fr))`
   const tile = mixed ? MIXED_TILE_SIZE : clone ? { width: 220, height: 153 }
     : layout === 'grid' && columns === 3 ? GROUP_IMAGE_SIZE : { width: 175, height: 130 }
   const stackSize = mixed ? { width: 298, height: 176 } : clone ? CLONE_STACK_SIZE : { width: 286, height: 197 }
@@ -310,7 +315,7 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
       </div>}
     </div> :
       <div className={`canvas-upload-grid nowheel is-${layout}`}
-        style={{ gridTemplateColumns: `repeat(${columns}, minmax(140px, 1fr))`,
+        style={{ gridTemplateColumns,
           gridAutoRows: mixed ? `${tile.height}px` : `minmax(90px, ${tile.height}px)` }}>
         {items.map((item, position) => <UploadGalleryTile key={item.path} item={item}
           index={selected && selection.includes(item.path) ? (clone ? position : selection.indexOf(item.path)) + 1 : 0}

@@ -320,7 +320,7 @@ html[data-theme='dark'] .ds-session.active { background: var(--ds-soft); color: 
 .ds-topbar-left h1 {
   margin: 0;
   font-size: 0.875rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-semibold);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -353,7 +353,7 @@ html[data-theme='dark'] .ds-session.active { background: var(--ds-soft); color: 
   color: #5b21b6;
   font: inherit;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .ds-canvas-pill:hover { background: #e3dcfe; }
@@ -437,7 +437,7 @@ html[data-theme='dark'] .ds-session.active { background: var(--ds-soft); color: 
   cursor: pointer;
 }
 .ds-subtab:hover { color: var(--ds-text); }
-.ds-subtab.active { color: #2563eb; font-weight: 600; }
+.ds-subtab.active { color: #2563eb; font-weight: var(--c-weight-medium); }
 .ds-subtab.active::after {
   content: '';
   position: absolute;
@@ -509,7 +509,7 @@ html[data-theme='dark'] .ds-session.active { background: var(--ds-soft); color: 
 }
 .ds-hero-logo { display: inline-grid; place-items: center; width: 44px; height: 44px; margin-bottom: 10px; border-radius: 14px; background: var(--ds-accent-soft); }
 .ds-hero-logo .ds-whale-svg { width: 28px; height: 28px; }
-.ds-hero h2 { margin: 0; font-size: 1.375rem; font-weight: 700; }
+.ds-hero h2 { margin: 0; font-size: 1.375rem; font-weight: var(--c-weight-semibold); }
 .ds-hero p { margin: 8px 0 24px; color: var(--ds-muted); font-size: 0.875rem; }
 .ds-suggestions {
   display: grid;
@@ -919,7 +919,7 @@ html[data-theme='dark'] .ds-composer { border-color: var(--ds-line); }
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--ds-soft);
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--c-font-mono);
   font-size: 0.85em;
 }
 .chat-markdown .chat-code {
@@ -928,7 +928,7 @@ html[data-theme='dark'] .ds-composer { border-color: var(--ds-line); }
   border: 1px solid var(--ds-line);
   border-radius: 10px;
   background: var(--ds-soft-2);
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--c-font-mono);
   font-size: 0.8125rem;
   line-height: 1.6;
 }

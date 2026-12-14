@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{io::Read, path::Path, time::Duration};
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,7 @@ pub struct VideoWorkbenchJob {
     pub error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub attempts: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -220,7 +221,7 @@ fn is_supported_image(path: &Path) -> bool {
 pub fn list_jobs(conn: &Connection) -> AppResult<Vec<VideoWorkbenchJob>> {
     let mut stmt = conn.prepare(
         "SELECT id, group_id, group_name, image_paths, provider_id, model, prompt,
-                params_json, status, remote_id, result_path, error, created_at, updated_at
+                params_json, status, remote_id, result_path, error, created_at, updated_at, attempts
          FROM video_workbench_jobs
          ORDER BY created_at DESC",
     )?;
@@ -275,7 +276,7 @@ pub fn create_job(
 pub fn get_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
     conn.query_row(
         "SELECT id, group_id, group_name, image_paths, provider_id, model, prompt,
-                params_json, status, remote_id, result_path, error, created_at, updated_at
+                params_json, status, remote_id, result_path, error, created_at, updated_at, attempts
          FROM video_workbench_jobs
          WHERE id = ?1",
         params![id],
@@ -284,26 +285,65 @@ pub fn get_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
     .map_err(|_| AppError::NotFound("视频任务不存在".into()))
 }
 
+/// Only the caller that atomically queued the next attempt may submit it.
 pub fn update_job_state(
     conn: &Connection,
-    id: &str,
+    previous: &VideoWorkbenchJob,
     status: &str,
     remote_id: Option<&str>,
     result_path: Option<&str>,
     error: Option<&str>,
-) -> AppResult<VideoWorkbenchJob> {
-    let now = crate::db::now();
-    conn.execute(
+    retryable: bool,
+) -> AppResult<(VideoWorkbenchJob, bool)> {
+    let auto_retry = status == "failed" && retryable && previous.attempts == 1
+        && previous.params["autoRetry"].as_bool() == Some(true);
+    let changed = conn.execute(
         "UPDATE video_workbench_jobs
-         SET status = ?1,
-             remote_id = COALESCE(?2, remote_id),
-             result_path = COALESCE(?3, result_path),
-             error = ?4,
-             updated_at = ?5
-         WHERE id = ?6",
-        params![status, remote_id, result_path, error, now, id],
+         SET status = CASE WHEN ?1 THEN 'queued' ELSE ?2 END,
+             remote_id = CASE WHEN ?1 THEN NULL ELSE COALESCE(?3, remote_id) END,
+             result_path = CASE WHEN ?1 THEN NULL ELSE COALESCE(?4, result_path) END,
+             error = CASE WHEN ?1 THEN NULL ELSE ?5 END,
+             attempts = attempts + ?1,
+             updated_at = ?6
+         WHERE id = ?7 AND status = ?8 AND attempts = ?9",
+        params![auto_retry, status, remote_id, result_path, error, crate::db::now(),
+            previous.id, previous.status, previous.attempts],
+    )?;
+    let updated = get_job(conn, &previous.id)?;
+    let should_submit = auto_retry && changed == 1 && updated.status == "queued"
+        && updated.attempts == previous.attempts + 1;
+    Ok((updated, should_submit))
+}
+
+pub fn retry_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
+    let changed = conn.execute(
+        "UPDATE video_workbench_jobs
+         SET status = 'queued', attempts = attempts + 1, remote_id = NULL, result_path = NULL, error = NULL, updated_at = ?2
+         WHERE id = ?1 AND status = 'failed'",
+        params![id, crate::db::now()],
+    )?;
+    if changed == 0 {
+        return Err(AppError::State("只有失败的视频任务可以重试".into()));
+    }
+    get_job(conn, id)
+}
+
+pub fn cancel_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
+    conn.execute(
+        "UPDATE video_workbench_jobs SET status = 'cancelled', error = NULL, updated_at = ?2
+         WHERE id = ?1 AND status IN ('queued', 'running')",
+        params![id, crate::db::now()],
     )?;
     get_job(conn, id)
+}
+
+pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "UPDATE video_workbench_jobs SET status = 'failed', error = '应用关闭时视频提交尚未完成，请重试。', updated_at = ?1
+         WHERE status = 'queued' OR (status = 'running' AND NULLIF(TRIM(remote_id), '') IS NULL)",
+        [crate::db::now()],
+    )?;
+    Ok(())
 }
 
 pub fn delete_job(conn: &Connection, id: &str) -> AppResult<()> {
@@ -322,6 +362,60 @@ pub fn clear_finished_jobs(conn: &Connection) -> AppResult<usize> {
     Ok(affected)
 }
 
+#[derive(Debug)]
+pub struct SubmitError {
+    pub message: String,
+    pub retryable: bool,
+    pub retry_delay: Duration,
+}
+
+impl From<String> for SubmitError {
+    fn from(message: String) -> Self {
+        Self { message, retryable: false, retry_delay: Duration::ZERO }
+    }
+}
+
+const MAX_INLINE_IMAGE_BYTES: u64 = 12 * 1024 * 1024;
+
+fn video_image_references(
+    paths: &[String],
+    public_base_url: &str,
+    uploader: Option<&crate::media_storage::MediaUploader>,
+) -> Result<Vec<String>, String> {
+    use base64::Engine;
+
+    let public_prefix = public_base_url.trim().trim_end_matches('/');
+    paths.iter().map(|p| {
+        let path = Path::new(p);
+        let name = path.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| format!("无法识别视频参考图文件名：{p}"))?;
+        let mime = match path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            Some("bmp") => "image/bmp",
+            _ => "image/png",
+        };
+        if let Some(uploader) = uploader {
+            return uploader.upload_file(path, mime, false).map_err(|error| error.to_string());
+        }
+        if !public_prefix.is_empty() {
+            return Ok(format!("{public_prefix}/{name}"));
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_INLINE_IMAGE_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|err| format!("无法读取视频参考图「{name}」：{err}"))?;
+        if bytes.is_empty() {
+            return Err(format!("视频参考图「{name}」是空文件。"));
+        }
+        if bytes.len() as u64 > MAX_INLINE_IMAGE_BYTES {
+            return Err(format!("视频参考图「{name}」超过 12 MiB，请压缩图片或配置图床后重试。"));
+        }
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    }).collect()
+}
+
 /// 通过标准 OpenAI 兼容视频中转接口提交任务（参考公开 `/v1/videos/generations` 协议）。
 pub fn submit_remote_video_job(
     base_url: &str,
@@ -330,9 +424,7 @@ pub fn submit_remote_video_job(
     public_base_url: &str,
     output_dir: &Path,
     uploader: Option<&crate::media_storage::MediaUploader>,
-) -> Result<(Option<String>, Option<String>), String> {
-    use base64::Engine;
-
+) -> Result<(Option<String>, Option<String>), SubmitError> {
     let base = base_url.trim().trim_end_matches('/');
     let endpoint = if base.ends_with("/v1") {
         format!("{base}/videos/generations")
@@ -340,32 +432,7 @@ pub fn submit_remote_video_job(
         format!("{base}/v1/videos/generations")
     };
 
-    let mut image_refs = Vec::new();
-    let pub_prefix = public_base_url.trim().trim_end_matches('/');
-    for p in &job.image_paths {
-        let path = Path::new(p);
-        let mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
-            Some("jpg" | "jpeg") => "image/jpeg",
-            Some("webp") => "image/webp",
-            _ => "image/png",
-        };
-        if let Some(uploader) = uploader {
-            image_refs.push(uploader.upload_file(path, mime, false).map_err(|error| error.to_string())?);
-            continue;
-        }
-        if !pub_prefix.is_empty()
-            && let Some(name) = path.file_name().and_then(|n| n.to_str())
-        {
-            image_refs.push(format!("{pub_prefix}/{name}"));
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(path)
-            && bytes.len() <= 12 * 1024 * 1024
-        {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-            image_refs.push(format!("data:{mime};base64,{encoded}"));
-        }
-    }
+    let image_refs = video_image_references(&job.image_paths, public_base_url, uploader)?;
 
     let duration = job.params.get("duration").and_then(|v| v.as_u64()).unwrap_or(10);
     let ratio = job
@@ -403,17 +470,32 @@ pub fn submit_remote_video_job(
         .map_err(|e| format!("视频接口连接失败：{e}"))?;
 
     let status = resp.status();
+    let limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+    let retry_delay = if limited {
+        let seconds = resp.headers().get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok());
+        Duration::from_secs(seconds.unwrap_or(2).clamp(1, 30))
+    } else {
+        Duration::ZERO
+    };
     let text = resp.text().unwrap_or_default();
     if !status.is_success() {
         let preview: String = text.chars().take(240).collect();
-        return Err(format!("视频接口返回 HTTP {}：{}", status.as_u16(), preview));
+        return Err(SubmitError {
+            message: format!("视频接口返回 HTTP {}：{}", status.as_u16(), preview),
+            retryable: limited,
+            retry_delay,
+        });
     }
 
     let parsed: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| "视频接口返回了非 JSON 响应".to_string())?;
 
+    if matches!(remote_video_status(&parsed).as_str(), "failed" | "error") {
+        return Err(SubmitError { message: remote_video_error(&parsed), retryable: true, retry_delay: Duration::ZERO });
+    }
     if let Some(url) = extract_video_url(&parsed) {
-        let saved = download_video_file(&client, &url, output_dir, &job.id)?;
+        let saved = download_video_file(&client, &url, output_dir, job)?;
         return Ok((None, Some(saved)));
     }
 
@@ -422,12 +504,13 @@ pub fn submit_remote_video_job(
         .or_else(|| parsed.get("task_id"))
         .or_else(|| parsed.get("data").and_then(|d| d.get("id").or_else(|| d.get("task_id"))))
         .and_then(|v| v.as_str())
+        .filter(|id| !id.trim().is_empty())
         .map(str::to_owned);
 
     if let Some(id) = remote_id {
         Ok((Some(id), None))
     } else {
-        Err("视频接口响应中未包含任务编号或成片地址".into())
+        Err("视频接口响应中未包含任务编号或成片地址".to_string().into())
     }
 }
 
@@ -466,30 +549,39 @@ pub fn poll_remote_video_job(
 
     let parsed: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| "查询接口返回了非 JSON 响应".to_string())?;
-    let raw_state = parsed
+    let raw_state = remote_video_status(&parsed);
+
+    if matches!(raw_state.as_str(), "succeeded" | "completed" | "success" | "done") {
+        if let Some(url) = extract_video_url(&parsed) {
+            let saved = download_video_file(&client, &url, output_dir, job)?;
+            return Ok(("succeeded".into(), Some(saved), None));
+        }
+        return Err("任务已结束但未返回视频下载地址".into());
+    }
+    if matches!(raw_state.as_str(), "failed" | "error") {
+        return Ok(("failed".into(), None, Some(remote_video_error(&parsed))));
+    }
+    if matches!(raw_state.as_str(), "cancelled" | "canceled") {
+        return Ok(("cancelled".into(), None, None));
+    }
+    Ok(("running".into(), None, None))
+}
+
+fn remote_video_status(parsed: &serde_json::Value) -> String {
+    parsed
         .get("status")
         .or_else(|| parsed.get("state"))
         .or_else(|| parsed.get("data").and_then(|d| d.get("status")))
         .and_then(|v| v.as_str())
         .unwrap_or("running")
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
 
-    if matches!(raw_state.as_str(), "succeeded" | "completed" | "success" | "done") {
-        if let Some(url) = extract_video_url(&parsed) {
-            let saved = download_video_file(&client, &url, output_dir, &job.id)?;
-            return Ok(("succeeded".into(), Some(saved), None));
-        }
-        return Err("任务已结束但未返回视频下载地址".into());
-    }
-    if matches!(raw_state.as_str(), "failed" | "error" | "cancelled" | "canceled") {
-        let err = parsed
-            .get("error")
-            .and_then(|v| v.as_str().or_else(|| v.get("message").and_then(|m| m.as_str())))
-            .unwrap_or("上游视频生成失败")
-            .to_string();
-        return Ok(("failed".into(), None, Some(err)));
-    }
-    Ok(("running".into(), None, None))
+fn remote_video_error(parsed: &serde_json::Value) -> String {
+    parsed.get("error").or_else(|| parsed.get("data").and_then(|data| data.get("error")))
+        .and_then(|v| v.as_str().or_else(|| v.get("message").and_then(|m| m.as_str())))
+        .unwrap_or("上游视频生成失败")
+        .to_string()
 }
 
 fn extract_video_url(value: &serde_json::Value) -> Option<String> {
@@ -517,7 +609,7 @@ fn download_video_file(
     client: &reqwest::blocking::Client,
     url: &str,
     output_dir: &Path,
-    job_id: &str,
+    job: &VideoWorkbenchJob,
 ) -> Result<String, String> {
     std::fs::create_dir_all(output_dir).map_err(|e| format!("创建视频输出目录失败：{e}"))?;
     let mut resp = client
@@ -525,7 +617,7 @@ fn download_video_file(
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("下载成片失败：{e}"))?;
-    let path = output_dir.join(format!("video_{job_id}.mp4"));
+    let path = output_dir.join(format!("video_{}_{}.mp4", job.id, job.attempts));
     let mut file = std::fs::File::create(&path).map_err(|e| format!("写入成片失败：{e}"))?;
     if let Err(err) = resp.copy_to(&mut file) {
         let _ = std::fs::remove_file(&path);
@@ -564,6 +656,7 @@ fn map_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoWorkbenchJob> {
         error: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        attempts: row.get(14)?,
     })
 }
 
@@ -613,19 +706,20 @@ mod tests {
         .unwrap();
         assert_eq!(job1.status, "queued");
 
-        let done = update_job_state(
+        let (done, _) = update_job_state(
             &conn,
-            "j-1",
+            &job1,
             "succeeded",
             Some("remote-99"),
             Some("out.mp4"),
             None,
+            false,
         )
         .unwrap();
         assert_eq!(done.status, "succeeded");
         assert_eq!(done.result_path.as_deref(), Some("out.mp4"));
 
-        let _running = create_job(
+        let running = create_job(
             &conn,
             "j-2",
             CreateVideoJobInput {
@@ -639,7 +733,7 @@ mod tests {
             },
         )
         .unwrap();
-        update_job_state(&conn, "j-2", "running", None, None, None).unwrap();
+        update_job_state(&conn, &running, "running", Some("remote-42"), None, None, false).unwrap();
 
         let cleared = clear_finished_jobs(&conn).unwrap();
         assert_eq!(cleared, 1);
@@ -649,6 +743,52 @@ mod tests {
 
         delete_group(&conn, "g-1").unwrap();
         assert!(list_groups(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn video_retry_is_bounded_and_late_responses_cannot_cross_attempts_or_cancellation() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let first = create_job(&conn, "job", CreateVideoJobInput {
+            group_id: "group".into(),
+            group_name: "测试素材组".into(),
+            image_paths: vec![],
+            provider_id: "platform".into(),
+            model: "video".into(),
+            prompt: "测试镜头".into(),
+            params: serde_json::json!({"autoRetry": true}),
+        }).unwrap();
+        let (running, _) = update_job_state(&conn, &first, "running", Some("first-id"), None, None, false).unwrap();
+        let (second, submit) = update_job_state(&conn, &running, "failed", None, None, Some("失败"), true).unwrap();
+        assert!(submit);
+        assert_eq!((second.status.as_str(), second.attempts, second.remote_id.as_deref()), ("queued", 2, None));
+        let (_, duplicate) = update_job_state(&conn, &running, "failed", None, None, Some("重复回写"), true).unwrap();
+        assert!(!duplicate);
+        let (running_again, _) = update_job_state(&conn, &second, "running", Some("second-id"), None, None, false).unwrap();
+        let (late, _) = update_job_state(&conn, &running, "succeeded", None, Some("old.mp4"), None, false).unwrap();
+        assert_eq!((late.status.as_str(), late.result_path, late.remote_id.as_deref()), ("running", None, Some("second-id")));
+        let (failed, submit) = update_job_state(&conn, &running_again, "failed", None, None, Some("第二次失败"), true).unwrap();
+        assert!(!submit);
+        assert_eq!((failed.status.as_str(), failed.attempts), ("failed", 2));
+        let third = retry_job(&conn, "job").unwrap();
+        assert_eq!((third.status.as_str(), third.attempts, third.remote_id.as_deref()), ("queued", 3, None));
+        cancel_job(&conn, "job").unwrap();
+        let (late, _) = update_job_state(&conn, &third, "running", Some("third-id"), None, None, false).unwrap();
+        assert_eq!((late.status.as_str(), late.remote_id), ("cancelled", None));
+    }
+
+    #[test]
+    fn missing_and_oversize_inline_references_fail_the_entire_request() {
+        let dir = std::env::temp_dir().join(format!("xm_vid_ref_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let small = dir.join("small.png");
+        let large = dir.join("large.png");
+        std::fs::write(&small, b"small").unwrap();
+        std::fs::File::create(&large).unwrap().set_len(MAX_INLINE_IMAGE_BYTES + 1).unwrap();
+        let paths = |path: &Path| vec![small.to_string_lossy().into_owned(), path.to_string_lossy().into_owned()];
+        assert!(video_image_references(&paths(&dir.join("missing.png")), "", None).unwrap_err().contains("missing.png"));
+        assert!(video_image_references(&paths(&large), "", None).unwrap_err().contains("12 MiB"));
+        assert_eq!(video_image_references(&paths(&large), "https://images.example", None).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

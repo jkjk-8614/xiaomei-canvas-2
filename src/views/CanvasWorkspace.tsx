@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { api } from '../api'
 import { IconCanvas, IconDoc, IconFolder, IconLink, IconRefresh, IconShare, IconTray, IconX } from '../components/NavIcons'
 import { CanvasCollabDialog } from './CanvasExtraPanels'
 import { useWorkbench } from '../store'
 import type { CanvasFolder, CanvasProject, CanvasWorkspace as Workspace } from '../types'
 import { CanvasCardContent, CanvasProjectCover } from './CanvasThumbnail'
+import { lastCanvasUse, readCanvasRecents, recordCanvasUse } from './canvasRecents'
 import { downloadGraph, formatCanvasDate } from './canvasGraph'
 import './CanvasWorkspace.css'
 
@@ -18,7 +19,16 @@ type CanvasDrag = {
   pointerId: number
   startX: number
   startY: number
+  x: number
+  y: number
   active: boolean
+}
+
+function positionDragGhost(ghost: HTMLDivElement | null, x: number, y: number) {
+  if (!ghost) return
+  const left = Math.max(0, Math.min(x + 12, window.innerWidth - ghost.offsetWidth - 8))
+  const top = Math.max(0, Math.min(y + 12, window.innerHeight - ghost.offsetHeight - 8))
+  ghost.style.transform = `translate(${left}px, ${top}px)`
 }
 
 export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
@@ -47,6 +57,10 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
   const root = useRef<HTMLElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const drag = useRef<CanvasDrag | null>(null)
+  useLayoutEffect(() => {
+    const point = drag.current
+    if (dragging && point) positionDragGhost(ghost.current, point.x, point.y)
+  }, [dragging])
   const skipPointerClick = useRef(false)
 
   const refresh = useCallback(async () => {
@@ -87,13 +101,19 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
   }, [workspace])
   const folder = activeFolders.find((item) => item.id === folderId)
   const defaultFolder = activeFolders.find((item) => item.id === 'default') ?? activeFolders[0]
-  const projectTiles = activeFolders.filter((item) => item.id !== defaultFolder?.id)
+  const recent = useMemo(() => {
+    const times = readCanvasRecents()
+    const sorted = [...activeCanvases].sort((a, b) => lastCanvasUse(b, times) - lastCanvasUse(a, times))
+    return { times, sorted, titles: new Map(activeFolders.map(item => [item.id, item.title])) }
+  }, [activeCanvases, activeFolders])
   const search = query.trim().toLocaleLowerCase()
-  const projectCanvases = byFolder.get((folder ?? defaultFolder)?.id ?? '') ?? []
+  const projectCanvases = folder ? byFolder.get(folder.id) ?? [] : recent.sorted
   const visibleCanvases = search
-    ? (folder ? projectCanvases : activeCanvases).filter((canvas) => canvas.title.toLocaleLowerCase().includes(search))
+    ? projectCanvases.filter((canvas) => canvas.title.toLocaleLowerCase().includes(search))
     : projectCanvases
-  const showProjects = !folder && !search && projectTiles.length > 0
+  const showRecent = !folder && !search
+  const showProjects = showRecent && activeFolders.length > 0
+  const sectionTitle = search ? '搜索结果' : folder ? '画布' : '最近使用'
   const deletedCount = deletedFolders.length + deletedCanvases.length
 
   function startEdit(next: Edit, initialValue = '') {
@@ -148,7 +168,10 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
     if (busy || activeFolders.length < 2 || event.button !== 0 || !event.isPrimary || event.pointerType === 'touch') return
     // In-app dragging uses pointer capture so Tauri can handle files dropped from Explorer.
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { canvas, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, active: false }
+    drag.current = {
+      canvas, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      x: event.clientX, y: event.clientY, active: false,
+    }
   }
 
   function findDropFolder(event: PointerEvent, canvas: CanvasProject) {
@@ -167,7 +190,9 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
       setDragging(current.canvas)
       setArrival(null)
     }
-    if (ghost.current) ghost.current.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 12}px)`
+    current.x = event.clientX
+    current.y = event.clientY
+    positionDragGhost(ghost.current, current.x, current.y)
     setDropFolderId(findDropFolder(event, current.canvas))
   }
 
@@ -203,7 +228,8 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
         }
         case 'new-canvas': {
           const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-          await api.createCanvas({ title: title || `智能画布 ${time}`, folderId: (folder ?? defaultFolder)?.id })
+          const created = await api.createCanvas({ title: title || `智能画布 ${time}`, folderId: (folder ?? defaultFolder)?.id })
+          recordCanvasUse(created.id)
           setQuery('')
           break
         }
@@ -365,7 +391,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
             {showProjects && <section className="workspace-library-section" aria-label="项目">
               <h2>项目</h2>
               <div className="workspace-grid">
-                {projectTiles.map((item) => {
+                {activeFolders.map((item) => {
                   const members = byFolder.get(item.id) ?? []
                   return (
                     <button type="button" className="workspace-tile-open workspace-project-tile" key={item.id}
@@ -380,8 +406,8 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
               </div>
             </section>}
             {visibleCanvases.length ? <section className="workspace-library-section"
-              aria-label={search ? '搜索结果' : '画布'}>
-              {(search || !folder) && <h2>{search ? '搜索结果' : defaultFolder?.title}</h2>}
+              aria-label={sectionTitle}>
+              {(search || !folder) && <h2>{sectionTitle}</h2>}
               <div className="workspace-grid">
                 {visibleCanvases.map((item) => (
                   <article className="workspace-tile" key={item.id} data-drag-source={dragging?.id === item.id}
@@ -400,7 +426,9 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
                         }
                         onOpen(item)
                       }}>
-                      <CanvasCardContent canvas={item} />
+                      <CanvasCardContent canvas={item}
+                        project={showRecent ? recent.titles.get(item.folderId) : undefined}
+                        timestamp={showRecent ? lastCanvasUse(item, recent.times) : item.updatedAt} />
                     </button>
                     <details className="workspace-card-menu" onBlur={(event) => {
                       if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
@@ -422,7 +450,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
             </section> : (
               <div className={`workspace-empty${showProjects ? ' workspace-empty-compact' : ''}`}>
                 <span className="workspace-empty-icon" aria-hidden="true"><IconCanvas size={20} /></span>
-                <strong>{search ? '没有匹配的画布' : showProjects ? `${defaultFolder?.title}暂无画布` : '暂无画布'}</strong>
+                <strong>{search ? '没有匹配的画布' : '暂无画布'}</strong>
                 {!search && <button type="button" className="workspace-primary" disabled={busy || !defaultFolder}
                   onClick={() => startEdit({ kind: 'new-canvas' })}>＋ 新建画布</button>}
               </div>

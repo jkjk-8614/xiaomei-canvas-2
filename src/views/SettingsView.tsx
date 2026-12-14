@@ -120,6 +120,13 @@ function SettingsIcon({ name }: { name: 'download' | 'refresh' | 'list' | 'plus'
 
 export function SettingsView() {
   const { providers, createProvider, refreshProviders } = useWorkbench()
+  // 在首个 CLI 的位置集中展示本机平台，保留各自原有顺序。
+  const firstCli = providers.findIndex((item) => item.transport !== 'http')
+  const sidebarProviders = firstCli < 0 ? providers : [
+    ...providers.slice(0, firstCli),
+    ...providers.filter((item) => item.transport !== 'http'),
+    ...providers.slice(firstCli).filter((item) => item.transport === 'http'),
+  ]
   const [panel, setPanel] = useState<Panel>({ kind: 'recommend' })
   const [filter, setFilter] = useState<Filter>('all')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -206,7 +213,7 @@ export function SettingsView() {
 
           <div className="api-provider-list">
             {!providers.length && <p>暂无平台</p>}
-            {providers.map((item) => {
+            {sidebarProviders.map((item) => {
               const preset = catalog.find(
                 (entry) => entry.provider?.id === item.id,
               )?.preset

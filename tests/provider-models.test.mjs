@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { extname } from 'node:path'
 import test from 'node:test'
-import { canvasImageEditProviders, canvasImageOptions } from '../src/providerCapabilities.ts'
+import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions, canvasVideoProviders } from '../src/providerCapabilities.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -50,4 +50,19 @@ test('retouch excludes models without a configured provider and corrects a saved
   assert.deepEqual(editing.map(({ id }) => id), [provider.id, dreamina.id])
   const { selection } = canvasImageOptions(editing, { providerId: provider.id, model: 'gemini-4-neon' })
   assert.deepEqual(selection, { providerId: provider.id, model: 'seedream-5.5' })
+})
+
+test('a historical image model stays out of the chat options after it is removed', () => {
+  const chat = { ...provider, models: ['gemini-4-neon'], modelKinds: { 'gemini-4-neon': 'chat' } }
+  const stale = { providerId: chat.id, model: 'gpt-image-1' }
+  assert.deepEqual(canvasChatOptions([chat], stale).providers[0].models, ['gemini-4-neon'])
+  assert.equal(canvasChatOptions([chat], stale).selection.model, 'gemini-4-neon')
+  assert.equal(canvasChatOptions([{ ...chat, models: [], modelKinds: {} }], stale).selection.model, '')
+})
+
+test('video options respect the configured model kind, including for Runway', () => {
+  const chat = { ...provider, models: ['veo-chat'], modelKinds: { 'veo-chat': 'chat' } }
+  const runway = { ...chat, baseUrl: 'https://api.dev.runwayml.com/v1' }
+  assert.deepEqual(canvasVideoProviders([chat, runway]), [])
+  assert.deepEqual(canvasVideoProviders([provider])[0].models, ['veo-3'])
 })

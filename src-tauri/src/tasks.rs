@@ -104,6 +104,15 @@ pub struct Task {
     pub canvas_log_hidden: bool,
 }
 
+#[cfg(any(windows, test))]
+impl Task {
+    pub fn completion_message(&self) -> Option<String> {
+        let count = self.result_paths.len();
+        (self.status == TaskStatus::Succeeded && count > 0)
+            .then(|| format!("{} 已完成，生成 {count} 张图片", self.model))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskInput {
@@ -312,7 +321,31 @@ pub fn cancel(conn: &Connection, id: &str) -> AppResult<Task> {
 }
 
 pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
-    transition(conn, id, TaskStatus::Queued, None)
+    let tx = conn.unchecked_transaction()?;
+    let task = get(&tx, id)?;
+    // Older versions preserved the ID even after 即梦 reported a terminal failure.
+    if task.remote_id.as_deref().zip(task.error.as_deref())
+        .is_some_and(|(remote, error)| error.starts_with(&format!("即梦任务 {remote} 失败：")))
+    {
+        set_remote_id(&tx, id, None)?;
+    }
+    let queued = transition(&tx, id, TaskStatus::Queued, None)?;
+    tx.commit()?;
+    Ok(queued)
+}
+
+pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "UPDATE tasks
+         SET status = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN 'failed' ELSE 'queued' END,
+             error = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL
+                          THEN '应用关闭时任务尚未完成，请重试。' ELSE NULL END,
+             started_at = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN started_at ELSE NULL END,
+             updated_at = ?1
+         WHERE status = 'running'",
+        [now()],
+    )?;
+    Ok(())
 }
 
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
@@ -383,7 +416,7 @@ pub fn claim_next(
     transition(conn, &queued.id, TaskStatus::Running, None).map(Some)
 }
 
-pub fn remember_remote_id(conn: &Connection, id: &str, remote_id: &str) -> AppResult<()> {
+pub fn set_remote_id(conn: &Connection, id: &str, remote_id: Option<&str>) -> AppResult<()> {
     conn.execute(
         "UPDATE tasks SET remote_id = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, remote_id, now()],
@@ -507,6 +540,35 @@ mod tests {
         assert_eq!(done.attempts, 1);
         assert!(done.started_at.is_some());
         assert!(run_once(&conn, &Ok1).unwrap().is_none());
+    }
+
+    #[test]
+    fn completion_notification_counts_saved_images_only() {
+        let conn = setup();
+        create(&conn, "t", text_input("private prompt")).unwrap();
+        claim_next(&conn, false, &[]).unwrap().unwrap();
+        let done = finish(&conn, "t", Ok(vec![
+            "a.png".into(), "a.svg".into(), "b.png".into(),
+        ])).unwrap();
+        assert_eq!(done.completion_message().as_deref(), Some("img-1 已完成，生成 2 张图片"));
+    }
+
+    #[test]
+    fn no_completion_notification_for_failed_cancelled_or_empty_results() {
+        let conn = setup();
+        for id in ["failed", "cancelled", "empty"] {
+            create(&conn, id, text_input("a")).unwrap();
+            claim_next(&conn, false, &[]).unwrap().unwrap();
+            let outcome = match id {
+                "failed" => Err("timeout".into()),
+                "cancelled" => {
+                    cancel(&conn, id).unwrap();
+                    Ok(vec!["late.png".into()])
+                }
+                _ => Ok(vec![]),
+            };
+            assert_eq!(finish(&conn, id, outcome).unwrap().completion_message(), None);
+        }
     }
 
     #[test]
@@ -639,9 +701,46 @@ mod tests {
         let queued = finish(&conn, &first.id, Ok(vec!["old-result.png".into()])).unwrap();
         assert_eq!(queued.status, TaskStatus::Queued);
         assert!(queued.result_paths.is_empty());
+        assert!(queued.completion_message().is_none());
         let retried = claim_next(&conn, true, &[]).unwrap().unwrap();
         assert_eq!(retried.id, first.id);
         assert_eq!(retried.attempts, 2);
+    }
+
+    #[test]
+    fn startup_recovers_only_interrupted_tasks_and_resumes_known_remote_ids() {
+        let conn = setup();
+        for id in ["local", "remote", "queued", "finished"] {
+            create(&conn, id, text_input(id)).unwrap();
+        }
+        for id in ["local", "remote", "finished"] {
+            transition(&conn, id, TaskStatus::Running, None).unwrap();
+        }
+        set_remote_id(&conn, "remote", Some("remote-42")).unwrap();
+        finish(&conn, "finished", Ok(vec!["result.png".into()])).unwrap();
+
+        recover_interrupted(&conn).unwrap();
+        assert_eq!(get(&conn, "local").unwrap().status, TaskStatus::Failed);
+        assert_eq!(get(&conn, "queued").unwrap().attempts, 0);
+        assert_eq!(get(&conn, "finished").unwrap().status, TaskStatus::Succeeded);
+        let resumed = claim_next(&conn, false, &[]).unwrap().unwrap();
+        assert_eq!(resumed.id, "remote");
+        assert_eq!(resumed.remote_id.as_deref(), Some("remote-42"));
+    }
+
+    #[test]
+    fn retry_replaces_a_legacy_failed_remote_id_and_preserves_a_timed_out_one() {
+        let conn = setup();
+        for (id, error, expected) in [
+            ("failed", "即梦任务 previous-42 失败：生成失败", None),
+            ("timed-out", "等待即梦任务 previous-42 超时。", Some("previous-42")),
+        ] {
+            create(&conn, id, text_input(id)).unwrap();
+            transition(&conn, id, TaskStatus::Running, None).unwrap();
+            set_remote_id(&conn, id, Some("previous-42")).unwrap();
+            finish(&conn, id, Err(error.into())).unwrap();
+            assert_eq!(retry(&conn, id).unwrap().remote_id.as_deref(), expected);
+        }
     }
 
     #[test]

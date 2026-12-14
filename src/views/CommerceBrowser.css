@@ -213,7 +213,7 @@
   display: block;
   color: #0e7490;
   font-size: 0.6875rem;
-  font-weight: 700;
+  font-weight: var(--c-weight-medium);
   letter-spacing: 0.08em;
 }
 
@@ -237,7 +237,7 @@
 }
 .commerce-fs-head h2,
 .commerce-add-source-head h2,
-.commerce-plan-form-head h2 { margin: 2px 0 0; font-size: 1.1875rem; font-weight: 700; }
+.commerce-plan-form-head h2 { margin: 2px 0 0; font-size: 1.1875rem; font-weight: var(--c-weight-semibold); }
 .commerce-fs-head p,
 .commerce-add-source-desc,
 .commerce-plan-form-head p { margin: 4px 0 0; color: var(--desktop-muted); font-size: var(--c-font-small); }
@@ -272,7 +272,7 @@
   color: #0e7490;
   font: inherit;
   font-size: var(--c-font-caption);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .commerce-fs-link-btn:hover { background: #d5edf4; }
@@ -293,7 +293,7 @@
   color: #fff;
   font: inherit;
   font-size: var(--c-font-small);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .commerce-fs-primary-btn:hover { background: #0a5870; }
@@ -324,7 +324,7 @@
   padding: 18px 28px 14px;
   background: var(--desktop-panel);
 }
-.commerce-tc-head h1 { margin: 2px 0 0; font-size: 1.25rem; font-weight: 700; }
+.commerce-tc-head h1 { margin: 2px 0 0; font-size: 1.25rem; font-weight: var(--c-weight-semibold); }
 .commerce-tc-head p { margin: 4px 0 0; color: var(--desktop-muted); font-size: var(--c-font-small); }
 .commerce-tc-back {
   display: inline-flex;
@@ -337,7 +337,7 @@
   color: #2563eb;
   font: inherit;
   font-size: var(--c-font-small);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .commerce-tc-back:hover { background: #eff6ff; }
@@ -357,7 +357,7 @@
   color: var(--desktop-muted);
   font: inherit;
   font-size: var(--c-font-small);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .commerce-tc-tab.active { color: #0e7490; }
@@ -378,7 +378,7 @@
   display: grid;
   gap: 16px;
 }
-.commerce-tc-plan-top h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.commerce-tc-plan-top h2 { margin: 0; font-size: 1.25rem; font-weight: var(--c-weight-semibold); }
 .commerce-tc-plan-top p { margin: 4px 0 0; color: var(--desktop-muted); font-size: var(--c-font-small); }
 .commerce-tc-toolbar {
   display: flex;
@@ -410,7 +410,7 @@
 .commerce-tc-filter-group button.active {
   background: #e8f1ff;
   color: #2563eb;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .commerce-tc-actions { display: inline-flex; align-items: center; gap: 10px; }
 .commerce-tc-refresh {
@@ -440,7 +440,7 @@
   color: #fff;
   font: inherit;
   font-size: var(--c-font-small);
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .commerce-tc-add-btn:hover,
@@ -462,7 +462,7 @@
   border-radius: 14px;
   background: var(--desktop-panel);
 }
-.commerce-tc-empty-card h3 { margin: 0; font-size: 0.9375rem; font-weight: 700; }
+.commerce-tc-empty-card h3 { margin: 0; font-size: 0.9375rem; font-weight: var(--c-weight-semibold); }
 .commerce-tc-empty-card p { margin: 0; color: var(--desktop-muted); font-size: var(--c-font-small); }
 .commerce-tc-plan-list,
 .commerce-collect-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -484,14 +484,14 @@
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.6875rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .commerce-plan-badge.is-scheduled { background: #e8f1ff; color: #2563eb; }
 .commerce-plan-badge.is-paused { background: var(--desktop-neutral); color: var(--desktop-muted); }
 .commerce-tc-plan-ops { display: inline-flex; align-items: center; gap: 6px; }
 
 .commerce-plan-field { display: grid; gap: 6px; }
-.commerce-plan-field > span { font-size: var(--c-font-caption); font-weight: 600; color: var(--desktop-muted); }
+.commerce-plan-field > span { font-size: var(--c-font-caption); font-weight: var(--c-weight-medium); color: var(--desktop-muted); }
 .commerce-plan-field input,
 .commerce-plan-field textarea {
   width: 100%;
@@ -518,7 +518,7 @@
   border-color: #93c5fd;
   background: #e8f1ff;
   color: #2563eb;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
 }
 .commerce-plan-schedule-row {
   display: grid;

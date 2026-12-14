@@ -13,8 +13,9 @@ import {
   IconTrash,
   IconX,
 } from '../components/NavIcons'
-import { supportsChat } from '../providerCapabilities'
+import { canvasChatOptions, canvasVideoProviders } from '../providerCapabilities'
 import { useWorkbench } from '../store'
+import { videoStorageStatus } from './videoStorage'
 import type { AppPreferences, VideoAssetGroup, VideoWorkbenchJob } from '../types'
 import { AssetPickerModal } from './ecommerceHelpers'
 import './VideoWorkbenchView.css'
@@ -73,6 +74,14 @@ const STATUS_TEXT: Record<VideoWorkbenchJob['status'], string> = {
   cancelled: '已取消',
 }
 
+function mergeJobProgress(previous: VideoWorkbenchJob, incoming: VideoWorkbenchJob) {
+  if (incoming.attempts > previous.attempts) return incoming
+  if (incoming.attempts < previous.attempts) return previous
+  if (['cancelled', 'succeeded', 'failed'].includes(previous.status)) return previous
+  if (previous.status === 'running' && incoming.status === 'queued') return previous
+  return incoming
+}
+
 export function VideoWorkbenchView() {
   const {
     providers,
@@ -84,6 +93,7 @@ export function VideoWorkbenchView() {
     pushToast,
     setTab,
     videoAssetPublicBaseUrl: savedPublicBaseUrl,
+    mediaStorage,
   } = useWorkbench()
 
   const [groups, setGroups] = useState<VideoAssetGroup[]>([])
@@ -107,6 +117,7 @@ export function VideoWorkbenchView() {
   const [optVoiceover, setOptVoiceover] = useState(false)
   const [optSubtitles, setOptSubtitles] = useState(false)
   const [optAutoRetry, setOptAutoRetry] = useState(false)
+  const [retryingJobIds, setRetryingJobIds] = useState<string[]>([])
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -126,43 +137,28 @@ export function VideoWorkbenchView() {
   const newGroupDialogRef = useRef<HTMLDialogElement>(null)
   const lightDismiss = useDialogLightDismiss()
 
-  const httpProviders = useMemo(
-    () => providers.filter((p) => p.transport === 'http'),
+  const videoProviders = useMemo(
+    () => canvasVideoProviders(providers).filter(({ provider }) => provider.transport === 'http'),
     [providers],
   )
 
-  const videoModelCatalog = useMemo(() => {
-    const items: Array<{ providerId: string; providerName: string; model: string }> = []
-    for (const p of httpProviders) {
-      for (const m of p.models) {
-        const kind = p.modelKinds[m]
-        if (kind === 'video' || /video|seedance|kling|runway|veo|sora|vidu|hailuo|wan/i.test(m)) {
-          items.push({ providerId: p.id, providerName: p.name, model: m })
-        }
-      }
-    }
-    return items
-  }, [httpProviders])
-
-  const activeProvider = useMemo(() => {
-    if (providerId) return httpProviders.find((p) => p.id === providerId) ?? httpProviders[0]
-    if (videoModelCatalog[0]) {
-      return httpProviders.find((p) => p.id === videoModelCatalog[0].providerId) ?? httpProviders[0]
-    }
-    return httpProviders.find((p) => p.hasKey) ?? httpProviders[0]
-  }, [httpProviders, providerId, videoModelCatalog])
-
-  const availableModels = useMemo(() => {
-    if (!activeProvider) return []
-    const vidOnly = activeProvider.models.filter(
-      (m) =>
-        activeProvider.modelKinds[m] === 'video' ||
-        /video|seedance|kling|runway|veo|sora|vidu|hailuo|wan/i.test(m),
-    )
-    return vidOnly.length > 0 ? vidOnly : activeProvider.models
-  }, [activeProvider])
-
+  const active = videoProviders.find(({ provider }) => provider.id === providerId)
+    ?? videoProviders.find(({ provider }) => provider.hasKey) ?? videoProviders[0]
+  const activeProvider = active?.provider
+  const availableModels = active?.models ?? []
   const activeModel = availableModels.includes(model) ? model : (availableModels[0] ?? '')
+
+  useEffect(() => {
+    let mounted = true
+    const previous = useWorkbench.getState().mediaStorage
+    void api.getMediaStorage().catch(() => null).then(result => {
+      // 读取期间可能已从资产管理保存了更新的配置。
+      if (mounted && useWorkbench.getState().mediaStorage === previous) {
+        useWorkbench.setState({ mediaStorage: result })
+      }
+    })
+    return () => { mounted = false }
+  }, [])
 
   const loadAll = useCallback(async () => {
     try {
@@ -221,24 +217,33 @@ export function VideoWorkbenchView() {
     if (!newGroupOpen && el.open) el.close()
   }, [newGroupOpen])
 
-  // 自动轮询进行中的视频任务
   const runningJobs = useMemo(
-    () => jobs.filter((j) => j.status === 'running' && j.remoteId),
+    // Returning during submission can expose a queued row before its remote ID arrives.
+    () => jobs.filter((j) => j.status === 'queued' || (j.status === 'running' && j.remoteId)),
     [jobs],
   )
 
   useEffect(() => {
     if (runningJobs.length === 0) return
-    const timer = window.setInterval(() => {
-      void (async () => {
-        for (const job of runningJobs) {
-          await api.pollVideoWorkbenchJob(job.id).catch(() => {})
-        }
-        const refreshed = await api.listVideoJobs().catch(() => null)
-        if (refreshed) setJobs(refreshed)
-      })()
+    let stopped = false
+    const timer = window.setTimeout(async () => {
+      const updates = new Map<string, VideoWorkbenchJob>()
+      for (const job of runningJobs) {
+        if (stopped) return
+        const updated = await api.pollVideoWorkbenchJob(job.id).catch(error => ({
+          ...job, error: error instanceof Error ? error.message : String(error),
+        }))
+        updates.set(job.id, updated)
+      }
+      if (!stopped) setJobs(current => current.map(job => {
+        const updated = updates.get(job.id)
+        return updated ? mergeJobProgress(job, updated) : job
+      }))
     }, 6000)
-    return () => window.clearInterval(timer)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
   }, [runningJobs])
 
   async function refreshFromFolder() {
@@ -325,14 +330,12 @@ export function VideoWorkbenchView() {
     const composed = `${basePrompt.trim()}\n${modifiers.join(' ')}`.trim()
     if (!optCopyExpert) return composed
 
-    const chatProvider = providers.find((p) => supportsChat(p) && (p.hasKey || p.transport !== 'http'))
-    const chatModel = chatProvider?.models.find(
-      (m) => chatProvider.modelKinds[m] !== 'image' && chatProvider.modelKinds[m] !== 'video',
-    )
-    if (!chatProvider || !chatModel) return composed
+    const { providerId: chatProviderId, model: chatModel } =
+      canvasChatOptions(providers.filter(p => p.hasKey || p.transport !== 'http')).selection
+    if (!chatProviderId || !chatModel) return composed
 
     const reply = await runMultimodalChat({
-      providerId: chatProvider.id,
+      providerId: chatProviderId,
       model: chatModel,
       systemPrompt:
         '你是商业短视频分镜导演。请把用户的商品视频要求扩写为紧凑、可直接用于图生视频模型的单段分镜提示词，不输出多余解释。',
@@ -353,13 +356,15 @@ export function VideoWorkbenchView() {
       setError('请先填写视频提示词')
       return
     }
-    if (!activeProvider || !activeModel) {
+    if (!activeProvider?.hasKey || !activeModel) {
       setError('请先在「API 设置」中配置可用的视频 API 平台与模型')
       return
     }
 
     setBusy(true)
     try {
+      let submitted = 0
+      const failures: string[] = []
       for (const group of targets) {
         const finalPrompt = await buildFinalPrompt(prompt, group)
         const created = await api.submitVideoWorkbenchJob({
@@ -382,16 +387,43 @@ export function VideoWorkbenchView() {
           },
         })
         setJobs((curr) => [created, ...curr.filter((j) => j.id !== created.id)])
+        if (created.status === 'failed') {
+          failures.push(`「${group.name}」${created.error || '视频生成失败'}`)
+        } else if (created.status !== 'cancelled') {
+          submitted += 1
+        }
       }
-      pushToast({
-        title: '已提交视频生成任务',
-        body: `共提交 ${targets.length} 个素材组，可在下方生成队列查看进度`,
-        tone: 'success',
-      })
+      if (failures.length) setError(failures.join('\n'))
+      if (submitted > 0) {
+        pushToast({
+          title: '已提交视频生成任务',
+          body: `共提交 ${submitted} 个素材组，可在下方生成队列查看进度`,
+          tone: 'success',
+        })
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function updateVideoJob(id: string, update: (id: string) => Promise<VideoWorkbenchJob>) {
+    setError('')
+    try {
+      const updated = await update(id)
+      setJobs(current => current.map(job => job.id === id ? mergeJobProgress(job, updated) : job))
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async function retryVideoJob(id: string) {
+    setRetryingJobIds(current => [...current, id])
+    try {
+      await updateVideoJob(id, api.retryVideoWorkbenchJob)
+    } finally {
+      setRetryingJobIds(current => current.filter(jobId => jobId !== id))
     }
   }
 
@@ -429,7 +461,13 @@ export function VideoWorkbenchView() {
     }
   }
 
-  const isConfigReady = Boolean(activeProvider?.hasKey && activeModel)
+  const storage = videoStorageStatus(mediaStorage, publicBaseUrl)
+  const storageDetail = videoStorageStatus(mediaStorage, publicBaseUrlDraft ?? publicBaseUrl).detail
+  const videoStatus = !activeProvider ? '请配置视频 API 平台和模型'
+    : !activeProvider.hasKey ? '请配置视频 API 密钥'
+    : !activeModel ? '请选择视频模型' : '视频模型已配置'
+  const isConfigReady = Boolean(activeProvider?.hasKey && activeModel && mediaStorage
+    && (!mediaStorage.autoUpload || storage.uploading))
   const assetDirDisplay = prefs.videoAssetDir || '默认应用数据目录\\video_workbench\\assets'
   const outputDirDisplay = prefs.videoOutputDir || '默认应用数据目录\\video_workbench\\outputs'
 
@@ -453,11 +491,7 @@ export function VideoWorkbenchView() {
           >
             <span className={`vw-dot ${isConfigReady ? 'ok' : 'warn'}`} />
             <span>
-              {isConfigReady
-                ? publicBaseUrl.trim()
-                  ? '已就绪 · 视频配置'
-                  : '已连接模型 · 可选配置素材公网地址前缀'
-                : '差一步可生成 · 需配置视频平台或素材公网地址前缀'}
+              {[videoStatus, storage.label].filter(Boolean).join(' · ')}
             </span>
             <IconGear size={14} />
           </button>
@@ -705,8 +739,8 @@ export function VideoWorkbenchView() {
                       setModel('')
                     }}
                   >
-                    {httpProviders.length === 0 && <option value="">请先配置 API 平台</option>}
-                    {httpProviders.map((p) => (
+                    {videoProviders.length === 0 && <option value="">请先配置视频 API 平台</option>}
+                    {videoProviders.map(({ provider: p }) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -838,7 +872,7 @@ export function VideoWorkbenchView() {
           </div>
 
           <div className="row between vw-submit-bar">
-            <label className="row" style={{ cursor: 'pointer' }}>
+            <label className="row" style={{ cursor: 'pointer' }} title="平台明确返回生成失败或限流时，自动重试一次">
               <input
                 type="checkbox"
                 checked={optAutoRetry}
@@ -933,10 +967,7 @@ export function VideoWorkbenchView() {
                             <button
                               type="button"
                               className="btn small"
-                              onClick={async () => {
-                                await api.pollVideoWorkbenchJob(job.id).catch(() => {})
-                                await loadAll()
-                              }}
+                              onClick={() => void updateVideoJob(job.id, api.pollVideoWorkbenchJob)}
                             >
                               查进度
                             </button>
@@ -945,12 +976,15 @@ export function VideoWorkbenchView() {
                             <button
                               type="button"
                               className="btn small"
-                              onClick={async () => {
-                                await api.cancelVideoWorkbenchJob(job.id).catch(() => {})
-                                await loadAll()
-                              }}
+                              onClick={() => void updateVideoJob(job.id, api.cancelVideoWorkbenchJob)}
                             >
                               取消
+                            </button>
+                          )}
+                          {job.status === 'failed' && (
+                            <button type="button" className="btn small" disabled={retryingJobIds.includes(job.id)}
+                              onClick={() => void retryVideoJob(job.id)}>
+                              {retryingJobIds.includes(job.id) ? '重试中…' : '重试'}
                             </button>
                           )}
                           {job.resultPath && (
@@ -971,10 +1005,11 @@ export function VideoWorkbenchView() {
                               </button>
                             </>
                           )}
-                          {job.status !== 'running' && (
+                          {job.status !== 'running' && job.status !== 'queued' && (
                             <button
                               type="button"
                               className="btn small danger"
+                              disabled={retryingJobIds.includes(job.id)}
                               onClick={async () => {
                                 await api.deleteVideoWorkbenchJob(job.id).catch(() => {})
                                 await loadAll()
@@ -1051,14 +1086,20 @@ export function VideoWorkbenchView() {
           </button>
         </header>
         <div className="ec-modal-body">
-          <label className="field">
-            <span>素材公网地址前缀（可选，供需要外部 URL 的视频模型使用）</span>
-            <input
-              value={publicBaseUrlDraft ?? publicBaseUrl}
-              placeholder="例如：https://cdn.example.com/video-assets"
-              onChange={(event) => setPublicBaseUrlDraft(event.target.value)}
-            />
-          </label>
+          <div className="field">
+            <span>视频参考图</span>
+            <small className="muted" style={{ overflowWrap: 'anywhere' }}>{storageDetail}</small>
+            {!storage.uploading && (
+              <label className="field">
+                <span>素材公网地址前缀（可选）</span>
+                <input
+                  value={publicBaseUrlDraft ?? publicBaseUrl}
+                  placeholder="例如：https://cdn.example.com/video-assets"
+                  onChange={(event) => setPublicBaseUrlDraft(event.target.value)}
+                />
+              </label>
+            )}
+          </div>
           <label className="field">
             <span>本地素材目录</span>
             <div className="row">

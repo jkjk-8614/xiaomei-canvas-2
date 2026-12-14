@@ -210,6 +210,7 @@ export type CanvasImageEdit =
   | { operation: 'protect'; source: string; strokes: CanvasMaskStroke[] }
   | { operation: 'protection_mask'; source: string; strokes: CanvasMaskStroke[] }
   | ({ operation: 'grid'; sources: string[] } & CanvasGridLayout)
+  | { operation: 'stitch_vertical'; sources: string[] }
 export interface CanvasTimelineInput {
   clips: { path: string; seconds?: number; sourceIn?: number }[]
   audio: string[]
@@ -509,6 +510,8 @@ export const api = {
   listVideoJobs: () => call<import('./types').VideoWorkbenchJob[]>('list_video_jobs'),
   submitVideoWorkbenchJob: (input: import('./types').CreateVideoJobInput) =>
     call<import('./types').VideoWorkbenchJob>('submit_video_workbench_job', { input }),
+  retryVideoWorkbenchJob: (id: string) =>
+    call<import('./types').VideoWorkbenchJob>('retry_video_workbench_job', { id }),
   pollVideoWorkbenchJob: (id: string) =>
     call<import('./types').VideoWorkbenchJob>('poll_video_workbench_job', { id }),
   cancelVideoWorkbenchJob: (id: string) =>

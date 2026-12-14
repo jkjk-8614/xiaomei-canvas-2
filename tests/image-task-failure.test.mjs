@@ -9,6 +9,17 @@ test('stored transport errors display a Chinese reason without the request URL',
   assert.equal(reason, '无法连接图片服务，请检查网络和 API 请求地址后重试。')
 })
 
+test('image responses with no result distinguish saved parse failures from upstream errors', () => {
+  const saved = imageTaskFailureReason('响应格式无法解析：missing field `data` at line 1 column 243')
+  assert.match(saved, /缺少图片数据.*原任务结果/)
+  assert.doesNotMatch(saved, /502|missing field/)
+  for (const detail of ['生成服务返回 HTTP 502 错误响应', '502 Bad Gateway']) {
+    const reason = imageTaskFailureReason(`接口返回 202：${detail}`)
+    assert.match(reason, /HTTP 502.*避免重复生成/)
+  }
+  assert.match(imageTaskFailureReason('接口返回 202：queued'), /原任务状态.*202/)
+})
+
 test('HTTP failures preserve specific reasons or explain the status in Chinese', () => {
   assert.match(imageTaskFailureReason('接口返回 401：invalid api key'), /检查密钥.*401/)
   assert.match(imageTaskFailureReason('接口返回 429：insufficient_quota'), /额度不足/)
@@ -21,4 +32,21 @@ test('HTTP failures preserve specific reasons or explain the status in Chinese',
 test('the direct API permission error explains how to check the image provider', () => {
   const reason = imageTaskFailureReason('接口返回 403：Direct language-model API access is not enabled for this user')
   assert.match(reason, /生图密钥和模型权限.*403/)
+})
+
+test('the platform upload-size error tells users to compress reference images', () => {
+  const reason = imageTaskFailureReason(
+    '接口返回 400：Platform HTTP: 400 | The image upload field exceeds the 20 MiB (20,971,520 bytes) limit. Check the request parameters or contact support.',
+  )
+  assert.equal(reason, '参考图超过平台的 20 MiB 上传上限，请压缩参考图后重试（HTTP 400）。')
+})
+test('saved HTML failures never show page markup or Chinese page titles', () => {
+  const page = '<!doctype html> <html> <head> <title>网站防火墙</title> <style>body{margin:0'
+  const blocked = imageTaskFailureReason('接口返回 403：' + page)
+  assert.match(blocked, /拦截.*403.*API 地址.*模型权限/)
+  assert.equal(imageTaskFailureReason(blocked), blocked)
+  assert.match(imageTaskFailureReason('接口返回 503: <HTML>服务异常'), /暂时不可用.*503/)
+  for (const message of [blocked, imageTaskFailureReason(page), imageTaskFailureReason('接口返回 502：' + page)]) {
+    assert.doesNotMatch(message, /<|网站防火墙|margin/)
+  }
 })

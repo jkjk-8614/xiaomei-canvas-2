@@ -28,7 +28,7 @@
   justify-content: space-between;
   padding: 12px 14px 8px;
 }
-.cpl-header h2 { margin: 0; font-size: 0.9375rem; font-weight: 700; }
+.cpl-header h2 { margin: 0; font-size: 0.9375rem; font-weight: var(--c-weight-semibold); }
 .cpl-header small { display: block; color: var(--desktop-muted); font-size: 0.72rem; margin-top: 2px; }
 .cpl-controls {
   display: grid;
@@ -115,7 +115,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cpl-split {
@@ -152,7 +152,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cpl-new-btn:hover { background: var(--desktop-neutral); }
@@ -248,7 +248,7 @@
   overflow-y: auto;
   padding: 12px 0 60px;
 }
-.cpl-body-label { display: block; margin-bottom: 6px; color: var(--desktop-muted); font-size: 0.72rem; font-weight: 600; }
+.cpl-body-label { display: block; margin-bottom: 6px; color: var(--desktop-muted); font-size: 0.72rem; font-weight: var(--c-weight-medium); }
 .cpl-body-text { font-size: 0.8125rem; line-height: 1.7; white-space: pre-wrap; color: var(--desktop-fg); }
 .cpl-detail-floating {
   position: absolute;
@@ -267,7 +267,7 @@
   color: #ffffff;
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
 }
@@ -311,7 +311,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cw-mode-pill.active { border-color: #0e7490; background: #0e7490; color: #ffffff; }
@@ -346,7 +346,7 @@
   color: var(--desktop-fg);
   font-size: 0.8125rem;
 }
-.cw-notice { color: #0e7490; font-weight: 600; }
+.cw-notice { color: #0e7490; font-weight: var(--c-weight-medium); }
 .cw-subhead {
   display: flex;
   align-items: center;
@@ -394,7 +394,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cw-insert-btn:hover { border-color: #0e7490; color: #0e7490; }
@@ -406,7 +406,7 @@
   border-radius: 12px;
   background: var(--desktop-panel);
 }
-.cw-box-title { font-size: 0.8125rem; font-weight: 700; }
+.cw-box-title { font-size: 0.8125rem; font-weight: var(--c-weight-semibold); }
 .cw-box-desc { margin: 0; color: var(--desktop-muted); font-size: 0.72rem; line-height: 1.5; }
 .cw-selection-strip {
   padding: 7px 10px;
@@ -415,7 +415,7 @@
   color: var(--desktop-muted);
   font-size: 0.72rem;
 }
-.cw-selection-strip.has-selection { background: #e6f4f6; color: #0e7490; font-weight: 600; }
+.cw-selection-strip.has-selection { background: #e6f4f6; color: #0e7490; font-weight: var(--c-weight-medium); }
 .cw-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .cw-dark-btn {
   height: 34px;
@@ -425,7 +425,7 @@
   color: #ffffff;
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cw-dark-btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -437,7 +437,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.78125rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 .cw-light-btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -474,7 +474,7 @@
   color: var(--desktop-fg);
   font: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: var(--c-weight-medium);
   cursor: pointer;
 }
 
