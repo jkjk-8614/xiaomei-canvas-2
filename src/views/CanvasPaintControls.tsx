@@ -383,7 +383,7 @@ export function CanvasPaintParameters({
   const outputFormat = supportsOutput ? fields.outputFormat : undefined
   const outputLabel = IMAGE_OUTPUT_OPTIONS.find(option => outputFormat && option.value === outputFormat)?.label
   const sizeSummary = formatPaintParamSummary(resolved, caps.supportsQuality, inputSize)
-  const summary = outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
+  const summary = caps.isFlow ? `${resolved.ratio} · 原图` : outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
 
   const tiers = caps.supports8K ? ['1K', '2K', '4K', '8K'] as const : ['1K', '2K', '4K'] as const
   const resolutionItems: { value: PaintResolution; label: string; sub?: string }[] = [
@@ -419,7 +419,7 @@ export function CanvasPaintParameters({
         {supportsOutput && (
           <ImageOutputFormatPicker value={outputFormat} onChange={format => onPatch({ outputFormat: format })} />
         )}
-        <div className="paint-params-section">
+        {!caps.isFlow && <div className="paint-params-section">
           <div className="paint-params-heading">
             <span>分辨率</span>
           </div>
@@ -453,7 +453,7 @@ export function CanvasPaintParameters({
               ))}
             </div>
           )}
-        </div>
+        </div>}
 
         {resolved.resolution !== 'source' && !(smartEdit && resolved.resolution === 'auto') && (resolved.resolution === 'custom' ? (
           <div className="paint-params-section">
@@ -488,7 +488,7 @@ export function CanvasPaintParameters({
             <div className="paint-params-heading">
               <span>比例</span>
             </div>
-            <div className="paint-ratio-grid" role="group" aria-label="画面比例">
+            <div className={caps.isFlow ? 'paint-ratio-grid flow-ratios' : 'paint-ratio-grid'} role="group" aria-label="画面比例">
               {caps.ratios.map((option) => (
                 <button
                   key={option.key}
@@ -498,7 +498,7 @@ export function CanvasPaintParameters({
                   onClick={() => apply({ ratio: option.key })}
                 >
                   <RatioTileGlyph option={option} />
-                  <span>{option.label}</span>
+                  <span>{option.label}{option.description && <small>{option.description}</small>}</span>
                 </button>
               ))}
             </div>

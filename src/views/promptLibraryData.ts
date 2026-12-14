@@ -3,6 +3,8 @@ import type { PromptTemplate, PromptTemplateInput } from '../types'
 export type PromptLibraryScope = 'all' | 'custom' | 'system'
 
 export interface UnifiedPromptTemplate {
+  description?: string
+  parameters?: string
   id: string
   title: string
   body: string
@@ -215,6 +217,8 @@ export function toUnifiedCustomPrompt(prompt: PromptTemplate): UnifiedPromptTemp
   const tags = [...new Set([category, ...prompt.tags.map((tag) => tag.trim()).filter(Boolean)])]
   return {
     id: prompt.id,
+    description: prompt.description,
+    parameters: prompt.parameters,
     title: prompt.title,
     body: prompt.body,
     negativeBody: prompt.negativeBody ?? '',
@@ -227,13 +231,17 @@ export function toUnifiedCustomPrompt(prompt: PromptTemplate): UnifiedPromptTemp
   }
 }
 
+export function hasImportedLibrary(prompts: PromptTemplate[]) {
+  return prompts.some(item => item.id.startsWith('imported-library-'))
+}
+
 export function mergePromptTemplates(
   customPrompts: PromptTemplate[],
   scope: PromptLibraryScope = 'all',
 ): UnifiedPromptTemplate[] {
   const customItems = customPrompts.map(toUnifiedCustomPrompt)
   if (scope === 'system') return [...BUILTIN_PROMPT_TEMPLATES]
-  if (scope === 'custom') return customItems
+  if (scope === 'custom' || hasImportedLibrary(customPrompts)) return customItems
   return [...customItems, ...BUILTIN_PROMPT_TEMPLATES]
 }
 
@@ -312,6 +320,8 @@ function readRecordPrompt(
     title,
     body,
     negativeBody,
+    description: asTrimmedString(record.description),
+    parameters: asTrimmedString(record.parameters),
     category: category || tags[0] || '导入模板',
     favorite,
     tags: tags.length ? tags : [category || '导入模板'],

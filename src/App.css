@@ -2046,7 +2046,7 @@ html[data-theme='dark'] .footer-action,
 html[data-theme='dark'] .top-pill-btn {
   background: #1c242d;
   border-color: #2e3a48;
-  color: var(--c-line);
+  color: var(--c-text);
 }
 
 html[data-theme='dark'] .side-item {

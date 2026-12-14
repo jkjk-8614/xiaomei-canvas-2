@@ -13,15 +13,18 @@ use crate::chat_stream::StreamChunk;
 use crate::providers::Transport;
 use crate::tasks::{Task, TaskKind};
 
+pub mod updates;
+
 pub const PLACEHOLDER_MODEL: &str = "默认模型";
 
 pub fn profile(transport: Transport) -> (&'static str, &'static [&'static str]) {
     match transport {
+        Transport::Flow => ("Google Flow", &["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite", "Nano Banana Pro"]),
         Transport::Dreamina => (
             "即梦 CLI",
             &["5.0", "5.0Pro", "4.7", "4.6", "4.5", "4.1", "4.0"],
         ),
-        Transport::Codex => ("GPT CLI", &["gpt-5-codex", "o4-mini"]),
+        Transport::Codex => ("GPT CLI", &[PLACEHOLDER_MODEL]),
         Transport::Antigravity => ("Antigravity CLI", &[PLACEHOLDER_MODEL]),
         Transport::Http => ("HTTP", &[]),
     }
@@ -69,18 +72,21 @@ fn command(transport: Transport, backend: Backend) -> Command {
                 "--exec",
                 "sh",
                 "-c",
-                "PATH=\"$HOME/.local/bin:$HOME/bin:$PATH\" exec dreamina \"$@\"",
-                "dreamina",
+                "PATH=\"$HOME/.local/bin:$HOME/bin:$PATH\" exec \"$0\" \"$@\"",
+                program.trim_end_matches(".exe"),
             ]);
             cmd
         }
     }
 }
 
+const OUTPUT_LIMIT: u64 = 1024 * 1024;
+
 fn execute_cancellable(
     mut command: Command,
     seconds: u64,
     cancel: Option<&AtomicBool>,
+    stdout_limit: u64,
 ) -> Result<Output, String> {
     #[cfg(windows)]
     {
@@ -96,16 +102,16 @@ fn execute_cancellable(
             std::io::ErrorKind::NotFound => "未找到 CLI，请安装后重新检测".into(),
             _ => format!("无法启动 CLI：{err}"),
         })?;
-    fn drain(mut stream: impl Read) -> Vec<u8> {
+    fn drain(mut stream: impl Read, limit: u64) -> Vec<u8> {
         let mut kept = Vec::new();
-        let _ = (&mut stream).take(1024 * 1024).read_to_end(&mut kept);
+        let _ = (&mut stream).take(limit).read_to_end(&mut kept);
         let _ = std::io::copy(&mut stream, &mut std::io::sink());
         kept
     }
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let stdout = std::thread::spawn(move || drain(stdout));
-    let stderr = std::thread::spawn(move || drain(stderr));
+    let stdout = std::thread::spawn(move || drain(stdout, stdout_limit));
+    let stderr = std::thread::spawn(move || drain(stderr, OUTPUT_LIMIT));
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -137,7 +143,7 @@ fn execute_cancellable(
 pub const CANCELLED_ERR: &str = "__CLI_CANCELLED__";
 
 fn execute(command: Command, seconds: u64) -> Result<Output, String> {
-    execute_cancellable(command, seconds, None)
+    execute_cancellable(command, seconds, None, OUTPUT_LIMIT)
 }
 
 fn checked_cancellable(
@@ -145,7 +151,10 @@ fn checked_cancellable(
     seconds: u64,
     cancel: Option<&AtomicBool>,
 ) -> Result<String, String> {
-    let output = execute_cancellable(command, seconds, cancel)?;
+    checked_output(execute_cancellable(command, seconds, cancel, OUTPUT_LIMIT)?)
+}
+
+fn checked_output(output: Output) -> Result<String, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {
         return Ok(stdout.trim().into());
@@ -182,7 +191,7 @@ fn detect(kind: Transport) -> Result<(Backend, String), String> {
         return Ok((Backend::Native, version));
     }
     #[cfg(windows)]
-    if kind == Transport::Dreamina {
+    if matches!(kind, Transport::Dreamina | Transport::Codex | Transport::Antigravity) {
         return version(kind, Backend::Wsl).map(|version| (Backend::Wsl, version));
     }
     Err(format!(
@@ -197,10 +206,22 @@ pub struct CliStatus {
     version: String,
     environment: &'static str,
     logged_in: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extension_installed: Option<bool>,
 }
 
 pub fn status(kind: Transport) -> Result<CliStatus, String> {
+    if kind == Transport::Flow {
+        let (version, extension_installed) = crate::google_flow::status()?;
+        return Ok(CliStatus {
+            version,
+            extension_installed,
+            environment: "Google Flow",
+            logged_in: None,
+        });
+    }
     let (backend, version) = detect(kind)?;
+    let version = updates::display_version(kind, backend, version);
     let mut cmd = command(kind, backend);
     let logged_in = match kind {
         Transport::Codex => {
@@ -226,6 +247,10 @@ pub fn status(kind: Transport) -> Result<CliStatus, String> {
                 .then_some(false)
             })
         }
+        Transport::Antigravity => {
+            cmd.args(["login", "--status"]);
+            execute(cmd, 10).ok().and_then(|out| match out.status.code() { Some(0) => Some(true), Some(1) => Some(false), _ => None })
+        }
         _ => None,
     };
     Ok(CliStatus {
@@ -236,21 +261,87 @@ pub fn status(kind: Transport) -> Result<CliStatus, String> {
             Backend::Wsl => "Ubuntu WSL",
         },
         logged_in,
+        extension_installed: None,
     })
 }
 
 pub fn models(kind: Transport) -> Result<Vec<String>, String> {
+    if kind == Transport::Dreamina {
+        let (backend, _) = detect(kind)?;
+        let help = |mode: &str| {
+            let mut cmd = command(kind, backend);
+            cmd.args([mode, "--help"]);
+            checked(cmd, 10)
+        };
+        return dreamina_image_models(&help("text2image")?, &help("image2image")?);
+    }
+    if kind == Transport::Codex {
+        let (backend, _) = detect(kind)?;
+        let mut cmd = command(kind, backend);
+        cmd.args(["debug", "models"]);
+        // The raw catalog includes full model instructions and can exceed 1 MiB.
+        let output = execute_cancellable(cmd, 20, None, 16 * OUTPUT_LIMIT)?;
+        return parse_codex_models(&checked_output(output)?);
+    }
     if kind != Transport::Antigravity {
-        detect(kind)?;
+        if kind != Transport::Flow { detect(kind)?; }
         return Ok(profile(kind)
             .1
             .iter()
             .map(|model| (*model).into())
             .collect());
     }
-    let mut cmd = command(kind, Backend::Native);
+    let (backend, _) = detect(kind)?;
+    let mut cmd = command(kind, backend);
     cmd.arg("models");
     Ok(parse_agy_models(&checked(cmd, 20)?))
+}
+
+fn dreamina_image_models(text: &str, image: &str) -> Result<Vec<String>, String> {
+    let mut models = Vec::new();
+    for (mode, help) in [("文生图", text), ("图生图", image)] {
+        let values = help.lines().find_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("- model_version:")
+                .or_else(|| line.strip_prefix("- model_version values:"))
+                .or_else(|| line.strip_prefix("--model_version")?.split_once("supported values:").map(|(_, v)| v))
+        });
+        let list = values.unwrap_or_default().split(';').next().unwrap_or_default();
+        for id in list.split(',').map(str::trim) {
+            if id.is_empty() || id.contains(char::is_whitespace) {
+                return Err(format!("无法解析即梦 CLI 的{mode}模型列表，请检查 CLI 版本。"));
+            }
+            if !models.contains(&id) {
+                models.push(id);
+            }
+        }
+    }
+    // Keep familiar versions in the same order as the initial selection.
+    let defaults = profile(Transport::Dreamina).1;
+    models.sort_by_key(|id| defaults.iter().position(|m| m == id).unwrap_or(defaults.len()));
+    Ok(models.into_iter().map(str::to_owned).collect())
+}
+
+fn parse_codex_models(output: &str) -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Catalog {
+        models: Vec<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        slug: String,
+        visibility: String,
+    }
+    let catalog: Catalog = serde_json::from_str(output)
+        .map_err(|err| format!("无法解析 Codex 模型目录：{err}"))?;
+    let mut models = Vec::new();
+    for model in catalog.models {
+        let id = model.slug.trim();
+        if model.visibility == "list" && !id.is_empty() && !models.iter().any(|m| m == id) {
+            models.push(id.to_owned());
+        }
+    }
+    Ok(models)
 }
 
 fn parse_agy_models(output: &str) -> Vec<String> {
@@ -265,6 +356,7 @@ fn parse_agy_models(output: &str) -> Vec<String> {
 }
 
 pub fn open_login(kind: Transport) -> Result<(), String> {
+    if kind == Transport::Flow { return crate::google_flow::login(); }
     if kind == Transport::Http {
         return Err("请选择 CLI 平台".into());
     }
@@ -276,9 +368,11 @@ pub fn open_login(kind: Transport) -> Result<(), String> {
             (Transport::Dreamina, Backend::Wsl) => {
                 "wsl.exe -d Ubuntu --exec sh -c \"PATH=$HOME/.local/bin:$HOME/bin:$PATH exec dreamina login\""
             }
+            (Transport::Codex, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec codex login""#,
+            (Transport::Antigravity, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec agy login""#,
             (Transport::Dreamina, _) => "dreamina.exe login",
             (Transport::Codex, _) => "codex.exe login",
-            (Transport::Antigravity, _) => "agy.exe acp --login",
+            (Transport::Antigravity, _) => "agy.exe login",
             _ => unreachable!(),
         };
         let root = std::env::var_os("SystemRoot").ok_or("找不到 Windows 系统目录")?;
@@ -717,7 +811,8 @@ pub fn chat_stream_with_cancel(
         });
     }
     let dir = RunDirectory::create()?;
-    let mut cmd = command(kind, Backend::Native);
+    let (backend, _) = detect(kind)?;
+    let mut cmd = command(kind, backend);
     cmd.current_dir(&dir.0);
     let prompt = format_cli_prompt(input);
     let model = input.model.trim();
@@ -736,7 +831,7 @@ pub fn chat_stream_with_cancel(
                 "--ignore-user-config",
                 "--output-last-message",
             ])
-            .arg(&reply);
+            .arg(process_path(backend, &reply)?);
             if !use_default {
                 cmd.arg("--model").arg(model);
             }
@@ -744,7 +839,7 @@ pub fn chat_stream_with_cancel(
                 if !Path::new(path).is_absolute() || !Path::new(path).is_file() {
                     return Err(format!("无法读取参考图：{path}"));
                 }
-                cmd.arg("--image").arg(path);
+                cmd.arg("--image").arg(process_path(backend, Path::new(path))?);
             }
             cmd.arg("--").arg(prompt);
             match checked_cancellable(cmd, 180, cancel) {
@@ -1018,6 +1113,49 @@ mod tests {
         assert!(built.contains("分析三张图"));
 
         assert!(stage_agy_images(&dir.0, &["relative.png".into()]).is_err());
+    }
+
+    #[test]
+    fn parses_visible_codex_models_in_catalog_order() {
+        let output = r#"{"models":[
+            {"slug":"z","visibility":"list","display_name":"Z"},
+            {"slug":"internal","visibility":"hide"},
+            {"slug":" z ","visibility":"list"},
+            {"slug":" ","visibility":"list"},
+            {"slug":"a","visibility":"list"}
+        ]}"#;
+        assert_eq!(parse_codex_models(output).unwrap(), ["z", "a"]);
+        assert!(parse_codex_models(r#"{"models":[]}"#).unwrap().is_empty());
+        assert!(parse_codex_models("{}").is_err());
+        assert!(parse_codex_models("invalid").is_err());
+    }
+
+    #[test]
+    fn merges_dreamina_image_versions_from_both_commands() {
+        let text = "- model_version: 3.0, 3.1, 5.0, 5.0Pro, 6.0\n- default model_version: 5.0";
+        let image = "  --model_version string  supported values: 4.7, 5.0, 5.0Pro; default: 5.0";
+        assert_eq!(
+            dreamina_image_models(text, image).unwrap(),
+            ["5.0", "5.0Pro", "4.7", "3.0", "3.1", "6.0"]
+        );
+        assert!(dreamina_image_models(text, "unknown").is_err());
+        assert!(dreamina_image_models("- model_version: ", image).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an installed Dreamina CLI"]
+    fn discovers_local_dreamina_models() {
+        let catalog = models(Transport::Dreamina).unwrap();
+        println!("{catalog:?}");
+        assert!(!catalog.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires an installed Codex CLI with a model catalog"]
+    fn discovers_local_codex_models() {
+        let catalog = models(Transport::Codex).unwrap();
+        println!("{catalog:?}");
+        assert!(!catalog.is_empty());
     }
 
     #[test]

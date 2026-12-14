@@ -10,7 +10,8 @@ import {
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import type { CanvasWorkflow } from '../types'
-import { downloadGraph, graphNodeCount, readCanvasGraph, type CanvasGraph } from './canvasGraph'
+import { downloadGraph, graphNodeCount, type CanvasGraph } from './canvasGraph'
+import { importCanvasWorkflow, parseCanvasWorkflow } from './canvasWorkflowImport'
 
 const RECENT_WORKFLOWS_KEY = 'xm_canvas_recent_workflows_v1'
 
@@ -64,13 +65,13 @@ export function CanvasWorkflowPanel({ selectedGraph, selectedCount, onInsert, on
     return () => { active = false }
   }, [])
 
-  async function update(action: () => Promise<void>, message: string) {
+  async function update(action: () => Promise<void | string>, message: string) {
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      await action()
-      setNotice(message)
+      const details = await action()
+      setNotice(details ? message + '，' + details : message)
     } catch (err) {
       setError(String(err))
     } finally {
@@ -78,17 +79,21 @@ export function CanvasWorkflowPanel({ selectedGraph, selectedCount, onInsert, on
     }
   }
 
-  function insert(json: string, workflowId?: string) {
-    const graph = readCanvasGraph(json)
-    if (graph.nodes.length === 0) throw new Error('此文件没有可插入的节点。')
-    if (workflowId) setRecentIds(pushRecentId(workflowId))
+  async function insert(json: string, workflowId: string) {
+    const { graph, notice } = await parseCanvasWorkflow(json)
+    setRecentIds(pushRecentId(workflowId))
     onInsert(graph)
+    return notice
   }
 
   async function handleImportFile(file: File) {
-    const text = await file.text()
-    insert(text)
+    const { graph, notice } = await importCanvasWorkflow(file)
+    onInsert(graph)
+    return notice
   }
+
+  const feedback = error ? <div className="workspace-error" role="alert">{error}</div>
+    : notice && <small className="cw-notice" role="status">{notice}</small>
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -166,8 +171,7 @@ export function CanvasWorkflowPanel({ selectedGraph, selectedCount, onInsert, on
           <option value="detail">详情页模板</option>
         </select>
 
-        {error && <div className="workspace-error" role="alert">{error}</div>}
-        {notice && <small className="cw-notice" role="status">{notice}</small>}
+        {modeTab === 'library' && feedback}
 
         <div className="cw-subhead">
           <strong>最近使用</strong>
@@ -286,7 +290,8 @@ export function CanvasWorkflowPanel({ selectedGraph, selectedCount, onInsert, on
 
         <section ref={importSectionRef} className="cw-box-card">
           <div className="cw-box-title">↓ 导入工作流</div>
-          <p className="cw-box-desc">支持工作流 JSON，也支持包含资源的 ZIP 包。导入内容会追加到当前画布。</p>
+          {modeTab === 'import' && feedback}
+          <p className="cw-box-desc">支持小美画布 1.0 和 2.0 的工作流 JSON 或 ZIP 包。导入内容会追加到当前画布。</p>
           <button
             type="button"
             className={`cw-dropzone ${dragOver ? 'is-over' : ''}`}
@@ -297,21 +302,24 @@ export function CanvasWorkflowPanel({ selectedGraph, selectedCount, onInsert, on
             onDrop={(e) => {
               e.preventDefault()
               setDragOver(false)
+              if (busy) return
+              setModeTab('import')
               const file = e.dataTransfer.files?.[0]
               if (file) void update(() => handleImportFile(file), '已导入工作流')
             }}
           >
             <IconDownload size={20} />
-            <span>点击选择或拖拽 JSON 文件到这里</span>
+            <span>点击选择或拖入 JSON / ZIP 文件</span>
           </button>
           <input
             ref={input}
             type="file"
-            accept=".json,application/json"
+            accept=".json,.zip,application/json,application/zip"
             hidden
             onChange={(event) => {
               const file = event.target.files?.[0]
               event.target.value = ''
+              setModeTab('import')
               if (file) void update(() => handleImportFile(file), '已导入工作流')
             }}
           />

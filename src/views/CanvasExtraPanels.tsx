@@ -71,6 +71,7 @@ export function CanvasPromptQuickPanel({
       return (
         item.title.toLowerCase().includes(q) ||
         item.body.toLowerCase().includes(q) ||
+        item.description?.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q)
       )
     })
@@ -102,6 +103,7 @@ export function CanvasPromptQuickPanel({
     try {
       if (editingMode === 'edit' && activeItem && !activeItem.builtin) {
         await updatePromptTemplate(activeItem.id, {
+          negativeBody: activeItem.negativeBody,
           title: draftTitle.trim(),
           body: draftBody.trim(),
           category: draftCategory.trim() || '我的预设',

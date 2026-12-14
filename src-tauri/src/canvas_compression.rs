@@ -323,11 +323,18 @@ fn encode_source(source: Source, max_bytes: u64) -> AppResult<(Vec<u8>, Format)>
 pub(crate) fn compress_upload_image(
     bytes: Vec<u8>,
     limit: usize,
+    max_edge: Option<u32>,
 ) -> AppResult<(Vec<u8>, &'static str)> {
     let length = bytes.len() as u64;
     let source = Source::read(Cursor::new(bytes), length)?;
     let original_format = source.info.format;
     let (image, profile) = source.decode()?;
+    let image = match max_edge {
+        Some(edge) if image.width().max(image.height()) > edge => {
+            image.resize(edge, edge, image::imageops::FilterType::Triangle)
+        }
+        _ => image,
+    };
     let format = if matches!(original_format, Format::Png) && !has_transparency(&image) {
         Format::Jpeg
     } else {

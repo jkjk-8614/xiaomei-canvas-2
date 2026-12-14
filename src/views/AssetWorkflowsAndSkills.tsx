@@ -17,6 +17,7 @@ import {
 import { useWorkbench } from '../store'
 import type { CanvasWorkflow, Skill } from '../types'
 import { downloadGraph, graphNodeCount } from './canvasGraph'
+import { importCanvasWorkflow, parseCanvasWorkflow } from './canvasWorkflowImport'
 import './AssetHubPanels.css'
 
 const WORKFLOW_GROUPS_KEY = 'xiaomei-workflow-groups-v1'
@@ -173,30 +174,16 @@ export function AssetWorkflowsPanel({
     if (scope === target) setScope('all')
   }
 
-  async function handleImportJson(event: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImportWorkflow(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     try {
-      const raw = await file.text()
-      const parsed = JSON.parse(raw) as { nodes?: unknown; edges?: unknown; title?: string }
-      if (!parsed || !Array.isArray(parsed.nodes)) {
-        onSetError('所选 JSON 不是有效的画布工作流（缺少 nodes 数组）')
-        return
-      }
-      const title =
-        (typeof parsed.title === 'string' && parsed.title.trim())
-        || file.name.replace(/\.json$/i, '')
-        || '导入工作流'
-      await api.saveCanvasWorkflow(
-        title,
-        JSON.stringify({
-          nodes: parsed.nodes,
-          edges: Array.isArray(parsed.edges) ? parsed.edges : [],
-        }),
-      )
+      const { graph, title: importedTitle, notice } = await importCanvasWorkflow(file)
+      const title = importedTitle || file.name.replace(/\.(json|zip)$/i, '') || '导入工作流'
+      await api.saveCanvasWorkflow(title, JSON.stringify(graph))
       onSetError('')
-      pushToast({ title: '已导入工作流', body: `工作流「${title}」已加入资产库`, tone: 'success' })
+      pushToast({ title: '已导入工作流', body: [`工作流「${title}」已加入资产库`, notice].filter(Boolean).join('，'), tone: 'success' })
       onReload()
     } catch (err) {
       onSetError(`导入工作流失败：${String(err)}`)
@@ -206,12 +193,13 @@ export function AssetWorkflowsPanel({
   async function handleOpenInNewCanvas(workflow: CanvasWorkflow) {
     setOpeningId(workflow.id)
     try {
+      const { graph, notice } = await parseCanvasWorkflow(workflow.graphJson)
       const created = await api.createCanvas({
         title: `${workflow.title}（副本）`,
-        graphJson: workflow.graphJson,
+        graphJson: JSON.stringify(graph),
       })
       useWorkbench.setState({ requestedCanvas: created, tab: 'canvas' })
-      pushToast({ title: '已插入画布', body: `已在画布中打开「${created.title}」`, tone: 'success' })
+      pushToast({ title: '已插入画布', body: [`已在画布中打开「${created.title}」`, notice].filter(Boolean).join('，'), tone: 'success' })
     } catch (err) {
       onSetError(`打开画布失败：${String(err)}`)
     } finally {
@@ -327,9 +315,9 @@ export function AssetWorkflowsPanel({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".json,.zip,application/json,application/zip"
               hidden
-              onChange={(e) => void handleImportJson(e)}
+              onChange={(e) => void handleImportWorkflow(e)}
             />
             <button
               type="button"
@@ -383,7 +371,7 @@ export function AssetWorkflowsPanel({
                 <span className="am-upload-slot-media"><IconUpload size={26} /></span>
                 <span className="am-upload-slot-body">
                   <strong>上传工作流</strong>
-                  <small>支持 JSON 工作流</small>
+                  <small>支持 1.0 / 2.0 工作流 JSON 和 ZIP</small>
                 </span>
               </button>
 

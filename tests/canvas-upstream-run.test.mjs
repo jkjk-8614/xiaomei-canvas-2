@@ -11,7 +11,7 @@ registerHooks({
   },
 })
 
-const { chatNodeInputSignature, shouldRunUpstreamNode } = await import('../src/views/canvasUpstreamRun.ts')
+const { chatNodeInputSignature, shouldRunUpstreamNode, pendingUpstreamDisplayNames } = await import('../src/views/canvasUpstreamRun.ts')
 
 const context = {
   promptParts: ['linked product brief'],
@@ -34,6 +34,22 @@ test('image data cannot become a cached prompt or leak from a partial stream', (
   assert.deepEqual(buildChatHistoryPayload([
     { userPrompt: '图', reply: image }, { userPrompt: '写文案', reply: image + '相框' },
   ], true), [{ role: 'user', content: '写文案' }, { role: 'assistant', content: '相框' }])
+})
+
+test('image generation reuses chat copy until cleared, including after stopping or changing references', () => {
+  const data = { userPrompt: '修改草坪', outputText: '保留梯子', chatRunSignature: signature({}) }
+  const inputs = { ...context, imagePaths: ['new.jpg'] }
+  for (const targetType of ['paintNode', 'generatorNode']) {
+    const chat = { id: 'chat', type: 'chatNode', data }
+    const target = { id: 'paint', type: targetType, data: {} }
+    const pending = () => pendingUpstreamDisplayNames(target.id, [chat, target],
+      [{ source: chat.id, target: target.id }], new Map(), new Map(), () => inputs)
+    assert.equal(needsRun(data, { ...inputs, targetType }), false)
+    assert.deepEqual(pending(), [])
+    chat.data = { ...data, outputText: '' }
+    assert.equal(needsRun(chat.data, { ...inputs, targetType }), true)
+    assert.deepEqual(pending(), ['智能对话'])
+  }
 })
 
 test('a completed multi-turn reply is reused until the inputs change', () => {

@@ -47,7 +47,7 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
       allTemplates.filter(template => {
         if (group && template.category !== group && !template.tags.includes(group)) return false
         if (!term) return true
-        return [template.title, template.body, template.negativeBody, template.category, ...template.tags]
+        return [template.title, template.description ?? '', template.body, template.negativeBody, template.category, ...template.tags]
           .some(value => value.toLocaleLowerCase().includes(term))
       }),
     [allTemplates, group, term],
@@ -134,7 +134,7 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
       setScope(event.target.value as PromptLibraryScope)
       setGroup('')
     }}>
-      <option value="all">系统提示词库（全部 {prompts.length + mergePromptTemplates([], 'system').length}）</option>
+      <option value="all">系统提示词库（全部 {mergePromptTemplates(prompts).length}）</option>
       <option value="custom">我的预设（{prompts.length}）</option>
       <option value="system">仅内置标准库（{mergePromptTemplates([], 'system').length}）</option>
     </select>

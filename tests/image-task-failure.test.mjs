@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { imageTaskFailureReason } from '../src/imageTaskFailure.ts'
 
+test('Flow download permission errors direct users to the existing project', () => {
+  assert.match(imageTaskFailureReason('browserContext.newCDPSession: Protocol error (Target.attachToBrowserTarget): Not allowed'), /Flow 项目.*避免重复生成/)
+})
+
 test('stored transport errors display a Chinese reason without the request URL', () => {
   const reason = imageTaskFailureReason(
     '请求失败：error sending request for url (https://images.example/v1beta/models/gemini-nano-banana-3:generateContent)',

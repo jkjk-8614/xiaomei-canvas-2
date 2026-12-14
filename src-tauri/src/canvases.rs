@@ -184,6 +184,25 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub fn trash_canvases(conn: &mut Connection, ids: &[String]) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    let deleted_at = now();
+    {
+        let mut update = tx.prepare(
+            "UPDATE canvases SET deleted_at = ?2
+             WHERE id = ?1 AND deleted_at IS NULL
+             AND folder_id IN (SELECT id FROM canvas_folders WHERE deleted_at IS NULL)",
+        )?;
+        for id in ids {
+            if update.execute(params![id, deleted_at])? == 0 {
+                return Err(AppError::NotFound("画布列表已变化，请刷新后重试".into()));
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn canvas_action(conn: &Connection, id: &str, action: CanvasAction) -> AppResult<()> {
     get(conn, id)?;
     match action {
@@ -315,6 +334,23 @@ mod tests {
             folder_id: None,
             graph_json: None,
         }
+    }
+
+    #[test]
+    fn batch_trash_is_atomic_and_recoverable() {
+        let mut conn = open_in_memory().unwrap();
+        for id in ["a", "b", "c"] {
+            create(&conn, id, create_input(id)).unwrap();
+        }
+        assert!(trash_canvases(&mut conn, &["a".into(), "missing".into()]).is_err());
+        assert!(get(&conn, "a").unwrap().deleted_at.is_none());
+        trash_canvases(&mut conn, &["a".into(), "b".into()]).unwrap();
+        for id in ["a", "b"] {
+            assert!(get(&conn, id).unwrap().deleted_at.is_some());
+        }
+        assert!(get(&conn, "c").unwrap().deleted_at.is_none());
+        canvas_action(&conn, "a", CanvasAction::Restore).unwrap();
+        assert!(get(&conn, "a").unwrap().deleted_at.is_none());
     }
 
     #[test]

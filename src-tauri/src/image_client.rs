@@ -15,6 +15,7 @@ pub fn endpoint(base_url: &str, kind: TaskKind) -> String {
     match kind {
         TaskKind::Text2Image => format!("{prefix}/images/generations"),
         TaskKind::Image2Image => format!("{prefix}/images/edits"),
+        TaskKind::Video => unreachable!("video jobs never use the image client"),
     }
 }
 
@@ -417,6 +418,7 @@ fn parse_models(text: &str) -> Result<Vec<DiscoveredModel>, String> {
     Ok(out)
 }
 
+#[derive(Clone)]
 struct ReferenceImage {
     bytes: Vec<u8>,
     file_name: String,
@@ -464,6 +466,7 @@ fn fit_6789_gpt_image_2_size(base_url: &str, model: &str, size: Option<&str>) ->
 fn fit_reference_upload(
     references: &mut [ReferenceImage],
     mut remaining: usize,
+    max_edge: Option<u32>,
 ) -> Result<(), String> {
     let mut sizes: Vec<_> = references
         .iter()
@@ -490,6 +493,7 @@ fn fit_reference_upload(
         let (bytes, extension) = crate::canvas_compression::compress_upload_image(
             std::mem::take(&mut reference.bytes),
             limit,
+            max_edge,
         )
         .map_err(|_| {
             format!(
@@ -523,6 +527,7 @@ impl ImageOutputFormat {
     }
 }
 
+#[derive(Clone)]
 struct UnifiedImageRequest<'a> {
     model: &'a str,
     prompt: &'a str,
@@ -719,6 +724,7 @@ pub fn execute(
     task: &Task,
     output_dir: &Path,
 ) -> Result<Vec<String>, String> {
+    if task.kind == TaskKind::Video { return Err("视频任务不能使用图片接口".into()); }
     std::fs::create_dir_all(output_dir).map_err(|e| format!("无法创建输出目录：{e}"))?;
     let mut references = Vec::with_capacity(task.reference_paths.len());
     for (idx, p) in task.reference_paths.iter().enumerate() {
@@ -732,7 +738,7 @@ pub fn execute(
         references.push(ReferenceImage { bytes, file_name, mime });
     }
     if let Some(limit) = reference_upload_limit(base_url, task) {
-        fit_reference_upload(&mut references, limit)?;
+        fit_reference_upload(&mut references, limit, None)?;
     }
 
     let count = task
@@ -1110,6 +1116,7 @@ fn request_openai_images_once(
         None
     };
     let response = match req.kind {
+        TaskKind::Video => return Err(ProtocolError::transport("视频任务不能使用图片接口".into())),
         TaskKind::Text2Image => {
             let body = build_generation_payload(
                 req.model,
@@ -1345,9 +1352,24 @@ fn request_gemini_once(
     include_image_config: bool,
     gemini_preferred: bool,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
-    let payload = build_gemini_payload(req, include_image_config);
-    let response = gemini_request(client, url, api_key).json(&payload).send();
-    read_image_response(response, gemini_preferred, extract_gemini_images)
+    let send = |request: &UnifiedImageRequest<'_>| {
+        let payload = build_gemini_payload(request, include_image_config);
+        let response = gemini_request(client, url, api_key).json(&payload).send();
+        read_image_response(response, gemini_preferred, extract_gemini_images)
+    };
+    match send(req) {
+        Err(err) if err.status == Some(413) && !req.references.is_empty() && req.mask.is_none() => {
+            // Leave room for base64 and JSON. Only shrink copies after an explicit rejection.
+            let total = req.references.iter().map(|r| r.bytes.len()).sum::<usize>();
+            let budget = (total / 2).min(2800 * 1024);
+            let mut retry = req.clone();
+            if budget == 0 || fit_reference_upload(&mut retry.references, budget, Some(2048)).is_err() {
+                return Err(err);
+            }
+            send(&retry)
+        }
+        result => result,
+    }
 }
 
 fn gemini_request(client: &Client, url: &str, api_key: &str) -> reqwest::blocking::RequestBuilder {
@@ -2299,6 +2321,60 @@ mod tests {
     }
 
     #[test]
+    fn gemini_retries_two_references_only_once_after_413() {
+        use std::{io::Write, net::TcpListener};
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4096, 128)
+            .write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut bytes = png.into_inner();
+        bytes.resize(100_000, 0);
+        let reference = ReferenceImage { bytes, file_name: "a.png".into(), mime: "image/png" };
+        let req = UnifiedImageRequest {
+            model: "gemini-nano-banana-3", prompt: "保留梯子", kind: TaskKind::Image2Image,
+            size: Some("1536x1024"), gemini_image_size: None, quality: None,
+            output_format: None, count: 1, references: vec![reference.clone(), reference], mask: None,
+        };
+        for reject_again in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let mut bodies = Vec::new();
+                for attempt in 0..2 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    bodies.push(read_http_request(&mut stream).1);
+                    let (status, body) = if attempt == 0 || reject_again {
+                        ("413 Too Large", "")
+                    } else {
+                        ("200 OK", r#"{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"YWJj"}}]}}]}"#)
+                    };
+                    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+                bodies
+            });
+            let result = request_gemini_once(&Client::new(), &url, "test", &req, true, true);
+            if reject_again {
+                assert_eq!(result.err().unwrap().status, Some(413));
+            } else {
+                assert!(result.is_ok());
+            }
+            let bodies = server.join().unwrap();
+            assert!(bodies[1].len() < bodies[0].len() / 2);
+            let retry: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+            assert_eq!(retry["generationConfig"], build_gemini_payload(&req, true)["generationConfig"]);
+            let parts = &retry["contents"][0]["parts"];
+            assert_eq!(parts[2]["text"], req.prompt);
+            for i in 0..2 {
+                let data = &parts[i]["inlineData"];
+                assert_eq!(data["mimeType"], "image/jpeg");
+                let decoded = base64::engine::general_purpose::STANDARD.decode(data["data"].as_str().unwrap()).unwrap();
+                assert_eq!(image::load_from_memory(&decoded).unwrap().to_rgb8().dimensions(), (2048, 64));
+                assert_eq!(req.references[i].bytes.len(), 100_000);
+            }
+        }
+    }
+
+    #[test]
     fn nano_banana_image2image_routes_to_gemini_generate_content() {
         use std::io::Write;
         use std::net::TcpListener;
@@ -2576,7 +2652,7 @@ mod tests {
             png_reference("last.png"),
         ];
         let limit = 100_000;
-        fit_reference_upload(&mut references, limit).unwrap();
+        fit_reference_upload(&mut references, limit, None).unwrap();
 
         assert!(references.iter().map(|item| item.bytes.len()).sum::<usize>() <= limit);
         assert_eq!(references[1].file_name, "small.png");

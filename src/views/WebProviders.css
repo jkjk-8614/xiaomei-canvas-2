@@ -1,0 +1,7 @@
+.web-platform .row { flex-wrap: wrap; gap: 10px; }
+.web-inbox { margin: 0 22px 22px; font-size: 13px; }
+.web-inbox p { line-height: 1.7; color: var(--api-muted); }
+.web-inbox [role=status] { color: inherit; overflow-wrap: anywhere; }
+.web-inbox select { max-width: 68%; padding: 6px; color: inherit; background: var(--api-soft); border-radius: 6px; }
+.web-result { border-top: 1px solid var(--api-line); padding: 10px 0; margin-top: 8px; }
+.web-result span { overflow-wrap: anywhere; }

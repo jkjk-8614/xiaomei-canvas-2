@@ -13,9 +13,10 @@ import {
 import { useWorkbench } from '../store'
 import type { AppPreferences, Asset } from '../types'
 import { MediaStorageSettings } from './MediaStorageSettings'
+import { ProjectImport } from './ProjectImport'
 import './AssetSettingsDialog.css'
 
-type SettingsTab = 'preferences' | 'materials' | 'mediaStorage'
+type SettingsTab = 'preferences' | 'materials' | 'mediaStorage' | 'projects'
 type BucketTab = 'generated' | 'uploaded' | 'local'
 
 const DEFAULT_PREFS: AppPreferences = {
@@ -288,6 +289,10 @@ export function AssetSettingsDialog({
         >
           <IconLink size={15} /> 图床 / 媒体存储
         </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'projects'}
+          className={activeTab === 'projects' ? 'active' : ''} onClick={() => setActiveTab('projects')}>
+          <IconFolder size={15} /> 导入 1.0 项目
+        </button>
       </div>
 
       {error && (
@@ -297,7 +302,8 @@ export function AssetSettingsDialog({
       )}
 
       <div className="asset-settings-body">
-        {activeTab === 'mediaStorage' ? (
+        <div hidden={activeTab !== 'projects'}><ProjectImport active={activeTab === 'projects'} /></div>
+        {activeTab === 'projects' ? null : activeTab === 'mediaStorage' ? (
           <MediaStorageSettings currentPrefix={savedPublicBaseUrl ?? prefs.videoAssetPublicBaseUrl ?? ''} />
         ) : activeTab === 'preferences' ? (
           <form className="asset-pref-stack" onSubmit={(event) => {

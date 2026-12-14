@@ -268,7 +268,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     })),
 
   reuseTaskToDraft: (task) =>
-    set({
+    task.kind !== 'video' && set({
       tab: 'generate',
       historyOpen: false,
       draft: {
@@ -327,13 +327,13 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
       for (const t of finished) {
         if (t.status === 'succeeded') {
           get().pushToast({
-            title: '小美画布 · 生图完成',
-            body: `${t.model} 已完成，生成 ${t.resultPaths.length} 张图片`,
+            title: t.kind === 'video' ? '小美画布 · 视频生成完成' : '小美画布 · 生图完成',
+            body: `${t.model} 已完成，生成 ${t.resultPaths.length} ${t.kind === 'video' ? '条视频' : '张图片'}`,
             tone: 'success',
           })
         } else {
           get().pushToast({
-            title: '小美画布 · 生图失败',
+            title: t.kind === 'video' ? '小美画布 · 视频生成失败' : '小美画布 · 生图失败',
             body: t.error ? imageTaskFailureReason(t.error) : `${t.model} 生成失败，可在历史记录中重试`,
             tone: 'error',
           })

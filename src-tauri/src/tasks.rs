@@ -14,6 +14,8 @@ pub enum TaskKind {
     Text2Image,
     #[serde(rename = "image2image", alias = "image2_image")]
     Image2Image,
+    #[serde(rename = "video")]
+    Video,
 }
 
 impl TaskKind {
@@ -21,6 +23,7 @@ impl TaskKind {
         match self {
             TaskKind::Text2Image => "text2image",
             TaskKind::Image2Image => "image2image",
+            TaskKind::Video => "video",
         }
     }
 
@@ -28,6 +31,7 @@ impl TaskKind {
         match s {
             "text2image" => Ok(TaskKind::Text2Image),
             "image2image" => Ok(TaskKind::Image2Image),
+            "video" => Ok(TaskKind::Video),
             other => Err(AppError::Invalid(format!("未知任务类型：{other}"))),
         }
     }
@@ -109,7 +113,7 @@ impl Task {
     pub fn completion_message(&self) -> Option<String> {
         let count = self.result_paths.len();
         (self.status == TaskStatus::Succeeded && count > 0)
-            .then(|| format!("{} 已完成，生成 {count} 张图片", self.model))
+            .then(|| format!("{} 已完成，生成 {count} {}", self.model, if self.kind == TaskKind::Video { "条视频" } else { "张图片" }))
     }
 }
 
@@ -210,8 +214,27 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
     if matches!(provider.transport, providers::Transport::Codex | providers::Transport::Antigravity) {
         return Err(AppError::Invalid("请选择支持生图的平台".into()));
     }
+    if provider.transport == providers::Transport::Dreamina
+        && input.kind == TaskKind::Image2Image
+        && matches!(input.model.as_str(), "3.0" | "3.1")
+    {
+        return Err(AppError::Invalid(format!(
+            "即梦 {} 仅支持文生图，请移除参考图或切换到 4.0 及以上模型。",
+            input.model
+        )));
+    }
     if provider.transport == providers::Transport::Dreamina && input.reference_paths.len() > 10 {
         return Err(AppError::Invalid("即梦每次最多接收 10 张参考图".into()));
+    }
+    if input.kind == TaskKind::Video {
+        if provider.transport != providers::Transport::Flow {
+            return Err(AppError::Invalid("此任务需要 Google Flow 视频平台".into()));
+        }
+        return crate::google_flow::video_input(&input.provider_id, &input.model, &input.prompt, &input.reference_paths, &input.params)
+            .map(|_| ()).map_err(AppError::Invalid);
+    }
+    if input.params.get("video").is_some() {
+        return Err(AppError::Invalid("图片任务不能包含视频参数".into()));
     }
     if !provider.models.is_empty() && !provider.models.contains(&input.model) {
         return Err(AppError::Invalid("模型不在该平台的模型列表中".into()));
@@ -338,7 +361,9 @@ pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
     conn.execute(
         "UPDATE tasks
          SET status = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN 'failed' ELSE 'queued' END,
-             error = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL
+             error = CASE WHEN provider_id IN (SELECT id FROM providers WHERE transport='flow')
+                          THEN 'Flow 任务中断，请先到网页确认是否生成，避免重复扣费。'
+                          WHEN NULLIF(TRIM(remote_id), '') IS NULL
                           THEN '应用关闭时任务尚未完成，请重试。' ELSE NULL END,
              started_at = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN started_at ELSE NULL END,
              updated_at = ?1
@@ -498,6 +523,21 @@ mod tests {
     }
 
     #[test]
+    fn dreamina_legacy_versions_only_accept_text() {
+        let conn = setup();
+        providers::enable_cli(&conn, providers::Transport::Dreamina, "即梦", &["3.0", "3.1", "5.0"]).unwrap();
+        for model in ["3.0", "3.1", "5.0"] {
+            let mut input = text_input("test");
+            input.provider_id = "dreamina".into();
+            input.model = model.into();
+            validate(&conn, &input).unwrap();
+            input.kind = TaskKind::Image2Image;
+            input.reference_paths.push("reference.png".into());
+            assert_eq!(validate(&conn, &input).is_ok(), model == "5.0");
+        }
+    }
+
+    #[test]
     fn task_kind_uses_frontend_values_on_the_wire() {
         for (kind, wire) in [
             (TaskKind::Text2Image, "text2image"),
@@ -518,6 +558,48 @@ mod tests {
         assert!(!Succeeded.can_transition_to(Queued));
         assert!(!Queued.can_transition_to(Succeeded));
         assert!(!Cancelled.can_transition_to(Running));
+    }
+
+    #[test]
+    fn flow_video_shares_queue_and_never_resubmits_after_restart() {
+        let conn = setup();
+        let transport = providers::Transport::Flow;
+        let (name, models) = crate::local_cli::profile(transport);
+        let provider = providers::enable_cli(&conn, transport, name, models).unwrap();
+        let input = |mode: &str| TaskInput {
+            provider_id: provider.id.clone(),
+            kind: TaskKind::Video,
+            model: "Omni 1.2 Flash".into(),
+            params: serde_json::json!({"video":{"mode":mode,"ratio":"16:9","duration":8,"resolution":"720P","count":1}}),
+            ..text_input("test")
+        };
+        assert!(create(&conn, "bad", input("frames")).is_err());
+        create(&conn, "v", input("ingredients")).unwrap();
+        assert_eq!(claim_next(&conn, false, &[]).unwrap().unwrap().kind, TaskKind::Video);
+        recover_interrupted(&conn).unwrap();
+        let job = get(&conn,"v").unwrap();
+        assert_eq!(job.status,TaskStatus::Failed);
+        assert!(job.error.unwrap().contains("避免重复扣费"));
+        assert!(claim_next(&conn,false,&[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn flow_queues_images_without_an_api_key() {
+        let conn = setup();
+        let transport = providers::Transport::Flow;
+        let (name, models) = crate::local_cli::profile(transport);
+        let provider = providers::enable_cli(&conn, transport, name, models).unwrap();
+        assert_eq!(provider.transport, transport);
+        assert!(!provider.has_key);
+        let task = create(&conn, "flow-test", TaskInput {
+            provider_id: provider.id,
+            model: "Nano Banana 3".into(),
+            kind: TaskKind::Image2Image,
+            reference_paths: vec!["first.png".into(), "second.png".into()],
+            ..text_input("a cat")
+        }).unwrap();
+        assert_eq!(task.status, TaskStatus::Queued);
+        assert_eq!(task.reference_paths.len(), 2);
     }
 
     #[test]

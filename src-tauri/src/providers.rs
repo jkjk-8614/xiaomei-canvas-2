@@ -14,6 +14,7 @@ use crate::secrets;
 pub enum Transport {
     Http,
     Dreamina,
+    Flow,
     Codex,
     Antigravity,
 }
@@ -22,6 +23,7 @@ impl Transport {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Http => "http",
+            Self::Flow => "flow",
             Self::Dreamina => "dreamina",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
@@ -73,6 +75,7 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
     let mut model_kinds: BTreeMap<String, ModelKind> = serde_json::from_str(&kinds_text)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
     let transport = match row.get::<_, String>("transport")?.as_str() {
+        "flow" => Transport::Flow,
         "dreamina" => Transport::Dreamina,
         "codex" => Transport::Codex,
         "antigravity" => Transport::Antigravity,
@@ -98,7 +101,7 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
 
 pub fn default_model_kind(transport: Transport, id: &str) -> ModelKind {
     match transport {
-        Transport::Dreamina => ModelKind::Image,
+        Transport::Dreamina | Transport::Flow => ModelKind::Image,
         Transport::Codex | Transport::Antigravity => ModelKind::Chat,
         Transport::Http => model_kind(id, &[]),
     }
@@ -531,6 +534,19 @@ mod tests {
         assert_eq!(default_model_kind(Transport::Dreamina, "5.0"), ModelKind::Image);
         assert_eq!(default_model_kind(Transport::Antigravity, "gpt-oss-120b-medium"), ModelKind::Chat);
         assert_eq!(default_model_kind(Transport::Http, "opaque-id"), ModelKind::Other);
+    }
+
+    #[test]
+    fn flow_is_opt_in_and_preserves_existing_models() {
+        let conn = open_in_memory().unwrap();
+        ensure_default_providers(&conn).unwrap();
+        assert!(get(&conn, "flow").is_err());
+        enable_cli(&conn, Transport::Flow, "Google Flow", &["Nano Banana 2 Lite"]).unwrap();
+        ensure_default_providers(&conn).unwrap();
+        assert_eq!(get(&conn, "flow").unwrap().models, vec!["Nano Banana 2 Lite"]);
+        delete(&conn, "flow").unwrap();
+        ensure_default_providers(&conn).unwrap();
+        assert!(get(&conn, "flow").is_err());
     }
 
     #[test]

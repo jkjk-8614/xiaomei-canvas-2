@@ -839,8 +839,14 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--api-accent) 54%, #0b131b);
 }
 .api-cli-status { margin: 0 22px 22px; background: var(--api-blue); }
+.api-cli-updates { background: var(--api-paper); }
+.api-cli-updates .row { flex-wrap: wrap; gap: 8px; }
+.api-cli-updates > div:empty { display: none; }
+.api-cli-release { border-top: 1px solid var(--api-line); padding: 12px 0; overflow-wrap: anywhere; }
+.api-cli-release:last-child { padding-bottom: 0; }
+.api-cli-release > div { flex: 1 1 230px; min-width: 0; }
+.api-cli-release [role=alert] { color: var(--api-error); }
 .api-cli-status code { overflow-wrap: anywhere; }
-.api-search-dialog.lightbox-inner { width: min(580px, 95vw); color: var(--api-text); background: var(--api-paper); }
 
 .api-settings-panel-http {
   overflow: visible;

@@ -1,8 +1,9 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
 import { api } from '../api'
 import { IconTrash } from '../components/NavIcons'
+import { WebProviders } from './WebProviders'
 import { useWorkbench } from '../store'
-import type { CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
+import type { CliUpdate, CliStatus, CliTransport, FlowBrowser, FlowBrowserSelection, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
 type PresetKey = '6789api'
@@ -19,6 +20,13 @@ const presets: PresetItem[] = [
 ]
 
 const cliMeta = {
+  flow: {
+    name: 'Google Flow',
+    shortName: 'Google Flow',
+    type: '图片与视频生成',
+    login: '',
+    docs: 'https://support.google.com/flow/',
+  },
   dreamina: {
     name: '即梦 CLI',
     shortName: '即梦 CLI',
@@ -37,7 +45,7 @@ const cliMeta = {
     name: 'Antigravity CLI',
     shortName: 'Antigravity CLI',
     type: '视觉与文本对话',
-    login: 'agy acp --login',
+    login: 'agy login',
     docs: 'https://antigravity.google/docs/getting-started?tab=cli',
   },
 } satisfies Record<
@@ -86,6 +94,7 @@ function BrandIcon({ presetKey, isCli }: { presetKey?: PresetKey; isCli?: boolea
 
 
 type Panel =
+  | { kind: 'web' }
   | { kind: 'recommend' }
   | { kind: 'provider'; id: string }
   | { kind: 'new'; preset?: PresetItem }
@@ -129,7 +138,6 @@ export function SettingsView() {
   ]
   const [panel, setPanel] = useState<Panel>({ kind: 'recommend' })
   const [filter, setFilter] = useState<Filter>('all')
-  const [searchOpen, setSearchOpen] = useState(false)
   const [enabling, setEnabling] = useState(false)
   const [enableError, setEnableError] = useState('')
   const detailRef = useRef<HTMLElement>(null)
@@ -142,6 +150,7 @@ export function SettingsView() {
         ? providers.find((item) => item.transport === panel.transport)
         : undefined
 
+  const updates = useCliUpdates()
   const cliKind =
     panel.kind === 'cli'
       ? panel.transport
@@ -222,7 +231,7 @@ export function SettingsView() {
                 item.transport !== 'http' ? cliMeta[item.transport] : undefined
               const isSelected = active?.id === item.id
               const name = isHttp ? item.name : cliInfo?.shortName ?? item.name
-              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : '本机 CLI'
+              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : item.transport === 'flow' ? '本机浏览器' : '本机 CLI'
 
               return (
                 <button
@@ -254,20 +263,14 @@ export function SettingsView() {
               <span className="api-side-left"><SettingsIcon name="list" /> 推荐 API</span>
             </button>
 
-            <button
-              type="button"
-              className="api-side-action"
-              onClick={() => setSearchOpen(true)}
-            >
-              <span className="api-side-left">
-                <SettingsIcon name="search" />
-                <span>联网搜索</span>
-              </span>
+            <button type="button" className="api-side-action"
+              aria-current={panel.kind === 'web' ? 'true' : undefined}
+              disabled={enabling} onClick={() => select({kind:'web'})}>
+              <span className="api-side-left"><SettingsIcon name="terminal" /> 网页模型</span>
               <span aria-hidden="true">›</span>
             </button>
-
-            <h2 className="api-cli-label">CLI 设置</h2>
-            {(['dreamina', 'codex', 'antigravity'] as CliTransport[]).map((transport) => (
+            <h2 className="api-cli-label">本机平台</h2>
+            {(['dreamina', 'flow', 'codex', 'antigravity'] as CliTransport[]).map((transport) => (
               <button
                 key={transport}
                 className="api-side-action"
@@ -283,6 +286,7 @@ export function SettingsView() {
         </nav>
 
         <section ref={detailRef} className={`api-settings-panel${active?.transport === 'http' || panel.kind === 'new' ? ' api-settings-panel-http' : ''}`}>
+          {panel.kind === 'web' && <WebProviders onFlow={() => select({ kind: 'cli', transport: 'flow' })} />}
           {panel.kind === 'recommend' && (
             <>
               <header className="api-panel-heading">
@@ -389,7 +393,8 @@ export function SettingsView() {
           {cliKind && (
             <>
               <CliSettings
-                key={cliKind}
+                key={cliKind + (cliKind === 'flow' ? 0 : updates.revisions[cliKind] ?? 0)}
+                updates={updates}
                 kind={cliKind}
                 active={Boolean(active)}
                 enabling={enabling}
@@ -411,7 +416,6 @@ export function SettingsView() {
         </section>
       </div>
 
-      {searchOpen && <SearchSettings onClose={() => setSearchOpen(false)} />}
     </div>
   )
 }
@@ -1331,17 +1335,101 @@ function DiscoveredModelCatalog({
   )
 }
 
+const updateKinds = ['dreamina', 'codex', 'antigravity'] as const
+type UpdateKind = typeof updateKinds[number]
+type UpdateRow = { info?: CliUpdate; error?: string; busy?: 'checking' | 'installing'; installed?: boolean }
+
+function useCliUpdates() {
+  const [rows, setRows] = useState<Partial<Record<UpdateKind, UpdateRow>>>({})
+  const [revisions, setRevisions] = useState<Partial<Record<UpdateKind, number>>>({})
+  function put(kind: UpdateKind, row: UpdateRow) {
+    setRows(current => ({ ...current, [kind]: row }))
+  }
+  async function check(kind: UpdateKind, expected?: CliUpdate) {
+    put(kind, expected ? { info: expected, busy: 'installing' } : { busy: 'checking' })
+    let failure = ''
+    if (expected) {
+      try {
+        await api.installCliUpdate(kind, expected)
+      } catch (err) {
+        failure = String(err)
+      } finally {
+        setRevisions(current => ({ ...current, [kind]: (current[kind] ?? 0) + 1 }))
+      }
+    }
+    try {
+      const info = await api.checkCliUpdate(kind)
+      put(kind, { info, error: failure, installed: Boolean(expected && !failure && !info.available) })
+    } catch (err) {
+      put(kind, { error: failure || (expected ? '更新后复查失败，请重新检查。' : '') + String(err) })
+    }
+  }
+  return { rows, revisions, check, busy: Object.values(rows).some(row => row.busy) }
+}
+
+function CliUpdates({ kind, updates }: { kind: UpdateKind; updates: ReturnType<typeof useCliUpdates> }) {
+  const { rows, check, busy } = updates
+  return (
+    <section className="api-cli-status api-cli-updates" aria-label="CLI 版本更新">
+      <div className="row between">
+        <strong>版本更新</strong>
+        <div className="row">
+          <button type="button" className="api-button" disabled={busy}
+            onClick={() => void check(kind)}>检查更新</button>
+          <button type="button" className="api-button" disabled={busy}
+            onClick={() => updateKinds.forEach(item => void check(item))}>检查全部 CLI</button>
+        </div>
+      </div>
+      <div aria-live="polite">
+        {updateKinds.map(item => {
+          const row = rows[item]
+          if (!row) return null
+          const { info, error, installed } = row
+          return (
+            <div key={item} className="row between api-cli-release">
+              <div>
+                <strong>{cliMeta[item].shortName}</strong>
+                {info && <span> · {info.environment}</span>}
+                {info && <p>当前版本 {info.current} · 最新版本 {info.latest}</p>}
+                {error && <p role="alert">{error}</p>}
+              </div>
+              {row.busy ? <span>{row.busy === 'installing' ? '正在更新并复查…' : '正在检查更新…'}</span>
+                : info?.available ? (
+                  <button type="button" className="api-button api-button-primary" disabled={busy}
+                    aria-label={`立即更新 ${cliMeta[item].shortName}`}
+                    onClick={() => void check(item, info)}>立即更新</button>
+                ) : error ? (
+                  <button type="button" className="api-button" disabled={busy}
+                    onClick={() => void check(item)}>重新检查</button>
+                ) : <span>{installed ? '更新完成' : '已是最新版本'}</span>}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 function CliSettings({
+  updates,
   kind,
   active,
   enabling,
   onEnable,
 }: {
+  updates: ReturnType<typeof useCliUpdates>
   kind: CliTransport
   active: boolean
   enabling: boolean
   onEnable: () => void
 }) {
+  const flow = kind === 'flow'
+  const [selection, setBrowser] = useState<FlowBrowserSelection>()
+  const browser = selection?.resolved
+  const system = selection?.choice === 'system'
+  const [savingBrowser, setSavingBrowser] = useState(false)
+  const [disconnectMessage, setDisconnectMessage] = useState('')
+  const shared = flow && browser !== 'isolated'
   const profile = cliMeta[kind]
   const [status, setStatus] = useState<CliStatus>()
   const [check, setCheck] = useState(0)
@@ -1350,6 +1438,11 @@ function CliSettings({
 
   useEffect(() => {
     let mounted = true
+    if (kind === 'flow') {
+      void api.flowBrowser().then(value => {
+        if (mounted) setBrowser(value)
+      }).catch(err => { if (mounted) setError(String(err)) })
+    }
     void api
       .detectCli(kind)
       .then(
@@ -1374,10 +1467,17 @@ function CliSettings({
     }
   }, [kind, check])
 
+  useEffect(() => {
+    if (!shared || status?.extensionInstalled !== false) return
+    const refresh = () => setCheck(current => current + 1)
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [shared, status?.extensionInstalled])
+
   const checking = completeCheck !== check
   const login =
     status?.environment === 'Ubuntu WSL'
-      ? 'wsl -d Ubuntu --exec ~/.local/bin/dreamina login'
+      ? `wsl -d Ubuntu --exec sh -c 'PATH=$HOME/.local/bin:$HOME/bin:$PATH exec ${profile.login}'`
       : profile.login
 
   return (
@@ -1385,7 +1485,7 @@ function CliSettings({
       <header className="api-panel-heading">
         <div>
           <h2>{profile.name}</h2>
-          <p>{profile.type} · 使用本机 CLI 登录</p>
+          <p>{profile.type} · {flow ? '使用所选浏览器中的 Google 账号' : '使用本机 CLI 登录'}</p>
         </div>
         {!active && (
           <button
@@ -1398,24 +1498,58 @@ function CliSettings({
           </button>
         )}
       </header>
+      {kind !== 'flow' && <CliUpdates kind={kind} updates={updates} />}
       <section className="api-cli-status">
+        {flow && (
+          <label className="row">
+            <strong>生图浏览器</strong>
+            <select
+              className="api-button"
+              value={selection?.choice ?? ''}
+              disabled={checking || savingBrowser}
+              onChange={async event => {
+                const choice = event.target.value as FlowBrowser
+                setSavingBrowser(true)
+                try {
+                  setBrowser(await api.flowBrowser(choice))
+                  setCheck(c => c + 1)
+                } catch (err) {
+                  setError(String(err))
+                } finally {
+                  setSavingBrowser(false)
+                }
+              }}
+            >
+              {!selection && <option value="" disabled>选择浏览器</option>}
+              <option value="system">跟随系统默认浏览器</option>
+              <option value="edge">Microsoft Edge（我的浏览器）</option>
+              <option value="chrome">Google Chrome（我的浏览器）</option>
+              <option value="isolated">独立 Chrome 窗口</option>
+            </select>
+          </label>
+        )}
         <div className="row between">
           <strong>
-            {checking ? '正在检测 CLI…' : status ? '已安装' : 'CLI 检测失败'}
+            {checking ? '正在检测…' : shared && status?.extensionInstalled !== undefined
+              ? status.extensionInstalled ? '已检测到 Playwright 扩展' : '首次生成需添加扩展'
+              : status ? '已安装' : system && !browser ? '仅支持打开网页' : '检测失败'}
           </strong>
           <button
             type="button"
             className="api-button"
-            disabled={checking}
-            onClick={() => setCheck(check + 1)}
+            disabled={checking || (!flow && updates.busy)}
+            onClick={() => {
+              setCheck(check + 1)
+              if (kind !== 'flow' && updates.rows[kind]) void updates.check(kind)
+            }}
           >
             重新检测
           </button>
         </div>
         {status && (
           <p>
-            {status.version} · {status.environment} ·{' '}
-            {status.loggedIn === true
+            {(kind === 'flow' || !updates.rows[kind]?.info) && <>{!flow && '当前版本 '}{status.version} · {status.environment} · </>}
+            {flow ? '登录状态请在 Flow 窗口查看' : status.loggedIn === true
               ? '已登录'
               : status.loggedIn === false
                 ? '未登录'
@@ -1424,160 +1558,52 @@ function CliSettings({
         )}
         {error && <p role="alert">{error}</p>}
         <div className="row">
+          {shared && browser && status && (
+            <button type="button" className={status.extensionInstalled ? 'api-button' : 'api-button api-button-primary'}
+              disabled={checking || savingBrowser}
+              onClick={() => {
+                setError('')
+                void api.openFlowExtensionStore().catch(err => setError(String(err)))
+              }}>
+              {status.extensionInstalled ? '查看扩展' : '安装扩展'}
+            </button>
+          )}
           <button
             type="button"
             className="api-button"
-            disabled={!status || checking}
+            disabled={(!system && !status) || checking || savingBrowser}
             onClick={() => {
               void api
                 .openCliLogin(kind)
                 .catch((err) => setError(String(err)))
             }}
           >
-            打开登录窗口
+            {system ? '用默认浏览器打开 Flow' : shared ? '在浏览器中打开 Flow' : '打开登录窗口'}
           </button>
+          {shared && browser && status?.extensionInstalled && (
+            <button type="button" className="api-button" disabled={checking || savingBrowser}
+              onClick={() => {
+                setError('')
+                setDisconnectMessage('')
+                void api.disconnectFlow().then(() => setDisconnectMessage('已断开，下次生成时将重新连接。'))
+                  .catch(err => setError(String(err)))
+              }}>断开连接</button>
+          )}
           <a href={profile.docs} target="_blank" rel="noreferrer">
-            安装与更新说明 ↗
+            {flow ? 'Flow 帮助' : '安装与更新说明'} ↗
           </a>
         </div>
-        <p>
-          终端登录命令 <code>{login}</code>
-        </p>
+        {system && !browser ? null : shared && browser ? (
+          <>
+            {!status?.extensionInstalled && <p>首次生成图片或视频会自动打开 Playwright Extension 商店页。请在 2 分钟内确认添加，画布会继续当前任务。{browser === 'edge' && 'Edge 可能先提示允许来自其他商店的扩展。'}</p>}
+            <p>请使用已登录 Flow 的浏览器个人资料，只批准自己发起的 Xiaomei Canvas - Google Flow 连接。画布会在新标签页提交提示词和素材，使用当前账号额度。</p>
+            <p>连续生成会复用连接，空闲 15 分钟后自动断开。扩展授权可能允许访问整个浏览器，包括其他标签页和登录会话。如需隔离，请选择独立 Chrome 窗口。</p>
+            {disconnectMessage && <p role="status">{disconnectMessage}</p>}
+          </>
+        ) : flow ? (
+          <p>登录 Google 并进入 Flow 后，关闭专用浏览器窗口。添加到平台列表后即可在画布生图。每次任务会新建项目并上传提示词和所选参考图，使用当前账号额度。遇到验证请在浏览器中完成。可用模型以网页为准。</p>
+        ) : <p>终端登录命令 <code>{login}</code></p>}
       </section>
-    </div>
-  )
-}
-
-function SearchSettings({ onClose }: { onClose: () => void }) {
-  const [saved, setSaved] = useState(false)
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-
-  useEffect(() => {
-    let mounted = true
-    void api.webSearchKeyStatus().then(
-      (result) => {
-        if (mounted) setSaved(result)
-      },
-      (err) => {
-        if (mounted) setMessage(String(err))
-      },
-    )
-    return () => {
-      mounted = false
-    }
-  }, [])
-
-  async function run(action: 'save' | 'clear' | 'test') {
-    setBusy(true)
-    setMessage('')
-    try {
-      if (action === 'save') {
-        await api.saveWebSearchKey(key)
-        setSaved(true)
-        setKey('')
-        setMessage('Key 已保存')
-      } else if (action === 'clear') {
-        await api.clearWebSearchKey()
-        setSaved(false)
-        setMessage('Key 已移除')
-      } else {
-        await api.searchWeb(
-          'Tavily search documentation',
-          key.trim() || undefined,
-        )
-        setMessage('Tavily 连接成功')
-      }
-    } catch (err) {
-      setMessage(String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div
-      className="lightbox"
-      onClick={() => {
-        if (!busy) onClose()
-      }}
-    >
-      <form
-        className="lightbox-inner api-search-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="api-search-title"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !busy) onClose()
-        }}
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (key.trim() && !busy) void run('save')
-        }}
-      >
-        <div className="row between">
-          <h2 id="api-search-title">联网搜索</h2>
-          <button
-            type="button"
-            className="api-button"
-            aria-label="关闭"
-            disabled={busy}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-        <p>使用 Tavily 为商品分析查找公开资料。</p>
-        <label>
-          搜索服务
-          <input value="Tavily" readOnly />
-        </label>
-        <label>
-          API Key
-          <input
-            type="password"
-            autoComplete="off"
-            autoFocus
-            value={key}
-            disabled={busy}
-            placeholder={saved ? 'Key 已保存' : '输入 Tavily API Key'}
-            onChange={(event) => setKey(event.target.value)}
-          />
-        </label>
-        <a href="https://app.tavily.com/" target="_blank" rel="noreferrer">
-          获取 Tavily Key ↗
-        </a>
-        {message && <small role="status">{message}</small>}
-        <div className="row">
-          {saved && (
-            <button
-              type="button"
-              className="api-button"
-              disabled={busy}
-              onClick={() => void run('clear')}
-            >
-              移除密钥
-            </button>
-          )}
-          <button
-            type="button"
-            className="api-button"
-            disabled={busy || (!saved && !key.trim())}
-            onClick={() => void run('test')}
-          >
-            测试连接
-          </button>
-          <button
-            type="submit"
-            className="api-button api-button-primary"
-            disabled={busy || !key.trim()}
-          >
-            保存
-          </button>
-        </div>
-      </form>
     </div>
   )
 }

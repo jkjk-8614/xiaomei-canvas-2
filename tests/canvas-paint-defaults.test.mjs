@@ -106,3 +106,17 @@ test('smart edit recognizes legacy automatic sizes and preserves exact source di
   assert.equal(automatic.size, 'auto')
   assert.equal(resolvePaintParams({ ...fields, paintResolution: 'source' }, banana, banana.models[0]).size, '6001x3399')
 })
+
+test('Flow exposes all 14 image ratios and preserves dimensions on reload', async () => {
+  const { paintCapabilities } = await import('../src/views/canvasPaintParams.ts')
+  const provider = { id: 'flow', transport: 'flow' }
+  const ratios = paintCapabilities(provider, 'Nano Banana 3').ratios.map(o => o.key)
+  assert.deepEqual(ratios, ['8:1', '1:8', '4:1', '1:4', '21:9', '9:16', '16:9', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '1:1'])
+  for (const key of ratios) {
+    const { size } = resolvePaintParams({ paintRatio: key }, provider, 'Nano Banana 3')
+    const [w, h] = size.split('x').map(Number)
+    const [a, b] = key.split(':').map(Number)
+    assert.ok(Math.abs(w * b / (h * a) - 1) < 0.025, key)
+    assert.equal(resolvePaintParams({ size }, provider, 'Nano Banana 3').ratio, key)
+  }
+})

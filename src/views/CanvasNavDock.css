@@ -125,7 +125,7 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--desktop-muted);
+  color: var(--desktop-icon);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -182,7 +182,7 @@ html[data-theme='dark'] .canvas-nav-btn.is-on {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--desktop-muted);
+  color: var(--desktop-icon);
   font: inherit;
   font-size: 0.95rem;
   line-height: 1;

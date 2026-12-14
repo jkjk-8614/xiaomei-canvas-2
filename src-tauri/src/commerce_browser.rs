@@ -556,17 +556,7 @@ fn tab_label(tab_id: &str) -> AppResult<String> {
     Ok(format!("{TAB_LABEL_PREFIX}{trimmed}"))
 }
 
-fn remote_page(url: &Url, development_url: Option<&Url>) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.host().is_some()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && !matches!(
-            url.domain(),
-            Some("tauri.localhost" | "asset.localhost" | "ipc.localhost")
-        )
-        && development_url.is_none_or(|development| url.origin() != development.origin())
-}
+use crate::browser::remote_page;
 
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
@@ -960,7 +950,7 @@ pub fn commerce_browser_zoom(app: AppHandle, tab_id: String, zoom_percent: f64) 
 }
 
 #[cfg(windows)]
-async fn eval_webview_json(page: tauri::Webview, script: &str) -> AppResult<String> {
+pub(crate) async fn eval_webview_json(page: tauri::Webview, script: &str) -> AppResult<String> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
     let js = windows_core::HSTRING::from(script);
     page.with_webview(move |platform| {

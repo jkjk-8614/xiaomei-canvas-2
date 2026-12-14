@@ -474,17 +474,17 @@ pub fn import(conn: &Connection, id: &str, input: AssetImportInput) -> AppResult
         return get(conn, &existing_id);
     }
 
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
+    let transaction = if conn.is_autocommit() { Some(conn.unchecked_transaction()?) } else { None };
+    conn.execute(
         "INSERT INTO assets (id, path, name, folder, width, height, size, imported_at, deleted_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
         params![id, trimmed_path, name, folder, width, height, size, now()],
     )?;
-    tx.execute(
+    conn.execute(
         "DELETE FROM asset_index_exclusions WHERE path = ?1",
         params![trimmed_path],
     )?;
-    tx.commit()?;
+    if let Some(tx) = transaction { tx.commit()?; }
     get(conn, id)
 }
 

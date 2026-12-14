@@ -118,7 +118,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-height: 24px; min-block-size: 24px; padding: 2px 7px;
   white-space: nowrap; border: 0; border-radius: 99px; background: transparent;
-  color: var(--desktop-muted); font: inherit; font-size: 12px; cursor: pointer;
+  color: var(--desktop-icon); font: inherit; font-size: 12px; cursor: pointer;
 }
 .canvas-stage-full .canvas-group-card .canvas-group-toolbar > button:hover:not(:disabled) {
   background: var(--desktop-neutral); color: var(--desktop-fg);
@@ -246,7 +246,7 @@
 .canvas-selection-toolbar > button {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-height: 24px; padding: 2px 8px; border: 0; border-radius: 99px;
-  background: transparent; color: var(--desktop-muted);
+  background: transparent; color: var(--desktop-icon);
   font: inherit; font-size: 12px; line-height: 1.15; white-space: nowrap; cursor: pointer;
 }
 .canvas-selection-toolbar > button:hover:not(:disabled) {
@@ -4253,7 +4253,7 @@ html[data-theme='dark'] .is-paint-failure > .canvas-render-task-retry {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--desktop-muted);
+  color: var(--desktop-icon);
   font-size: var(--c-font-caption);
   line-height: 1.15;
   white-space: nowrap;
@@ -4818,6 +4818,24 @@ button[aria-expanded='true'] > .paint-control-chevron {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 7px;
+}
+.paint-ratio-grid.flow-ratios {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.flow-ratios .paint-ratio-tile {
+  flex-direction: row;
+  justify-content: start;
+  text-align: left;
+  min-height: 44px;
+  padding: 5px 12px;
+  gap: 12px;
+}
+.flow-ratios .paint-ratio-tile small {
+  display: block;
+  font-weight: 400;
+  font-size: 11px;
+  opacity: .78;
 }
 .paint-ratio-tile {
   display: flex;

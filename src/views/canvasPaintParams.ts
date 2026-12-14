@@ -1,10 +1,11 @@
-import { imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
+import { FLOW_IMAGE_RATIOS, imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
 import type { Provider, TaskParams } from '../types'
 
 type PaintResolutionTier = '1K' | '2K' | '4K' | '8K'
 export type PaintResolution = 'auto' | PaintResolutionTier | 'custom' | 'source'
 export type SmartEditResolution = Exclude<PaintResolution, '8K' | 'custom'>
 export type PaintRatioKey =
+  | typeof FLOW_IMAGE_RATIOS[number]
   | '1:1'
   | '2:3'
   | '3:2'
@@ -55,9 +56,22 @@ export interface ResolvedPaintParams {
 export interface PaintRatioOption {
   key: PaintRatioKey
   label: string
+  description?: string
   boxW?: number
   boxH?: number
 }
+
+const FLOW_RATIO_LABELS: Record<typeof FLOW_IMAGE_RATIOS[number], string> = {
+  '8:1': '宽横幅', '1:8': '摩天大楼', '4:1': '全景', '1:4': '高横幅',
+  '21:9': '电影宽屏', '9:16': '故事', '16:9': '宽屏', '2:3': '海报',
+  '3:2': '照片', '3:4': '纵向', '4:3': '电视', '4:5': '社交', '5:4': '印刷', '1:1': '头像',
+}
+
+const FLOW_RATIO_OPTIONS: PaintRatioOption[] = FLOW_IMAGE_RATIOS.map(key => {
+  const [w, h] = key.split(':').map(Number)
+  const scale = 17 / Math.max(w, h)
+  return { key, label: key, description: FLOW_RATIO_LABELS[key], boxW: Math.max(3, Math.round(w * scale)), boxH: Math.max(3, Math.round(h * scale)) }
+})
 
 export const STANDARD_RATIO_OPTIONS: PaintRatioOption[] = [
   { key: '1:1', label: '1:1', boxW: 13, boxH: 13 },
@@ -110,6 +124,7 @@ const NANO_BANANA_8K_SIZES = [
 ] as const
 
 export function paintCapabilities(provider?: Provider, modelName = '', allow8K = true, smartEdit = false) {
+  const isFlow = provider?.transport === 'flow'
   const isDreamina = provider?.transport === 'dreamina'
   const lower = modelName.trim().toLowerCase()
   const isGptImage = /gpt-image|dall-e/i.test(lower)
@@ -119,8 +134,8 @@ export function paintCapabilities(provider?: Provider, modelName = '', allow8K =
     && isNanoBanana3ImageModel(modelName)
   // 仅 GPT Image / DALL-E / auto 模型显示生成质量分段（nano-banana / gemini / seedream / 即梦均不显示质量行）
   const supportsQuality = !isDreamina && (isGptImage || isAutoModel)
-  const ratios = isDreamina ? DREAMINA_RATIO_OPTIONS : STANDARD_RATIO_OPTIONS
-  return { isDreamina, supportsAutoResolution, supports8K, supportsQuality, ratios }
+  const ratios = isFlow ? FLOW_RATIO_OPTIONS : isDreamina ? DREAMINA_RATIO_OPTIONS : STANDARD_RATIO_OPTIONS
+  return { isFlow, isDreamina, supportsAutoResolution, supports8K, supportsQuality, ratios }
 }
 
 export function parsePaintSize(size?: string): [number, number] {
@@ -295,6 +310,7 @@ export function resolvePaintParams(
   const inferred = inferFromLegacySize(fields.size)
 
   let resolution: PaintResolution = fields.paintResolution ?? (fields.smartEdit && fields.size === 'auto' ? 'auto' : inferred.resolution)
+  if (caps.isFlow) resolution = '1K'
   if (resolution === 'auto' && !caps.supportsAutoResolution) {
     resolution = '1K'
   }
@@ -306,6 +322,16 @@ export function resolvePaintParams(
   let ratio: PaintRatioKey = fields.paintRatio ?? (fields.smartEdit ? 'match_input' : inferred.ratio)
   if (fields.ratioLabel === '适配输入' && !fields.paintRatio) {
     ratio = 'match_input'
+  }
+  if (caps.isFlow && (!fields.paintRatio || ratio === 'match_input' || ratio === 'custom')) {
+    const [width, height] = ratio === 'match_input' && inputSize
+      ? [inputSize.width, inputSize.height] : parsePaintSize(fields.size)
+    if (width && height) {
+      ratio = FLOW_IMAGE_RATIOS.find(key => {
+        const [w, h] = key.split(':').map(Number)
+        return Math.abs(width * h / (height * w) - 1) < 0.025
+      }) ?? '1:1'
+    }
   }
   if (!caps.ratios.some((item) => item.key === ratio)) {
     ratio = '1:1'

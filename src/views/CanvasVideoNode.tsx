@@ -18,6 +18,7 @@ import { DEFAULT_COMPOSER_INSETS, optimizeCanvasPrompt, useFloatingNodeMetrics, 
 import { canvasFileKind, canvasPorts, fileName } from './canvasNodePorts'
 
 const VIDEO_RESOLUTION_SIZES: Record<string, readonly [string, string]> = {
+  '360P': ['640:360', '360:640'],
   '720P': ['1280:720', '720:1280'],
   '768P': ['1280:768', '768:1280'],
   '1080P': ['1920:1080', '1080:1920'],
@@ -29,7 +30,7 @@ const VIDEO_ASPECTS_6 = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const
 const VIDEO_ASPECTS_8 = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3'] as const
 
 const TERMINAL_STATES = ['SUCCEEDED', 'FAILED', 'CANCELED']
-const VIDEO_PROVIDER_REQUIRED = '请先在 API 设置中添加视频生成平台及密钥'
+const VIDEO_PROVIDER_REQUIRED = '请先在 API 设置中添加视频生成平台'
 const REFERENCE_LIMITS = { image: 30, video: 10, audio: 10 }
 const REFERENCE_LABELS = { image: '图片', video: '视频', audio: '音频' }
 const REFERENCE_BADGES = { image: '图', video: '视频', audio: '音频' }
@@ -60,10 +61,12 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoTrustedAssets?: boolean
   videoUploadToMediaStorage?: boolean
   videoDuration?: number
+  flowCount?: number
+  flowVideos?: string[]
   videoReference?: string | null
   videoReferences?: string[]
   videoKeyframes?: string[]
-  videoTask?: { providerId: string; id: string } | null
+  videoTask?: { providerId: string; id: string; queued?: boolean } | null
   videoRun?: VideoRun
   videoStatus?: string
   videoError?: string | null
@@ -77,7 +80,14 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   pickCanvasImages?: PickCanvasImages
 }
 
-function videoModelCapabilities(model: string, runway: boolean) {
+function videoModelCapabilities(model: string, runway: boolean, flow: boolean) {
+  if (flow) return {
+    aspects: ['16:9', '9:16'] as readonly string[],
+    resolutions: ['720P', '360P'] as readonly string[],
+    minDuration: 3, maxDuration: 15, ticks: [3, 6, 9, 12, 15],
+    modes: ['keyframes', 'auto'] as readonly VideoModeKey[],
+    showOptions: false,
+  }
   const lower = model.toLowerCase()
   if (lower.includes('minimax') || lower.includes('hailuo')) {
     return {
@@ -211,15 +221,18 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
 
   const active = providers.find(provider => provider.id === data.imageModel?.providerId) ?? providers[0]
   const activeRunway = active ? isRunwayProvider(active) : false
-  const providerModels = active ? (modelsByProvider.get(active.id) ?? active.models) : []
-  const model = active?.id === data.imageModel?.providerId && data.imageModel?.model?.trim()
-    ? data.imageModel.model.trim()
-    : providerModels[0] ?? 'seedance2_5'
-  const caps = videoModelCapabilities(model, activeRunway)
+  const flow = active?.transport === 'flow'
+  const count = Math.min(4, Math.max(1, Math.round(data.flowCount ?? 1)))
+  const providerModels = active ? (modelsByProvider.get(active.id) ?? []) : []
+  const savedModel = data.imageModel?.model?.trim()
+  const model = active?.id === data.imageModel?.providerId && savedModel && providerModels.includes(savedModel)
+    ? savedModel : providerModels[0] ?? 'seedance2_5'
+  const caps = videoModelCapabilities(model, activeRunway, flow)
+  const modeLabel = (key: VideoModeKey) => flow ? (key === 'keyframes' ? '帧' : '素材') : VIDEO_MODES[key][0]
 
   const selectedMode: VideoModeKey = caps.modes.includes(normalizedSavedMode)
     ? normalizedSavedMode
-    : (references.length > 0 && caps.modes.includes('image') ? 'image' : caps.modes[0])
+    : flow ? 'auto' : (references.length > 0 && caps.modes.includes('image') ? 'image' : caps.modes[0])
   const keyframeMode = selectedMode === 'keyframes'
   const primary = references[0]
   const multimodal = selectedMode === 'auto' && (references.length > 1 || Boolean(primary && canvasFileKind(primary) === 'audio'))
@@ -232,7 +245,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
   const referenceKind = mode === 'image' ? 'image' : 'video'
   const reference = keyframeMode ? keyframes[0] : mode === 'text' ? undefined : references.find(path => canvasFileKind(path) === referenceKind)
   const visibleReferences = keyframeMode ? keyframes : selectedMode === 'auto' ? references : reference ? [reference] : []
-  const duration = Math.min(caps.maxDuration, Math.max(caps.minDuration, data.videoDuration ?? 5))
+  const duration = Math.min(caps.maxDuration, Math.max(caps.minDuration, data.videoDuration ?? (flow ? 8 : 5)))
   const resolution = data.videoResolution && caps.resolutions.includes(data.videoResolution)
     ? data.videoResolution
     : caps.resolutions[0]
@@ -290,7 +303,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
   const placeholder = !taskCard && !data.resultPath
   const attempt = submitting ?? data.videoRun
   const elapsed = attempt ? Math.max(0, Math.floor(((attempt.finishedAt ?? now) - attempt.startedAt) / 1000)) : undefined
-  const status = submitting ? '正在提交视频…' : queryError && polling ? '查询中断' : polling
+  const status = submitting ? (flow ? 'Flow 视频生成中…' : '正在提交视频…') : queryError && polling ? '查询中断' : polling
     ? data.videoStatus === 'RUNNING' ? '视频生成中…' : '等待生成视频'
     : cancelled ? '已取消' : '生成失败'
   const fault = failed ? data.videoError || '视频生成失败，请检查模型和素材后重试' : queryError
@@ -303,7 +316,11 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
     async function poll() {
       if (!remote) return
       try {
-        const value = await api.canvasVideoStatus(remote.providerId, remote.id)
+        const local = remote.queued ? await api.getTask(remote.id) : null
+        const value = local ? {
+          status: local.status === 'cancelled' ? 'CANCELED' : local.status.toUpperCase(),
+          path: local.resultPaths[0], error: local.error,
+        } : await api.canvasVideoStatus(remote.providerId, remote.id)
         if (!activePoll) return
         setQueryError(undefined)
         const missingOutput = value.status === 'SUCCEEDED' && !value.path
@@ -315,7 +332,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
             videoStatus: nextStatus,
             videoError: missingOutput ? '视频任务未返回可播放的文件' : value.error,
             ...(finished && data.videoRun && { videoRun: { ...data.videoRun, finishedAt: Date.now() } }),
-            ...(value.path && !missingOutput && { resultPath: value.path }),
+            ...(value.path && !missingOutput && { resultPath: value.path, flowVideos: local?.resultPaths ?? [] }),
           }, false)
         }
         if (!finished) timer = window.setTimeout(poll, 5000 + Math.random() * 750)
@@ -363,7 +380,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
     if (running) return
     void action.run(async () => {
       if (!active) throw new Error(VIDEO_PROVIDER_REQUIRED)
-      if (!isRunwayProvider(active)) {
+      if (!flow && !isRunwayProvider(active)) {
         throw new Error(`当前平台「${active.name}」暂不支持在画布直接提交视频生成，请在 API 设置中选择 Runway 平台或前往左侧「视频工作台」提交。`)
       }
       const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
@@ -393,7 +410,8 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
           ? undefined
           : effectiveReferences.find(path => canvasFileKind(path) === effectiveReferenceKind)
 
-      if (keyframeMode && effectiveKeyframes.length !== 2) throw new Error('请选择首帧和尾帧图片')
+      if (flow && keyframeMode && !effectiveKeyframes.length) throw new Error('请选择首帧图片，尾帧可选')
+      if (!flow && keyframeMode && effectiveKeyframes.length !== 2) throw new Error('请选择首帧和尾帧图片')
       if (effectiveMode !== 'text' && !effectiveReference) throw new Error('请连接或选择参考素材')
       if (effectiveMultimodal) {
         for (const kind of ['image', 'video', 'audio'] as const) {
@@ -410,6 +428,17 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       setSubmitting(videoRun)
       setQueryError(undefined)
       try {
+        if (flow) {
+          const task = await api.createTask({
+            kind: 'video', providerId: active.id, prompt: text, model,
+            params: { video: { ratio: aspect, resolution, duration, count, mode: keyframeMode ? 'frames' : 'ingredients' } },
+            referencePaths: keyframeMode ? effectiveKeyframes : effectiveReferences,
+          })
+          void useWorkbench.getState().refreshTasks()
+          patch({ videoTask: { providerId: active.id, id: task.id, queued: true }, videoRun,
+            videoStatus: 'QUEUED', videoError: null }, false)
+          return
+        }
         const prompt = data.videoEnhancePrompt
           ? await optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)
           : text
@@ -482,6 +511,9 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       <strong role="status">{status}</strong>
       <span className="canvas-render-task-model">{attempt?.model ?? data.imageModel?.model ?? model}</span>
       {fault && <div role="status" className="canvas-node-error nowheel" tabIndex={0}>{fault}</div>}
+      {polling && remote?.queued && <button type="button" className="canvas-render-task-retry nodrag"
+        title="已在网页提交的生成可能继续执行" onClick={() => void api.cancelTask(remote.id)
+          .then(resumeQuery, e => setQueryError(String(e)))}>停止本地任务</button>}
       {polling && queryError && <button type="button" className="canvas-render-task-retry nodrag"
         onClick={resumeQuery}><IconRefresh size={16} />继续查询</button>}
       {(failed || cancelled) && <>
@@ -499,7 +531,13 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       </div>
       <div className={`canvas-node-tools canvas-video-body nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
         {data.resultPath ? <>
-          <NodeMedia path={data.resultPath} />
+          <NodeMedia key={data.resultPath} path={data.resultPath} />
+          {data.flowVideos && data.flowVideos.length > 1 && (
+            <div className="canvas-video-resolution-row" role="group" aria-label="切换视频结果">
+              {data.flowVideos.map((path, index) => <button type="button" key={path}
+                aria-pressed={path === data.resultPath} onClick={() => patch({ resultPath: path })}>{index + 1}</button>)}
+            </div>
+          )}
           <button type="button" disabled={files.busy} onClick={() => void files.run(async () => {
             await api.saveCanvasFiles([data.resultPath!])
           })}>保存 MP4</button>
@@ -527,7 +565,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       <div className="composer-top-row">
         {visibleReferences.length > 0 && <VideoReferenceStrip paths={visibleReferences} linked={linked} keyframes={keyframeMode}
           onRemove={running ? undefined : removeReference} />}
-        {visibleReferences.length > 0 && (
+        {!flow && visibleReferences.length > 0 && (
           <label className="canvas-video-option-pill">
             <input type="checkbox" checked={data.videoUploadToMediaStorage ?? false} disabled={running}
               onChange={event => patch({ videoUploadToMediaStorage: event.target.checked })} />上传到图床
@@ -583,42 +621,47 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
           panelClassName="canvas-video-model-panel"
           disabled={running} button={<><IconImageTool tool="video" size={13} /><span title={model}>{active ? model : '视频模型'}</span></>}>
           {active ? <CanvasModelChoices providers={providers} activeProvider={active} model={model}
-            modelsFor={provider => modelsByProvider.get(provider.id) ?? provider.models} platformLabel="视频平台" modelLabel="视频模型"
-            onSelect={(providerId, nextModel) => patch({ imageModel: { providerId, model: nextModel } })} />
+            modelsFor={provider => modelsByProvider.get(provider.id) ?? []} platformLabel="视频平台" modelLabel="视频模型"
+            onSelect={(providerId, nextModel) => patch({
+              imageModel: { providerId, model: nextModel },
+              ...(!flow && providers.some(p => p.id === providerId && p.transport === 'flow') && {
+                videoMode: 'auto', videoDuration: 8, videoResolution: '720P', flowCount: 1,
+              }),
+            })} />
             : <p className="canvas-video-provider-hint">{VIDEO_PROVIDER_REQUIRED}</p>}
         </PaintPopover>
         <PaintPopover kind="count" label="生成模式" title="视频生成模式" className="composer-pill-select" disabled={running}
           panelClassName="canvas-video-mode-panel" button={<>
-            <IconImageTool tool={VIDEO_MODES[selectedMode][1]} size={13} />{VIDEO_MODES[selectedMode][0]}
+            <IconImageTool tool={VIDEO_MODES[selectedMode][1]} size={13} />{modeLabel(selectedMode)}
           </>}>
           <div className="canvas-video-mode-list" role="group" aria-label="视频生成模式">
             {caps.modes.map(modeKey => {
-              const [label, icon] = VIDEO_MODES[modeKey]
+              const [, icon] = VIDEO_MODES[modeKey]
               return <button type="button" key={modeKey}
                 aria-pressed={modeKey === selectedMode} onClick={event => {
                   patch({ videoMode: modeKey })
                   const dlg = event.currentTarget.closest<HTMLDialogElement>('dialog.paint-popover')
                   if (dlg) closeDialogOrPopover(dlg)
-                }}><IconImageTool tool={icon} size={14} />{label}</button>
+                }}><IconImageTool tool={icon} size={14} />{modeLabel(modeKey)}</button>
             })}
           </div>
         </PaintPopover>
         <PaintPopover kind="parameters" label="视频生成参数" title="生成参数"
           className="composer-pill-select" disabled={running}
           panelClassName="canvas-video-params-panel"
-          button={<><IconImageTool tool="settings" size={13} />{aspect} · {resolution} · {duration}s</>}>
+          button={<><IconImageTool tool="settings" size={13} />{aspect} · {resolution} · {duration}s{flow && ` · ×${count}`}</>}>
           <div className="canvas-video-params-sheet">
-            <div className="canvas-video-param-block">
+            {!flow && <div className="canvas-video-param-block">
               <span className="canvas-video-param-label">生成方式</span>
               <div className="canvas-video-segmented" role="group" aria-label="生成方式">
                 {(['text', 'image'] as const).map(method => <button key={method} type="button"
                   aria-pressed={(selectedMode === 'text' ? 'text' : 'image') === method}
                   onClick={() => patch({ videoMode: method })}>{VIDEO_MODES[method][0]}</button>)}
               </div>
-            </div>
+            </div>}
             <div className="canvas-video-param-block">
               <span className="canvas-video-param-label">比例</span>
-              <div className="canvas-video-aspect-grid" role="group" aria-label="视频比例">
+              <div className="canvas-video-aspect-grid" style={flow ? { gridTemplateColumns: '1fr 1fr' } : undefined} role="group" aria-label="视频比例">
                 {caps.aspects.map(option => <button key={option} type="button"
                   aria-pressed={option === aspect}
                   onClick={() => {
@@ -637,7 +680,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
               <div className="canvas-video-resolution-row" role="group" aria-label="清晰度">
                 {caps.resolutions.map(res => <button key={res} type="button"
                   aria-pressed={res === resolution}
-                  onClick={() => patch({ videoResolution: res })}>{res}</button>)}
+                  onClick={() => patch({ videoResolution: res })}>{flow ? res.toLowerCase() : res}</button>)}
               </div>
             </div>
             <div className="canvas-video-param-block">
@@ -658,10 +701,17 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
                 {caps.ticks.map(tick => <span key={tick}>{tick}s</span>)}
               </div>
             </div>
-            <div className="canvas-video-sound-row">
+            {flow ? <div className="canvas-video-param-block">
+              <span className="canvas-video-param-label">生成数量</span>
+              <div className="canvas-video-resolution-row" role="group" aria-label="生成数量">
+                {[1, 2, 3, 4].map(n => <button key={n} type="button" aria-pressed={count === n}
+                  onClick={() => patch({ flowCount: n })}>×{n}</button>)}
+              </div>
+              <small>生成将使用账号点数，实际费用以 Flow 页面为准。</small>
+            </div> : <div className="canvas-video-sound-row">
               <span>声音</span>
               <small>当前平台不支持切换</small>
-            </div>
+            </div>}
           </div>
         </PaintPopover>
         {caps.showOptions && <PaintPopover kind="parameters" label="生成选项" title="生成选项" className="composer-pill-select" disabled={running}

@@ -178,6 +178,21 @@ html:is([data-theme='soft'], [data-theme='paper']) .canvas-workspace {
   padding: 12px;
 }
 .workspace-tile { position: relative; min-width: 0; }
+.workspace-selectable { cursor: pointer; }
+.workspace-selectable input[type='checkbox'] {
+  position: absolute;
+  z-index: 1;
+  inset: 8px auto auto 8px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--work-accent);
+  cursor: pointer;
+}
+.workspace-selectable:has(:checked) .workspace-thumbnail {
+  outline: 2px solid var(--work-accent);
+  outline-offset: -2px;
+}
 .workspace-tile-open {
   display: block;
   width: 100%;

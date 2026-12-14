@@ -43,6 +43,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState<Set<string> | null>(null)
   const [collabMode, setCollabMode] = useState<'join' | 'share' | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [dragging, setDragging] = useState<CanvasProject | null>(null)
@@ -79,7 +80,12 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0)
-    return () => window.clearTimeout(timer)
+    const onImport = () => void refresh()
+    window.addEventListener('canvas-projects-imported', onImport)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('canvas-projects-imported', onImport)
+    }
   }, [refresh])
   useEffect(() => {
     if (edit && !dialog.current?.open) dialog.current?.showModal()
@@ -112,7 +118,9 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
     ? projectCanvases.filter((canvas) => canvas.title.toLocaleLowerCase().includes(search))
     : projectCanvases
   const showRecent = !folder && !search
-  const showProjects = showRecent && activeFolders.length > 0
+  const selectedIds = selection ? visibleCanvases.filter(item => selection.has(item.id)).map(item => item.id) : []
+  const allSelected = selectedIds.length > 0 && selectedIds.length === visibleCanvases.length
+  const showProjects = !selection && showRecent && activeFolders.length > 0
   const sectionTitle = search ? '搜索结果' : folder ? '画布' : '最近使用'
   const deletedCount = deletedFolders.length + deletedCanvases.length
 
@@ -139,7 +147,17 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
     }
   }
 
+  function trashSelected() {
+    if (!selectedIds.length || !window.confirm(`将选中的 ${selectedIds.length} 张画布移入回收站？30 天内可恢复。`)) return
+    void mutate(async () => {
+      await api.trashCanvases(selectedIds)
+      setSelection(null)
+      pushToast({ tone: 'success', title: `${selectedIds.length} 张画布已移入回收站`, body: '30 天内可在回收站恢复。' })
+    })
+  }
+
   function selectFolder(id: string | null) {
+    setSelection(null)
     onFolderChange(id)
     setTrash(false)
     setQuery('')
@@ -344,7 +362,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
         </nav>
         <footer>
           <button type="button" aria-current={trash ? 'page' : undefined}
-            onClick={() => { setTrash(true); board.current?.scrollTo({ top: 0 }) }}>
+            onClick={() => { setSelection(null); setTrash(true); board.current?.scrollTo({ top: 0 }) }}>
             <IconTray /> 回收站 <small>{deletedCount}</small>
           </button>
         </footer>
@@ -360,19 +378,33 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
           <div className="nx-workspace-toolbar-actions">
             {trash ? <button type="button" className="workspace-icon" aria-label="关闭回收站" onClick={() => setTrash(false)}><IconX /></button> : <>
               <input type="search" className="workspace-search" aria-label="搜索画布" placeholder="搜索画布"
-                disabled={!workspace} value={query} onChange={(event) => {
+                disabled={!workspace || busy} value={query} onChange={(event) => {
+                  if (selection) setSelection(new Set())
                   setQuery(event.target.value)
                   setArrival(null)
                   board.current?.scrollTo({ top: 0 })
                 }} />
-              <button type="button" className="btn small" title="加入协同画布"
-                onClick={() => setCollabMode('join')}><IconLink size={14} /> 加入协同</button>
-              <button type="button" className="workspace-icon" aria-label="分享画布" title="分享画布"
-                onClick={() => setCollabMode('share')}><IconShare size={15} /></button>
-              <button type="button" className="workspace-icon" aria-label="刷新画布" title="刷新画布" disabled={busy}
-                onClick={() => { setError(''); void refresh() }}><IconRefresh size={15} /></button>
-              <button type="button" className="workspace-primary" disabled={busy || !defaultFolder}
-                onClick={() => startEdit({ kind: 'new-canvas' })}>＋ 新建画布</button>
+              {selection ? <>
+                <span role="status">已选 {selectedIds.length} 张</span>
+                <button type="button" className="btn small" disabled={busy || !visibleCanvases.length}
+                  onClick={() => setSelection(new Set(allSelected ? [] : visibleCanvases.map(item => item.id)))}>
+                  {allSelected ? '取消全选' : search ? '全选搜索结果' : '全选'}
+                </button>
+                <button type="button" className="btn small workspace-danger" disabled={busy || !selectedIds.length}
+                  onClick={trashSelected}>删除所选</button>
+                <button type="button" className="btn small" disabled={busy} onClick={() => setSelection(null)}>取消</button>
+              </> : <>
+                <button type="button" className="btn small" disabled={busy || !visibleCanvases.length}
+                  onClick={() => setSelection(new Set())}>批量删除</button>
+                <button type="button" className="btn small" title="加入协同画布"
+                  onClick={() => setCollabMode('join')}><IconLink size={14} /> 加入协同</button>
+                <button type="button" className="workspace-icon" aria-label="分享画布" title="分享画布"
+                  onClick={() => setCollabMode('share')}><IconShare size={15} /></button>
+                <button type="button" className="workspace-icon" aria-label="刷新画布" title="刷新画布" disabled={busy}
+                  onClick={() => { setError(''); void refresh() }}><IconRefresh size={15} /></button>
+                <button type="button" className="workspace-primary" disabled={busy || !defaultFolder}
+                  onClick={() => startEdit({ kind: 'new-canvas' })}>＋ 新建画布</button>
+              </>}
             </>}
           </div>
         </header>
@@ -409,43 +441,58 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
               aria-label={sectionTitle}>
               {(search || !folder) && <h2>{sectionTitle}</h2>}
               <div className="workspace-grid">
-                {visibleCanvases.map((item) => (
-                  <article className="workspace-tile" key={item.id} data-drag-source={dragging?.id === item.id}
-                    data-arrived={arrival?.canvasId === item.id}>
-                    <button type="button" className="workspace-tile-open workspace-canvas-open" disabled={busy}
-                      aria-label={item.title} title={activeFolders.length > 1 ? `${item.title}\n拖到项目可移动画布` : item.title}
-                      data-can-drag={activeFolders.length > 1}
-                      onPointerDown={(event) => startDrag(event, item)}
-                      onPointerMove={trackDrag} onPointerUp={finishDrag}
-                      onPointerCancel={(event) => clearDrag(event.pointerId)}
-                      onLostPointerCapture={(event) => clearDrag(event.pointerId)}
-                      onClick={(event) => {
-                        if (event.detail > 0 && skipPointerClick.current) {
-                          skipPointerClick.current = false
-                          return
-                        }
-                        onOpen(item)
+                {visibleCanvases.map((item) => {
+                  const content = <CanvasCardContent canvas={item}
+                    project={showRecent ? recent.titles.get(item.folderId) : undefined}
+                    timestamp={showRecent ? lastCanvasUse(item, recent.times) : item.updatedAt} />
+                  if (selection) return (
+                    <label key={item.id} className="workspace-tile workspace-tile-open workspace-selectable">
+                      <input type="checkbox" checked={selection.has(item.id)} disabled={busy}
+                        aria-label={item.title} onChange={event => {
+                          const next = new Set(selection)
+                          if (event.target.checked) next.add(item.id)
+                          else next.delete(item.id)
+                          setSelection(next)
+                        }} />
+                      {content}
+                    </label>
+                  )
+                  return (
+                    <article className="workspace-tile" key={item.id} data-drag-source={dragging?.id === item.id}
+                      data-arrived={arrival?.canvasId === item.id}>
+                      <button type="button" className="workspace-tile-open workspace-canvas-open" disabled={busy}
+                        aria-label={item.title} title={activeFolders.length > 1 ? `${item.title}\n拖到项目可移动画布` : item.title}
+                        data-can-drag={activeFolders.length > 1}
+                        onPointerDown={(event) => startDrag(event, item)}
+                        onPointerMove={trackDrag} onPointerUp={finishDrag}
+                        onPointerCancel={(event) => clearDrag(event.pointerId)}
+                        onLostPointerCapture={(event) => clearDrag(event.pointerId)}
+                        onClick={(event) => {
+                          if (event.detail > 0 && skipPointerClick.current) {
+                            skipPointerClick.current = false
+                            return
+                          }
+                          onOpen(item)
+                        }}>
+                        {content}
+                      </button>
+                      <details className="workspace-card-menu" onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
                       }}>
-                      <CanvasCardContent canvas={item}
-                        project={showRecent ? recent.titles.get(item.folderId) : undefined}
-                        timestamp={showRecent ? lastCanvasUse(item, recent.times) : item.updatedAt} />
-                    </button>
-                    <details className="workspace-card-menu" onBlur={(event) => {
-                      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
-                    }}>
-                      <summary aria-label={`${item.title} 的操作`}>···</summary>
-                      <div>
-                        <button type="button" disabled={busy} onClick={() => startEdit({ kind: 'rename-canvas', item }, item.title)}>重命名</button>
-                        <button type="button" onClick={() => downloadGraph(item.title, item.graphJson)}>导出画布</button>
-                        <button type="button" disabled={busy || activeFolders.length < 2} onClick={() => {
-                          startEdit({ kind: 'move', item }, activeFolders.find((entry) => entry.id !== item.folderId)?.id)
-                        }}>移动到其他项目</button>
-                        <button type="button" className="workspace-danger" disabled={busy}
-                          onClick={() => void mutate(() => api.manageCanvas(item.id, { kind: 'trash' }))}>删除</button>
-                      </div>
-                    </details>
-                  </article>
-                ))}
+                        <summary aria-label={`${item.title} 的操作`}>···</summary>
+                        <div>
+                          <button type="button" disabled={busy} onClick={() => startEdit({ kind: 'rename-canvas', item }, item.title)}>重命名</button>
+                          <button type="button" onClick={() => downloadGraph(item.title, item.graphJson)}>导出画布</button>
+                          <button type="button" disabled={busy || activeFolders.length < 2} onClick={() => {
+                            startEdit({ kind: 'move', item }, activeFolders.find((entry) => entry.id !== item.folderId)?.id)
+                          }}>移动到其他项目</button>
+                          <button type="button" className="workspace-danger" disabled={busy}
+                            onClick={() => void mutate(() => api.manageCanvas(item.id, { kind: 'trash' }))}>删除</button>
+                        </div>
+                      </details>
+                    </article>
+                  )
+                })}
               </div>
             </section> : (
               <div className={`workspace-empty${showProjects ? ' workspace-empty-compact' : ''}`}>

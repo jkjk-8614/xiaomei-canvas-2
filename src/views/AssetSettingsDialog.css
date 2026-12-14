@@ -273,3 +273,31 @@ html[data-theme='dark'] .asset-settings-alert {
     grid-template-columns: 1fr;
   }
 }
+
+.asset-settings-tabs,
+.project-import .row {
+  flex-wrap: wrap;
+}
+
+.project-import {
+  overflow-wrap: anywhere;
+  font-size: var(--c-font-small);
+}
+
+.project-import-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--desktop-line);
+}
+
+.project-import label:has(input:enabled),
+.project-import summary {
+  cursor: pointer;
+}
+
+.project-import [role="status"]:empty {
+  display: none;
+}

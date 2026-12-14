@@ -129,12 +129,12 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-pub fn spawn_worker(state: AppState) {
+pub fn spawn_worker(state: AppState, app: tauri::AppHandle) {
     const IMAGE_WORKER_COUNT: usize = 8;
     let in_flight = Arc::new(Mutex::new(Vec::with_capacity(IMAGE_WORKER_COUNT)));
     for worker in 0..IMAGE_WORKER_COUNT {
         // The first worker also handles ordinary jobs in queue order.
-        spawn_image_worker(state.clone(), worker > 0, in_flight.clone());
+        spawn_image_worker(state.clone(), worker > 0, in_flight.clone(), app.clone());
     }
 }
 
@@ -142,6 +142,7 @@ fn spawn_image_worker(
     state: AppState,
     concurrent_batch_only: bool,
     in_flight: Arc<Mutex<Vec<String>>>,
+    app: tauri::AppHandle,
 ) {
     std::thread::spawn(move || loop {
         let claimed = {
@@ -185,9 +186,15 @@ fn spawn_image_worker(
         };
 
         let out_dir = state.current_output_dir();
-        let outcome = match provider {
-            Err(err) => Err(err.to_string()),
-            Ok(provider) if provider.transport == Transport::Dreamina => local_cli::dreamina(
+        let web_site = provider.as_ref().ok().and_then(|p| crate::web_provider::Site::for_transport(p.transport));
+        let outcome = match (provider, web_site) {
+            (Err(err), _) => Err(err.to_string()),
+            (Ok(_), Some(site)) => site.execute(
+                &task, &out_dir,
+                || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
+                    .map_or(true, |current| current.status != TaskStatus::Running),
+            ),
+            (Ok(provider), None) if provider.transport == Transport::Dreamina => local_cli::dreamina(
                 &task, &out_dir,
                 |remote_id| {
                     let conn = lock(&state).map_err(|err| err.to_string())?;
@@ -196,7 +203,7 @@ fn spawn_image_worker(
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
-            Ok(provider) if provider.transport == Transport::Http => match key {
+            (Ok(provider), None) if provider.transport == Transport::Http => match key {
                 Some(key) if task.params.get("canvasExpansion").is_some() => {
                     crate::canvas_nodes::run_expansion_task(&provider.base_url, &key, &task, &out_dir)
                         .map_err(|error| error.to_string())
@@ -208,7 +215,7 @@ fn spawn_image_worker(
                 Some(key) => image_client::execute(&provider.base_url, &key, &task, &out_dir),
                 None => Err("未配置该平台的密钥".into()),
             },
-            Ok(_) => Err("此平台不支持生图".into()),
+            (Ok(_), None) => Err("此平台不支持生图".into()),
         };
 
         let Ok(guard) = state.0.db.lock() else {
@@ -223,6 +230,17 @@ fn spawn_image_worker(
         drop(in_flight);
         drop(guard);
 
+        // Index a separate copy so removing task files cannot invalidate a saved asset.
+        if let Some(site) = web_site && let Ok(done) = &finished && done.status == TaskStatus::Succeeded {
+            let mut imported = false;
+            for path in &done.result_paths {
+                match crate::web_provider::import(&state, site, std::path::Path::new(path)) {
+                    Ok(_) => imported = true,
+                    Err(error) => log::warn!("网页结果已生成，素材库导入失败：{error}"),
+                }
+            }
+            if imported { crate::web_provider::media_saved(&app, site); }
+        }
         match finished {
             Err(err) => log::error!("写回任务结果失败：{err}"),
             #[cfg(windows)]
@@ -434,6 +452,12 @@ pub fn clear_provider_key(state: State<'_, AppState>, id: String) -> AppResult<P
 pub fn list_tasks(state: State<'_, AppState>, status: Option<TaskStatus>) -> AppResult<Vec<Task>> {
     let conn = lock(&state)?;
     tasks::list(&conn, status)
+}
+
+#[tauri::command]
+pub fn get_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
+    let conn = lock(&state)?;
+    tasks::get(&conn, &id)
 }
 
 #[tauri::command]
@@ -923,6 +947,12 @@ pub fn delete_canvas(state: State<'_, AppState>, id: String) -> AppResult<()> {
 pub fn get_canvas_workspace(state: State<'_, AppState>) -> AppResult<CanvasWorkspace> {
     let conn = lock(&state)?;
     canvases::workspace(&conn)
+}
+
+#[tauri::command]
+pub fn trash_canvases(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<()> {
+    let mut conn = lock(&state)?;
+    canvases::trash_canvases(&mut conn, &ids)
 }
 
 #[tauri::command]

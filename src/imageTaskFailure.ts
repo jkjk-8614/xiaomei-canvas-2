@@ -13,6 +13,9 @@ const HTTP_FAILURES: Record<string, string> = {
 
 export function imageTaskFailureReason(error?: string | null): string {
   const message = error?.trim() ?? ''
+  if (message.includes('Protocol error (Target.attachToBrowserTarget): Not allowed')) {
+    return '浏览器扩展未能下载 Flow 原图。请先到 Flow 项目查看并下载结果，避免重复生成。'
+  }
   const http = /^接口返回\s+(\d{3})\s*[：:]\s*([\s\S]*)/.exec(message)
   const raw = http ? http[2].trim() : message
   // Saved tasks can contain an HTML error page with a Chinese title.

@@ -1,3 +1,4 @@
+import { createPromptRuns } from './canvasPromptRuns'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { listen } from '@tauri-apps/api/event'
@@ -28,6 +29,7 @@ import {
   type NodeChange,
   type NodeProps,
   type OnConnectEnd,
+  type Viewport,
   type XYPosition,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -38,6 +40,7 @@ import { useWorkbench } from '../store'
 import type { CanvasChatStreamEvent, CanvasProject, Provider, Skill, Task, TaskInput, TaskParams, TaskStatus } from '../types'
 import { CanvasWorkspace } from './CanvasWorkspace'
 import { recordCanvasUse } from './canvasRecents'
+import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, readCanvasViewport, rememberCanvasViewport } from './canvasViewport'
 import { CanvasWorkflowPanel } from './CanvasWorkflowPanel'
 import { CanvasLogs, CanvasShortcuts, type CanvasShortcutId } from './CanvasToolbarPanels'
 import { CanvasAgentDrawer, CanvasNetworkPopover, CanvasPromptQuickPanel, type ProviderProbeResult } from './CanvasExtraPanels'
@@ -109,7 +112,7 @@ import { CanvasTemplatePicker, ModelFields, NodeDialog, NodeError, NodeImage, No
 import type { CanvasExpansion, CanvasGridLayout, CanvasImageEdit, CanvasImageRotation, CanvasLayerJob, CanvasLayerSource, CanvasMaskStroke, CanvasPerspectiveRepair, CanvasRegion } from '../api'
 import { areCanvasNodePropsEqual, cameraPrompt, cloneResultSize, cloneRunState, DEFAULT_COMPOSER_INSETS, sizedRatio, tableText, useFloatingNodeMetrics, useNodeAction, VIDEO_TIMELINE_DESCRIPTION,
   type Camera, type CanvasFusionCrop, type CloneJob, type CloneRun, type CloneRunState, type GuardSettings, type Table } from './canvasNodeData'
-import { canvasFileKind, canvasFilePattern, canvasPortMatches, canvasPorts, canvasUploadImages, canvasUploadItems, canvasUploadOutput, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
+import { canvasFileKind, canvasFilePattern, canvasPortMatches, canvasPorts, canvasUploadImages, canvasUploadItems, canvasUploadOutput, fileName, linkedGalleryPaths, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { ArchivedCanvasNode, ArchivedConnectionPorts, CanvasImportedGallery, CanvasImportedImage, type ImportedMedia } from './CanvasImportedMedia'
 import { canvasGroupColumns, canvasGroupGrid, canvasNodeFrameSize, canvasNodeMinimumSize, canvasNodePosition, canvasResultPositionBeside, canvasSelectionIds, canConnectCanvasNodes,
   createCanvasGroup, findDropTargetContainer, fitCanvasGroups, GROUP_IMAGE_SIZE, isCanvasImageNode, isUploadGalleryNode, mergeNodesIntoUploadGallery, normalizeGroupedImageEdges, prepareAltDragNodes, prepareMemberForImageGroup, readCanvasGraph, restoreMemberFromGroup, selectedCanvasGraph,
@@ -131,8 +134,6 @@ const OPEN_CANVAS_KEY = 'xiaomei-open-canvas'
 const pendingCanvasSaves = new Map<string, Promise<void>>()
 let lastCopiedCanvasGraph: string | null = null
 let preferInternalGraphPaste = false
-const MIN_CANVAS_ZOOM = 0.01
-const MAX_CANVAS_ZOOM = 4
 const EMPTY_GROUP_SIZE = { width: 340, height: 286 }
 const RENDER_RESULT_WIDTH = 440
 const EXPANSION_TASK_WIDTH = 400
@@ -214,7 +215,7 @@ function buildPaintRequest(data: PaintNodeData, providers: Provider[], prompts: 
   const quality = caps.supportsQuality ? data.quality : undefined
   const outputFormat = supportsNanoBanana3Output(provider, model) ? data.outputFormat : undefined
   const selected8K = data.paintResolution === '8K' || (!data.paintResolution && is8KPaintSize(data.size))
-  const size = selected8K || referenceSize
+  const size = caps.isFlow || selected8K || referenceSize
     ? resolvePaintParams(data, provider, model, referenceSize).size
     : data.size
   return {
@@ -223,7 +224,7 @@ function buildPaintRequest(data: PaintNodeData, providers: Provider[], prompts: 
     model,
     prompt,
     referencePaths,
-    params: { size: size || '1024x1024', n: data.n || 1, ...(quality ? { quality } : {}), ...(outputFormat ? { outputFormat } : {}) },
+    params: { size: size || '1024x1024', n: caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1, ...(quality ? { quality } : {}), ...(outputFormat ? { outputFormat } : {}) },
   }
 }
 
@@ -1336,7 +1337,8 @@ export interface PromptNodeData extends Record<string, unknown>, CanvasNodeResiz
   textModel?: ModelConfig
   running?: boolean
   promptRunSignature?: string
-  onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs } | null>
+  onRunPrompt?: (id: string) => Promise<void>
+  onCancelPrompt?: (id: string) => void
   onChange?: (id: string, patch: Record<string, unknown>) => void
   onDelete?: (id: string) => void
   onAddFromResult?: (id: string, left: number, top: number, sourceHandle?: string) => void
@@ -1928,7 +1930,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
   return (
     <div className="nx-node upload-node-card">
       <ArchivedConnectionPorts data={data} />
-      {!data.path && !imported && (
+      {!data.path && (!imported || imported.missing) && (
         <Handle type="target" position={Position.Left} id="image" title="连接输入" className="xm-handle" />
       )}
       <div className="nx-node-header">
@@ -1984,7 +1986,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
           <CanvasImportedGallery media={data.importedMedia} canDrag={data.canDragImage} />
         </details>}
 
-      {(data.path || imported) && <Handle
+      {(data.path || imported || data.workflowImageOutput === true) && <Handle
         type="source"
         position={Position.Right}
         id={kind}
@@ -2070,6 +2072,9 @@ const PromptNodeCard = memo(function PromptNodeCard({ id, data, selected }: Node
   const textId = useId()
   const action = useNodeAction()
   const chat = canvasChatOptions(providers, data.textModel)
+  const running = action.busy || data.running
+  const cancelButton = <button type="button" className="btn small" title="取消生成" aria-label="取消生成"
+    onClick={() => data.onCancelPrompt?.(id)}>取消</button>
   const minimum = showLlm ? PROMPT_LLM_MINIMUM : canvasNodeMinimumSize('promptNode')
   const change = (patch: Partial<PromptNodeData>) => data.onChange?.(id, patch)
   const references = [...new Set([...(data.linkedImagePaths ?? []), ...(data.referencePaths ?? [])])]
@@ -2104,6 +2109,7 @@ const PromptNodeCard = memo(function PromptNodeCard({ id, data, selected }: Node
     <div className="nx-node-header">
       <span>提示词</span>
       <div className="canvas-tool-row nodrag">
+        {running && (data.collapsed || !showLlm) && cancelButton}
         {!data.collapsed && <button type="button" className="btn small" aria-label="从画布选择参考图" onClick={() =>
           data.pickCanvasImages?.(data.referencePaths ?? [], 20, referencePaths => change({ referencePaths }))}>从画布选择</button>}
         <button type="button" className="node-close canvas-prompt-delete nodrag" aria-label="删除提示词节点" title="删除提示词节点"
@@ -2158,20 +2164,8 @@ const PromptNodeCard = memo(function PromptNodeCard({ id, data, selected }: Node
       </div>
       {showLlm && <div className="canvas-prompt-run">
         <ModelFields label="文本" layout="compact" providers={chat.providers} value={chat.selection} onChange={textModel => change({ textModel })} />
-        <button type="button" className="primary" disabled={action.busy || Boolean(data.running)} onClick={() => void action.run(async () => {
-          const { providerId, model } = chat.selection
-          if (!providerId || !model) throw new Error('请在 API 设置中添加对话平台并选择模型')
-          const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
-          const activeUpstreamText = refreshed ? refreshed.upstreamText : data.upstreamText
-          const activeRefs = refreshed ? [...new Set([...refreshed.imagePaths, ...(data.referencePaths ?? [])])] : references
-          const userPrompt = [data.request, activeUpstreamText, data.text].filter(Boolean).join('\n').trim()
-          if (!userPrompt && !activeRefs.length) throw new Error('请填写处理要求或连接参考素材')
-          const output = await api.runMultimodalChat({ providerId, model,
-            systemPrompt: data.systemPrompt || '根据输入生成可直接使用的提示词，只输出提示词正文。',
-            userPrompt: userPrompt || '根据参考图生成提示词。', imagePaths: activeRefs })
-          const promptParts = activeUpstreamText ? [activeUpstreamText] : []
-          change({ text: output.reply, promptRunSignature: promptLlmInputSignature(data, promptParts, activeRefs) })
-        })}>{action.busy || data.running ? '运行中…' : '运行'}</button>
+        {running ? cancelButton : <button type="button" className="primary"
+          onClick={() => void action.run(async () => { await data.onRunPrompt?.(id) })}>运行</button>}
       </div>}
       <NodeError error={action.error} />
     </div>}
@@ -3067,7 +3061,7 @@ function PaintNodeFloatingOverlays({
             />
             <CanvasPaintCount
               count={data.n ?? 1}
-              max={8}
+              max={activeProvider?.transport === 'flow' ? 4 : 8}
               onChange={n => data.onChange?.(id, { n })}
             />
           </div>
@@ -3688,6 +3682,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const tasks = useWorkbench((state) => state.tasks)
   const refreshTasks = useWorkbench((state) => state.refreshTasks)
   const pushToast = useWorkbench((state) => state.pushToast)
+  const [promptRuns] = useState(() => createPromptRuns(api))
   const activeChatRunIdsRef = useRef(new Map<string, string>())
   const chatStreamBuffersRef = useRef(
     new Map<string, { nodeId: string; rawContent: string; explicitReasoning: string; rafId?: number }>(),
@@ -3704,6 +3699,23 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
   }, [imageProviders])
   const reactFlow = useReactFlow()
+  const [initialViewport] = useState(() => readCanvasViewport(canvas.id))
+  const pendingViewport = useRef<Viewport | undefined>(undefined)
+  const saveViewport = useCallback(() => {
+    if (!pendingViewport.current) return
+    rememberCanvasViewport(canvas.id, pendingViewport.current)
+    pendingViewport.current = undefined
+  }, [canvas.id])
+
+  useEffect(() => {
+    if (!visible) return
+    window.addEventListener('pagehide', saveViewport)
+    return () => {
+      window.removeEventListener('pagehide', saveViewport)
+      saveViewport()
+    }
+  }, [visible, saveViewport])
+
   const stageRef = useRef<HTMLDivElement>(null)
   const nearbyImageOutput = useRef<HTMLElement | null>(null)
   const topToolbar = useRef<HTMLDivElement>(null)
@@ -4600,9 +4612,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           ? (sourcePort === 'mixed' ? 'image' : sourcePort) : edge.targetHandle ?? (sourcePort === 'mixed' ? 'image' : sourcePort)
         if (sourcePort === 'image' || sourcePort === 'mixed') {
           const kind = src.data.kind
-          const gallery = (target?.data.kind === 'product_retouch' || target?.data.kind === 'batch_gen') && (src.type === 'uploadNode' || src.type === 'assetNode')
-            ? canvasUploadImages(src.data) : []
-          const forwarded = gallery.length ? gallery.map(item => item.path) : collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
+          const forwarded = linkedGalleryPaths(src, target) ?? collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
           imagePaths.push(...forwarded)
           if (target?.data.kind === 'local_fusion' && edge.targetHandle === 'fusion-input') {
             if (src.data.fusionCropOrigin) {
@@ -5005,46 +5015,46 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }), false), [patchNodeData])
 
   const executePromptLlmOnly = useCallback(
-    async (promptId: string, freshPathsByNode: Map<string, string[]>): Promise<boolean> => {
+    async (promptId: string, upstream: Map<string, string[]> | (() => Promise<Map<string, string[]>>)): Promise<boolean> => {
       const existing = runningNodePromises.current.get(promptId)
       if (existing) return existing
+      const manual = typeof upstream === 'function'
       const promise = (async (): Promise<boolean> => {
         const target = graphRef.current.nodes.find((n) => n.id === promptId)
         if (!target || target.type !== 'promptNode') return false
         const pData = target.data as PromptNodeData
-        const { nodes: currentNodes, edges: currentEdges } = graphRef.current
-        const { promptParts, imagePaths } = collectUpstreamFrom(
-          promptId,
-          currentNodes,
-          currentEdges,
-          freshPathsByNode,
-          taskByIdRef.current,
-        )
-        const { providerId, model } = canvasChatOptions(providers, pData.textModel).selection
-        if (!providerId || !model) {
-          useWorkbench.setState({ bannerError: '上游「提示词」节点缺少对话平台与模型，请在 API 设置中配置' })
-          return false
-        }
-        const references = [...new Set([...imagePaths, ...(pData.referencePaths ?? [])])]
-        const userPrompt = [pData.request, promptParts.join('\n'), pData.text].filter(Boolean).join('\n').trim()
-        if (!userPrompt && !references.length) {
-          useWorkbench.setState({ bannerError: '上游「提示词」节点缺少处理要求或参考素材' })
-          return false
-        }
-        const sig = promptLlmInputSignature(pData, promptParts, references)
         runningNodes.current.add(promptId)
         patchNodeData(promptId, { running: true }, false)
         try {
-          const reply = await api.runMultimodalChat({
-            providerId,
-            model,
-            systemPrompt: pData.systemPrompt || '根据输入生成可直接使用的提示词，只输出提示词正文。',
-            userPrompt: userPrompt || '根据参考图生成提示词。',
-            imagePaths: references,
+          const output = await promptRuns.run(promptId, async () => {
+            const { providerId, model } = canvasChatOptions(providers, pData.textModel).selection
+            if (!providerId || !model) throw new Error('请在 API 设置中添加对话平台并选择模型')
+            const freshPathsByNode = manual ? await upstream() : upstream
+            const { nodes, edges } = graphRef.current
+            const { promptParts, imagePaths } = collectUpstreamFrom(
+              promptId, nodes, edges, freshPathsByNode, taskByIdRef.current,
+            )
+            const references = [...new Set([...imagePaths, ...(pData.referencePaths ?? [])])]
+            const userPrompt = [pData.request, promptParts.join('\n'), pData.text].filter(Boolean).join('\n').trim()
+            if (!userPrompt && !references.length) throw new Error('请填写处理要求或连接参考素材')
+            return {
+              signature: promptLlmInputSignature(pData, promptParts, references),
+              input: {
+                providerId, model,
+                systemPrompt: pData.systemPrompt || '根据输入生成可直接使用的提示词，只输出提示词正文。',
+                userPrompt: userPrompt || '根据参考图生成提示词。',
+                imagePaths: references,
+              },
+            }
           })
-          patchNodeData(promptId, { text: reply.reply, promptRunSignature: sig }, false)
+          if (!output) {
+            if (!manual) useWorkbench.setState({ bannerError: '上游「提示词」已取消，已中止运行当前节点' })
+            return false
+          }
+          patchNodeData(promptId, output, manual)
           return true
         } catch (error) {
+          if (manual) throw error
           useWorkbench.setState({ bannerError: `上游「提示词」运行失败：${error instanceof Error ? error.message : String(error)}` })
           return false
         } finally {
@@ -5061,7 +5071,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         }
       }
     },
-    [providers, collectUpstreamFrom, patchNodeData],
+    [providers, collectUpstreamFrom, patchNodeData, promptRuns],
   )
 
   const executeReversePromptOnly = useCallback(
@@ -5281,6 +5291,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const freshPathsByNode = new Map(imagePathsByNodeRef.current)
       const ancestors = collectTopologicalUpstream(targetId, graphRef.current.nodes, graphRef.current.edges)
       if (!ancestors.length) return freshPathsByNode
+      const targetType = graphRef.current.nodes.find(node => node.id === targetId)?.type
       try {
         for (const ancestor of ancestors) {
           let latestNode = graphRef.current.nodes.find((item) => item.id === ancestor.id)
@@ -5309,6 +5320,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             taskByIdRef.current,
           )
           const needsRun = shouldRunUpstreamNode(latestNode, {
+            targetType,
             promptParts,
             imagePaths,
             connectedFiles: connected.file ?? [],
@@ -6449,8 +6461,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             paintNeedsRefresh,
           )
         : undefined
-      const needsEnsureUpstream = n.type === 'promptNode'
-        || (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'reverse_prompt' || n.data.kind === 'batch_gen'))
+      const needsEnsureUpstream = (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'reverse_prompt' || n.data.kind === 'batch_gen'))
 
       specs.set(n.id, {
         width: foldedUpload ? undefined : n.width,
@@ -6530,6 +6541,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           onSpawnBatchPaint: n.data.kind === 'batch_gen' ? spawnBatchPaint : undefined,
           onBatchStitched: n.data.kind === 'batch_gen' ? addEditedResult : undefined,
           onEnsureLoopPaint: n.data.kind === 'batch_gen' ? ensureBatchLoopPaint : undefined,
+          onRunPrompt: async (id: string) => { await executePromptLlmOnly(id, () => ensureUpstreamExecuted(id)) },
+          onCancelPrompt: promptRuns.cancel,
           onRunChat: runChatNode,
           onCancelChat: cancelChatNode,
           onSpawnPaintFromChat: spawnPaintFromChat,
@@ -6610,6 +6623,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     addEditedResult,
     ensureBatchLoopPaint,
     ensureUpstreamForInteractiveNode,
+    executePromptLlmOnly,
+    ensureUpstreamExecuted,
+    promptRuns,
     runChatNode,
     cancelChatNode,
     spawnPaintFromChat,
@@ -8788,7 +8804,10 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           snapToGrid={snapGrid}
           snapGrid={[22, 22]}
           zoomOnDoubleClick={false}
-          fitView={initialGraph.nodes.length > 0}
+          defaultViewport={initialViewport}
+          fitView={!initialViewport && initialGraph.nodes.length > 0}
+          onViewportChange={viewport => { if (visible) pendingViewport.current = viewport }}
+          onMoveEnd={saveViewport}
           fitViewOptions={{ maxZoom: 1 }}
         >
           <Background

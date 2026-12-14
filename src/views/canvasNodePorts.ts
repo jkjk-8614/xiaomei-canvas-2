@@ -29,6 +29,14 @@ export function canvasUploadImages(data: Record<string, unknown>) {
   return canvasUploadItems(data).filter(item => canvasFileKind(item.path) === 'image')
 }
 
+export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?: Pick<Node, 'type' | 'data'>) {
+  if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
+  if (target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
+      target?.data.kind !== 'product_retouch' && target?.data.kind !== 'batch_gen') return
+  const images = canvasUploadImages(source.data)
+  return images.length ? images.map(item => item.path) : undefined
+}
+
 export function canvasUploadOutput(data: Record<string, unknown>, kind: CanvasFileKind) {
   const items = canvasUploadItems(data).filter(item => canvasFileKind(item.path) === kind)
   if (Array.isArray(data.uploadSelection)) {

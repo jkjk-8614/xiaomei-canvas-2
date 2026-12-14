@@ -66,3 +66,19 @@ test('video options respect the configured model kind, including for Runway', ()
   assert.deepEqual(canvasVideoProviders([chat, runway]), [])
   assert.deepEqual(canvasVideoProviders([provider])[0].models, ['veo-3'])
 })
+
+test('Flow separates image and video models and excludes chat and mask editing', () => {
+  const flow = {
+    id: 'flow', name: 'Google Flow', transport: 'flow', hasKey: false,
+    models: ['Nano Banana 3', 'Nano Banana 2.1'],
+    modelKinds: { 'Nano Banana 3': 'image', 'Nano Banana 2.1': 'image' },
+  }
+  const options = canvasImageOptions([flow], { providerId: 'flow', model: 'veo-3' })
+  assert.equal(options.selection.model, 'Nano Banana 3')
+  const dirty = { ...flow, models: [...flow.models, 'Omni 1.2 Flash'], modelKinds: { ...flow.modelKinds, 'Omni 1.2 Flash': 'image' } }
+  assert.deepEqual(canvasImageOptions([dirty]).providers[0].models, flow.models)
+  assert.deepEqual(canvasChatOptions([flow]).providers, [])
+  assert.deepEqual(canvasVideoProviders([flow]).map(item => item.models), [['Omni 1.2 Flash']])
+  assert.deepEqual(canvasImageOptions([flow], { providerId: flow.id, model: 'Omni 1.2 Flash' }).providers[0].models, flow.models)
+  assert.deepEqual(canvasImageEditProviders([flow], { includeDreamina: true }), [])
+})

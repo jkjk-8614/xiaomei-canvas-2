@@ -75,6 +75,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run lint
+          node -e "require('node:fs').cpSync('node_modules/playwright-core', 'src-tauri/playwright-core', { recursive: true, force: false, errorOnExist: true })"
       - name: Check CPU-only ONNX features
         working-directory: release-source
         shell: bash

@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { linkedGalleryPaths } from '../src/views/canvasNodePorts.ts'
 import { moveReferenceImage, resolveOrderedReferenceImages } from '../src/views/canvasReferenceImages.ts'
+
+test('painting receives all product views alongside a separate scene reference', () => {
+  const products = ['front.jpg', 'side.png', 'back.webp']
+  const data = {
+    uploadImages: [...products, 'video.mp4'].map(path => ({ path, label: path })),
+    uploadSelection: ['side.png'],
+  }
+  for (const type of ['uploadNode', 'assetNode']) {
+    for (const target of ['paintNode', 'generatorNode']) {
+      const gallery = linkedGalleryPaths({ type, data }, { type: target, data: {} })
+      const linked = ['scene.jpg', ...gallery]
+      assert.deepEqual(resolveOrderedReferenceImages(linked), ['scene.jpg', ...products])
+      assert.deepEqual(resolveOrderedReferenceImages(linked, [], ['back.webp'], ['side.png']),
+        ['back.webp', 'scene.jpg', 'front.jpg'])
+    }
+  }
+})
+
+test('empty uploads and single-image tools retain their normal output lookup', () => {
+  assert.equal(linkedGalleryPaths({ type: 'uploadNode', data: {} }, { type: 'paintNode', data: {} }), undefined)
+  assert.equal(linkedGalleryPaths({ type: 'assetNode', data: { path: 'front.png' } },
+    { type: 'specialistNode', data: { kind: 'camera_control' } }), undefined)
+})
 
 test('a canvas saved without a custom order keeps its default reference priority', () => {
   const linked = ['linked.png', 'overlap.png']

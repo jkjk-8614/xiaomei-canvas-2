@@ -3,6 +3,9 @@ import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkf
 import type {
   AppPreferences,
   CliStatus,
+  CliUpdate,
+  FlowBrowser,
+  FlowBrowserSelection,
   CliTransport,
   DiscoveredModel,
   ComfyInstall,
@@ -283,7 +286,25 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args)
 }
 
+export type WebSite = 'flow' | 'doubao'
+export interface WebPlatform {
+  id: WebSite
+  name: string
+  home: string
+  open: boolean
+  queueKinds: Task['kind'][]
+}
+
 export const api = {
+  receiveWebDownloads: (site: WebSite) => call<[number, number]>('receive_web_downloads', { site }),
+  openWebExtension: () => call<void>('open_web_extension'),
+  webPlatforms: () => call<WebPlatform[]>('web_platforms'),
+  clearWebSession: (site: WebSite) => call<void>('clear_web_session', { site }),
+  openWebPlatform: (site: WebSite) => call<void>('open_web_platform', { site }),
+  webMedia: (site: WebSite) => call<Asset[]>('web_media', { site }),
+  importWebMedia: (site: WebSite) => call<Asset | null>('import_web_media', { site }),
+  sendWebMedia: (site: WebSite, assetId: string, canvasId: string) =>
+    call<void>('send_web_media', { site, assetId, canvasId }),
   getMediaStorage: () => call<MediaStorageSettings>('get_media_storage'),
   listMediaStorageImages: (cursor?: string) => call<MediaStorageImagePage>('list_media_storage_images', { cursor }),
   deleteMediaStorageImages: (storageId: string, keys: string[]) =>
@@ -312,6 +333,13 @@ export const api = {
   discoverProviderModels: (id: string) =>
     call<DiscoveredModel[]>('discover_provider_models', { id }),
   enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
+  openFlowExtensionStore: () => call<void>('open_flow_extension_store'),
+  disconnectFlow: () => call<void>('disconnect_flow'),
+  flowBrowser: (choice?: FlowBrowser) =>
+    call<FlowBrowserSelection>('flow_browser', { choice: choice ?? null }),
+  checkCliUpdate: (transport: Exclude<CliTransport, 'flow'>) => call<CliUpdate>('check_cli_update', { transport }),
+  installCliUpdate: (transport: Exclude<CliTransport, 'flow'>, expected: CliUpdate) =>
+    call<void>('install_cli_update', { transport, expected }),
   detectCli: (transport: CliTransport) => call<CliStatus>('detect_cli', { transport }),
   openCliLogin: (transport: CliTransport) => call<void>('open_cli_login', { transport }),
   webSearchKeyStatus: () => call<boolean>('web_search_key_status'),
@@ -367,6 +395,7 @@ export const api = {
     call<void>('open_canvas_layer_photoshop', { source, jobId, selected }),
   canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
   exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
+  getTask: (id: string) => call<Task>('get_task', { id }),
   startCanvasVideo: (input: CanvasVideoInput) => call<string>('start_canvas_video', { input }),
   canvasVideoStatus: (providerId: string, taskId: string) =>
     call<{ status: string; path: string | null; error: string | null }>('canvas_video_status', { providerId, taskId }),
@@ -405,11 +434,14 @@ export const api = {
   updateCanvasGraph: (id: string, graphJson: string) =>
     call<CanvasProject>('update_canvas_graph', { id, graphJson }),
   getCanvasWorkspace: () => call<CanvasWorkspace>('get_canvas_workspace'),
+  trashCanvases: (ids: string[]) => call<void>('trash_canvases', { ids }),
   manageCanvas: (id: string, action: CanvasAction) =>
     call<void>('manage_canvas', { id, action }),
   manageCanvasFolder: (action: CanvasFolderAction) =>
     call<string | null>('manage_canvas_folder', { action }),
   listCanvasWorkflows: () => call<CanvasWorkflow[]>('list_canvas_workflows'),
+  readCanvasWorkflowZip: (bytes: ArrayBuffer) =>
+    invoke<{ json: string; images: Record<string, string> }>('read_canvas_workflow_zip', bytes),
   saveCanvasWorkflow: (title: string, graphJson: string) =>
     call<void>('save_canvas_workflow', { title, graphJson }),
   deleteCanvasWorkflow: (id: string) => call<void>('delete_canvas_workflow', { id }),

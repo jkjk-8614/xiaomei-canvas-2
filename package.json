@@ -1,7 +1,7 @@
 {
   "name": "xiaomei-canvas-next",
   "private": true,
-  "version": "2.0.9",
+  "version": "2.0.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
     "@xyflow/react": "^12.12.1",
+    "playwright-core": "1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

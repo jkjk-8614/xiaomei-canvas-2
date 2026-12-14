@@ -1627,7 +1627,38 @@
   background: var(--c-soft-2);
 }
 
-.prompt-preview-box pre {
+@media (min-width: 1500px) {
+  .am-three-col.prompt-library {
+    grid-template-columns: 300px minmax(0, 1fr) 328px;
+    gap: 16px;
+  }
+}
+
+.prompt-library .prompt-card-item {
+  min-height: 104px;
+  align-content: start;
+  padding: 10px;
+}
+
+.prompt-library .prompt-card-item.selected {
+  background: linear-gradient(105deg, var(--desktop-tint), var(--desktop-panel) 45%);
+  border-color: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-line));
+}
+
+.prompt-preview-box textarea {
+  width: 100%;
+  min-height: 8.5rem;
+  resize: vertical;
+  background: var(--desktop-panel);
+  color: inherit;
+  border: 0;
+  border-top: 1px solid var(--desktop-line);
+  padding: .6rem;
+  font: inherit;
+  line-height: 1.65;
+}
+
+.prompt-parameters {
   margin: 0;
   font-family: inherit;
   font-size: var(--c-font-small);

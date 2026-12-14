@@ -1,4 +1,6 @@
 mod assets;
+mod browser;
+mod web_provider;
 mod canvas_background;
 mod canvas_compression;
 mod canvas_documents;
@@ -9,7 +11,9 @@ mod canvas_nodes;
 mod canvas_perspective;
 mod canvas_poisson;
 mod canvas_vector;
+mod canvas_workflow_zip;
 mod canvases;
+mod project_import;
 mod chat_client;
 mod chat_sessions;
 mod chat_stream;
@@ -24,6 +28,7 @@ mod image_client;
 #[cfg(windows)]
 mod image_notifications;
 mod local_cli;
+mod google_flow;
 mod media_storage;
 mod prompts;
 mod providers;
@@ -50,6 +55,16 @@ fn main_webview_only(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .plugin(tauri::plugin::Builder::<tauri::Wry>::new("main-navigation")
+      .on_navigation(|view, url| view.label() != "main" || browser::main_page(url, view.app_handle().config().build.dev_url.as_ref()))
+      .build())
+    .on_window_event(|window, event| {
+      if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        for (label, child) in window.app_handle().webview_windows() {
+          if label.starts_with("web-provider-") { let _ = child.destroy(); }
+        }
+      }
+    })
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -61,6 +76,7 @@ pub fn run() {
       #[cfg(all(windows, target_arch = "x86_64"))]
       updates::cleanup_installed_package(app.handle());
       let data_dir = app.path().app_data_dir()?;
+      google_flow::init(app.path().resource_dir()?, app.path().app_local_data_dir()?);
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
       let running = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(data_dir.join("canvas-runtime.lock"))?;
@@ -78,13 +94,16 @@ pub fn run() {
       running.lock_shared()?;
       app.manage(running);
       let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone())?;
-      commands::spawn_worker(state.clone());
+      commands::spawn_worker(state.clone(), app.handle().clone());
       app.manage(state);
       app.manage(canvas_nodes::CanvasFusionJobs::default());
       Ok(())
     })
     .invoke_handler(main_webview_only(tauri::generate_handler![
       updates::check_app_update,
+      project_import::scan_classic_projects,
+      project_import::read_classic_canvas,
+      project_import::import_classic_projects,
       media_storage::get_media_storage,
       media_storage::gallery::list_media_storage_images,
       media_storage::gallery::delete_media_storage_images,
@@ -108,7 +127,21 @@ pub fn run() {
       commands::remove_canvas_log,
       commands::discover_provider_models,
       commands::enable_cli_provider,
+      web_provider::web_platforms,
+      web_provider::open_web_platform,
+      web_provider::clear_web_session,
+      web_provider::web_media,
+      web_provider::open_web_extension,
+      web_provider::receive_web_downloads,
+      web_provider::import_web_media,
+      web_provider::send_web_media,
+      google_flow::flow_browser,
+      google_flow::disconnect_flow,
+      google_flow::open_flow_extension_store,
+      commands::get_task,
       commands::detect_cli,
+      local_cli::updates::check_cli_update,
+      local_cli::updates::install_cli_update,
       commands::open_cli_login,
       commands::web_search_key_status,
       commands::save_web_search_key,
@@ -118,6 +151,7 @@ pub fn run() {
       commands::read_canvas_image_preview,
       commands::read_canvas_video_poster,
       commands::save_canvas_clipboard_image,
+      canvas_workflow_zip::read_canvas_workflow_zip,
       canvas_nodes::pick_canvas_files,
       canvas_nodes::save_canvas_files,
       canvas_nodes::open_canvas_file,
@@ -171,6 +205,7 @@ pub fn run() {
       commands::delete_canvas,
       commands::get_canvas_workspace,
       commands::manage_canvas,
+      commands::trash_canvases,
       commands::manage_canvas_folder,
       commands::list_canvas_workflows,
       commands::save_canvas_workflow,

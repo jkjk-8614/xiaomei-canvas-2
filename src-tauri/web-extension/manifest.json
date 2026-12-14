@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "小美画布网页助手",
+  "description": "将 Google Flow、豆包的图片和视频下载分到小美画布专用文件夹。",
+  "version": "0.1.0",
+  "permissions": [
+    "downloads",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "小美画布网页助手"
+  }
+}

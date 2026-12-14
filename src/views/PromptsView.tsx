@@ -13,6 +13,7 @@ import {
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import {
+  hasImportedLibrary,
   importPromptFiles,
   mergePromptTemplates,
   type UnifiedPromptTemplate,
@@ -55,7 +56,12 @@ export function PromptsView() {
   const importInputRef = useRef<HTMLInputElement>(null)
   const lightDismiss = useDialogLightDismiss()
 
-  const allPrompts = useMemo(() => mergePromptTemplates(prompts, 'all'), [prompts])
+  const imported = hasImportedLibrary(prompts)
+  const [standard, setStandard] = useState(false)
+  const allPrompts = useMemo(
+    () => mergePromptTemplates(prompts, standard ? 'system' : 'all'),
+    [prompts, standard],
+  )
 
   useEffect(() => {
     const el = editorRef.current
@@ -72,8 +78,13 @@ export function PromptsView() {
         counts.set(k, (counts.get(k) ?? 0) + 1)
       }
     }
+    if (imported && !standard) {
+      const order = ['视角', '产品', '光影', '买家秀-评论', '电商视觉', '分镜', '角色']
+      const rank = (name: string) => order.includes(name) ? order.indexOf(name) : order.length
+      return [...counts.entries()].sort(([a], [b]) => rank(a) - rank(b))
+    }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
-  }, [allPrompts])
+  }, [allPrompts, imported, standard])
 
   const favCount = useMemo(() => allPrompts.filter((p) => p.favorite).length, [allPrompts])
 
@@ -94,6 +105,7 @@ export function PromptsView() {
       if (!q) return true
       return (
         p.title.toLowerCase().includes(q) ||
+        p.description?.toLowerCase().includes(q) ||
         p.body.toLowerCase().includes(q) ||
         (p.negativeBody ?? '').toLowerCase().includes(q) ||
         (p.category ?? '').toLowerCase().includes(q) ||
@@ -140,6 +152,9 @@ export function PromptsView() {
       ? await updatePromptTemplate(editingId, payload)
       : await createPromptTemplate(payload)
     if (saved) {
+      setStandard(false)
+      setActiveFilter('all')
+      setQuery('')
       setSelectedId(saved.id)
       setEditorOpen(false)
     }
@@ -156,6 +171,7 @@ export function PromptsView() {
         tags: tpl.tags,
       })
       if (saved) {
+        setStandard(false)
         setSelectedId(saved.id)
         pushToast({ title: '已收藏到我的预设', body: saved.title, tone: 'success' })
       }
@@ -177,7 +193,8 @@ export function PromptsView() {
     try {
       const summary = await importPromptFiles(Array.from(files), prompts, createPromptTemplate)
       if (summary.imported.length > 0) {
-        setActiveFilter('custom')
+        setStandard(false)
+        setActiveFilter(imported ? 'all' : 'custom')
         setQuery('')
         setSelectedId(summary.imported[0].id)
         const detail = [
@@ -202,6 +219,8 @@ export function PromptsView() {
         title: tpl.title,
         category: tpl.category ?? '',
         tags: tpl.tags,
+        description: tpl.description,
+        parameters: tpl.parameters,
         positive: tpl.body,
         negative: tpl.negativeBody ?? '',
       },
@@ -229,13 +248,13 @@ export function PromptsView() {
   }
 
   return (
-    <div className="am-three-col">
+    <div className="am-three-col prompt-library">
       {/* 左栏：提示词模板库分类树 */}
       <aside className="card am-sidebar" aria-label="提示词分类">
         <div className="am-sidebar-top">
           <div>
             <h2>提示词模板库</h2>
-            <small>可创建多个提示词模板库</small>
+            <small>按分组浏览和管理提示词</small>
           </div>
           <button type="button" className="am-icon-sq-btn" aria-label="新增提示词模板" title="新增提示词模板" onClick={openCreate}>
             <IconPlus size={14} />
@@ -245,7 +264,19 @@ export function PromptsView() {
         <div className="am-sidebar-scroll">
           <div className="am-tree-section">
             <div className="am-tree-section-title-row">
-              <strong>系统提示词库</strong>
+              {imported ? (
+                <select aria-label="选择提示词库" value={standard ? 'system' : 'all'}
+                  onChange={event => {
+                    setStandard(event.target.value === 'system')
+                    setActiveFilter('all')
+                    setQuery('')
+                    setCheckedIds([])
+                    setManageMode(false)
+                  }}>
+                  <option value="all">系统提示词库</option>
+                  <option value="system">新版内置库</option>
+                </select>
+              ) : <strong>系统提示词库</strong>}
               <span className="am-tree-badge">{allPrompts.length}</span>
             </div>
 
@@ -260,17 +291,19 @@ export function PromptsView() {
               <span className={`am-tree-badge ${activeFilter === 'all' ? 'is-active' : ''}`}>{allPrompts.length}</span>
             </button>
 
-            <button
-              type="button"
-              className={`am-tree-sub-row ${activeFilter === 'custom' ? 'is-active' : ''}`}
-              onClick={() => setActiveFilter('custom')}
-            >
-              <span className="am-tree-row-left">
-                <span className="am-tree-dash" aria-hidden="true">—</span>
-                <span>我的预设</span>
-              </span>
-              <span className={`am-tree-badge ${activeFilter === 'custom' ? 'is-active' : ''}`}>{prompts.length}</span>
-            </button>
+            {!imported && (
+              <button
+                type="button"
+                className={`am-tree-sub-row ${activeFilter === 'custom' ? 'is-active' : ''}`}
+                onClick={() => setActiveFilter('custom')}
+              >
+                <span className="am-tree-row-left">
+                  <span className="am-tree-dash" aria-hidden="true">—</span>
+                  <span>我的预设</span>
+                </span>
+                <span className={`am-tree-badge ${activeFilter === 'custom' ? 'is-active' : ''}`}>{prompts.length}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -309,7 +342,7 @@ export function PromptsView() {
           <div className="am-main-title-block">
             <h2>
               {activeFilter === 'all'
-                ? '系统提示词库'
+                ? (standard ? '新版内置库' : '系统提示词库')
                 : activeFilter === 'custom'
                   ? '我的预设'
                   : activeFilter === 'favorites'
@@ -402,7 +435,7 @@ export function PromptsView() {
                           />
                         )}
                         <strong>{tpl.title}</strong>
-                        <span className="chip">{tpl.builtin ? '内置' : (tpl.category || tpl.tags[0] || '预设')}</span>
+                        <span className="chip">{tpl.category || tpl.tags[0] || '预设'}</span>
                       </div>
                       <button
                         type="button"
@@ -416,6 +449,7 @@ export function PromptsView() {
                         <IconStar size={14} filled={Boolean(tpl.favorite)} />
                       </button>
                     </div>
+                    {tpl.description && <small className="muted">{tpl.description}</small>}
                     <p className="prompt-card-snippet">{tpl.body}</p>
                   </article>
                 )
@@ -471,7 +505,7 @@ export function PromptsView() {
         {selected ? (
           <div className="am-detail-scroll">
             <h3 className="prompt-detail-title">{selected.title}</h3>
-            {selected.tags.length > 0 && (
+            {selected.tags.some(tag => tag !== selected.category) && (
               <div className="am-tag-chips">
                 {selected.tags.map((tag) => (
                   <span key={tag} className="chip">{tag}</span>
@@ -483,17 +517,16 @@ export function PromptsView() {
                 <strong style={{ fontSize: 'var(--c-font-caption)' }}>正向提示词</strong>
                 <small className="muted">{selected.body.length} 字符</small>
               </div>
-              <pre>{selected.body}</pre>
+              <textarea aria-label="正向提示词" readOnly value={selected.body} />
             </div>
             <div className="prompt-preview-box">
               <div className="row between">
                 <strong style={{ fontSize: 'var(--c-font-caption)' }}>负向提示词</strong>
                 <small className="muted">{(selected.negativeBody ?? '').length} 字符</small>
               </div>
-              <pre className={selected.negativeBody ? '' : 'muted'}>
-                {selected.negativeBody?.trim() || '未填写'}
-              </pre>
+              <textarea aria-label="负向提示词" readOnly value={selected.negativeBody} placeholder="未填写" />
             </div>
+            {selected.parameters && <pre className="prompt-parameters">{selected.parameters}</pre>}
             <div className="row" style={{ gap: '0.45rem' }}>
               <button
                 type="button"

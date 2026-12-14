@@ -90,7 +90,10 @@ function isLikelyNonImageModelName(id: string): boolean {
     || CHAT_MODEL_PREFIXES.some(prefix => short.startsWith(prefix))
 }
 
+const FLOW_VIDEO_MODELS = ['Omni 1.2 Flash']
+
 export function isNonImageModelForProvider(provider: Provider, model: string): boolean {
+  if (provider.transport === 'flow' && FLOW_VIDEO_MODELS.includes(model)) return true
   const kind = provider.modelKinds?.[model]
   if (kind === 'image') return false
   if (kind === 'chat' || kind === 'video') return true
@@ -99,6 +102,7 @@ export function isNonImageModelForProvider(provider: Provider, model: string): b
 
 export function imageModelsForProvider(provider: Provider): string[] {
   const cleaned = stripPlaceholderModels(provider.models)
+    .filter(model => provider.transport !== 'flow' || !FLOW_VIDEO_MODELS.includes(model))
   if (!cleaned.length) return []
   const explicitImages = cleaned.filter(model => {
     const kind = provider.modelKinds?.[model]
@@ -140,7 +144,13 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
   return { providers: available, selection: { providerId: provider?.id, model } }
 }
 
+export const FLOW_IMAGE_RATIOS = [
+  '8:1', '1:8', '4:1', '1:4', '21:9', '9:16', '16:9', '2:3',
+  '3:2', '3:4', '4:3', '4:5', '5:4', '1:1',
+] as const
+
 export function videoModelsForProvider(provider: Provider): string[] {
+  if (provider.transport === 'flow') return [...FLOW_VIDEO_MODELS]
   if (isRunwayProvider(provider)) {
     if (!provider.models.length) return ['gen4.5', 'seedance2_5']
   }
@@ -160,7 +170,7 @@ export function canvasVideoProviders(providers: Provider[]) {
 }
 
 export function supportsImageTasks(provider: Provider) {
-  return (provider.transport === 'http' && !isRunwayProvider(provider)) || provider.transport === 'dreamina'
+  return (provider.transport === 'http' && !isRunwayProvider(provider)) || provider.transport === 'dreamina' || provider.transport === 'flow'
 }
 
 export function canvasImageEditProviders(providers: Provider[], { includeDreamina = false } = {}) {
@@ -182,7 +192,7 @@ export function stripPlaceholderModels(models: string[]): string[] {
 }
 
 export function supportsChat(provider: Provider) {
-  return provider.transport !== 'dreamina' && !isRunwayProvider(provider)
+  return provider.transport !== 'dreamina' && provider.transport !== 'flow' && !isRunwayProvider(provider)
 }
 
 export function canvasChatOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {

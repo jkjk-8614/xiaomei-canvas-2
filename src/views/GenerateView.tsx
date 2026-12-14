@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { canvasImageOptions, imageModelsForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
+import { FLOW_IMAGE_RATIOS, canvasImageOptions, imageModelsForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
 import { ImageOutputFormatPicker } from './CanvasPaintControls'
 import { asPickerPromptTemplates } from './promptLibraryData'
 
+const FLOW_RATIOS = new Map<string, string>(FLOW_IMAGE_RATIOS.map(key => {
+  const [w, h] = key.split(':').map(Number)
+  const scale = Math.ceil(1024 / Math.max(w, h))
+  return [`${w * scale}x${h * scale}`, key] as const
+}))
 const SIZE_OPTIONS = ['1024x1024', '1536x1024', '1024x1536', '512x512']
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
@@ -50,6 +55,7 @@ export function GenerateView() {
     const next = providers.find((p) => p.id === providerId)
     patchDraft({
       providerId,
+      ...(next?.transport === 'flow' && !FLOW_RATIOS.has(draft.size) ? { size: '1024x1024' } : {}),
       model: canvasImageOptions(next ? [next] : []).selection.model,
     })
   }
@@ -76,7 +82,7 @@ export function GenerateView() {
     setSubmitting(false)
   }
 
-  const recentTasks = tasks.slice(0, 8)
+  const recentTasks = tasks.filter(t => t.kind !== 'video').slice(0, 8)
 
   useEffect(() => {
     for (const task of recentTasks) {
@@ -195,14 +201,14 @@ export function GenerateView() {
 
             <div className="two-col">
               <label className="field">
-                <span>尺寸</span>
+                <span>{activeProvider?.transport === 'flow' ? '画面比例' : '尺寸'}</span>
                 <select
                   value={draft.size}
                   onChange={(e) => patchDraft({ size: e.target.value })}
                 >
-                  {SIZE_OPTIONS.map((s) => (
+                  {(activeProvider?.transport === 'flow' ? [...FLOW_RATIOS.keys()] : SIZE_OPTIONS).map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {activeProvider?.transport === 'flow' ? FLOW_RATIOS.get(s) : s}
                     </option>
                   ))}
                 </select>

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 19;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE providers (
@@ -326,6 +326,25 @@ fn migrate(conn: &Connection) -> AppResult<()> {
     }
     if version < 17 {
         ensure_column(conn, "video_workbench_jobs", "attempts", "INTEGER NOT NULL DEFAULT 1")?;
+    }
+    if version < 18 {
+        ensure_column(conn, "prompt_templates", "description", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(conn, "prompt_templates", "parameters", "TEXT NOT NULL DEFAULT ''")?;
+    }
+    if version < 19 {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS web_media_results (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            digest TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(provider, digest)
+        );
+        CREATE TABLE IF NOT EXISTS web_download_receipts (
+            provider TEXT NOT NULL,
+            download_id TEXT NOT NULL,
+            PRIMARY KEY(provider, download_id)
+        );")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

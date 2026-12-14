@@ -8,6 +8,7 @@
   --desktop-line: var(--xm-line);
   --desktop-fg: var(--xm-text);
   --desktop-muted: var(--xm-muted);
+  --desktop-icon: var(--desktop-muted);
   --desktop-accent: var(--ui-accent);
   --desktop-tint: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-panel));
   grid-template-columns: var(--nav-width) minmax(0, 1fr);
@@ -79,9 +80,20 @@ html[data-theme='dark'] .shell {
   --desktop-line: #3c434e;
   --desktop-fg: #edf1f6;
   --desktop-muted: #bdc6d2;
+  --desktop-icon: #dce6f2;
   --side-bg: #23282f;
   --side-text: var(--c-muted);
   --desktop-accent: color-mix(in srgb, var(--ui-accent) 46%, white);
+}
+
+html[data-theme='dark'] .sidebar-light :is(.side-icon, .footer-action svg) {
+  opacity: 1;
+}
+html[data-theme='dark'] .sidebar-light :is(.side-item, .footer-action):not(.active, .drawer-active, :disabled, :hover) svg {
+  color: var(--desktop-icon);
+}
+html[data-theme='dark'] .sidebar-light .side-item:not(.active, .drawer-active, :disabled):hover svg {
+  color: var(--desktop-fg);
 }
 
 html:is([data-theme='soft'], [data-theme='paper']) .shell > .sidebar-light {
@@ -246,7 +258,7 @@ html[data-theme='dark'] .research-group { --tone-ink: color-mix(in srgb, var(--t
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--desktop-muted);
+  color: var(--desktop-icon);
   cursor: pointer;
 }
 .research-icon-button:hover:not(:disabled) { background: var(--desktop-neutral); color: var(--desktop-fg); }

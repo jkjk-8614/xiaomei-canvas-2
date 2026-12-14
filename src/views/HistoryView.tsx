@@ -64,7 +64,7 @@ type UnifiedHistoryItem =
   | {
       kind: 'image_task'
       source: 'canvas' | 'comfyui'
-      mediaType: 'image'
+      mediaType: 'image' | 'video'
       id: string
       title: string
       model: string
@@ -321,13 +321,13 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
       items.push({
         kind: 'image_task',
         source: isComfy ? 'comfyui' : 'canvas',
-        mediaType: 'image',
+        mediaType: t.kind === 'video' ? 'video' : 'image',
         id: `task:${t.id}`,
         title: t.prompt || '未命名生图任务',
         model: t.model,
         status: t.status,
         createdAt: t.createdAt,
-        thumbPath: t.resultPaths[0],
+        thumbPath: t.kind === 'video' ? undefined : t.resultPaths[0],
         downloadPaths: [...t.resultPaths, ...(t.svgPaths ?? [])],
         task: t,
       })
@@ -682,7 +682,9 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
               setTab('deepseek')
               return
             }
-            if (item.thumbPath) {
+            if (item.mediaType === 'video' && item.downloadPaths.length) {
+              void api.openCanvasFile(item.downloadPaths[0])
+            } else if (item.thumbPath) {
               openLightboxFor(item, listSource)
             }
           }}
@@ -732,12 +734,14 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             className="history-icon-act"
             title="预览"
             aria-label="预览"
-            disabled={item.kind !== 'chat_session' && !item.thumbPath}
+            disabled={item.kind !== 'chat_session' && !item.thumbPath && !(item.mediaType === 'video' && item.downloadPaths.length)}
             onClick={() => {
               if (item.kind === 'chat_session') {
                 setManageOpen(false)
                 onClose()
                 setTab('deepseek')
+              } else if (item.mediaType === 'video' && item.downloadPaths.length) {
+                void api.openCanvasFile(item.downloadPaths[0])
               } else {
                 openLightboxFor(item, listSource)
               }

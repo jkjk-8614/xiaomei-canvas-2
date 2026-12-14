@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import './App.css'
 import './DesktopLayout.css'
 import { api } from './api'
@@ -175,6 +176,17 @@ export function App() {
     refreshAssets,
     refreshSkills,
   ])
+
+  useEffect(() => {
+    let active = true
+    const off = listen<{ mediaChanged?: boolean }>('web-provider-event', ({ payload }) => {
+      if (active && payload.mediaChanged) void refreshAssets()
+    })
+    return () => {
+      active = false
+      void off.then(unlisten => unlisten(), () => undefined)
+    }
+  }, [refreshAssets])
 
   const hasActiveTasks = tasks.some(
     (t) => t.status === 'queued' || t.status === 'running',

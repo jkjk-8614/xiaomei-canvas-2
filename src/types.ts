@@ -1,14 +1,28 @@
-export type TaskKind = 'text2image' | 'image2image'
+export type TaskKind = 'text2image' | 'image2image' | 'video'
 
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
-export type CliTransport = 'dreamina' | 'codex' | 'antigravity'
+export type CliTransport = 'flow' | 'dreamina' | 'codex' | 'antigravity'
 export type ProviderTransport = 'http' | CliTransport
+
+export type FlowBrowser = 'system' | 'edge' | 'chrome' | 'isolated'
+export interface FlowBrowserSelection {
+  choice: FlowBrowser
+  resolved: Exclude<FlowBrowser, 'system'> | null
+}
+
+export interface CliUpdate {
+  current: string
+  latest: string
+  environment: string
+  available: boolean
+}
 
 export interface CliStatus {
   version: string
   environment: string
   loggedIn: boolean | null
+  extensionInstalled?: boolean
 }
 
 export interface WebSearchResult {
@@ -56,6 +70,7 @@ export type CanvasRegion = { x: number; y: number; width: number; height: number
 export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
 
 export interface TaskParams {
+  video?: { mode: 'frames' | 'ingredients'; ratio: string; duration: number; resolution: string; count: number }
   size?: string
   n?: number
   quality?: 'auto' | 'low' | 'medium' | 'high'
@@ -97,6 +112,8 @@ export interface TaskInput {
 }
 
 export interface PromptTemplate {
+  description?: string
+  parameters?: string
   id: string
   title: string
   body: string
@@ -109,6 +126,8 @@ export interface PromptTemplate {
 }
 
 export interface PromptTemplateInput {
+  description?: string
+  parameters?: string
   title: string
   body: string
   negativeBody?: string
