@@ -289,12 +289,19 @@ jobs:
                   $window.FindFirst($subtree, $condition)
                 }
               }
+              $settings.SetFocus()
+              Start-Sleep -Milliseconds 450
               $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
               $null = Wait-For 'The 6789API recommendations page did not render' {
                 $window = App-Window $app
                 if (-not $window) { return }
                 $labels = @($window.FindAll($subtree, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
                 $text = $labels -join ' '
+                if ($text -match "新建画布" -and $text -notmatch "推荐\s*API") {
+                  Start-Sleep -Seconds 1
+                  $current = $window.FindFirst($subtree, [System.Windows.Automation.PropertyCondition]::new($automation::NameProperty, "API 设置"))
+                  if ($current) { $current.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+                }
                 if (!$script:sampled) { $script:sampled=$true; Write-Host ("Clean UI: " + $text.Substring(0,[Math]::Min(900,$text.Length))) }
                 if ($text -match '推荐\s*API' -and $text -match '6789API' -and $text -match '待配置') {
                   if ($text -match 'comfly|openrouter|Google Gemini') { throw 'Unexpected provider visible in a clean profile' }
@@ -354,102 +361,3 @@ jobs:
           } finally {
             if (-not $next.HasExited) { $null = $next.CloseMainWindow() }
           }
-
-
-  stage:
-    if: github.run_attempt == 1
-    needs: upgrade
-    runs-on: ubuntu-latest
-    timeout-minutes: 22
-    permissions:
-      actions: read
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Stage verified installers on the release draft
-        run: |
-          for attempt in $(seq 1 54); do
-            state=$(gh run view 49191520189 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + "/" + .conclusion')
-            if [ "$state" = 'completed/success' ]; then
-              break
-            fi
-            if [[ "$state" == completed/* ]]; then
-              echo "Package verification failed: $state"
-              exit 1
-            fi
-            sleep 20
-          done
-          gh run download 49191520189 --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
-          python - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          from urllib.parse import urlencode, urlsplit
-          from urllib.request import Request, urlopen
-
-          root = Path("release-assets")
-          repo = os.environ["GITHUB_REPOSITORY"]
-          assert repo == "jkjk-8614/xiaomei-canvas-2"
-          tag, version, display, revision = "v2.08", "2.0.8", "2.08", 11
-          release_id = 480983887
-          api = f"https://api.github.com/repos/{repo}"
-          headers = {
-              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-              "Accept": "application/vnd.github+json",
-              "User-Agent": "xiaomei-release-verification",
-          }
-
-          def call(url, data=None, content_type=None):
-              options = headers if content_type is None else {**headers, "Content-Type": content_type}
-              with urlopen(Request(url, data=data, headers=options), timeout=40) as response:
-                  return json.load(response)
-
-          manifest = json.loads((root / "update.json").read_text(encoding="utf-8"))
-          assert (manifest["schemaVersion"], manifest["version"], manifest["displayVersion"], manifest["buildRevision"]) == (2, version, display, revision)
-          assert manifest["channel"] == "stable" and manifest["notes"] == []
-          packages = {
-              f"xiaomei-canvas-{tag}-Windows-x64.exe": ("win32", "x64", "nsis"),
-              f"xiaomei-canvas-{tag}-macOS-arm64.zip": ("darwin", "arm64", "zip"),
-          }
-          assert set(p.name for p in root.iterdir()) == {*packages, "update.json"}
-          assert len(manifest["releases"]) == 2
-          assert {entry["fileName"] for entry in manifest["releases"]} == set(packages)
-          for entry in manifest["releases"]:
-              name = entry["fileName"]
-              payload = (root / name).read_bytes()
-              assert (entry["platform"], entry["arch"], entry["artifact"]) == packages[name]
-              assert entry["version"] == version and entry["size"] == len(payload)
-              assert entry["sha256"] == hashlib.sha256(payload).hexdigest()
-              assert entry["downloadUrl"] == f"https://github.com/{repo}/releases/download/{tag}/{name}"
-
-          target = call(f"{api}/git/ref/tags/{tag}")
-          assert target["object"]["sha"] == "2997679a82c2be8eb09a2a2d1e6cb9667d124549"
-          release_api = f"{api}/releases/{release_id}"
-          draft = call(release_api)
-          assert draft["draft"] and draft["tag_name"] == tag
-          assert draft["name"] == f"小美画布 {tag}" and not draft["body"]
-          upload_url = draft["upload_url"].partition("{")[0]
-          assert urlsplit(upload_url).netloc == "uploads.github.com"
-          known = {item["name"]: item for item in draft["assets"]}
-          assert set(known) <= {*packages, "update.json"}
-          evidence = {}
-          for path in sorted(root.iterdir()):
-              payload = path.read_bytes()
-              digest = "sha256:" + hashlib.sha256(payload).hexdigest()
-              if path.name in known:
-                  asset = known[path.name]
-              else:
-                  parameters = {"name": path.name}
-                  if path.name in packages:
-                      parameters["label"] = path.name.replace("xiaomei-canvas", "小美画布")
-                  content_type = "application/json" if path.name == "update.json" else "application/octet-stream"
-                  asset = call(f"{upload_url}?{urlencode(parameters)}", payload, content_type)
-              assert asset["name"] == path.name and asset["size"] == len(payload)
-              assert asset["state"] == "uploaded" and asset["digest"] == digest
-              evidence[path.name] = digest
-              print(f"Verified draft asset {path.name} {digest}")
-          final = call(release_api)
-          assert final["draft"] and {asset["name"]: asset["digest"] for asset in final["assets"]} == evidence
-          PY
