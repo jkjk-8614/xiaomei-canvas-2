@@ -16,7 +16,7 @@ use crate::{
     canvas_background::remove_background,
     canvas_layer_psd::{compose, png_bytes, write_layered_psd},
     canvas_nodes::{read_canvas_edit_image, worker},
-    chat_client::ChatRequest,
+    chat_client::{ChatImages, ChatRequest},
     commands::{lock, request_chat, AppState},
     db::now,
     error::{AppError, AppResult},
@@ -51,6 +51,8 @@ pub struct LayerJobSettings {
     analysis: Option<ModelChoice>,
     image: ModelChoice,
     layer_count: Option<u8>,
+    #[serde(default)]
+    stream_layers: bool,
     resolution: Resolution,
     concurrency: u8,
     max_retries: u8,
@@ -108,6 +110,8 @@ pub struct LayerJob {
     id: String,
     settings: LayerJobSettings,
     status: JobStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started_at: Option<i64>,
     updated_at: i64,
     size: Option<[u32; 2]>,
     composite_path: Option<String>,
@@ -218,9 +222,9 @@ fn check_settings(conn: &Connection, settings: &LayerJobSettings) -> AppResult<(
         }
         providers::get(conn, &analysis.provider_id)?;
     } else if !image_client::is_nano_banana_3(&settings.image.model)
-        || settings.layer_count.is_some_and(|n| n > 6)
+        || settings.layer_count.is_some_and(|n| !(3..=6).contains(&n))
     {
-        return Err(invalid("原生分层需要 Nano Banana 3，支持 2–6 层"));
+        return Err(invalid("原生分层需要 Nano Banana 3，支持 3–6 层"));
     }
     let provider = providers::get(conn, &settings.image.provider_id)?;
     if provider.transport != Transport::Http {
@@ -254,6 +258,7 @@ pub async fn start_canvas_layer_job(
             if !Path::new(&source.source_path).is_file() {
                 return Err(invalid("找不到待分层的原图"));
             }
+            let started_at = now();
             let job = LayerJob {
                 draft: None,
                 revision: 0,
@@ -261,7 +266,8 @@ pub async fn start_canvas_layer_job(
                 id: request_id,
                 status: if settings.analysis.is_some() { JobStatus::Analyzing } else { JobStatus::Generating },
                 settings,
-                updated_at: now(),
+                started_at: Some(started_at),
+                updated_at: started_at,
                 size: None,
                 composite_path: None,
                 error: None,
@@ -340,6 +346,7 @@ pub async fn retry_canvas_layer(
             }
             check_settings(&conn, &job.settings)?;
             job.status = JobStatus::Generating;
+            job.started_at = Some(now());
             job.retry_layer = Some(index);
             job.error = None;
             update(&conn, &mut job)?;
@@ -383,9 +390,14 @@ fn run_job(
 ) -> AppResult<()> {
     let dir = directory(state, &job.id);
     let original = dir.join("source.png");
+    let mut native_reference = None;
     if retry.is_none() {
         let image = read_canvas_edit_image(BufReader::new(fs::File::open(&source.source_path)?))?;
         let size = output_size(image.width(), image.height(), job.settings.resolution);
+        // Native generation controls output resolution independently of the reference.
+        if job.settings.analysis.is_none() && image.width().max(image.height()) < size[0].max(size[1]) {
+            native_reference = Some(png_bytes(image.to_rgba8())?);
+        }
         let image = fit(image, size);
         fs::create_dir_all(&dir)?;
         fs::write(&original, png_bytes(image)?)?;
@@ -403,7 +415,10 @@ fn run_job(
     }
     let size = job.size.ok_or_else(|| invalid("分层画布尺寸缺失"))?;
     let original_path = original.to_string_lossy().into_owned();
-    let image = fs::read(&original)?;
+    let image = match native_reference {
+        Some(bytes) => bytes,
+        None => fs::read(&original)?,
+    };
     let (url, key) = {
         let conn = lock(state)?;
         let provider = providers::get(&conn, &job.settings.image.provider_id)?;
@@ -423,6 +438,7 @@ fn run_job(
         };
         let parts = image_client::decompose_canvas_image(
             &url, &key, &settings.image.model, image, settings.layer_count, resolution,
+            settings.stream_layers,
         ).map_err(invalid)?;
         if !running(state, &job.id, job.revision) {
             return Ok(());
@@ -561,7 +577,7 @@ fn chat(
             temperature: None,
             max_tokens: None,
         },
-        None,
+        Some(ChatImages::LayerAnalysis(&state.0.data_dir.join("preview-cache"))),
         std::time::Duration::from_secs(600),
     )
     .map(|response| response.reply)

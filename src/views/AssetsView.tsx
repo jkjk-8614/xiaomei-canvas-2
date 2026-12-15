@@ -172,7 +172,7 @@ function AssetCardGrid({
   onSelect: (asset: Asset) => void
   onToggleCheck: (id: string) => void
   onToggleFavorite: (asset: Asset) => void
-  onPreview: (asset: Asset, thumbUrl?: string) => void
+  onPreview: (asset: Asset) => void
   onDownload: (asset: Asset) => void
   onMove: (asset: Asset) => void
 }) {
@@ -275,8 +275,7 @@ function AssetCardGrid({
                   aria-label={`预览 ${asset.name}`}
                   onClick={(e) => {
                     e.stopPropagation()
-                    onSelect(asset)
-                    onPreview(asset, thumbUrl)
+                    onPreview(asset)
                   }}
                 >
                   <IconImageTool tool="expand" size={12} />
@@ -297,7 +296,13 @@ function AssetCardGrid({
 
               {mediaKind === 'image' ? (
                 thumbUrl ? (
-                  <img src={thumbUrl} alt={asset.name} decoding="async" />
+                  <img
+                    src={thumbUrl}
+                    alt={asset.name}
+                    decoding="async"
+                    title="双击放大预览"
+                    onDoubleClick={() => onPreview(asset)}
+                  />
                 ) : (
                   <span className="am-media-placeholder"><IconImage size={20} /></span>
                 )
@@ -538,7 +543,11 @@ export function AssetsView() {
   const [savingEdit, setSavingEdit] = useState(false)
 
   // 大图预览灯箱（原生 <dialog closedby="any">）
-  const [lightboxAsset, setLightboxAsset] = useState<{ asset: Asset; url: string } | null>(null)
+  const [lightboxAsset, setLightboxAsset] = useState<Asset | null>(null)
+  const [zoomed, setZoomed] = useState(false)
+  const centerZoomedImage = useCallback((image: HTMLImageElement | null) => {
+    image?.scrollIntoView({ block: 'center', inline: 'center' })
+  }, [])
   const [detailPreviewState, setDetailPreviewState] = useState<{
     assetId: string
     preview: Awaited<ReturnType<typeof api.readAssetPreview>> | null
@@ -748,6 +757,7 @@ export function AssetsView() {
   // 读取右侧详情高清预览图（派生 loading，避免在 effect 内同步 setState）
   const detailPreview =
     selected && detailPreviewState?.assetId === selected.id ? detailPreviewState.preview : null
+  const lightboxUrl = lightboxAsset && lightboxAsset.id === selected?.id ? detailPreview?.dataUrl : null
   const detailPreviewLoading = Boolean(
     selected
       && detectMediaKind(selected.path || selected.name) === 'image'
@@ -1170,16 +1180,11 @@ export function AssetsView() {
     }
   }
 
-  async function openAssetLightbox(asset: Asset, knownUrl?: string) {
+  function openAssetLightbox(asset: Asset) {
     if (detectMediaKind(asset.path || asset.name) !== 'image') return
-    let url = knownUrl
-    if (!url) {
-      const full = await api.readAssetPreview(asset.id, false).catch(() => null)
-      url = full?.dataUrl
-    }
-    if (url) {
-      setLightboxAsset({ asset, url })
-    }
+    setSelectedId(asset.id)
+    setZoomed(false)
+    setLightboxAsset(asset)
   }
 
   const checkedAssets = useMemo(
@@ -2015,7 +2020,7 @@ export function AssetsView() {
                   setCheckedIds((curr) => (curr.includes(id) ? curr.filter((x) => x !== id) : [...curr, id]))
                 }
                 onToggleFavorite={(asset) => void toggleFavorite(asset)}
-                onPreview={(asset, thumb) => void openAssetLightbox(asset, thumb)}
+                onPreview={openAssetLightbox}
                 onDownload={(asset) => void api.saveCanvasFiles([asset.path])}
                 onMove={(asset) => openEditDialog(asset, 'move')}
               />
@@ -2122,13 +2127,14 @@ export function AssetsView() {
                 {selectedKind === 'image' ? (
                   detailPreview?.dataUrl ? (
                     <>
-                      <img src={detailPreview.dataUrl} alt={selected.name} />
+                      <img src={detailPreview.dataUrl} alt={selected.name} title="双击放大预览"
+                        onDoubleClick={() => openAssetLightbox(selected)} />
                       <button
                         type="button"
                         className="am-detail-zoom-btn"
                         title="点击放大预览"
                         aria-label="点击放大预览"
-                        onClick={() => void openAssetLightbox(selected, detailPreview.dataUrl)}
+                        onClick={() => openAssetLightbox(selected)}
                       >
                         <IconImageTool tool="expand" size={14} />
                       </button>
@@ -2423,23 +2429,28 @@ export function AssetsView() {
       <dialog
         ref={lightboxDialog}
         className="am-lightbox-dialog"
-        aria-label={lightboxAsset ? `预览 ${lightboxAsset.asset.name}` : '大图预览'}
+        aria-label={lightboxAsset ? `预览 ${lightboxAsset.name}` : '大图预览'}
         {...({ closedby: 'any' } as Record<string, string>)}
         onClose={() => setLightboxAsset(null)}
         onPointerDown={lightboxDismiss.onPointerDown}
         onPointerUp={lightboxDismiss.onPointerUp}
       >
         {lightboxAsset && (
-          <div className="am-lightbox-stage">
+          <div className="am-lightbox-stage am-asset-preview"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) lightboxDialog.current?.close()
+            }}>
             <div className="am-lightbox-top-actions">
               <button
                 type="button"
                 className="am-lightbox-copy-btn"
+                disabled={!lightboxUrl}
                 onClick={async () => {
-                  const ok = await copyImageDataUrlToClipboard(lightboxAsset.url)
+                  if (!lightboxUrl) return
+                  const ok = await copyImageDataUrlToClipboard(lightboxUrl)
                   pushToast({
                     title: ok ? '已复制图片到剪贴板' : '复制图片失败',
-                    body: ok ? lightboxAsset.asset.name : '当前环境不支持图片剪贴板写入',
+                    body: ok ? lightboxAsset.name : '当前环境不支持图片剪贴板写入',
                     tone: ok ? 'success' : 'error',
                   })
                 }}
@@ -2455,7 +2466,18 @@ export function AssetsView() {
                 <IconX size={16} />
               </button>
             </div>
-            <img src={lightboxAsset.url} alt={lightboxAsset.asset.name} className="am-lightbox-img" />
+            {lightboxUrl ? (
+              <img
+                src={lightboxUrl}
+                alt={lightboxAsset.name}
+                className={zoomed ? 'am-lightbox-img is-zoomed' : 'am-lightbox-img'}
+                title={zoomed ? '双击恢复' : '双击放大'}
+                onDoubleClick={() => setZoomed(!zoomed)}
+                ref={zoomed ? centerZoomedImage : undefined}
+              />
+            ) : (
+              <span role="status">{detailPreviewLoading ? '正在加载预览…' : '无法预览此图片'}</span>
+            )}
           </div>
         )}
       </dialog>

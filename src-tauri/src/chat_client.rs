@@ -261,13 +261,28 @@ pub fn complete_with_options(
 pub(crate) enum ChatImages<'a> {
     Preview(&'a Path),
     Reverse(&'a Path),
+    LayerAnalysis(&'a Path),
+}
+
+fn stream_analysis(base_url: &str, images: Option<ChatImages<'_>>) -> bool {
+    matches!(images, Some(ChatImages::Reverse(_) | ChatImages::LayerAnalysis(_)))
+        && crate::image_client::is_6789_api(base_url)
 }
 
 fn reverse_image_url(path: &str, cache: &Path, count: usize) -> Result<String, String> {
     // 按整次请求分摊约 2 MiB 的 Base64 预算，保留能满足预算的最大预览。
     let budget = 2 * 1024 * 1024 / count.max(1);
+    preview_image_url(path, cache, &[2048, 1536, 1024, 768, 512], budget)
+}
+
+fn layer_plan_image_url(path: &str, cache: &Path) -> Result<String, String> {
+    // Only the initial layout analysis needs a compact preview on 6789API.
+    preview_image_url(path, cache, &[1024, 768, 512], 512 * 1024)
+}
+
+fn preview_image_url(path: &str, cache: &Path, edges: &[u32], budget: usize) -> Result<String, String> {
     let mut smallest: Option<String> = None;
-    for edge in [2048, 1536, 1024, 768, 512] {
+    for &edge in edges {
         let Ok(preview) = crate::assets::canvas_preview(Path::new(path), cache, edge) else {
             break;
         };
@@ -296,6 +311,7 @@ pub(crate) fn complete_with_timeout(
     if input.model.trim().is_empty() {
         return Err("请选择对话模型".into());
     }
+    let stream = stream_analysis(base_url, images);
     let mut data_urls = Vec::with_capacity(input.image_paths.len());
     for p in &input.image_paths {
         let trimmed = p.trim();
@@ -304,6 +320,11 @@ pub(crate) fn complete_with_timeout(
                 Some(ChatImages::Reverse(cache)) => {
                     reverse_image_url(trimmed, cache, input.image_paths.len())?
                 }
+                // Keep the original alpha channel for two-image layer checks.
+                Some(ChatImages::LayerAnalysis(cache)) if stream && input.image_paths.len() == 1 => {
+                    layer_plan_image_url(trimmed, cache)?
+                }
+                Some(ChatImages::LayerAnalysis(_)) => file_to_data_url(trimmed)?,
                 Some(ChatImages::Preview(cache_dir)) => canvas_chat_image_data_url(trimmed, cache_dir)?,
                 None => file_to_data_url(trimmed)?,
             };
@@ -316,8 +337,6 @@ pub(crate) fn complete_with_timeout(
         &input.user_prompt,
         &data_urls,
     );
-    let stream = matches!(images, Some(ChatImages::Reverse(_)))
-        && crate::image_client::is_6789_api(base_url);
     let mut payload = serde_json::json!({
         "model": input.model.trim(),
         "messages": messages,
@@ -416,6 +435,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn layer_analysis_streams_only_for_6789() {
+        let images = Some(ChatImages::LayerAnalysis(Path::new("cache")));
+        assert!(stream_analysis("https://www.6789api.top/v1", images));
+        assert!(stream_analysis("https://6789api.top", images));
+        assert!(!stream_analysis("https://other.example/v1", images));
+        assert!(!stream_analysis("https://6789api.top", None));
+    }
+
+    #[test]
     fn slow_chat_reports_timeout_without_endpoint() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -458,6 +486,22 @@ mod tests {
             let error = read_completion_body(body.as_bytes()).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn layer_plan_limits_pixels_even_for_small_files() {
+        let root = std::env::temp_dir().join(format!("xm-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("poster.png");
+        image::RgbImage::new(1500, 2048).save(&path).unwrap();
+        let file = path.to_str().unwrap();
+        let url = layer_plan_image_url(file, &root).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(url.split_once(',').unwrap().1).unwrap();
+        assert_eq!(image::load_from_memory(&bytes).unwrap().into_rgb8().dimensions(), (750, 1024));
+        assert_eq!(image::image_dimensions(&path).unwrap(), (1500, 2048));
+        assert_eq!(reverse_image_url(file, &root, 1).unwrap(), file_to_data_url(file).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

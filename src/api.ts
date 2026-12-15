@@ -211,12 +211,14 @@ export const layerMedia = (p: LayerPlane) => p.versions[p.version]
 export type StudioAction = 'jpg' | 'replace' | 'extract' | 'draft' | 'publish' | 'merge' | 'split' | 'import' | 'edit' | 'upscale' | 'enhance'
   | 'png' | 'single' | 'psd' | 'photoshop' | 'zip' | 'rasterize_text' | 'extract_canvas'
 export type CanvasLayerSettings = {
+  streamLayers?: boolean
   preserve?: boolean
   analysis: CanvasLayerModel | null; image: CanvasLayerModel; layerCount: number | null
   resolution: CanvasLayerResolution; concurrency: number; maxRetries: number
 }
 export type CanvasLayerSource = { canvasId: string; sourceNodeId: string; sourcePath: string }
 export type CanvasLayerJob = {
+  startedAt?: number
   id: string; settings: CanvasLayerSettings; status: 'analyzing' | 'generating' | 'complete' | 'partial' | 'failed' | 'interrupted'
   updatedAt: number; size?: [number, number] | null; compositePath?: string | null; error?: string | null
   retryLayer?: number
@@ -289,7 +291,6 @@ export interface MediaStorageConfig {
 }
 
 export interface MediaStorageSettings {
-  temporaryReady: boolean
   provider: MediaStorageProvider
   autoUpload: boolean
   profiles: Partial<Record<MediaStorageProvider, { config: MediaStorageConfig; hasCredentials: boolean }>>
@@ -349,9 +350,9 @@ export const api = {
   saveMediaStorage: (input: MediaStorageInput) => call<MediaStorageSettings>('save_media_storage', { input }),
   testMediaStorage: (input: MediaStorageInput) => call<string>('test_media_storage', { input }),
   uploadCanvasAssets: (paths: string[]) => call<void>('upload_canvas_assets', { paths }),
-  checkAppUpdate: (onProgress: (percent: number) => void) =>
+  checkAppUpdate: (onProgress: (sample: [percent: number, bytes: number] | null) => void) =>
     call<{ currentVersion: string; updateAvailable: boolean }>('check_app_update', {
-      progress: new Channel<number>(onProgress),
+      progress: new Channel<[number, number] | null>(onProgress),
     }),
   listProviders: () => call<Provider[]>('list_providers'),
   createProvider: (input: ProviderInput) => call<Provider>('create_provider', { input }),

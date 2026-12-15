@@ -216,6 +216,84 @@ function buildCalendarMonths(items: UnifiedHistoryItem[]): CalendarMonthData[] {
   })
 }
 
+function HistoryMedia({ item, selecting, checked, onActivate }: {
+  item: UnifiedHistoryItem
+  selecting: boolean
+  checked: boolean
+  onActivate: () => void
+}) {
+  const path = item.thumbPath
+  const preview = useWorkbench(s => path && s.canvasPreviewCache[path]?.url)
+  const original = useWorkbench(s => path && s.imageCache[path])
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [useOriginal, setUseOriginal] = useState(false)
+  const url = useOriginal ? original : preview || original
+  const failed = failedUrl === (url || '')
+
+  useEffect(() => {
+    if (!path || url || failed) return
+    let active = true
+    const store = useWorkbench.getState()
+    const load = useOriginal ? store.ensureImageUrl : store.ensureCanvasPreview
+    void load(path).then(() => {
+      const state = useWorkbench.getState()
+      if (active && !state.imageCache[path] && (useOriginal || !state.canvasPreviewCache[path])) {
+        setFailedUrl('')
+      }
+    })
+    return () => { active = false }
+  }, [path, url, useOriginal, failed])
+
+  const error = item.kind === 'image_task' ? item.task.error : item.kind === 'video_job' ? item.job.error : null
+  const status = item.status === 'succeeded' ? '' : STATUS_LABEL[item.status]
+  const canRetryPreview = failed && item.mediaType === 'image'
+  return (
+    <button
+      type="button"
+      className="history-visual-media"
+      title={canRetryPreview ? '重新读取本地图片' : error || undefined}
+      onClick={(e) => {
+        if (selecting) e.stopPropagation()
+        if (!selecting && canRetryPreview) {
+          setFailedUrl(null)
+          return
+        }
+        onActivate()
+      }}
+    >
+      {selecting && (
+        <span className={`hm-check-circle ${checked ? 'is-checked' : ''}`} aria-hidden="true">
+          {checked && <IconCheck size={11} />}
+        </span>
+      )}
+      <span className={`history-source-tag ${selecting ? 'is-shifted' : ''}`}>
+        {sourceLabel(item.source)}
+      </span>
+      {url && !failed ? (
+        <img src={url} alt="" decoding="async" onError={() => {
+          if (!useOriginal && url !== original) setUseOriginal(true)
+          else setFailedUrl(url)
+        }} />
+      ) : item.kind === 'chat_session' ? (
+        <IconChat size={26} />
+      ) : item.mediaType === 'video' && item.downloadPaths.length ? (
+        <IconFilm size={26} />
+      ) : (
+        <span className="history-media-state">
+          {failed ? '预览加载失败' : status || (path ? '加载中…' : '暂无生成结果')}
+          {canRetryPreview && !selecting && <small>点击重新加载</small>}
+          {!path && error && <small>{error}</small>}
+        </span>
+      )}
+      {url && !failed && item.mediaType === 'image' && (
+        <span className="history-drag-hint" title="拖到画布保留原图；拖到外部自动压缩">
+          拖到画布 · 拖出自动压缩
+        </span>
+      )}
+    </button>
+  )
+}
+
 export function HistoryView({ onClose }: { onClose: () => void }) {
   const {
     tasks,
@@ -223,7 +301,6 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     imageCache,
     canvasPreviewCache,
     ensureImageUrl,
-    ensureCanvasPreview,
     refreshTasks,
     reuseTaskToDraft,
     retryTask,
@@ -470,16 +547,6 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     return [...map.entries()]
   }, [manageVisible, manageLimit])
 
-  // 预热缩略图缓存
-  useEffect(() => {
-    const targetList = manageOpen ? manageVisible.slice(0, manageLimit) : drawerVisible.slice(0, limit)
-    for (const item of targetList) {
-      if (item.kind !== 'chat_session' && item.thumbPath) {
-        void ensureCanvasPreview(item.thumbPath)
-      }
-    }
-  }, [manageOpen, manageVisible, manageLimit, drawerVisible, limit, ensureCanvasPreview])
-
   async function refreshAll() {
     await refreshTasks()
     const [vJobs, sessions, ws] = await Promise.all([
@@ -648,10 +715,6 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     isManageView: boolean,
     index: number,
   ) {
-    const thumbUrl =
-      item.kind !== 'chat_session' && item.thumbPath
-        ? (canvasPreviewCache[item.thumbPath]?.url ?? imageCache[item.thumbPath])
-        : undefined
     const checked = selectedIds.includes(item.id)
     const isBookmarked = bookmarkedIds.includes(item.id)
     const isRated = ratedIds.includes(item.id)
@@ -667,12 +730,13 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           }
         }}
       >
-        <button
-          type="button"
-          className="history-visual-media"
-          onClick={(e) => {
+        <HistoryMedia
+          key={item.thumbPath}
+          item={item}
+          selecting={isManageView && selectMode}
+          checked={checked}
+          onActivate={() => {
             if (isManageView && selectMode) {
-              e.stopPropagation()
               toggleSelect(item.id)
               return
             }
@@ -688,39 +752,14 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
               openLightboxFor(item, listSource)
             }
           }}
-        >
-          {isManageView && selectMode && (
-            <span className={`hm-check-circle ${checked ? 'is-checked' : ''}`} aria-hidden="true">
-              {checked && <IconCheck size={11} />}
-            </span>
-          )}
-          <span
-            className={`history-source-tag ${isManageView && selectMode ? 'is-shifted' : ''}`}
-          >
-            {sourceLabel(item.source)}
-          </span>
-          {thumbUrl ? (
-            <img src={thumbUrl} alt="" decoding="async" />
-          ) : item.kind === 'chat_session' ? (
-            <IconChat size={26} />
-          ) : item.kind === 'video_job' ? (
-            <IconFilm size={26} />
-          ) : (
-            <IconImage size={26} />
-          )}
-          {item.kind !== 'chat_session' && (
-            <span className="history-drag-hint" title="拖到画布保留原图；拖到外部自动压缩">
-              拖到画布 · 拖出自动压缩
-            </span>
-          )}
-        </button>
+        />
 
         <p className="history-visual-title" title={item.title}>
           {item.title}
         </p>
         <div className="history-visual-meta">
           {formatShortTime(item.createdAt)} · {item.model}
-          {item.status !== 'succeeded' ? ` · ${STATUS_LABEL[item.status]}` : ''}
+          {item.thumbPath && item.status !== 'succeeded' ? ` · ${STATUS_LABEL[item.status]}` : ''}
         </div>
 
         <div
@@ -1309,7 +1348,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 </section>
               )}
 
-              {manageVisible.length === 0 ? (
+              {!manageOpen ? null : manageVisible.length === 0 ? (
                 <div className="nx-desktop-empty">
                   <IconClock size={28} />
                   <span>当前筛选条件下暂无历史记录</span>

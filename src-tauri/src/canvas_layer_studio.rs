@@ -727,6 +727,7 @@ pub async fn canvas_layer_example(
             id: id.clone(),
             settings,
             status: JobStatus::Complete,
+            started_at: None,
             updated_at: now(),
             size: Some(size),
             composite_path: Some(path.clone()),

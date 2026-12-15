@@ -21,7 +21,7 @@ export interface PaintProgressState {
   taskId?: string
 }
 
-function formatElapsedLabel(seconds: number): string {
+export function formatElapsedLabel(seconds: number): string {
   if (seconds < 60) return `${seconds}s`
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor(seconds / 60) % 60

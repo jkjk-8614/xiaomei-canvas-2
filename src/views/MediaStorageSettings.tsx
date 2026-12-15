@@ -153,14 +153,10 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
         <fieldset className="media-storage-fields" disabled={Boolean(busy)}>
           <legend>{provider.label} 配置</legend>
           {temporary ? (
-            <label className="field" htmlFor="media-storage-origin">
-              <span>6789 已授权的应用来源（Origin）</span>
-              <input id="media-storage-origin" name="endpoint" type="url" required
-                value={draft.endpoint} placeholder={provider.endpoint} spellCheck={false}
-                onChange={event => update('endpoint', event.target.value)} />
-              <small className="muted">请向 6789 确认小美画布获准使用的 HTTPS 地址，不含路径和末尾斜杠。</small>
+            <div className="field">
+              <small className="muted">小美画布已内置应用来源，无需个人域名。首次使用请先测试上传，确认服务方已开通权限。</small>
               <small className="muted">支持 PNG、JPEG、WebP，每张最多 25 MiB。链接通常有效 72 小时，任何持链接者都能查看原图和可能保留的位置信息。请勿上传隐私图片。</small>
-            </label>
+            </div>
           ) : (
           <div className="media-storage-grid">
             {!cloudinary && (

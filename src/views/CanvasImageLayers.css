@@ -226,6 +226,17 @@
   font-size: 0.78rem;
 }
 
+.ls-setup-field .ls-recovery-settings {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+
 .ls-setup-error {
   padding: 8px 10px;
   border: 1px solid rgba(248, 113, 113, 0.36);

@@ -93,7 +93,7 @@ pub fn run() {
       }
       running.lock_shared()?;
       app.manage(running);
-      let state = commands::AppState::new(conn, data_dir.join("outputs"), data_dir.clone())?;
+      let state = commands::AppState::from_installation(conn, data_dir.clone())?;
       commands::spawn_worker(state.clone(), app.handle().clone());
       app.manage(state);
       app.manage(canvas_nodes::CanvasFusionJobs::default());

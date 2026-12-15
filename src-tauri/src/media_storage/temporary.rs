@@ -1,5 +1,6 @@
 use super::*;
 
+const APP: &str = "https://xiaomei.6789image.cfd";
 const SERVICE: &str = "https://comfy.6789image.cfd";
 const ROUTE: &str = "/api/temp-media";
 const LIMIT: u64 = 25 * 1024 * 1024;
@@ -10,27 +11,14 @@ impl MediaUploader {
     }
 }
 
-pub(super) fn validate_origin(origin: &str) -> AppResult<()> {
-    let url = https_url(origin, " 应用来源")?;
-    if origin == SERVICE || url.origin().ascii_serialization() != origin {
-        return Err(invalid("请填写 6789 已授权的应用来源，不含路径或末尾斜杠"));
-    }
-    Ok(())
-}
-
-pub(super) fn upload_path(
-    client: &Client,
-    origin: &str,
-    path: &Path,
-    mime: &str,
-) -> AppResult<String> {
+pub(super) fn upload_path(client: &Client, path: &Path, mime: &str) -> AppResult<String> {
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err(invalid("请选择图片文件"));
     }
     let mut bytes = Vec::new();
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    Ok(upload(client, origin, mime, bytes)?.to_string())
+    Ok(upload(client, mime, bytes)?.to_string())
 }
 
 fn extension(mime: &str, bytes: &[u8]) -> AppResult<&'static str> {
@@ -55,7 +43,7 @@ struct Receipt {
     expires: Option<String>,
 }
 
-fn direct_url(receipt: Receipt, origin: &str, ext: &str) -> AppResult<Url> {
+fn direct_url(receipt: Receipt, ext: &str) -> AppResult<Url> {
     if receipt
         .expires
         .as_deref()
@@ -65,7 +53,7 @@ fn direct_url(receipt: Receipt, origin: &str, ext: &str) -> AppResult<Url> {
         return Err(invalid("6789 返回的图片链接已过期"));
     }
     // 部分响应使用应用域名。只提取文件名，始终在固定服务域名上验证。
-    let name = [SERVICE, origin]
+    let name = [SERVICE, APP]
         .into_iter()
         .find_map(|host| receipt.url.strip_prefix(&format!("{host}{ROUTE}/")))
         .and_then(|name| name.strip_suffix(&format!(".{ext}")))
@@ -79,20 +67,27 @@ fn direct_url(receipt: Receipt, origin: &str, ext: &str) -> AppResult<Url> {
     Url::parse(&format!("{SERVICE}{ROUTE}/{name}.{ext}")).map_err(|_| invalid("临时图片地址无效"))
 }
 
-pub(super) fn upload(client: &Client, origin: &str, mime: &str, bytes: Vec<u8>) -> AppResult<Url> {
-    validate_origin(origin)?;
-    let ext = extension(mime, &bytes)?;
-    let response = client
+fn upload_request(
+    client: &Client,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> reqwest::blocking::RequestBuilder {
+    client
         .post(format!("{SERVICE}{ROUTE}"))
-        .header("Origin", origin)
+        .header("Origin", APP)
         .header("Content-Type", mime)
         .body(bytes)
+}
+
+pub(super) fn upload(client: &Client, mime: &str, bytes: Vec<u8>) -> AppResult<Url> {
+    let ext = extension(mime, &bytes)?;
+    let response = upload_request(client, mime, bytes)
         .send()
         .map_err(|_| invalid("无法确认 6789 上传结果，请检查网络和应用授权"))?;
     if !response.status().is_success() {
         let code = response.status().as_u16();
         let reason = match code {
-            401 | 403 => "请联系 6789 确认应用来源已获授权",
+            401 | 403 => "请联系 6789 确认小美画布已加入白名单，或切换到自有公网",
             413 => "图片超过服务端大小限制",
             415 => "图片格式或内容不受支持",
             429 => "上传频率过高，请稍后再试",
@@ -103,7 +98,7 @@ pub(super) fn upload(client: &Client, origin: &str, mime: &str, bytes: Vec<u8>) 
     }
     let receipt = serde_json::from_reader(response.take(65536))
         .map_err(|_| invalid("6789 未返回有效的图片信息"))?;
-    let url = direct_url(receipt, origin, ext)?;
+    let url = direct_url(receipt, ext)?;
     let check = client
         .head(url.clone())
         .header("Cache-Control", "no-store")
@@ -124,20 +119,20 @@ pub(super) fn upload(client: &Client, origin: &str, mime: &str, bytes: Vec<u8>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const APP: &str = "https://app.example.org:8443";
 
     #[test]
-    fn origin_must_be_canonical_and_distinct() {
-        validate_origin(APP).unwrap();
-        for bad in [
-            "",
-            SERVICE,
-            "http://app.example.org",
-            "https://app.example.org/",
-            "https://a@b.org",
-        ] {
-            assert!(validate_origin(bad).is_err());
-        }
+    fn desktop_request_uses_builtin_origin_and_raw_body() {
+        let request = upload_request(&Client::new(), "image/png", vec![1, 2, 3])
+            .build()
+            .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(
+            request.url().as_str(),
+            "https://comfy.6789image.cfd/api/temp-media"
+        );
+        assert_eq!(request.headers()["Origin"], "https://xiaomei.6789image.cfd");
+        assert_eq!(request.headers()["Content-Type"], "image/png");
+        assert_eq!(request.body().unwrap().as_bytes().unwrap(), &[1, 2, 3]);
     }
 
     #[test]
@@ -152,7 +147,7 @@ mod tests {
     #[test]
     fn accepts_only_service_paths_and_live_links() {
         let path = format!("{ROUTE}/{}.jpg", "a".repeat(48));
-        let parse = |url, expires| direct_url(Receipt { url, expires }, APP, "jpg");
+        let parse = |url, expires| direct_url(Receipt { url, expires }, "jpg");
         for host in [APP, SERVICE] {
             assert_eq!(
                 parse(format!("{host}{path}"), None).unwrap().as_str(),

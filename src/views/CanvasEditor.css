@@ -2062,17 +2062,14 @@ html[data-theme='dark'] .canvas-kind-product_retouch button.primary:hover:not(:d
   color: var(--desktop-fg); background: var(--desktop-panel); box-shadow: 0 14px 36px rgb(19 27 37 / 14%);
 }
 .canvas-image-settings:is([open], :popover-open) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.canvas-image-settings :is(button, summary) {
+.canvas-image-settings button {
   display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; min-height: 34px;
   padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--desktop-muted);
   font-size: 13px; white-space: nowrap; cursor: pointer;
 }
-.canvas-image-settings :is(button, summary):hover { background: var(--desktop-neutral); color: var(--desktop-fg); }
-.canvas-image-settings :is(button, summary):focus-visible { outline: 2px solid var(--desktop-accent); outline-offset: -2px; }
+.canvas-image-settings button:hover { background: var(--desktop-neutral); color: var(--desktop-fg); }
+.canvas-image-settings button:focus-visible { outline: 2px solid var(--desktop-accent); outline-offset: -2px; }
 .canvas-image-settings button:disabled { opacity: .45; cursor: default; }
-.canvas-image-settings details { display: contents; }
-.canvas-image-settings details[open] { display: block; grid-column: 1 / -1; }
-.canvas-image-settings details label { display: grid; font-size: 12px; margin: 5px 8px 0; }
 @supports (position-area: block-end) {
   .canvas-image-settings:popover-open {
     inset: auto; margin: 5px 0; position-area: block-end span-inline-start; justify-self: end;

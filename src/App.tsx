@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import './App.css'
 import './DesktopLayout.css'
 import { api } from './api'
+import { trackUpdateDownload } from './updateDownload'
 import { useWorkbench, type NavTab } from './store'
 import {
   IconBag,
@@ -141,10 +142,9 @@ export function App() {
 
   async function checkAppUpdate() {
     setUpdateStatus('正在检查更新…')
+    const tracker = trackUpdateDownload(setUpdateStatus)
     try {
-      const result = await api.checkAppUpdate((percent) => {
-        setUpdateStatus(percent === 100 ? '正在安装更新…' : `正在下载更新 ${percent}%`)
-      })
+      const result = await api.checkAppUpdate(tracker.progress)
       if (!result.updateAvailable) {
         pushToast({
           title: '暂无更新',
@@ -159,6 +159,7 @@ export function App() {
         tone: 'error',
       })
     } finally {
+      tracker.stop()
       setUpdateStatus(null)
     }
   }

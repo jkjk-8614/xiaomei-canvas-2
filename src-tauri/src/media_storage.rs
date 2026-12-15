@@ -90,7 +90,6 @@ struct ProfileView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
-    temporary_ready: bool,
     provider: Provider,
     auto_upload: bool,
     profiles: BTreeMap<Provider, ProfileView>,
@@ -99,7 +98,6 @@ pub struct SettingsView {
 impl From<Settings> for SettingsView {
     fn from(settings: Settings) -> Self {
         Self {
-            temporary_ready: temporary_origin(&settings).is_ok(),
             provider: settings.provider,
             auto_upload: settings.auto_upload,
             profiles: settings
@@ -281,15 +279,6 @@ pub enum VideoSource {
     PublicUrl,
 }
 
-fn temporary_origin(settings: &Settings) -> AppResult<&str> {
-    let origin = option_env!("XIAOMEI_6789_ORIGIN")
-        .filter(|value| !value.is_empty())
-        .or_else(|| settings.profiles.get(&Provider::Temp6789).map(|p| p.config.endpoint.as_str()))
-        .ok_or_else(|| invalid("此版本尚未配置 6789 应用授权，请联系软件提供方或切换参考图方式"))?;
-    temporary::validate_origin(origin)?;
-    Ok(origin)
-}
-
 fn public_base(prefix: &str) -> AppResult<Url> {
     Url::parse(prefix.trim()).ok().filter(|url| {
         matches!(url.scheme(), "http" | "https") && url.has_host()
@@ -313,11 +302,9 @@ pub(crate) fn video_uploader(
             Ok(None)
         }
         VideoSource::Temp6789 => {
-            let conn = lock(state)?;
-            let settings = read_settings(&conn)?;
             let config = StorageConfig {
                 provider: Provider::Temp6789,
-                endpoint: temporary_origin(&settings)?.to_owned(),
+                endpoint: String::new(),
                 bucket: String::new(),
                 public_base_url: String::new(),
                 api_folder: String::new(),
@@ -407,7 +394,7 @@ impl StorageConfig {
     fn normalized(mut self) -> AppResult<Self> {
         self.endpoint = self.endpoint.trim().to_owned();
         if self.provider == Provider::Temp6789 {
-            temporary::validate_origin(&self.endpoint)?;
+            self.endpoint.clear();
             return Ok(self);
         }
         self.bucket = self.bucket.trim().to_owned();
@@ -551,7 +538,7 @@ impl MediaUploader {
 
     pub(crate) fn upload_file(&self, path: &Path, mime: &str, asset: bool) -> AppResult<String> {
         if self.config.provider == Provider::Temp6789 {
-            return temporary::upload_path(&self.client, &self.config.endpoint, path, mime);
+            return temporary::upload_path(&self.client, path, mime);
         }
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_UPLOAD_SIZE {
@@ -592,7 +579,7 @@ impl MediaUploader {
     fn upload(&self, key: &str, mime: &str, bytes: Vec<u8>) -> AppResult<Url> {
         let now = Utc::now();
         let response = match self.config.provider {
-            Provider::Temp6789 => return temporary::upload(&self.client, &self.config.endpoint, mime, bytes),
+            Provider::Temp6789 => return temporary::upload(&self.client, mime, bytes),
             Provider::R2 => {
                 let host = https_url(&self.config.endpoint, "上传端点")?;
                 let uri = format!("/{}/{}", self.config.bucket, encode_key(key));

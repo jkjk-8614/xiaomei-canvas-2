@@ -14,6 +14,7 @@ import { LayerStudio, LayerWorkspace } from './LayerStudio'
 import { NodeImage, NodePorts } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
 import { pickDefaultImageModel } from './canvasPaintParams'
+import { formatElapsedLabel } from './paintProgressState'
 import './CanvasImageLayers.css'
 
 const statusLabels: Record<CanvasLayerJob['status'], string> = {
@@ -26,6 +27,33 @@ const statusLabels: Record<CanvasLayerJob['status'], string> = {
 }
 
 const isJobActive = (job?: CanvasLayerJob) => job?.status === 'analyzing' || job?.status === 'generating'
+
+function LayerElapsed({ job }: { job: CanvasLayerJob }) {
+  const [start] = useState(job.startedAt ?? job.updatedAt)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const elapsed = Math.max(0, Math.floor(now / 1000) - start)
+  return <span role="timer" style={{ fontVariantNumeric: 'tabular-nums' }}> · 已用 {formatElapsedLabel(elapsed)}</span>
+}
+
+function layerError(job?: CanvasLayerJob) {
+  if (job && !job.settings.analysis && job.error) {
+    const gateway = job.error.match(/接口返回 (524|504)\b/)
+    const warning = '请先查看平台任务记录，避免重复扣费。'
+    if (gateway) return `平台网关超时（${gateway[1]}），任务可能仍在处理。${warning}`
+    if (/发送生图请求|读取图片服务响应/.test(job.error) && /检查网络后重试|超时，请稍后重试/.test(job.error)) {
+      return `未收到完整分层结果，无法确认平台是否已处理。${warning}`
+    }
+  }
+  if (job?.settings.analysis && !job.size && job.error?.includes('FIRST_EVENT_TIMEOUT')) {
+    const wait = job.error.includes('for 1m0s') ? '在 60 秒内' : '在时限内'
+    return `平台${wait}未收到 ${job.settings.analysis.model} 的首次响应（504）。尚未开始生图，请换用更快的高级分析模型或稍后重试。`
+  }
+  return job?.error
+}
 const emptyModel: CanvasLayerModel = { providerId: '', model: '' }
 const modelKey = (model: CanvasLayerModel | null) => JSON.stringify([model?.providerId, model?.model])
 const modelOptions = (provider: Pick<Provider, 'id' | 'name'>, names: string[]) =>
@@ -60,6 +88,7 @@ function resolveSettings(
   const fallback = raw.analysis ? defaultImage : images[0] ?? emptyModel
   return {
     ...raw,
+    layerCount: !raw.analysis && raw.layerCount != null && (raw.layerCount < 3 || raw.layerCount > 6) ? null : raw.layerCount,
     preserve: raw.preserve ?? true,
     resolution: raw.resolution || '2K',
     concurrency: raw.concurrency || 3,
@@ -69,7 +98,8 @@ function resolveSettings(
   }
 }
 
-function LayerSettingsFields({ id, settings, vision, generation, frozen, onChange }: {
+function LayerSettingsFields({ id, settings, vision, generation, frozen, onChange, job }: {
+  job?: CanvasLayerJob
   id: string
   settings: CanvasLayerSettings
   frozen: boolean
@@ -78,14 +108,20 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
   const [customCount, setCustomCount] = useState(5)
   const native = !settings.analysis
   const images = native ? generation.filter(item => isNanoBanana3ImageModel(item.model)) : generation
+  const alternate = native && job?.status === 'failed' && !job.settings.analysis &&
+    job.settings.image.providerId === settings.image.providerId &&
+    /503|超时|连接中断|检查网络后重试|接口返回 (504|524)/.test(job.error ?? '')
+    ? images.find(item => item.providerId !== settings.image.providerId)
+    : undefined
   const limit = native ? 6 : 12
+  const minimum = native ? 3 : 2
   function changeSetting<K extends keyof CanvasLayerSettings>(field: K, value: CanvasLayerSettings[K]) {
     onChange({ ...settings, [field]: value })
   }
 
   return (
     <>
-      <div className="ls-setup-field">
+      <div className="ls-setup-field nodrag">
         <label htmlFor={`mode-${id}`}>分层模式</label>
         <select
           id={`mode-${id}`}
@@ -104,22 +140,22 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
         </select>
       </div>
 
-      <div className="ls-setup-field">
+      <div className="ls-setup-field nodrag">
         <label htmlFor={`count-${id}`}>图层数量</label>
         <select
           id={`count-${id}`}
           disabled={frozen}
           value={settings.layerCount == null ? 'auto' : 'custom'}
-          onChange={e => changeSetting('layerCount', e.target.value === 'auto' ? null : Math.min(customCount, limit))}
+          onChange={e => changeSetting('layerCount', e.target.value === 'auto' ? null : Math.max(minimum, Math.min(customCount, limit)))}
         >
-          <option value="auto">智能分配（背景 + 主体 + 文字）</option>
-          <option value="custom">自定义数量（2–{limit} 层）</option>
+          <option value="auto">{native ? '智能分配（3–6 层，含背景）' : '智能分配（背景 + 主体 + 文字）'}</option>
+          <option value="custom">自定义数量（{minimum}–{limit} 层）</option>
         </select>
         {settings.layerCount != null && (
           <RangeSlider
             label="目标层数"
             value={settings.layerCount}
-            min={2}
+            min={minimum}
             max={limit}
             unit=" 层"
             disabled={frozen}
@@ -132,8 +168,45 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
         )}
       </div>
 
+      {native && (
+        <div className="ls-setup-field nodrag">
+          <label htmlFor={`resolution-${id}`}>分辨率</label>
+          <select
+            id={`resolution-${id}`}
+            disabled={frozen}
+            value={settings.resolution}
+            onChange={e => changeSetting('resolution', e.target.value as CanvasLayerSettings['resolution'])}
+          >
+            <option value="1K">1K</option>
+            <option value="2K">2K</option>
+            <option value="4K">4K</option>
+            <option value="auto">原图尺寸（按 2K 请求）</option>
+          </select>
+        </div>
+      )}
+
+      {native && (
+        <div className="ls-setup-field nodrag">
+          <label htmlFor={`receive-${id}`}>接收方式</label>
+          <select id={`receive-${id}`} disabled={frozen}
+            value={settings.streamLayers ? 'stream' : 'normal'}
+            onChange={e => changeSetting('streamLayers', e.target.value === 'stream')}>
+            <option value="normal">普通接收</option>
+            <option value="stream">流式接收（超时可尝试）</option>
+          </select>
+          {job?.status === 'failed' && !job.settings.analysis &&
+            /超时|连接中断|检查网络后重试|接口返回 (504|524)/.test(job.error ?? '') &&
+            (!settings.streamLayers || settings.resolution !== '1K' || settings.layerCount !== 3) && (
+              <button type="button" disabled={frozen} className="ls-recovery-settings"
+                onClick={() => onChange({ ...settings, streamLayers: true, resolution: '1K', layerCount: 3 })}>
+                改用 1K、3 层和流式接收
+              </button>
+            )}
+        </div>
+      )}
+
       {settings.analysis && (
-        <div className="ls-setup-field">
+        <div className="ls-setup-field nodrag">
           <label htmlFor={`vision-${id}`}>高级分析模型</label>
           <select
             id={`vision-${id}`}
@@ -154,7 +227,7 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
         </div>
       )}
 
-      <div className="ls-setup-field">
+      <div className="ls-setup-field nodrag">
         <label htmlFor={`image-${id}`}>生图模型</label>
         <select
           id={`image-${id}`}
@@ -172,6 +245,12 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
             </option>
           ))}
         </select>
+        {alternate && (
+          <button type="button" disabled={frozen} className="ls-recovery-settings"
+            onClick={() => changeSetting('image', alternate)}>
+            切换至 {alternate.label.split(' · ')[0]}（仅修改设置）
+          </button>
+        )}
       </div>
     </>
   )
@@ -320,10 +399,10 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
         : '分析中…'
     : layerCount > 0
       ? `${layerCount} 层`
-      : '待分解'
+      : selected ? statusLabels[selected.status] : '待分解'
   const metaText = selected?.size
     ? `${selected.size[0]} × ${selected.size[1]} · ${layerCount || selected.layers.length} 层`
-    : '连接原图进行分层分解'
+    : layerSource.sourcePath ? '已连接原图' : '连接原图进行分层分解'
 
   return (
     <article className="canvas-layer-node" aria-label="图层分解节点">
@@ -356,7 +435,7 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
       </header>
 
       {/* 节点主体深色圆角卡片 */}
-      <div className="canvas-layer-node-card nodrag nopan nowheel">
+      <div className="canvas-layer-node-card nopan nowheel">
         {editingEmbedded && selected ? (
           <LayerWorkspace
             key={selected.id}
@@ -392,12 +471,15 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                 <NodeImage path={layerSource.sourcePath} label="待分解原图" />
               </div>
               <div className="ls-setup-stage-footer">
-                {isJobActive(selected) ? (
-                  <div className="ls-progress-pill" role="status">
+                {selected && isJobActive(selected) ? (
+                  <div className="ls-progress-pill">
                     <span>
-                      {selected?.layers.length
-                        ? `正在提取图层 (${readyLayers.length}/${selected.layers.length})`
-                        : statusLabels[selected?.status ?? 'analyzing']}
+                      <span role="status">
+                        {selected.layers.length
+                          ? `正在提取图层 (${readyLayers.length}/${selected.layers.length})`
+                          : statusLabels[selected.status]}
+                      </span>
+                      <LayerElapsed key={selected.id} job={selected} />
                     </span>
                     <progress
                       max={selected?.layers.length || undefined}
@@ -425,7 +507,7 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                   {canEdit && (
                     <button
                       type="button"
-                      className="ls-back-edit-btn"
+                      className="ls-back-edit-btn nodrag"
                       onClick={() => setShowSettings(false)}
                     >
                       返回编辑
@@ -435,10 +517,10 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
               </header>
 
               <div className="ls-setup-scroll">
-                <LayerSettingsFields id={id} settings={settings} vision={vision} generation={generation} frozen={frozen} onChange={changeSettings} />
+                <LayerSettingsFields id={id} job={selected} settings={settings} vision={vision} generation={generation} frozen={frozen} onChange={changeSettings} />
 
                 {jobs.length > 1 && (
-                  <div className="ls-setup-field">
+                  <div className="ls-setup-field nodrag">
                     <label htmlFor={`hist-${id}`}>历史分层记录</label>
                     <select
                       id={`hist-${id}`}
@@ -459,13 +541,13 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                 )}
 
                 {(action.error || loadError || selected?.error) && (
-                  <div className="ls-setup-error" role="status">
-                    {action.error || loadError || selected?.error}
+                  <div className="ls-setup-error nodrag" role="status">
+                    {action.error || loadError || layerError(selected)}
                   </div>
                 )}
               </div>
 
-              <footer className="ls-setup-foot">
+              <footer className="ls-setup-foot nodrag">
                 {isJobActive(selected) ? (
                   <button
                     type="button"
@@ -630,10 +712,10 @@ export function CanvasImageLayers({
               </div>
             </header>
             <div className="ls-setup-scroll">
-              <LayerSettingsFields id="fs" settings={settings} vision={vision} generation={generation} frozen={action.busy || isJobActive(selected)} onChange={setForm} />
+              <LayerSettingsFields id="fs" job={selected} settings={settings} vision={vision} generation={generation} frozen={action.busy || isJobActive(selected)} onChange={setForm} />
               {(action.error || selected?.error) && (
                 <div className="ls-setup-error" role="status">
-                  {action.error || selected?.error}
+                  {action.error || layerError(selected)}
                 </div>
               )}
             </div>

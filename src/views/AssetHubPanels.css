@@ -1432,6 +1432,33 @@
   padding: 3rem;
 }
 
+.am-asset-card-media img,
+.am-detail-preview-box img,
+.am-asset-preview img {
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.am-asset-preview {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  color: white;
+}
+
+.am-asset-preview > img,
+.am-asset-preview > [role="status"] {
+  margin: auto;
+  flex: none;
+}
+
+.am-asset-preview img.is-zoomed {
+  zoom: 2;
+  cursor: zoom-out;
+}
+
 .am-lightbox-top-actions {
   position: fixed;
   top: 1rem;
@@ -2026,6 +2053,24 @@
   background: var(--desktop-neutral);
   padding: 0;
   cursor: pointer;
+}
+
+.history-media-state {
+  display: grid;
+  gap: 0.3rem;
+  padding: 1rem 0.55rem 0;
+  font-size: 0.8rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.history-media-state small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  opacity: 0.8;
+  line-height: 1.4;
 }
 
 .history-visual-media img {

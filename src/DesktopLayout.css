@@ -1107,3 +1107,10 @@ html[data-canvas-grid='lines'] .workspace-board:not(.workspace-trash) {
   .main .two-col { grid-template-columns: minmax(0, 1fr); }
   .comfy-workflows { border-right: 0; border-bottom: 1px solid var(--desktop-line); }
 }
+
+.sidebar-light .footer-action[aria-busy='true'] .side-label {
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.25;
+}

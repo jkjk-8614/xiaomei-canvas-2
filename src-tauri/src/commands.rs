@@ -36,7 +36,42 @@ pub struct SharedState {
 #[derive(Clone)]
 pub struct AppState(pub Arc<SharedState>);
 
+// Same per-user key as XIAOMEI_NEW_LOCATION in windows/installer.nsh.
+// NSIS removes it when the user explicitly deletes application data.
+#[cfg(windows)]
+const INSTALL_KEY: &str = r"Software\xiaomei\小美画布2.0";
+
+#[cfg(windows)]
+fn remember_output_dir(install_key: &str, path: &Path) {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    // SQLite remains authoritative even if registry writes are disabled.
+    if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(install_key) {
+        let _ = key.set_value("OutputDir", &path.as_os_str());
+    }
+}
+
+#[cfg(windows)]
+fn installation_output_dir(install_key: &str) -> Option<PathBuf> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(install_key)
+        .and_then(|key| key.get_value::<String, _>("OutputDir"))
+        .ok()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 impl AppState {
+    pub fn from_installation(conn: Connection, data_dir: PathBuf) -> AppResult<Self> {
+        let fallback = data_dir.join("outputs");
+        #[cfg(windows)]
+        let fallback = installation_output_dir(INSTALL_KEY).unwrap_or(fallback);
+        let state = Self::new(conn, fallback, data_dir)?;
+        #[cfg(windows)]
+        remember_output_dir(INSTALL_KEY, &state.current_output_dir());
+        Ok(state)
+    }
+
     pub fn new(conn: Connection, default_output_dir: PathBuf, data_dir: PathBuf) -> AppResult<Self> {
         let prefs = read_app_preferences(&conn, &default_output_dir)?;
         let saved_dir = prefs.output_dir.trim();
@@ -1326,12 +1361,27 @@ pub(crate) fn read_app_preferences(conn: &Connection, fallback_dir: &std::path::
             |row| row.get::<_, String>(0),
         )
         .optional()?;
-    if let Some(json) = raw
-        && let Ok(prefs) = serde_json::from_str::<AppPreferences>(&json)
+    let Some(json) = raw else {
+        return Ok(AppPreferences::default_with_dir(fallback_dir));
+    };
+    if let Ok(prefs) = serde_json::from_str::<AppPreferences>(&json)
+        && !prefs.output_dir.trim().is_empty()
     {
         return Ok(prefs);
     }
-    Ok(AppPreferences::default_with_dir(fallback_dir))
+    // Older installations may lack required fields or contain retired enum values.
+    let mut prefs = AppPreferences::default_with_dir(fallback_dir);
+    if let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&json) {
+        for (key, value) in fields {
+            if key == "outputDir" && value.as_str().is_none_or(|s| s.trim().is_empty()) {
+                continue;
+            }
+            if let Ok(updated) = merge_app_preferences(prefs.clone(), [(key, value)].into_iter().collect()) {
+                prefs = updated;
+            }
+        }
+    }
+    Ok(prefs)
 }
 
 #[tauri::command]
@@ -1368,6 +1418,8 @@ pub fn save_app_preferences(
     if let Some(path) = output_dir
         && let Ok(mut guard) = state.0.output_dir.lock()
     {
+        #[cfg(windows)]
+        remember_output_dir(INSTALL_KEY, &path);
         *guard = path;
     }
     Ok(prefs)
@@ -1388,6 +1440,39 @@ fn merge_app_preferences(
 #[cfg(test)]
 mod app_preferences_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn reinstall_recovers_output_dir_with_a_fresh_database() {
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+        let key = format!(r"Software\xiaomei-test-{}", uuid::Uuid::new_v4());
+        let chosen = PathBuf::from(r"D:\我的素材\输出 文件");
+        remember_output_dir(&key, &chosen);
+        let recovered = installation_output_dir(&key);
+        RegKey::predef(HKEY_CURRENT_USER).delete_subkey(&key).unwrap();
+        assert!(installation_output_dir(&key).is_none());
+        let state = AppState::new(crate::db::open_in_memory().unwrap(), recovered.unwrap(), PathBuf::new()).unwrap();
+        assert_eq!(state.current_output_dir(), chosen);
+        let prefs = read_app_preferences(&lock(&state).unwrap(), &state.current_output_dir()).unwrap();
+        assert_eq!(PathBuf::from(prefs.output_dir), chosen);
+    }
+
+    #[test]
+    fn legacy_output_dir_beats_backup_even_with_incompatible_settings() {
+        let conn = crate::db::open_in_memory().unwrap();
+        for (raw, expected) in [
+            (r#"{"outputDir":"chosen","autoIndexOutputs":false,"uiFont":"retired"}"#, "chosen"),
+            (r#"{"outputDir":"  ","autoIndexOutputs":false}"#, "backup"),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO kv_store VALUES ('app_preferences', ?1, ?2)",
+                rusqlite::params![raw, crate::db::now()],
+            ).unwrap();
+            let prefs = read_app_preferences(&conn, Path::new("backup")).unwrap();
+            assert_eq!(prefs.output_dir, expected);
+            assert!(!prefs.auto_index_outputs);
+        }
+    }
 
     #[test]
     fn legacy_preferences_accept_appearance_updates_without_changing_other_settings() {
@@ -1772,12 +1857,12 @@ fn append_canvas_nodes(
 pub fn detect_comfy_installs() -> AppResult<Vec<ComfyInstall>> {
     let mut out: Vec<ComfyInstall> = Vec::new();
     for root in crate::comfy_manager::candidate_dirs() {
-        let Some((has_launcher, hint)) = crate::comfy_manager::probe_install(&root) else {
+        let Some(hint) = crate::comfy_manager::probe_install(&root) else {
             continue;
         };
         out.push(ComfyInstall {
             path: root.to_string_lossy().into_owned(),
-            has_launcher,
+            has_launcher: true,
             hint,
         });
         if out.len() >= 8 {
@@ -1789,24 +1874,7 @@ pub fn detect_comfy_installs() -> AppResult<Vec<ComfyInstall>> {
 
 #[tauri::command]
 pub fn launch_comfy(dir: String) -> AppResult<String> {
-    let root = PathBuf::from(dir.trim());
-    if !root.is_dir() {
-        return Err(AppError::Invalid("该目录不存在".into()));
-    }
-    for name in ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"] {
-        let candidate = root.join(name);
-        if candidate.is_file() {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &candidate.to_string_lossy()])
-                .current_dir(&root)
-                .spawn()
-                .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
-            return Ok(format!("已启动 {name}，首次加载模型可能需要一到两分钟"));
-        }
-    }
-    Err(AppError::Invalid(
-        "该目录没有找到 run_nvidia_gpu.bat / run_cpu.bat，请手动启动 ComfyUI 后点击重试".into(),
-    ))
+    crate::comfy_manager::start(&dir)
 }
 
 #[tauri::command]
@@ -1837,8 +1905,7 @@ pub fn comfy_setup_info(
     // 已保存目录失效时，自动选用本机检测到的第一个可用引擎
     if crate::comfy_manager::probe_install(std::path::Path::new(dir.trim())).is_none() {
         for candidate in crate::comfy_manager::candidate_dirs() {
-            if let Some((_, hint)) = crate::comfy_manager::probe_install(&candidate) {
-                let _ = hint;
+            if crate::comfy_manager::probe_install(&candidate).is_some() {
                 dir = candidate.to_string_lossy().into_owned();
                 break;
             }

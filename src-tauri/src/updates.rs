@@ -117,7 +117,7 @@ async fn fetch_release(client: &reqwest::Client) -> AppResult<ReleaseManifest> {
 pub async fn check_app_update(
     app: AppHandle,
     window: WebviewWindow,
-    progress: Channel<u8>,
+    progress: Channel<Option<(u8, u64)>>,
 ) -> AppResult<UpdateCheck> {
     let _check = UPDATE_CHECK
         .try_lock()

@@ -28,7 +28,7 @@ test('读取失败或切换到缺少凭据的图床，不沿用 R2 状态', () =
 })
 
 test('6789 使用应用来源，关闭自动上传时保留原有参考图路由', () => {
-  const temp6789 = { config: { endpoint: 'https://app.example.org' }, hasCredentials: false }
+  const temp6789 = { config: { endpoint: '' }, hasCredentials: false }
   const settings = { provider: 'temp6789', autoUpload: true, profiles: { temp6789 } }
   const active = videoStorageStatus(settings, 'https://old.example.org')
   assert.equal(active.uploading, true)
@@ -51,12 +51,9 @@ test('自有公网优先于已开启的图床且不会上传原图', () => {
   }
 })
 
-test('选择临时图床无需个人域名，缺少应用配置时不能回退到原图床', () => {
-  const ready = videoStorageStatus({ ...saved, temporaryReady: true }, '', 'temp6789')
+test('选择临时图床无需个人域名，不沿用自有公网或其他图床', () => {
+  const ready = videoStorageStatus(saved, 'https://images.example.org', 'temp6789')
   assert.equal(ready.uploading, true)
   assert.match(ready.label, /6789/)
-  const blocked = videoStorageStatus(saved, 'https://images.example.org', 'temp6789')
-  assert.equal(blocked.blocked, true)
-  assert.equal(blocked.uploading, false)
-  assert.match(blocked.detail, /应用授权/)
+  assert.doesNotMatch(ready.detail, /images.example.org|R2/)
 })

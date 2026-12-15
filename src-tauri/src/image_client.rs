@@ -818,6 +818,13 @@ pub struct CanvasImageRequest<'a> {
     pub mask: Option<Vec<u8>>,
 }
 
+// Native decomposition generates and transfers up to six PNGs in one response.
+const NATIVE_LAYER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+fn native_layer_request(client: &Client, url: &str, api_key: &str) -> reqwest::blocking::RequestBuilder {
+    gemini_request(client, url, api_key).timeout(NATIVE_LAYER_TIMEOUT)
+}
+
 pub(crate) fn decompose_canvas_image(
     base_url: &str,
     api_key: &str,
@@ -825,14 +832,16 @@ pub(crate) fn decompose_canvas_image(
     source: Vec<u8>,
     count: Option<u8>,
     resolution: &str,
+    stream: bool,
 ) -> Result<Vec<Vec<u8>>, String> {
-    let total = count.map_or_else(|| "2 to 6".into(), |n| n.to_string());
+    let total = count.map_or_else(|| "3 to 6".into(), |n| n.to_string());
     let prompt = format!(
-        "Separate this image into {total} individually returned PNG layers, including the background. \
+        "Decompose this image into {total} individually returned PNG layers, including the background. \
          Return them in stacking order, bottom first. Start with an opaque background, filling in \
          occluded areas. Isolate objects and lettering on separate transparent RGBA canvases. \
          Keep the original framing, coordinates, colors and typography. All canvases must have \
-         identical dimensions. Do not include a preview, contact sheet or combined image."
+         identical dimensions. Never crop, re-center or rescale individual elements. \
+         Do not include a preview, contact sheet or combined image."
     );
     let req = UnifiedImageRequest {
         model, prompt: &prompt, kind: TaskKind::Image2Image,
@@ -842,18 +851,44 @@ pub(crate) fn decompose_canvas_image(
             bytes: source, file_name: "source.png".into(), mime: "image/png",
         }],
     };
+    #[cfg(not(test))]
     let client = image_request_client(&req)?;
+    #[cfg(test)]
+    let client = Client::builder().no_proxy().build().unwrap();
     let mut payload = build_gemini_payload(&req, false);
     payload["generationConfig"] = serde_json::json!({
         "responseModalities": ["TEXT", "IMAGE"],
-        "thinkingConfig": {"thinkingLevel": "HIGH"},
+        "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": false},
         "imageConfig": {"imageSize": resolution, "imageOutputOptions": {"mimeType": "image/png"}}
     });
-    let url = gemini_generate_content_endpoint(base_url, model);
-    let response = gemini_request(&client, &url, api_key).json(&payload).send();
-    let items = read_image_response(response, true, extract_gemini_images).map_err(|e| e.message)?;
-    if !(2..=6).contains(&items.len()) {
-        return Err(format!("接口返回了 {} 张图片，请确认平台支持 Nano Banana 3 原生多图层 PNG 输出（2–6 层）", items.len()));
+    let mut url = gemini_generate_content_endpoint(base_url, model);
+    if stream {
+        url.truncate(url.len() - "generateContent".len());
+        url.push_str("streamGenerateContent?alt=sse");
+    }
+    let response = native_layer_request(&client, &url, api_key).json(&payload).send();
+    let request_id = response.as_ref().ok().and_then(|r| {
+        ["x-request-id", "x-oneapi-request-id", "x-new-api-request-id"].iter()
+            .find_map(|name| r.headers().get(*name)?.to_str().ok().and_then(layer_request_id))
+    });
+    let items = read_image_response_with_context(response, true, extract_layer_response, true)
+        .map_err(|e| {
+            let message = match e.status {
+                Some(503) => layer_unavailable(&e.message),
+                _ if layer_error_is_503(&e.message) => layer_unavailable(&e.message),
+                Some(502) => "平台网关未收到有效响应（502）。请先查看平台任务记录，避免重复扣费。".into(),
+                Some(code @ (404 | 405 | 501)) if stream =>
+                    format!("平台未提供流式分层接口（{code}），请改用普通接收。"),
+                _ => e.message,
+            };
+            if let Some(id) = request_id && !message.contains("请求编号") {
+                format!("{message} 请求编号 {id}")
+            } else {
+                message
+            }
+        })?;
+    if !(3..=6).contains(&items.len()) {
+        return Err(format!("接口返回了 {} 张图片，请确认平台支持 Nano Banana 3 原生多图层 PNG 输出（3–6 层）", items.len()));
     }
     items.iter().map(|item| image_item_bytes(&client, item)).collect()
 }
@@ -964,15 +999,50 @@ fn read_image_response(
     gemini_preferred: bool,
     parse_images: fn(&str) -> Result<Vec<ImageItem>, String>,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
-    let response = response.map_err(|error| {
-        ProtocolError::transport(image_network_error("发送生图请求", error))
-    })?;
+    read_image_response_with_context(response, gemini_preferred, parse_images, false)
+}
+
+fn read_image_response_with_context(
+    response: Result<reqwest::blocking::Response, reqwest::Error>,
+    gemini_preferred: bool,
+    parse_images: fn(&str) -> Result<Vec<ImageItem>, String>,
+    native_layers: bool,
+) -> Result<Vec<ImageItem>, ProtocolError> {
+    let transport = |action, error: reqwest::Error| {
+        let timed_out = native_layers && error.is_timeout() && !error.is_connect();
+        let connection_failed = native_layers && error.is_connect();
+        let interrupted = native_layers && !error.is_builder();
+        let message = image_network_error(action, error);
+        ProtocolError::transport(if timed_out {
+            "原生分层请求超时，平台可能仍在处理。请先查看平台任务记录，避免重复扣费。".into()
+        } else if connection_failed {
+            "原生分层连接失败，请检查平台地址和网络。重试前请查看平台任务记录，避免重复扣费。".into()
+        } else if interrupted {
+            format!("{action}时连接中断，未收到完整分层结果。请先查看平台任务记录，避免重复扣费。")
+        } else {
+            message
+        })
+    };
+    let response = response.map_err(|error| transport("发送生图请求", error))?;
     let status = response.status();
+    if native_layers && status.is_success() && response.headers()
+        .get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream"))
+    {
+        return read_layer_events(std::io::BufReader::new(response)).map_err(ProtocolError::transport);
+    }
     let text = response
         .text()
-        .map_err(|error| ProtocolError::transport(image_network_error("读取图片服务响应", error)))?;
+        .map_err(|error| transport("读取图片服务响应", error))?;
     if !status.is_success() {
         return Err(ProtocolError::http(status.as_u16(), text, gemini_preferred));
+    }
+    if native_layers && text.trim_start().starts_with('{') && text.contains("\"error\"")
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(error) = value.get("error")
+        && (error["code"] == 503 || error["code"] == "503")
+    {
+        return Err(ProtocolError::transport(layer_unavailable(error["message"].as_str().unwrap_or(""))));
     }
     parse_images(&text).map_err(|message| ProtocolError::parse(status.as_u16(), message, text))
 }
@@ -1611,6 +1681,96 @@ fn gemini_part_mime(part: &serde_json::Value) -> Option<String> {
         .and_then(|mime| mime.as_str()).map(str::to_owned)
 }
 
+fn layer_request_id(raw: &str) -> Option<String> {
+    let id: String = raw.trim_start().chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(128).collect();
+    (!id.is_empty()).then_some(id)
+}
+
+fn layer_error_is_503(text: &str) -> bool {
+    text.contains("status_code=503") || text.contains("generation service temporarily unavailable")
+}
+
+fn layer_unavailable(detail: &str) -> String {
+    let mut message = "平台生成服务暂不可用（503）。请切换生图平台或稍后再试，重试前先核对平台任务记录。".to_string();
+    if let Some(id) = ["request id:", "request_id:", "request_id="].iter()
+        .find_map(|key| detail.split_once(key).and_then(|(_, s)| layer_request_id(s)))
+    {
+        message.push_str(&format!(" 请求编号 {id}"));
+    }
+    message
+}
+
+const INCOMPLETE_LAYERS: &str = "分层响应不完整，请先查看平台任务记录，避免重复扣费。";
+
+fn append_layer_chunk(chunk: &serde_json::Value, items: &mut Vec<ImageItem>) -> Result<(), String> {
+    if let Some(error) = chunk.get("error").filter(|v| !v.is_null()) {
+        let detail = error["message"].as_str().or_else(|| error.as_str()).unwrap_or("");
+        let code = &error["code"];
+        if code == 503 || code == "503" || layer_error_is_503(detail) {
+            return Err(layer_unavailable(detail));
+        }
+        let code = code.as_u64().unwrap_or_default();
+        return Err(format!("分层流返回错误（{code}），请先查看平台任务记录，避免重复扣费。"));
+    }
+    for candidate in chunk["candidates"].as_array().into_iter().flatten() {
+        if let Some(reason) = candidate["finishReason"].as_str()
+            && reason != "STOP"
+        {
+            return Err(format!("分层输出提前结束（{reason}）"));
+        }
+    }
+    collect_gemini_images(chunk, items);
+    Ok(())
+}
+
+fn read_layer_events(mut reader: impl std::io::BufRead) -> Result<Vec<ImageItem>, String> {
+    let mut items = Vec::new();
+    let mut event = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let eof = reader.read_line(&mut line).map_err(|_| INCOMPLETE_LAYERS)? == 0;
+        let line = line.trim_end_matches(['\r', '\n']);
+        if let Some(data) = line.strip_prefix("data:") {
+            event.push_str(data.trim_start());
+            event.push('\n');
+        } else if line.is_empty() && !event.is_empty() {
+            if event.trim() == "[DONE]" {
+                break;
+            }
+            let chunk = serde_json::from_str(&event).map_err(|_| {
+                if layer_error_is_503(&event) { layer_unavailable(&event) }
+                else { INCOMPLETE_LAYERS.to_string() }
+            })?;
+            append_layer_chunk(&chunk, &mut items)?;
+            event.clear();
+        }
+        if eof { break; }
+    }
+    if items.is_empty() { Err(INCOMPLETE_LAYERS.into()) } else { Ok(items) }
+}
+
+fn extract_layer_response(body: &str) -> Result<Vec<ImageItem>, String> {
+    let body = body.trim_start();
+    if body.starts_with('{') {
+        return extract_gemini_images(body);
+    }
+    if body.starts_with('[') {
+        let chunks: Vec<serde_json::Value> = serde_json::from_str(body).map_err(|_| INCOMPLETE_LAYERS)?;
+        let mut items = Vec::new();
+        for chunk in &chunks {
+            append_layer_chunk(chunk, &mut items)?;
+        }
+        return Ok(items);
+    }
+    if body.starts_with("status_code=503") {
+        return Err(layer_unavailable(body));
+    }
+    read_layer_events(Cursor::new(body))
+}
+
 fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("响应格式无法解析：{e}"))?;
@@ -1622,6 +1782,19 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
     }
 
     let mut items = Vec::new();
+    collect_gemini_images(&value, &mut items);
+    if items.is_empty() {
+        if let Some(reason) = value["candidates"][0]["finishReason"].as_str()
+            && !reason.eq_ignore_ascii_case("STOP")
+        {
+            return Err(format!("模型未返回图片（finishReason: {reason}）"));
+        }
+        return Err("接口未返回任何图片".into());
+    }
+    Ok(items)
+}
+
+fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>) {
     if let Some(candidates) = value.get("candidates").and_then(|v| v.as_array()) {
         for candidate in candidates {
             let Some(parts) = candidate
@@ -1658,26 +1831,12 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
                     items.push(item);
                 }
                 if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
-                    extract_images_from_text(text, &mut items);
+                    extract_images_from_text(text, items);
                 }
             }
         }
     }
 
-    if items.is_empty() {
-        if let Some(reason) = value
-            .get("candidates")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|c| c.get("finishReason"))
-            .and_then(|r| r.as_str())
-            && !reason.eq_ignore_ascii_case("STOP")
-        {
-            return Err(format!("模型未返回图片（finishReason: {reason}）"));
-        }
-        return Err("接口未返回任何图片".into());
-    }
-    Ok(items)
 }
 
 fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
@@ -2290,12 +2449,99 @@ mod tests {
     }
 
     #[test]
+    fn native_decomposition_overrides_default_timeout_without_retrying() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::builder().no_proxy().build().unwrap();
+        let request = native_layer_request(&client, &url, "test");
+        assert_eq!(request.try_clone().unwrap().build().unwrap().timeout(), Some(&Duration::from_secs(1800)));
+        let response = request.timeout(Duration::from_millis(50)).send();
+        let Err(error) = read_image_response_with_context(response, true, extract_gemini_images, true) else {
+            panic!("expected a timeout");
+        };
+        assert!(error.message.contains("原生分层请求超时"));
+        assert!(!error.retryable_fallback);
+    }
+
+    #[test]
+    fn native_decomposition_reports_service_failure_and_request_id() {
+        use std::io::Write;
+        for (status, kind, body, expected) in [
+            ("503 Unavailable", "text/plain", "generation service temporarily unavailable", "header-123"),
+            ("200 OK", "application/json", r#"{"error":{"message":"status_code=503, generation service temporarily unavailable (request id: test_503)"}}"#, "test_503"),
+            ("200 OK", "application/json", r#"{"error":{"code":503,"message":"Unavailable"}}"#, "header-123"),
+            ("200 OK", "text/event-stream", "data: {\"error\":{\"code\":503,\"message\":\"(request id: stream-42)\"}}\n\n", "stream-42"),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                read_http_request(&mut socket);
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nX-Request-Id: header-123\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let error = decompose_canvas_image(&format!("http://{address}"), "test",
+                "gemini-nano-banana-3", vec![9], None, "2K", true).unwrap_err();
+            server.join().unwrap();
+            assert!(error.contains("暂不可用（503）") && error.ends_with(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn native_decomposition_stream_handles_keepalives_errors_and_disconnects() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        for mode in ["stream", "disconnect", "gateway", "unsupported", "truncated", "stream_error"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut socket);
+                assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:streamGenerateContent?alt=sse "));
+                assert!(body.contains("1K") && body.contains("into 3 individually"));
+                match mode {
+                    "disconnect" => return,
+                    "gateway" => return write!(socket, "HTTP/1.1 524 Timeout\r\nContent-Length: 0\r\n\r\n").unwrap(),
+                    "unsupported" => return write!(socket, "HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n").unwrap(),
+                    _ => (),
+                }
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: ping\r\n\r\ndata: {{}}\r\n\r\n").unwrap();
+                for data in ["AA==", "AQ==", "Ag=="] {
+                    let chunk = serde_json::json!({"candidates":[{"content":{"parts":[
+                        {"thought":true,"inlineData":{"data":"ignored"}},
+                        {"inlineData":{"mimeType":"image/png","data":data}}
+                    ]}}]});
+                    write!(socket, "data: {chunk}\r\n\r\n").unwrap();
+                }
+                let end = match mode {
+                    "truncated" => "{",
+                    "stream_error" => r#"{"error":{"code":504}}"#,
+                    _ => "[DONE]",
+                };
+                write!(socket, "data: {end}\n\n").unwrap();
+            });
+            let result = decompose_canvas_image(&format!("http://{address}/v1"), "test",
+                "gemini-nano-banana-3", vec![9], Some(3), "1K", true);
+            server.join().unwrap();
+            match mode {
+                "stream" => assert_eq!(result.unwrap(), vec![vec![0], vec![1], vec![2]]),
+                "gateway" => assert!(result.unwrap_err().contains("524")),
+                "unsupported" => assert!(result.unwrap_err().contains("普通接收")),
+                "stream_error" => assert!(result.unwrap_err().contains("504")),
+                _ => {
+                    let message = result.unwrap_err();
+                    assert!(message.contains("重复扣费"), "{mode}: {message}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn native_decomposition_uses_one_request_and_keeps_all_layers() {
         use std::io::Write;
         use std::net::TcpListener;
         use serde_json::json;
 
-        for n in [1, 3] {
+        for n in [1u8, 2, 3, 4, 5, 6, 7] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let server = std::thread::spawn(move || {
@@ -2304,6 +2550,9 @@ mod tests {
                 assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:generateContent "));
                 let request: serde_json::Value = serde_json::from_str(&body).unwrap();
                 assert_eq!(request["contents"][0]["parts"][0]["inlineData"]["data"], "CQ==");
+                assert!(body.contains("into 3 to 6 individually"));
+                assert_eq!(request["generationConfig"]["thinkingConfig"],
+                    json!({"thinkingLevel": "HIGH", "includeThoughts": false}));
                 let config = &request["generationConfig"]["imageConfig"];
                 assert_eq!(config["imageOutputOptions"]["mimeType"], "image/png");
                 assert_eq!(config["imageSize"], "2K");
@@ -2317,12 +2566,12 @@ mod tests {
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             });
             let result = decompose_canvas_image(&format!("http://{address}"), "test",
-                "gemini-nano-banana-3", vec![9], None, "2K");
+                "gemini-nano-banana-3", vec![9], None, "2K", false);
             server.join().unwrap();
-            if n == 1 {
+            if !(3..=6).contains(&n) {
                 assert!(result.unwrap_err().contains("原生多图层"));
             } else {
-                assert_eq!(result.unwrap(), vec![vec![0], vec![1], vec![2]]);
+                assert_eq!(result.unwrap(), (0..n).map(|i| vec![i]).collect::<Vec<_>>());
             }
         }
     }

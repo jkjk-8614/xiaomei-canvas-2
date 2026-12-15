@@ -9,8 +9,8 @@ use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tauri::{
-    Manager,
     utils::{config::BundleType, platform::bundle_type},
+    Manager,
 };
 
 use super::*;
@@ -73,40 +73,88 @@ fn download_failed() -> AppError {
 async fn download(
     client: &reqwest::Client,
     asset: &InstallerAsset,
-    mut report: impl FnMut(u8),
+    mut report: impl FnMut(Option<(u8, u64)>),
 ) -> AppResult<Vec<u8>> {
-    let mut response = client
-        .get(&asset.download_url)
-        .timeout(Duration::from_secs(10 * 60))
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| download_failed())?;
-    if response
-        .content_length()
-        .is_some_and(|size| size != asset.size)
-    {
-        return Err(invalid_installer());
-    }
+    use reqwest::{header, StatusCode};
 
     let mut installer = Vec::new();
     installer
         .try_reserve_exact(asset.size as usize)
         .map_err(|_| AppError::State("可用内存不足，无法下载更新。".into()))?;
     let mut last_percent = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| download_failed())? {
-        if installer.len() as u64 + chunk.len() as u64 > asset.size {
+    for attempt in 0..=3 {
+        if attempt > 0 {
+            report(None);
+            let delay = Duration::from_secs(1 << (attempt - 1));
+            tauri::async_runtime::spawn_blocking(move || std::thread::sleep(delay))
+                .await
+                .map_err(|_| download_failed())?;
+        }
+        let offset = installer.len() as u64;
+        let mut request = client
+            .get(&asset.download_url)
+            .header(header::ACCEPT_ENCODING, "identity")
+            .timeout(Duration::from_secs(10 * 60));
+        if offset > 0 {
+            request = request.header(header::RANGE, format!("bytes={offset}-"));
+        }
+        let Ok(mut response) = request.send().await else {
+            continue;
+        };
+        match response.status() {
+            StatusCode::OK => {
+                // A proxy may ignore Range and return the entire installer.
+                installer.clear();
+                last_percent = 0;
+            }
+            StatusCode::PARTIAL_CONTENT if offset > 0 => {
+                let expected = format!("bytes {offset}-{}/{}", asset.size - 1, asset.size);
+                if response
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    != Some(expected.as_str())
+                {
+                    return Err(invalid_installer());
+                }
+            }
+            StatusCode::RANGE_NOT_SATISFIABLE if offset > 0 => {
+                installer.clear();
+                continue;
+            }
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => continue,
+            status if status.is_server_error() => continue,
+            _ => return Err(download_failed()),
+        }
+        let remaining = asset.size - installer.len() as u64;
+        if response
+            .content_length()
+            .is_some_and(|size| size > remaining)
+        {
             return Err(invalid_installer());
         }
-        installer.extend_from_slice(&chunk);
-        let percent = (100 * installer.len() as u64 / asset.size).min(99) as u8;
-        if percent != last_percent {
-            report(percent);
-            last_percent = percent;
+        if attempt > 0 {
+            report(Some((last_percent, installer.len() as u64)));
+        }
+        let mut last_report = std::time::Instant::now();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if installer.len() as u64 + chunk.len() as u64 > asset.size {
+                return Err(invalid_installer());
+            }
+            installer.extend_from_slice(&chunk);
+            let percent = (100 * installer.len() as u64 / asset.size).min(99) as u8;
+            if percent != last_percent || last_report.elapsed() >= Duration::from_millis(200) {
+                report(Some((percent, installer.len() as u64)));
+                last_report = std::time::Instant::now();
+                last_percent = percent;
+            }
+        }
+        if installer.len() as u64 == asset.size {
+            verify_installer(asset, &installer)?;
+            return Ok(installer);
         }
     }
-    verify_installer(asset, &installer)?;
-    Ok(installer)
+    Err(download_failed())
 }
 
 fn verify_installer(asset: &InstallerAsset, bytes: &[u8]) -> AppResult<()> {
@@ -151,7 +199,7 @@ pub(super) async fn offer_install(
     client: &reqwest::Client,
     release: &ReleaseManifest,
     result: &UpdateCheck,
-    progress: Channel<u8>,
+    progress: Channel<Option<(u8, u64)>>,
 ) -> AppResult<()> {
     let asset = select_installer(release)?;
     let install = "下载并安装";
@@ -174,13 +222,13 @@ pub(super) async fn offer_install(
         return Ok(());
     }
 
-    let _ = progress.send(0);
-    let bytes = download(client, asset, |percent| {
-        let _ = progress.send(percent);
+    let _ = progress.send(Some((0, 0)));
+    let bytes = download(client, asset, |sample| {
+        let _ = progress.send(sample);
     })
     .await?;
     let folder = package_cache(app, &release.version)?;
-    let _ = progress.send(100);
+    let _ = progress.send(Some((100, asset.size)));
     tauri::async_runtime::spawn_blocking(move || launch_installer(&folder, &bytes))
         .await
         .map_err(|error| AppError::Invalid(format!("无法启动安装更新：{error}")))?
@@ -253,6 +301,67 @@ mod tests {
         let release = release_for(b"not an exe");
         let asset = select_installer(&release).unwrap();
         assert!(verify_installer(asset, b"not an exe").is_err());
+    }
+
+    fn interrupted_transfer(second_response: &'static str) -> AppResult<Vec<u8>> {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut release = release_for(b"MZtest");
+        release.releases[0].download_url = format!("http://{}", server.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for (index, response) in ["200 OK\r\nContent-Length: 6\r\n\r\nMZ", second_response]
+                .iter()
+                .enumerate()
+            {
+                let (mut socket, _) = server.accept().unwrap();
+                let headers: Vec<_> = BufReader::new(&socket)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|s| !s.is_empty())
+                    .collect();
+                if index == 1 {
+                    assert!(headers
+                        .iter()
+                        .any(|line| line.eq_ignore_ascii_case("Range: bytes=2-")));
+                }
+                write!(socket, "HTTP/1.1 {response}").unwrap();
+            }
+        });
+        let mut events = Vec::new();
+        let result = tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            download(&client, &release.releases[0], |v| events.push(v)).await
+        });
+        worker.join().unwrap();
+        assert!(events.starts_with(&[Some((33, 2)), None]));
+        if result.is_ok() {
+            assert_eq!(events.last(), Some(&Some((99, 6))));
+        }
+        result
+    }
+
+    #[test]
+    fn resumes_interrupted_download() {
+        let bytes = interrupted_transfer(
+            "206 Partial Content\r\nContent-Range: bytes 2-5/6\r\nContent-Length: 4\r\n\r\ntest",
+        )
+        .unwrap();
+        assert_eq!(bytes, b"MZtest");
+    }
+
+    #[test]
+    fn resets_buffer_when_range_is_ignored() {
+        let bytes = interrupted_transfer("200 OK\r\nContent-Length: 6\r\n\r\nMZtest").unwrap();
+        assert_eq!(bytes, b"MZtest");
+    }
+
+    #[test]
+    fn rejects_wrong_resume_offset() {
+        assert!(interrupted_transfer(
+            "206 Partial Content\r\nContent-Range: bytes 1-4/6\r\nContent-Length: 4\r\n\r\ntest"
+        )
+        .is_err());
     }
 
     #[test]

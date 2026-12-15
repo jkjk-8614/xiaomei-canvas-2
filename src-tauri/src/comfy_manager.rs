@@ -538,54 +538,47 @@ pub fn start(install_dir: &str) -> AppResult<String> {
     if !root.is_dir() {
         return Err(AppError::Invalid("ComfyUI 安装目录不存在".into()));
     }
-    let python = root.join("python_embeded").join("python.exe");
-    let (out_log, err_log, _) = log_paths();
-
-    if python.is_file() {
-        let out = std::fs::File::create(&out_log)?;
-        let err = std::fs::File::create(&err_log)?;
-        Command::new(&python)
-            .args([
-                "-s",
-                "ComfyUI\\main.py",
-                "--windows-standalone-build",
-                "--listen",
-                "127.0.0.1",
-                "--port",
-                "8188",
-            ])
-            .current_dir(&root)
-            .stdout(out)
-            .stderr(err)
-            .spawn()
-            .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
-        return Ok("已启动 ComfyUI，首次加载约需 30–60 秒".into());
-    }
-
-    for name in ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"] {
-        let candidate = root.join(name);
-        if candidate.is_file() {
+    match launcher(&root) {
+        Some(Launcher::Portable(python)) => {
+            let (out_log, err_log, _) = log_paths();
+            let out = std::fs::File::create(&out_log)?;
+            let err = std::fs::File::create(&err_log)?;
+            Command::new(&python)
+                .args([
+                    "-s",
+                    "ComfyUI\\main.py",
+                    "--windows-standalone-build",
+                    "--listen",
+                    "127.0.0.1",
+                    "--port",
+                    "8188",
+                ])
+                .current_dir(&root)
+                .stdout(out)
+                .stderr(err)
+                .spawn()
+                .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
+            Ok("已启动 ComfyUI，首次加载约需 30–60 秒".into())
+        }
+        Some(Launcher::Script(name)) => {
             Command::new("cmd")
-                .args(["/C", "start", "", &candidate.to_string_lossy()])
+                .args(["/C", "start", "", name])
                 .current_dir(&root)
                 .spawn()
                 .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
-            return Ok(format!("已通过 {name} 启动 ComfyUI"));
+            Ok(format!("已通过 {name} 启动 ComfyUI"))
         }
+        Some(Launcher::Desktop(exe)) => {
+            Command::new(exe)
+                .current_dir(&root)
+                .spawn()
+                .map_err(|e| AppError::Invalid(format!("启动 ComfyUI 桌面版失败：{e}")))?;
+            Ok("已启动 ComfyUI 官方桌面版，等待本地服务就绪…".into())
+        }
+        None => Err(AppError::Invalid(
+            "未找到可用的 ComfyUI 启动器。源码版请手动启动后点击「重新检测」。".into(),
+        )),
     }
-
-    let desktop_exe = root.join("ComfyUI.exe");
-    if desktop_exe.is_file() {
-        Command::new(&desktop_exe)
-            .current_dir(&root)
-            .spawn()
-            .map_err(|e| AppError::Invalid(format!("启动 ComfyUI 桌面版失败：{e}")))?;
-        return Ok("已启动 ComfyUI 官方桌面版，等待本地服务就绪…".into());
-    }
-
-    Err(AppError::Invalid(
-        "该目录缺少 python_embeded、启动脚本或 ComfyUI.exe，无法自动启动".into(),
-    ))
 }
 
 pub fn stop(port: u16) -> AppResult<String> {
@@ -653,39 +646,46 @@ pub fn open_in_explorer(path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 判断目录是否像一个可用的 ComfyUI 安装
-pub fn probe_install(dir: &Path) -> Option<(bool, String)> {
+enum Launcher {
+    Desktop(PathBuf),
+    Portable(PathBuf),
+    Script(&'static str),
+}
+
+fn launcher(dir: &Path) -> Option<Launcher> {
     if !dir.is_dir() {
         return None;
     }
-    let desktop_exe = dir.join("ComfyUI.exe");
-    if desktop_exe.is_file() {
-        return Some((
-            true,
-            "官方桌面版：找到 ComfyUI.exe，可直接一键启动（默认端口 8000）".to_string(),
-        ));
+    let exe = dir.join("ComfyUI.exe");
+    if exe.is_file() {
+        return Some(Launcher::Desktop(exe));
     }
-    let launcher = ["run_nvidia_gpu.bat", "run_cpu.bat", "run.bat"]
-        .iter()
-        .map(|n| dir.join(n))
-        .find(|p| p.is_file());
-    let embedded = dir.join("python_embeded").join("python.exe").is_file();
-    let entry = dir.join("main.py").is_file()
-        || dir.join("ComfyUI").join("main.py").is_file()
-        || dir.join("core").join("main.py").is_file();
-    if launcher.is_none() && !embedded && !entry {
-        return None;
+    let python = dir.join("python_embeded").join("python.exe");
+    if python.is_file() && dir.join("ComfyUI").join("main.py").is_file() {
+        return Some(Launcher::Portable(python));
     }
-    let hint = if embedded && launcher.is_some() {
-        "便携版：自带 Python 与启动脚本，可直接一键启动".to_string()
-    } else if let Some(p) = &launcher {
-        format!("找到启动脚本：{}", p.display())
-    } else if entry {
-        "找到 ComfyUI 源码目录（需自行用 python main.py --port 8188 启动）".into()
-    } else {
-        "找到自带 Python 的 ComfyUI 目录".into()
-    };
-    Some((launcher.is_some() || embedded, hint))
+    for name in ["run_nvidia_gpu.bat", "run_cpu.bat"] {
+        if dir.join(name).is_file() {
+            return Some(Launcher::Script(name));
+        }
+    }
+    // 通用 run.bat 可能属于宿主程序，不能仅凭下级 ComfyUI 目录认定它是启动器。
+    if dir.join("run.bat").is_file()
+        && [dir.to_path_buf(), dir.join("core")].iter().any(|base| {
+            base.join("main.py").is_file() && base.join("comfy").is_dir()
+        })
+    {
+        return Some(Launcher::Script("run.bat"));
+    }
+    None
+}
+
+pub fn probe_install(dir: &Path) -> Option<String> {
+    Some(match launcher(dir)? {
+        Launcher::Desktop(_) => "官方桌面版：找到 ComfyUI.exe，可直接一键启动（默认端口 8000）".into(),
+        Launcher::Portable(_) => "便携版：自带 Python，可直接一键启动".into(),
+        Launcher::Script(name) => format!("找到启动脚本：{}", dir.join(name).display()),
+    })
 }
 
 /// 候选目录：程序所在项目的 ComfyUI、官方桌面版默认目录、用户目录、各盘根目录及一层子目录
@@ -740,14 +740,59 @@ pub fn candidate_dirs() -> Vec<PathBuf> {
         }
     }
 
-    out.sort();
-    out.dedup();
+    dedup_candidate_dirs(&mut out);
     out
+}
+
+fn dedup_candidate_dirs(dirs: &mut Vec<PathBuf>) {
+    dirs.sort();
+    // 保留原有扫描顺序和路径拼写，Windows 下仅在比较时忽略大小写。
+    #[cfg(windows)]
+    {
+        let mut seen = std::collections::HashSet::new();
+        dirs.retain(|dir| seen.insert(PathBuf::from(dir.to_string_lossy().to_lowercase())));
+    }
+    #[cfg(not(windows))]
+    dirs.dedup();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_excludes_host_script_and_source_only_child() {
+        let root = std::env::temp_dir().join(format!("xm-comfy-scan-{}", uuid::Uuid::new_v4()));
+        let source = root.join("ComfyUI");
+        std::fs::create_dir_all(source.join("comfy")).unwrap();
+        std::fs::write(root.join("run.bat"), "").unwrap();
+        std::fs::write(source.join("main.py"), "").unwrap();
+        assert!(probe_install(&root).is_none());
+        assert!(probe_install(&source).is_none());
+
+        std::fs::create_dir(root.join("python_embeded")).unwrap();
+        std::fs::write(root.join("python_embeded/python.exe"), "").unwrap();
+        assert!(matches!(launcher(&root), Some(Launcher::Portable(_))));
+        assert!(probe_install(&source).is_none());
+        std::fs::write(source.join("run.bat"), "").unwrap();
+        assert!(matches!(launcher(&source), Some(Launcher::Script("run.bat"))));
+        std::fs::write(source.join("ComfyUI.exe"), "").unwrap();
+        assert!(matches!(launcher(&source), Some(Launcher::Desktop(_))));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deduplicates_comfy_candidates_without_merging_distinct_installs() {
+        let first = PathBuf::from("小美画布2.0/ComfyUI");
+        let second = PathBuf::from("小美画布2.0/Other/ComfyUI");
+        let lower = PathBuf::from("小美画布2.0/comfyui");
+        let mut dirs = vec![lower.clone(), second.clone(), first.clone(), first.clone()];
+        dedup_candidate_dirs(&mut dirs);
+        #[cfg(windows)]
+        assert_eq!(dirs, [first, second]);
+        #[cfg(not(windows))]
+        assert_eq!(dirs, [first, second, lower]);
+    }
 
     #[test]
     fn parses_ports() {

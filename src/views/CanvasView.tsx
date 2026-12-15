@@ -1571,25 +1571,22 @@ function ImageOutputPort({ id, onAdd, empty }: {
   </Handle>
 }
 
-function UploadedImageToolsOverlay({ id, path, originalPath, data, dragging, defaultWidth, defaultHeight, tallImage, onReplace, onPreviewRotation, partialResult }: {
+function UploadedImageToolsOverlay({ id, path, originalPath, data, dragging, tallImage, onReplace, onPreviewRotation, partialResult }: {
   id: string
   path: string
   originalPath?: string
   data: UploadNodeData
   dragging?: boolean
-  defaultWidth: number
-  defaultHeight: number
   tallImage: boolean
   onReplace: (path: string) => void
   onPreviewRotation: (preview?: RotationPreview) => void
   partialResult?: boolean
 }) {
-  const { zoom, measuredWidth } = useFloatingNodeMetrics(id, dragging)
+  const { zoom } = useFloatingNodeMetrics(id, dragging)
   const safeZoom = Math.max(0.25, zoom)
-  const cardWidth = data.cardSized ? measuredWidth ?? defaultWidth : defaultWidth
   const gapPx = partialResult ? 10 : 12
 
-  return <PaintResultTools key={path} id={id} path={path} originalPath={originalPath} data={data} width={cardWidth} tallImage={tallImage}
+  return <PaintResultTools key={path} id={id} path={path} originalPath={originalPath} data={data} tallImage={tallImage}
     onPreviewRotation={onPreviewRotation}
     style={{
       left: '50%',
@@ -1597,12 +1594,7 @@ function UploadedImageToolsOverlay({ id, path, originalPath, data, dragging, def
       transform: `translateX(-50%) scale(${1 / safeZoom})`,
       transformOrigin: 'bottom center',
     }}
-    onReplace={onReplace} minimumWidth={UPLOAD_IMAGE_MINIMUM[0]} partialResult={partialResult}
-    onWidthChange={next => {
-      const height = next === undefined ? defaultHeight
-        : Math.max(UPLOAD_IMAGE_MINIMUM[1], Math.round(next * defaultHeight / defaultWidth))
-      data.onSizeChange?.(id, next ?? defaultWidth, height)
-    }} />
+    onReplace={onReplace} />
 }
 
 function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, originalPath, onReplaceImage, onPreviewImage, deleteLabel = '删除上传节点' }:
@@ -1691,7 +1683,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
     {selected && <span className="canvas-uploaded-name" title={label}>{label}</span>}
     {!inGroup && <ImageOutputPort id={id} onAdd={inMultiSelection ? undefined : data.onAddFromResult} />}
     {showSingleChrome && url && !failed && <UploadedImageToolsOverlay id={id} path={data.path} originalPath={originalPath} data={data}
-      dragging={dragging} defaultWidth={defaultWidth} defaultHeight={defaultHeight}
+      dragging={dragging}
       tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT}
       onReplace={replace} onPreviewRotation={setRotationPreview} />}
     {showSingleChrome && data.onFirstResize && data.onSizeChange &&
@@ -1725,7 +1717,6 @@ function PendingCloneUpload({ id, data, run, selected, dragging, onPreview }: No
   const active = picked ?? images[0]
   const original = run.rows.flatMap(row => row.task?.resultPaths ?? [])
     .find(path => (data.resultReplacements?.[path] ?? path) === active)
-  const size = cloneResultSize(run.rows.length)
   function select(path: string) {
     data.onManageUploads?.(id, { uploadSelection: [path] })
   }
@@ -1734,7 +1725,7 @@ function PendingCloneUpload({ id, data, run, selected, dragging, onPreview }: No
     imageStyle={(path, aspect) => imageRotationStyle(path, aspect, selected ? rotation : undefined)}
     onAddOutput={data.onAddFromResult && ((x, y) => data.onAddFromResult?.(id, x, y))}>
     {selected && active && original && <UploadedImageToolsOverlay id={id} path={active} data={data} dragging={dragging}
-      partialResult defaultWidth={size.width} defaultHeight={size.height} tallImage={false}
+      partialResult tallImage={false}
       onReplace={replacement => data.onReplaceCloneResult?.(id, original, replacement)} onPreviewRotation={setRotation} />}
     {selected && data.onFirstResize && data.onSizeChange && <CanvasNodeResize id={id} minimum={[320, 240]}
       onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
@@ -2542,11 +2533,11 @@ const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: NodeProp
   )
 }, areCanvasNodePropsEqual)
 
-function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRotation, onWidthChange, minimumWidth = 128, width, style, tallImage, gridImages, gridFold, downloadPaths, svgPath, partialResult }: {
+function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRotation, style, tallImage, gridImages, gridFold, downloadPaths, svgPath }: {
   id: string; path: string; originalPath?: string
   data: Pick<PaintNodeData, 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onRefineImage' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
     & { providerId?: string; model?: string; groupCutoutBusy?: boolean }
-  onReplace: (path: string) => void; onWidthChange?: (value?: number) => void; minimumWidth?: number; width: number
+  onReplace: (path: string) => void
   onPreviewRotation: (preview?: RotationPreview) => void
   style: CSSProperties
   tallImage: boolean
@@ -2554,7 +2545,6 @@ function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRo
   gridFold?: { folded: boolean; toggle: () => void }
   downloadPaths?: string[]
   svgPath?: string
-  partialResult?: boolean
 }) {
   const toolbar = useRef<HTMLDivElement>(null)
   const imageEditor = useRef<CanvasImageEditorHandle>(null)
@@ -2700,19 +2690,6 @@ function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRo
       <button type="button" onClick={() => openEditor('brush')} disabled={!data.onSaveBrush}><IconImageTool tool="brush" />画笔</button>
       <button type="button" onClick={() => openEditor('grid')} disabled={!data.onOutputImageGrid}><IconImageTool tool="grid" />宫格切分</button>
       <button type="button" onClick={() => startTool(() => setVectorOpen(true))} aria-haspopup="dialog"><IconImageTool tool="vector" />矢量</button>
-      {!partialResult && <details>
-        <summary><IconImageTool tool="settings" />预览宽度</summary>
-        <label>预览宽度 {Math.round(width)} px
-          <input type="range" min={minimumWidth} max={Math.max(900, Math.round(width))} value={width} onChange={event => {
-            if (onWidthChange) onWidthChange(event.target.valueAsNumber)
-            else data.onChange?.(id, { resultDisplayWidth: event.target.valueAsNumber })
-          }} />
-        </label>
-        <button type="button" onClick={() => {
-          if (onWidthChange) onWidthChange()
-          else data.onChange?.(id, { resultDisplayWidth: undefined })
-        }}>恢复默认大小</button>
-      </details>}
     </dialog>
     {compressionOpen && <CanvasImageCompression path={path} onClose={() => setCompressionOpen(false)} onSave={onReplace} />}
     {vectorOpen && <CanvasImageVector path={path} onClose={() => setVectorOpen(false)} />}
@@ -2815,7 +2792,7 @@ function RenderTaskCard({ id, data, task, selected, width, resizeControl, groupe
 
 function PaintNodeFloatingOverlays({
   id, data, dragging, focused, showComposer, result, originalPath, originals, resultIndex, results, svgPath,
-  resultWidth, nodeWidth, tallImage, sliceGallery, pickedSlice, emptyPreview, compactEditTask, smartEditTask,
+  nodeWidth, tallImage, sliceGallery, pickedSlice, emptyPreview, compactEditTask, smartEditTask,
   refs, references, refsLocked, providers, activeProvider, modelName, inputSize,
   busy, onPreviewRotation,
 }: {
@@ -2830,7 +2807,6 @@ function PaintNodeFloatingOverlays({
   resultIndex: number
   results: string[]
   svgPath?: string
-  resultWidth: number
   nodeWidth: number
   tallImage: boolean
   sliceGallery: boolean
@@ -2918,7 +2894,7 @@ function PaintNodeFloatingOverlays({
 
   return (
     <>
-      {focused && result && <PaintResultTools key={result} id={id} path={result} originalPath={originalPath} data={data} width={resultWidth} gridImages={results}
+      {focused && result && <PaintResultTools key={result} id={id} path={result} originalPath={originalPath} data={data} gridImages={results}
         onPreviewRotation={onPreviewRotation} tallImage={tallImage} svgPath={svgPath}
         gridFold={sliceGallery ? { folded: !!data.gridSlicesFolded, toggle: () => data.onChange?.(id, { gridSlicesFolded: !data.gridSlicesFolded }) } : undefined}
         downloadPaths={sliceGallery && pickedSlice === undefined ? results : undefined}
@@ -3346,7 +3322,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
       {(showSingleOverlays || showComposer) && <PaintNodeFloatingOverlays
         id={id} data={data} dragging={dragging} focused={showSingleOverlays} showComposer={showComposer}
         result={result} originalPath={originalPath} originals={originals} resultIndex={resultIndex} results={results} svgPath={svgPath}
-        resultWidth={resultWidth} nodeWidth={nodeWidth} tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT} sliceGallery={sliceGallery} pickedSlice={pickedSlice}
+        nodeWidth={nodeWidth} tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT} sliceGallery={sliceGallery} pickedSlice={pickedSlice}
         emptyPreview={emptyPreview} compactEditTask={compactEditTask} smartEditTask={smartEditTask}
         refs={refs} references={references} refsLocked={!!fixedReference} providers={providers} activeProvider={activeProvider}
         modelName={modelName} inputSize={paintInputSize}
