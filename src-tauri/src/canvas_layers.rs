@@ -1,3 +1,5 @@
+#[path = "canvas_layer_studio.rs"]
+pub mod studio;
 use std::{
     fs,
     io::{BufReader, Cursor},
@@ -5,8 +7,8 @@ use std::{
     sync::mpsc,
 };
 
-use image::{DynamicImage, RgbaImage, imageops};
-use rusqlite::{Connection, OptionalExtension, params};
+use image::{imageops, DynamicImage, RgbaImage};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -15,7 +17,7 @@ use crate::{
     canvas_layer_psd::{compose, png_bytes, write_layered_psd},
     canvas_nodes::{read_canvas_edit_image, worker},
     chat_client::ChatRequest,
-    commands::{AppState, lock, request_chat},
+    commands::{lock, request_chat, AppState},
     db::now,
     error::{AppError, AppResult},
     image_client::{self, CanvasImageRequest},
@@ -44,7 +46,9 @@ enum Resolution {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayerJobSettings {
-    analysis: ModelChoice,
+    #[serde(default)]
+    preserve: bool,
+    analysis: Option<ModelChoice>,
     image: ModelChoice,
     layer_count: Option<u8>,
     resolution: Resolution,
@@ -80,6 +84,10 @@ impl JobStatus {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LayerOutput {
+    #[serde(default)]
+    uid: Option<String>,
+    #[serde(default)]
+    hidden: bool,
     name: String,
     description: String,
     background: bool,
@@ -91,6 +99,12 @@ struct LayerOutput {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayerJob {
+    #[serde(default)]
+    draft: Option<Vec<studio::Plane>>,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    background_plate: Option<String>,
     id: String,
     settings: LayerJobSettings,
     status: JobStatus,
@@ -112,7 +126,12 @@ fn encode(job: &LayerJob) -> AppResult<String> {
 }
 
 fn decode(value: &str) -> AppResult<LayerJob> {
-    serde_json::from_str(value).map_err(|error| AppError::State(error.to_string()))
+    let mut job: LayerJob =
+        serde_json::from_str(value).map_err(|error| AppError::State(error.to_string()))?;
+    for (index, layer) in job.layers.iter_mut().enumerate() {
+        layer.uid.get_or_insert_with(|| index.to_string());
+    }
+    Ok(job)
 }
 
 fn validate_id(value: &str) -> AppResult<()> {
@@ -133,8 +152,8 @@ fn read_job(conn: &Connection, source: &LayerSource, id: &str) -> AppResult<Opti
 fn update(conn: &Connection, job: &mut LayerJob) -> AppResult<()> {
     job.updated_at = now();
     if conn.execute(
-        "UPDATE canvas_layer_jobs SET snapshot=?1, active=?2, updated_at=?3 WHERE id=?4",
-        params![encode(job)?, job.status.active(), job.updated_at, job.id],
+        "UPDATE canvas_layer_jobs SET snapshot=?1, active=?2, updated_at=?3 WHERE id=?4 AND coalesce(json_extract(snapshot,'$.revision'),0)<=?5",
+        params![encode(job)?, job.status.active(), job.updated_at, job.id,job.revision],
     )? == 0
     {
         return Err(AppError::NotFound("分层记录".into()));
@@ -190,10 +209,19 @@ fn check_settings(conn: &Connection, settings: &LayerJobSettings) -> AppResult<(
     {
         return Err(invalid("图层数量、同时处理数或纠错次数超出范围"));
     }
-    if settings.analysis.model.trim().is_empty() || settings.image.model.trim().is_empty() {
-        return Err(invalid("请选择分析模型和生图模型"));
+    if settings.image.model.trim().is_empty() {
+        return Err(invalid("请选择生图模型"));
     }
-    providers::get(conn, &settings.analysis.provider_id)?;
+    if let Some(analysis) = &settings.analysis {
+        if analysis.model.trim().is_empty() {
+            return Err(invalid("高级分层需要选择分析模型"));
+        }
+        providers::get(conn, &analysis.provider_id)?;
+    } else if !image_client::is_nano_banana_3(&settings.image.model)
+        || settings.layer_count.is_some_and(|n| n > 6)
+    {
+        return Err(invalid("原生分层需要 Nano Banana 3，支持 2–6 层"));
+    }
     let provider = providers::get(conn, &settings.image.provider_id)?;
     if provider.transport != Transport::Http {
         return Err(invalid("请选择支持图片编辑的 API 生图平台"));
@@ -227,9 +255,12 @@ pub async fn start_canvas_layer_job(
                 return Err(invalid("找不到待分层的原图"));
             }
             let job = LayerJob {
+                draft: None,
+                revision: 0,
+                background_plate: None,
                 id: request_id,
+                status: if settings.analysis.is_some() { JobStatus::Analyzing } else { JobStatus::Generating },
                 settings,
-                status: JobStatus::Analyzing,
                 updated_at: now(),
                 size: None,
                 composite_path: None,
@@ -257,6 +288,29 @@ pub async fn start_canvas_layer_job(
 }
 
 #[tauri::command]
+pub fn cancel_canvas_layer_job(
+    state: State<'_, AppState>,
+    source: LayerSource,
+    job_id: String,
+) -> AppResult<LayerJob> {
+    let conn = lock(&state)?;
+    let mut job = read_job(&conn, &source, &job_id)?.ok_or_else(|| invalid("找不到分层记录"))?;
+    if job.status.active() {
+        // Bump the revision so an in-flight provider response cannot overwrite a cancellation.
+        job.revision += 1;
+        job.retry_layer = None;
+        job.status = JobStatus::Interrupted;
+        job.error = Some("分层已取消，已发出的模型请求可能仍会计费。".into());
+        update(&conn, &mut job)?;
+    }
+    Ok(job)
+}
+
+fn running(state: &AppState, id: &str, revision: u64) -> bool {
+    lock(state).is_ok_and(|conn|conn.query_row("SELECT active AND coalesce(json_extract(snapshot,'$.revision'),0)=?2 FROM canvas_layer_jobs WHERE id=?1",params![id,revision],|row|row.get::<_,bool>(0)).unwrap_or(false))
+}
+
+#[tauri::command]
 pub async fn retry_canvas_layer(
     state: State<'_, AppState>,
     source: LayerSource,
@@ -274,6 +328,12 @@ pub async fn retry_canvas_layer(
             }
             if active_source(&conn, &source)? {
                 return Err(invalid("此图片已有分层任务正在处理"));
+            }
+            if job.draft.is_some() {
+                return Err(invalid("已有编辑草稿，请在工作台内修改或新建分层"));
+            }
+            if job.settings.analysis.is_none() {
+                return Err(invalid("原生分层一次返回全部图层，请重新分层"));
             }
             if index >= job.layers.len() {
                 return Err(invalid("找不到要重试的图层"));
@@ -294,6 +354,9 @@ pub async fn retry_canvas_layer(
 fn launch(state: AppState, source: LayerSource, mut job: LayerJob, retry: Option<usize>) {
     let _task = tauri::async_runtime::spawn_blocking(move || {
         if let Err(error) = run_job(&state, &source, &mut job, retry) {
+            if !running(&state, &job.id, job.revision) {
+                return;
+            }
             job.error = Some(error.to_string());
             job.retry_layer = None;
             job.status = if job.layers.iter().any(|layer| layer.path.is_some()) {
@@ -326,14 +389,14 @@ fn run_job(
         let image = fit(image, size);
         fs::create_dir_all(&dir)?;
         fs::write(&original, png_bytes(image)?)?;
-        let prompt = analysis_prompt(job.settings.layer_count);
-        let reply = chat(
-            state,
-            &job.settings.analysis,
-            prompt,
-            vec![source.source_path.clone()],
-        )?;
-        job.layers = read_plan(&reply, job.settings.layer_count)?;
+        if !running(state, &job.id, job.revision) {
+            return Ok(());
+        }
+        if let Some(analysis) = &job.settings.analysis {
+            let reply = chat(state, analysis, analysis_prompt(job.settings.layer_count),
+                vec![source.source_path.clone()])?;
+            job.layers = read_plan(&reply, job.settings.layer_count)?;
+        }
         job.size = Some(size);
         job.status = JobStatus::Generating;
         update(&*lock(state)?, job)?;
@@ -349,40 +412,66 @@ fn run_job(
         (provider.base_url, key)
     };
     let settings = job.settings.clone();
-    let render = LayerRender {
-        size,
-        original_path: &original_path,
-        image: &image,
-        directory: &dir,
-        settings: &settings,
-        url: &url,
-        key: &key,
-    };
-    let indices = retry
-        .map(|index| vec![index])
-        .unwrap_or_else(|| (0..job.layers.len()).collect());
-    for chunk in indices.chunks(usize::from(settings.concurrency)) {
-        let requests: Vec<_> = chunk
-            .iter()
-            .map(|&index| (index, job.layers[index].clone()))
-            .collect();
-        std::thread::scope(|scope| -> AppResult<()> {
-            let (send, receive) = mpsc::channel();
-            for (index, layer) in requests {
-                let send = send.clone();
-                let render = &render;
-                scope.spawn(move || {
-                    let result = render_layer(state, render, index, layer);
-                    let _ = send.send((index, result));
-                });
-            }
-            drop(send);
-            for (index, result) in receive {
-                job.layers[index] = result;
-                update(&*lock(state)?, job)?;
-            }
-            Ok(())
-        })?;
+    if settings.analysis.is_none() {
+        if !running(state, &job.id, job.revision) {
+            return Ok(());
+        }
+        let resolution = match settings.resolution {
+            Resolution::OneK => "1K",
+            Resolution::FourK => "4K",
+            _ => "2K",
+        };
+        let parts = image_client::decompose_canvas_image(
+            &url, &key, &settings.image.model, image, settings.layer_count, resolution,
+        ).map_err(invalid)?;
+        if !running(state, &job.id, job.revision) {
+            return Ok(());
+        }
+        if settings.layer_count.is_some_and(|n| usize::from(n) != parts.len()) {
+            job.error = Some(format!("模型实际返回 {} 层，与指定数量不同", parts.len()));
+        }
+        job.layers = save_native_layers(parts, size, &dir)?;
+    } else {
+        let render = LayerRender {
+            job_id: job.id.clone(),
+            revision: job.revision,
+            size,
+            original_path: &original_path,
+            image: &image,
+            directory: &dir,
+            settings: &settings,
+            url: &url,
+            key: &key,
+        };
+        let indices = retry
+            .map(|index| vec![index])
+            .unwrap_or_else(|| (0..job.layers.len()).collect());
+        for chunk in indices.chunks(usize::from(settings.concurrency)) {
+            let requests: Vec<_> = chunk
+                .iter()
+                .map(|&index| (index, job.layers[index].clone()))
+                .collect();
+            std::thread::scope(|scope| -> AppResult<()> {
+                let (send, receive) = mpsc::channel();
+                for (index, layer) in requests {
+                    let send = send.clone();
+                    let render = &render;
+                    scope.spawn(move || {
+                        let result = render_layer(state, render, index, layer);
+                        let _ = send.send((index, result));
+                    });
+                }
+                drop(send);
+                for (index, result) in receive {
+                    job.layers[index] = result;
+                    update(&*lock(state)?, job)?;
+                }
+                Ok(())
+            })?;
+        }
+        if settings.preserve {
+            studio::restore_background(job, &dir, retry)?;
+        }
     }
     let paths: Vec<_> = job
         .layers
@@ -395,11 +484,18 @@ fn run_job(
     let composite = dir.join(format!("preview-{}.png", uuid::Uuid::new_v4()));
     fs::write(&composite, png_bytes(compose(size, paths)?)?)?;
     job.composite_path = Some(composite.to_string_lossy().into_owned());
+    if !running(state, &job.id, job.revision) {
+        return Ok(());
+    }
+    if settings.analysis.is_some() {
+        job.error = studio::compare(state, job, &original_path);
+    }
     job.retry_layer = None;
-    job.status = if job
-        .layers
-        .iter()
-        .any(|layer| layer.path.is_none() || layer.warning.is_some())
+    job.status = if job.error.is_some()
+        || job
+            .layers
+            .iter()
+            .any(|layer| layer.path.is_none() || layer.warning.is_some())
     {
         JobStatus::Partial
     } else {
@@ -409,13 +505,40 @@ fn run_job(
     Ok(())
 }
 
+fn save_native_layers(parts: Vec<Vec<u8>>, size: [u32; 2], dir: &Path) -> AppResult<Vec<LayerOutput>> {
+    let mut dimensions = None;
+    let mut layers = Vec::new();
+    for (index, bytes) in parts.into_iter().enumerate() {
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(invalid("原生分层需要平台返回 PNG 图层"));
+        }
+        let image = read_canvas_edit_image(Cursor::new(bytes))?.into_rgba8();
+        if *dimensions.get_or_insert(image.dimensions()) != image.dimensions() {
+            return Err(invalid("原生图层画布尺寸不一致，无法对齐"));
+        }
+        let background = index == 0;
+        let opaque = image.pixels().all(|p| p[3] == 255);
+        if background != opaque || !image.pixels().any(|p| p[3] > 0) {
+            return Err(invalid("原生分层需要一张不透明背景和独立的透明前景，请检查平台的多图层输出支持"));
+        }
+        let path = dir.join(format!("layer-{index}-{}.png", uuid::Uuid::new_v4()));
+        fs::write(&path, png_bytes(fit(DynamicImage::ImageRgba8(image), size))?)?;
+        let name = if background { "背景".into() } else { format!("前景 {index}") };
+        layers.push(LayerOutput {
+            uid: Some(index.to_string()), hidden: false, description: name.clone(), name,
+            background, path: Some(path.to_string_lossy().into_owned()), warning: None, attempts: 1,
+        });
+    }
+    Ok(layers)
+}
+
 fn analysis_prompt(count: Option<u8>) -> String {
     let count = count.map_or_else(
         || "选择 2 到 12 个必要的图层".into(),
         |count| format!("严格给出 {count} 个图层"),
     );
     format!(
-        "将原图拆成能独立编辑的图层。{count}。先描述完整的背景，再按由远到近排列主体、文字和装饰。每层描述写清内容、相对位置、大小、颜色以及应去除的其他元素。输出 JSON 对象 {{\"layers\":[{{\"name\":\"背景\",\"description\":\"画面描述\"}}]}}，每层只返回 name 和 description。"
+        "将原图拆成能独立编辑的图层。{count}。先描述完整的背景，再按由远到近排列主体、文字和装饰。每层描述写清类别、归一化边界框、遮挡关系、可见区域、内容、相对位置、大小、颜色以及应去除的其他元素。输出 JSON 对象 {{\"layers\":[{{\"name\":\"背景\",\"description\":\"画面描述\"}}]}}，每层只返回 name 和 description。"
     )
 }
 
@@ -439,6 +562,7 @@ fn chat(
             max_tokens: None,
         },
         None,
+        std::time::Duration::from_secs(600),
     )
     .map(|response| response.reply)
 }
@@ -477,6 +601,8 @@ fn read_plan(reply: &str, count: Option<u8>) -> AppResult<Vec<LayerOutput>> {
                 return Err(invalid("分析模型返回了缺少名称或描述的图层"));
             }
             Ok(LayerOutput {
+                uid: Some(index.to_string()),
+                hidden: false,
                 name,
                 description,
                 background: index == 0,
@@ -522,6 +648,8 @@ fn fit(image: DynamicImage, size: [u32; 2]) -> RgbaImage {
 }
 
 struct LayerRender<'a> {
+    job_id: String,
+    revision: u64,
     size: [u32; 2],
     original_path: &'a str,
     image: &'a [u8],
@@ -537,7 +665,9 @@ fn render_layer(
     index: usize,
     mut layer: LayerOutput,
 ) -> LayerOutput {
-    let composition = if layer.background {
+    let composition = if render.settings.preserve && !layer.background {
+        studio::MASK_PROMPT
+    } else if layer.background {
         "补全完整的背景，移除前景物体和覆盖文字。"
     } else {
         "只保留此独立图层的内容，其余区域透明。保持元素在原画面中的相对位置、尺寸和轮廓。"
@@ -549,6 +679,9 @@ fn render_layer(
     let mut feedback = String::new();
     let original = layer.path.clone();
     for attempt in 0..=render.settings.max_retries {
+        if !running(state, &render.job_id, render.revision) {
+            break;
+        }
         layer.attempts = layer.attempts.saturating_add(1);
         let prompt = if feedback.is_empty() {
             prefix.clone()
@@ -557,6 +690,9 @@ fn render_layer(
         };
         match render_attempt(state, render, index, &layer, &prompt) {
             Ok(path) => {
+                if !running(state, &render.job_id, render.revision) {
+                    break;
+                }
                 let warning = inspect_layer(state, render, &layer, &path);
                 if let Some(previous) = layer.path.replace(path) {
                     if original.as_ref() != Some(&previous) {
@@ -603,7 +739,10 @@ fn render_attempt(
         .pop()
         .ok_or_else(|| invalid("生图接口没有返回图层图片"))?;
     let edited = read_canvas_edit_image(Cursor::new(bytes))?.into_rgba8();
-    let edited = if !layer.background && edited.pixels().all(|pixel| pixel[3] == 255) {
+    let edited = if render.settings.preserve && !layer.background {
+        let source = read_canvas_edit_image(Cursor::new(render.image))?.into_rgba8();
+        studio::extract(source, edited)?
+    } else if !layer.background && edited.pixels().all(|pixel| pixel[3] == 255) {
         remove_background(&state.0.data_dir, edited)?
     } else {
         edited
@@ -637,7 +776,7 @@ fn inspect_layer(
     );
     match chat(
         state,
-        &render.settings.analysis,
+        render.settings.analysis.as_ref()?,
         prompt,
         vec![render.original_path.into(), path.into()],
     ) {
@@ -658,7 +797,7 @@ fn inspect_layer(
 struct PsdSelection {
     size: [u32; 2],
     original: PathBuf,
-    layers: Vec<(String, String)>,
+    layers: Vec<(String, String, bool)>,
 }
 
 fn select_psd_layers(
@@ -684,7 +823,7 @@ fn select_psd_layers(
             if !selected.contains(&index) {
                 return None;
             }
-            Some((layer.name, layer.path?))
+            Some((layer.name, layer.path?, layer.hidden))
         })
         .collect();
     if layers.is_empty() {
@@ -701,7 +840,7 @@ fn save_layer_psd(selection: PsdSelection, path: &Path) -> AppResult<()> {
     let ordered: Vec<_> = selection
         .layers
         .iter()
-        .map(|(name, path)| (name.as_str(), Path::new(path)))
+        .map(|(name, path, hidden)| (name.as_str(), Path::new(path), *hidden))
         .collect();
     let bytes = write_layered_psd(selection.size, &selection.original, &ordered)?;
     let partial = path.with_file_name(format!(".{}.psd.part", uuid::Uuid::new_v4()));
@@ -770,8 +909,8 @@ fn registered_photoshop() -> Option<PathBuf> {
     use windows_sys::Win32::{
         Foundation::ERROR_SUCCESS,
         System::Registry::{
-            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
-            RegGetValueW,
+            RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ,
+            RRF_RT_REG_SZ,
         },
     };
 
@@ -863,6 +1002,21 @@ fn launch_photoshop(_path: &Path) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_layers_keep_alpha_and_reject_flat_foregrounds() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let mut pixels = RgbaImage::from_pixel(2, 1, image::Rgba([10, 20, 30, 255]));
+        let bg = png_bytes(pixels.clone()).unwrap();
+        pixels.put_pixel(0, 0, image::Rgba([40, 50, 60, 0]));
+        let fg = png_bytes(pixels.clone()).unwrap();
+        let layers = save_native_layers(vec![bg.clone(), fg], [2, 1], &dir).unwrap();
+        assert!(layers[0].background && !layers[1].background);
+        assert_eq!(image::open(layers[1].path.as_ref().unwrap()).unwrap().into_rgba8(), pixels);
+        assert!(save_native_layers(vec![bg.clone(), bg], [2, 1], &dir).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn reads_a_fenced_plan_in_background_to_foreground_order() {

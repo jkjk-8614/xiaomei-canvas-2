@@ -322,3 +322,65 @@ html[data-theme='dark'] .canvas-nav-btn.is-on {
 }
 .canvas-net-latency.is-ok { color: #059669; }
 .canvas-net-latency.is-warn { color: #d97706; }
+
+html[data-theme='pink'] .canvas-align-guide-line {
+  stroke: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .canvas-align-guide-dot {
+  fill: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .canvas-nav-dock {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: 20px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] .canvas-nav-dock.is-compact {
+  border-radius: 999px;
+}
+
+html[data-theme='pink'] .canvas-nav-minimap-box {
+  border-radius: 19px 19px 0 0;
+  background-color: color-mix(in oklab, var(--c-bg) 65%, #ffffff);
+}
+
+html[data-theme='pink'] .canvas-nav-tidy-btn {
+  border-radius: 11px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .canvas-nav-tidy-btn:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .canvas-nav-btn.is-on {
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .canvas-nav-zoom-bubble {
+  background: var(--c-pink-primary-bg);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .canvas-nav-slider {
+  background: linear-gradient(
+    to right,
+    var(--desktop-accent) 0%,
+    var(--desktop-accent) var(--zoom-fill, 50%),
+    color-mix(in oklab, var(--c-line) 96%, transparent) var(--zoom-fill, 50%),
+    color-mix(in oklab, var(--c-line) 96%, transparent) 100%
+  ) !important;
+}
+
+html[data-theme='pink'] .canvas-nav-slider::-webkit-slider-thumb {
+  border-color: #ffffff;
+  background: var(--desktop-accent);
+  box-shadow: 0 2px 6px color-mix(in oklab, var(--desktop-accent) 44%, transparent);
+}

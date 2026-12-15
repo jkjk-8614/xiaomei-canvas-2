@@ -13,6 +13,7 @@ const SKINS = [
   { value: 'soft', label: '柔和护眼' },
   { value: 'paper', label: '暖纸复古' },
   { value: 'light', label: '亮色背景' },
+  { value: 'pink', label: '奶油粉彩' },
 ] as const
 
 const ACCENTS = [
@@ -21,6 +22,7 @@ const ACCENTS = [
   { value: 'green', label: '护眼绿' },
   { value: 'purple', label: '紫色' },
   { value: 'orange', label: '橙色' },
+  { value: 'pink', label: '亮粉色' },
 ] as const
 
 const INTERFACE_SCALES = [90, 100, 110]
@@ -159,7 +161,7 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
               {SKINS.map(({ value, label }) => (
                 <button key={value} type="button" className="nx-appearance-skin"
                   data-skin={value} aria-pressed={prefs.themeMode === value}
-                  onClick={() => update({ themeMode: value })}>
+                  onClick={() => update(value === 'pink' ? { themeMode: value, accentColor: 'pink' } : { themeMode: value })}>
                   <span className="appearance-preview" aria-hidden="true"><i /></span>
                   <span className="nx-appearance-skin-label">
                     {label}

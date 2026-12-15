@@ -1,70 +1,144 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { IconImageTool, IconLibrary, IconTrash, IconUpload, IconX } from '../components/NavIcons'
+import { IconImageTool, IconLibrary, IconStar, IconTrash, IconUpload, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import { useNodeAction } from './canvasNodeData'
 import { NodeError } from './CanvasNodeTools'
+import { PromptGroupBar } from './PromptGroupBar'
 import {
+  buildGroupRenameUpdate,
   importPromptFiles,
   mergePromptTemplates,
   type PromptLibraryScope,
   type UnifiedPromptTemplate,
 } from './promptLibraryData'
+import {
+  FAVORITES_GROUP_KEY,
+  promoteTemplateInOrder,
+  removeGroupFromOrder,
+  renameGroupInOrder,
+  reorderVisibleItems,
+  saveGroupOrder,
+  saveTemplateOrder,
+  setBuiltinPromptFavorite,
+  sortPromptGroups,
+  sortPromptTemplates,
+  toggleBuiltinPromptFavorite,
+  usePromptLibraryPrefs,
+} from './promptLibraryPrefs'
+import { useVerticalListReorder } from './useListReorder'
 
-type Draft = { id?: string; fromBuiltin?: boolean; title: string; body: string; negativeBody: string; groups: string }
+type Draft = {
+  id?: string
+  fromBuiltin?: boolean
+  sourceBuiltinId?: string
+  title: string
+  body: string
+  negativeBody: string
+  groups: string
+  favorite: boolean
+}
 type LibraryProps = { current: string; onApply: (body: string) => void }
 
 function PromptTemplates({ current, onApply }: LibraryProps) {
   const prompts = useWorkbench(state => state.prompts)
+  const prefs = usePromptLibraryPrefs()
   const [scope, setScope] = useState<PromptLibraryScope>('all')
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState<Draft>()
   const [deleting, setDeleting] = useState(false)
-  const [groupEdit, setGroupEdit] = useState<{ from: string; to: string }>()
   const [message, setMessage] = useState('')
   const importInputRef = useRef<HTMLInputElement>(null)
   const action = useNodeAction()
 
-  const allTemplates = useMemo(() => mergePromptTemplates(prompts, scope), [prompts, scope])
+  const allTemplates = useMemo(
+    () => mergePromptTemplates(prompts, scope, prefs.builtinFavoriteIds),
+    [prompts, scope, prefs.builtinFavoriteIds],
+  )
+
+  const totalAllCount = useMemo(
+    () => mergePromptTemplates(prompts, 'all', prefs.builtinFavoriteIds).length,
+    [prompts, prefs.builtinFavoriteIds],
+  )
+  const totalSystemCount = useMemo(
+    () => mergePromptTemplates([], 'system', prefs.builtinFavoriteIds).length,
+    [prefs.builtinFavoriteIds],
+  )
+
+  const favoriteCount = useMemo(
+    () => allTemplates.filter(template => template.favorite).length,
+    [allTemplates],
+  )
+
   const customGroups = useMemo(
     () => [...new Set(prompts.flatMap(template => [template.category, ...template.tags].map(v => v?.trim() ?? '').filter(Boolean)))],
     [prompts],
   )
+
   const groups = useMemo(() => {
     const counts = new Map<string, number>()
     for (const template of allTemplates) {
       const cat = template.category || template.tags[0] || '未分组'
       counts.set(cat, (counts.get(cat) ?? 0) + 1)
     }
-    return [...counts.entries()]
-  }, [allTemplates])
+    return sortPromptGroups([...counts.entries()], prefs.groupOrder)
+  }, [allTemplates, prefs.groupOrder])
 
   const term = query.trim().toLocaleLowerCase()
-  const filtered = useMemo(
-    () =>
-      allTemplates.filter(template => {
-        if (group && template.category !== group && !template.tags.includes(group)) return false
-        if (!term) return true
-        return [template.title, template.description ?? '', template.body, template.negativeBody, template.category, ...template.tags]
-          .some(value => value.toLocaleLowerCase().includes(term))
-      }),
-    [allTemplates, group, term],
-  )
+  const filtered = useMemo(() => {
+    const matched = allTemplates.filter(template => {
+      if (group === FAVORITES_GROUP_KEY) {
+        if (!template.favorite) return false
+      } else if (group && template.category !== group && !template.tags.includes(group)) {
+        return false
+      }
+      if (!term) return true
+      return [template.title, template.description ?? '', template.body, template.negativeBody, template.category, ...template.tags]
+        .some(value => value.toLocaleLowerCase().includes(term))
+    })
+    return sortPromptTemplates(matched, prefs.templateOrder)
+  }, [allTemplates, group, term, prefs.templateOrder])
+
   const selected = filtered.find(template => template.id === selectedId) ?? filtered[0]
 
-  function edit(template?: UnifiedPromptTemplate, body = '') {
+  const filteredIds = useMemo(() => filtered.map(item => item.id), [filtered])
+  const titleById = useMemo(
+    () => new Map(filtered.map(item => [item.id, item.title])),
+    [filtered],
+  )
+
+  const {
+    setListEl: setTemplateListEl,
+    draggingKey: draggingTemplateId,
+    announcement: templateReorderAnnouncement,
+    shouldSuppressClick: shouldSuppressTemplateClick,
+    bindItem: bindTemplateItem,
+  } = useVerticalListReorder({
+    keys: filteredIds,
+    disabled: action.busy,
+    getLabel: (id) => titleById.get(id) ?? '模板',
+    onMove: (fromIndex, toIndex) => {
+      const nextOrder = reorderVisibleItems(prefs.templateOrder, filteredIds, fromIndex, toIndex)
+      saveTemplateOrder(nextOrder)
+    },
+  })
+
+  function edit(template?: UnifiedPromptTemplate, body = '', fromCurrent = false) {
     setDeleting(false)
     setMessage('')
     const isBuiltin = Boolean(template?.builtin)
+    const fallbackGroup = group && group !== FAVORITES_GROUP_KEY ? group : ''
     setDraft({
       id: isBuiltin ? undefined : template?.id,
       fromBuiltin: isBuiltin,
+      sourceBuiltinId: isBuiltin ? template?.id : undefined,
       title: template?.title ?? '',
       body: template?.body ?? body,
       negativeBody: template?.negativeBody ?? '',
-      groups: template ? (template.category || template.tags.join('，')) : group,
+      groups: template ? (template.category || template.tags.join('，')) : fallbackGroup,
+      favorite: template ? template.favorite : fromCurrent || group === FAVORITES_GROUP_KEY,
     })
   }
 
@@ -77,17 +151,46 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
       body: template.body,
       negativeBody: template.negativeBody,
       category,
+      favorite: template.favorite,
       tags: tags.length ? tags : [category],
     }
     const saved = template.id ? await updatePromptTemplate(template.id, input) : await createPromptTemplate(input)
     if (!saved) throw new Error(useWorkbench.getState().bannerError || '无法保存模板')
+    if (template.sourceBuiltinId && template.favorite) {
+      setBuiltinPromptFavorite(template.sourceBuiltinId, false)
+    }
+    if (template.favorite) {
+      promoteTemplateInOrder(saved.id)
+    }
     setSelectedId(saved.id)
-    setMessage(template.fromBuiltin ? '已另存为我的预设' : '已保存模板')
+    setMessage(template.fromBuiltin ? '已另存为我的预设' : template.favorite ? '已保存并加入收藏' : '已保存模板')
     setDraft(undefined)
     if (!template.id) {
       setQuery('')
-      setGroup('')
+      if (group !== FAVORITES_GROUP_KEY || !template.favorite) setGroup('')
     }
+  }
+
+  async function toggleFavorite(template: UnifiedPromptTemplate) {
+    if (template.builtin) {
+      const nextFav = toggleBuiltinPromptFavorite(template.id)
+      setMessage(nextFav ? `已收藏「${template.title}」` : `已取消收藏「${template.title}」`)
+      return
+    }
+    const nextFav = !template.favorite
+    const updated = await useWorkbench.getState().updatePromptTemplate(template.id, {
+      title: template.title,
+      body: template.body,
+      negativeBody: template.negativeBody ?? '',
+      description: template.description,
+      parameters: template.parameters,
+      category: template.category ?? '',
+      favorite: nextFav,
+      tags: template.tags,
+    })
+    if (!updated) throw new Error(useWorkbench.getState().bannerError || '无法更新收藏状态')
+    if (nextFav) promoteTemplateInOrder(template.id)
+    setMessage(nextFav ? `已收藏「${template.title}」` : `已取消收藏「${template.title}」`)
   }
 
   async function handleImport(files: FileList | null) {
@@ -114,19 +217,18 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
   }
 
   async function changeGroup(from: string, to: string) {
+    const trimmedTo = to.trim()
     const affected = prompts.filter(template => template.category === from || template.tags.includes(from))
-    const results = await Promise.allSettled(affected.map(template => api.updatePromptTemplate(template.id, {
-      title: template.title,
-      body: template.body,
-      negativeBody: template.negativeBody ?? '',
-      category: template.category === from ? to : (template.category ?? ''),
-      tags: template.tags.flatMap(tag => tag !== from ? [tag] : to ? [to] : []),
-    })))
+    const results = await Promise.allSettled(
+      affected.map(template => api.updatePromptTemplate(template.id, buildGroupRenameUpdate(template, from, trimmedTo))),
+    )
     await useWorkbench.getState().refreshPrompts()
     if (results.some(result => result.status === 'rejected')) throw new Error('部分模板的分组未能更新')
-    if (group === from) setGroup(to)
-    setGroupEdit(undefined)
-    setMessage(to ? '已重命名分组' : '已移除分组')
+    saveGroupOrder(
+      trimmedTo ? renameGroupInOrder(prefs.groupOrder, from, trimmedTo) : removeGroupFromOrder(prefs.groupOrder, from),
+    )
+    if (group === from) setGroup(trimmedTo)
+    setMessage(trimmedTo ? `已将分组重命名为「${trimmedTo}」` : `已移除分组「${from}」`)
   }
 
   return <>
@@ -134,43 +236,31 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
       setScope(event.target.value as PromptLibraryScope)
       setGroup('')
     }}>
-      <option value="all">系统提示词库（全部 {mergePromptTemplates(prompts).length}）</option>
+      <option value="all">系统提示词库（全部 {totalAllCount}）</option>
       <option value="custom">我的预设（{prompts.length}）</option>
-      <option value="system">仅内置标准库（{mergePromptTemplates([], 'system').length}）</option>
+      <option value="system">仅内置标准库（{totalSystemCount}）</option>
     </select>
     <label className="canvas-chat-template-search"><IconImageTool tool="search" size={15} />
       <input type="search" autoFocus aria-label="搜索模板" placeholder="搜索模板…" value={query}
         onChange={event => setQuery(event.target.value)} />
     </label>
-    <div className="canvas-chat-template-groups">
-      <div className="canvas-chat-template-chips" aria-label="模板分组">
-        <button type="button" aria-pressed={!group} onClick={() => setGroup('')}>全部 <small>{allTemplates.length}</small></button>
-        {groups.map(([tag, count]) => <button type="button" key={tag} aria-pressed={group === tag} onClick={() => setGroup(tag)}>
-          {tag} <small>{count}</small>
-        </button>)}
-      </div>
-      <button type="button" aria-expanded={!!groupEdit} disabled={!customGroups.length} onClick={() =>
-        setGroupEdit(editing => editing ? undefined : { from: customGroups.includes(group) ? group : customGroups[0], to: customGroups.includes(group) ? group : customGroups[0] })}>
-        <IconImageTool tool="settings" size={13} />管理分组
-      </button>
-    </div>
-    {groupEdit && <form className="canvas-chat-group-edit" onSubmit={event => {
-      event.preventDefault()
-      void action.run(() => changeGroup(groupEdit.from, groupEdit.to.trim()))
-    }}>
-      <select aria-label="当前分组" value={groupEdit.from} onChange={event =>
-        setGroupEdit({ from: event.target.value, to: event.target.value })}>
-        {customGroups.map(tag => <option key={tag}>{tag}</option>)}
-      </select>
-      <input aria-label="分组新名称" value={groupEdit.to} onChange={event =>
-        setGroupEdit({ ...groupEdit, to: event.target.value })} />
-      <button type="submit" disabled={action.busy || !groupEdit.to.trim() || groupEdit.to.trim() === groupEdit.from}>重命名</button>
-      <button type="button" disabled={action.busy} onClick={() => void action.run(() => changeGroup(groupEdit.from, ''))}>移除分组</button>
-    </form>}
+    <PromptGroupBar
+      variant="drawer"
+      groups={groups}
+      totalCount={allTemplates.length}
+      favoriteCount={favoriteCount}
+      activeGroup={group}
+      onSelectGroup={setGroup}
+      groupOrder={prefs.groupOrder}
+      customGroupNames={customGroups}
+      busy={action.busy}
+      onRenameGroup={(from, to) => action.run(() => changeGroup(from, to))}
+      onRemoveGroup={(name) => action.run(() => changeGroup(name, ''))}
+    />
     <div className="canvas-chat-template-layout">
       <div className="canvas-chat-template-list">
         <div className="canvas-chat-template-list-tools">
-          <button type="button" disabled={action.busy || !current.trim()} onClick={() => edit(undefined, current)}>
+          <button type="button" disabled={action.busy || !current.trim()} onClick={() => edit(undefined, current, true)}>
             <IconImageTool tool="favorite" size={13} />存当前
           </button>
           <button type="button" disabled={action.busy} onClick={() => edit()}>
@@ -188,18 +278,67 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
               })
             }} />
         </div>
-        <div className="canvas-chat-template-matches">
-          {filtered.map(template => <button type="button" key={template.id} aria-pressed={!draft && template.id === selected?.id}
-            disabled={action.busy} onClick={() => { setSelectedId(template.id); setDeleting(false); setDraft(undefined) }}>
-            <div className="canvas-chat-template-card-head">
-              <strong>{template.title}</strong>
-              <em className={template.builtin ? 'is-builtin' : 'is-custom'}>{template.builtin ? '内置' : '预设'}</em>
-            </div>
-            <span>{template.body}</span>
-            {!!template.category && <small>{template.category}</small>}
-          </button>)}
-          {!filtered.length && <p>{allTemplates.length ? '没有匹配的模板' : '还没有个人预设模板，可点「导入」或「新模板」添加'}</p>}
+        <div ref={setTemplateListEl} className="canvas-chat-template-matches" aria-label="提示词模板列表（可拖动调整顺序）">
+          {filtered.map(template => {
+            const isSelected = !draft && template.id === selected?.id
+            const isDragging = draggingTemplateId === template.id
+            return (
+              <div
+                key={template.id}
+                {...bindTemplateItem(template.id)}
+                className={`canvas-chat-template-card${isSelected ? ' is-selected' : ''}${isDragging ? ' is-drag-source' : ''}`}
+              >
+                <button
+                  type="button"
+                  data-reorder-focus="true"
+                  className="canvas-chat-template-card-main"
+                  aria-pressed={isSelected}
+                  aria-keyshortcuts={filtered.length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                  title={filtered.length > 1 ? `点击查看「${template.title}」，按住上下拖动或 Alt+方向键可排序` : template.title}
+                  disabled={action.busy}
+                  onClick={event => {
+                    if (shouldSuppressTemplateClick(event.detail)) return
+                    setSelectedId(template.id)
+                    setDeleting(false)
+                    setDraft(undefined)
+                  }}
+                >
+                  <div className="canvas-chat-template-card-head">
+                    <strong>{template.title}</strong>
+                    <em className={template.builtin ? 'is-builtin' : 'is-custom'}>{template.builtin ? '内置' : '预设'}</em>
+                  </div>
+                  <span>{template.body}</span>
+                  {!!template.category && <small>{template.category}</small>}
+                </button>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={`canvas-chat-template-star${template.favorite ? ' is-fav' : ''}`}
+                  aria-label={template.favorite ? `取消收藏 ${template.title}` : `收藏 ${template.title}`}
+                  aria-pressed={template.favorite}
+                  title={template.favorite ? '取消收藏' : '收藏到置顶'}
+                  disabled={action.busy}
+                  onClick={event => {
+                    event.stopPropagation()
+                    void action.run(() => toggleFavorite(template))
+                  }}
+                >
+                  <IconStar size={13} filled={template.favorite} />
+                </button>
+              </div>
+            )
+          })}
+          {!filtered.length && (
+            <p className="canvas-chat-template-empty">
+              {group === FAVORITES_GROUP_KEY
+                ? '还没有收藏的提示词，点击模板右上角星标即可加入收藏'
+                : allTemplates.length
+                  ? '没有匹配的模板'
+                  : '还没有个人预设模板，可点「导入」或「新模板」添加'}
+            </p>
+          )}
         </div>
+        <span className="pgb-sr-only" role="status" aria-live="polite">{templateReorderAnnouncement}</span>
       </div>
       {draft ? <form className="canvas-chat-template-detail" onSubmit={event => {
         event.preventDefault(); void action.run(() => save(draft))
@@ -207,6 +346,14 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
         <strong>{draft.id ? '编辑模板' : draft.fromBuiltin ? '另存为我的预设' : '新模板'}</strong>
         <label>模板名称<input required value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
         <label>所属分组<input value={draft.groups} placeholder="例如：对话助手、电商视觉" onChange={event => setDraft({ ...draft, groups: event.target.value })} /></label>
+        <label className="canvas-chat-template-fav-check">
+          <input
+            type="checkbox"
+            checked={draft.favorite}
+            onChange={event => setDraft({ ...draft, favorite: event.target.checked })}
+          />
+          <span>加入我的收藏（置顶展示）</span>
+        </label>
         <label>模板内容<textarea required value={draft.body} rows={9}
           onChange={event => setDraft({ ...draft, body: event.target.value })} /></label>
         <footer><button type="button" onClick={() => setDraft(undefined)}>取消</button>
@@ -217,6 +364,17 @@ function PromptTemplates({ current, onApply }: LibraryProps) {
             <strong>{selected.title}</strong>
             <small>{selected.category} · {selected.builtin ? '内置标准库' : '我的预设'}</small>
           </div>
+          <button
+            type="button"
+            className={selected.favorite ? 'is-fav-btn' : undefined}
+            aria-pressed={selected.favorite}
+            title={selected.favorite ? '取消收藏' : '收藏此模板'}
+            aria-label={selected.favorite ? '取消收藏' : '收藏此模板'}
+            disabled={action.busy}
+            onClick={() => void action.run(() => toggleFavorite(selected))}
+          >
+            <IconStar size={14} filled={selected.favorite} />{selected.favorite ? '已收藏' : '收藏'}
+          </button>
           <button type="button" title={selected.builtin ? '基于此内置模板另存为我的预设' : '编辑模板'}
             aria-label={selected.builtin ? '另存为我的预设' : '编辑模板'} onClick={() => edit(selected)}>
             <IconImageTool tool="pencil" size={14} />{selected.builtin ? '另存' : '编辑'}

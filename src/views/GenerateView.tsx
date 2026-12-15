@@ -4,7 +4,8 @@ import { FLOW_IMAGE_RATIOS, canvasImageOptions, imageModelsForProvider, supports
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
 import { ImageOutputFormatPicker } from './CanvasPaintControls'
-import { asPickerPromptTemplates } from './promptLibraryData'
+import { mergePromptTemplates } from './promptLibraryData'
+import { sortPromptTemplates, usePromptLibraryPrefs } from './promptLibraryPrefs'
 
 const FLOW_RATIOS = new Map<string, string>(FLOW_IMAGE_RATIOS.map(key => {
   const [w, h] = key.split(':').map(Number)
@@ -90,7 +91,11 @@ export function GenerateView() {
     }
   }, [recentTasks, ensureCanvasPreview])
 
-  const availablePrompts = asPickerPromptTemplates(prompts)
+  const prefs = usePromptLibraryPrefs()
+  const availablePrompts = sortPromptTemplates(
+    mergePromptTemplates(prompts, 'all', prefs.builtinFavoriteIds),
+    prefs.templateOrder,
+  )
 
   return (
     <div className="split-grid">

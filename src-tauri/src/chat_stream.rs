@@ -568,6 +568,35 @@ mod tests {
     }
 
     #[test]
+    fn reverse_prompt_reads_streamed_text_and_rejects_gateway_pages() {
+        use crate::chat_client::{ChatImages, complete_with_timeout};
+        let root = std::env::temp_dir().join(format!("xm-reverse-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("sample.png");
+        image::RgbImage::new(64, 64).save(&path).unwrap();
+        let input = serde_json::from_value(json!({
+            "providerId": "test", "model": "vision", "userPrompt": "反推", "imagePaths": [path]
+        })).unwrap();
+        for (mime, body) in [
+            ("text/event-stream", "data: {\"choices\":[{\"delta\":{\"content\":\"黑色方块\"}}]}\n\ndata: [DONE]\n\n"),
+            ("text/html", "<html>gateway</html>"),
+        ] {
+            let (url, server) = serve_completion(mime, body);
+            let result = complete_with_timeout(
+                &url, "test-key", &input, Some(ChatImages::Reverse(&root)), Duration::from_secs(5),
+            );
+            let request = server.join().unwrap();
+            assert!(request.contains("data:image/png;base64,"));
+            if mime == "text/html" {
+                assert!(result.unwrap_err().contains("返回了网页"));
+            } else {
+                assert_eq!(result.unwrap().reply, "黑色方块");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn sends_bounded_previews_for_screen_plan_references() {
         let root = std::env::temp_dir().join(format!("xm-screen-plan-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

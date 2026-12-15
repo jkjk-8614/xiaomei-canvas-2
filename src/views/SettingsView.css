@@ -1138,3 +1138,34 @@ html[data-theme='dark'] .api-settings .api-button-primary:hover:not(:disabled) {
   .api-settings-sidebar, .api-provider-form-http .api-panel-heading { position: static; }
   .api-provider-form-http .api-panel-heading { box-shadow: none; }
 }
+
+html[data-theme='pink'] .main.api-settings-main {
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs);
+}
+
+html[data-theme='pink'] :is(.api-settings-sidebar, .api-settings-panel, .api-form-body section, .api-cli-status) {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: var(--c-radius);
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .api-settings .api-button {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .api-settings .api-button-primary {
+  border-radius: 13px;
+  border-color: transparent;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .api-settings .api-button-primary:hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+}

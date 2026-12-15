@@ -117,13 +117,13 @@ const NavZoomSlider = memo(function NavZoomSlider({
 })
 
 function miniMapNodeColor(node: Node): string {
-  if (node.selected) return 'rgba(14, 116, 144, 0.72)'
+  if (node.selected) return 'color-mix(in oklab, var(--desktop-accent, #0e7490) 72%, transparent)'
   if (node.type === 'group') return 'rgba(148, 163, 184, 0.24)'
   return 'rgba(148, 163, 184, 0.62)'
 }
 
 function miniMapNodeStroke(node: Node): string {
-  if (node.selected) return '#0e7490'
+  if (node.selected) return 'var(--desktop-accent, #0e7490)'
   if (node.type === 'group') return 'rgba(100, 116, 139, 0.55)'
   return 'transparent'
 }

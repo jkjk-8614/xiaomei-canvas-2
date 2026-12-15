@@ -53,6 +53,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
   }
 
   const provider = PROVIDERS.find(item => item.id === draft.provider)!
+  const temporary = draft.provider === 'temp6789'
   const cloudinary = draft.provider === 'cloudinary'
   const hasCredentials = Boolean(settings.profiles[draft.provider]?.hasCredentials)
   const editingCredentials = Boolean(draft.accessKey || draft.secretKey)
@@ -68,6 +69,9 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
   function selectProvider(next: MediaStorageProvider) {
     if (!settings) return
     clearFeedback()
+    if (temporary || next === 'temp6789') {
+      setAutoUpload(next === settings.provider && settings.autoUpload)
+    }
     setDraft(makeDraft(next, settings, currentPrefix))
     setShowSecret(false)
   }
@@ -124,8 +128,10 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
           <h2 id="media-storage-heading">图床 / 媒体存储</h2>
           <label className="media-storage-routing">
             <div>
-              <strong>全局素材上传</strong>
-              <small className="muted">开启后，新加入画布的图片、视频、音频和视频工作台提交的参考图会上传到图床。视频节点也可以单独选择上传。</small>
+              <strong>{temporary ? '自动上传视频参考图' : '全局素材上传'}</strong>
+              <small className="muted">{temporary
+                ? '开启后，视频工作台和画布视频节点提交时会上传参考原图。关闭后，仍可在视频节点单独勾选上传。'
+                : '开启后，新加入画布的图片、视频、音频和视频工作台提交的参考图会上传到图床。视频节点也可以单独选择上传。'}</small>
             </div>
             <input name="autoUpload" type="checkbox" role="switch" checked={autoUpload} disabled={Boolean(busy)}
               onChange={(event) => { clearFeedback(); setAutoUpload(event.target.checked) }} />
@@ -146,6 +152,16 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
 
         <fieldset className="media-storage-fields" disabled={Boolean(busy)}>
           <legend>{provider.label} 配置</legend>
+          {temporary ? (
+            <label className="field" htmlFor="media-storage-origin">
+              <span>6789 已授权的应用来源（Origin）</span>
+              <input id="media-storage-origin" name="endpoint" type="url" required
+                value={draft.endpoint} placeholder={provider.endpoint} spellCheck={false}
+                onChange={event => update('endpoint', event.target.value)} />
+              <small className="muted">请向 6789 确认小美画布获准使用的 HTTPS 地址，不含路径和末尾斜杠。</small>
+              <small className="muted">支持 PNG、JPEG、WebP，每张最多 25 MiB。链接通常有效 72 小时，任何持链接者都能查看原图和可能保留的位置信息。请勿上传隐私图片。</small>
+            </label>
+          ) : (
           <div className="media-storage-grid">
             {!cloudinary && (
               <label className="field media-storage-wide" htmlFor="media-storage-endpoint">
@@ -199,6 +215,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
               <small className="muted">全局上传使用的目录，按素材类型分文件夹。</small>
             </label>
           </div>
+          )}
         </fieldset>
       </div>
 

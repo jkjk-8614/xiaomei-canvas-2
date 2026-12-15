@@ -93,7 +93,7 @@ export function CanvasReversePromptNode({ id, data, selected }: {
       systemPrompt,
       userPrompt: '请结合附带图片，直接输出高质量 AI 生图提示词正文，不要输出多余寒暄。',
       imagePaths: activeSources,
-    })
+    }, { reversePrompt: true })
     if (!reply.reply.trim()) throw new Error('模型未返回反推提示词，请重试或更换识图模型')
     patch({
       outputText: reply.reply.trim(),

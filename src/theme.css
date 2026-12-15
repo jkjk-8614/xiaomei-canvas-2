@@ -1,9 +1,12 @@
 /* =========================================================================
- * 全局主题系统：四套皮肤 + 五种主色 + 四种字体
+ * 全局主题系统：五套皮肤 + 六种主色 + 四种字体
  * 所有页面只允许使用这些变量，禁止再写死颜色，保证切换后整体统一。
  * ========================================================================= */
 
 :root {
+  /* 渐进增强梯度插值空间令牌（现代引擎启用 oklab 平滑过渡） */
+  --in-oklab: ;
+
   /* 尺寸与动效 */
   --c-radius-sm: 8px;
   --c-radius: 12px;
@@ -46,6 +49,12 @@
   --c-accent: #1f2a24;
   --c-accent-soft: rgba(31, 42, 36, 0.1);
   --c-accent-line: rgba(31, 42, 36, 0.28);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 /* ---------- 皮肤：暗色背景 ---------- */
@@ -118,6 +127,72 @@ html[data-theme='light'] {
   --c-grid: #d9dfe6;
 }
 
+/* ---------- 皮肤：奶油粉彩（奶油白 + 粉/浅紫/淡黄柔圆色块 + 轻拟物） ---------- */
+html[data-theme='pink'] {
+  color-scheme: light;
+  --c-radius-sm: 12px;
+  --c-radius: 18px;
+  --c-radius-lg: 24px;
+  --c-bg: #fdf8f3;
+  --c-panel: #fffcfa;
+  --c-card: #ffffff;
+  --c-soft: #faeef3;
+  --c-soft-2: #fdf4f8;
+  --c-line: #eed9e5;
+  --c-line-strong: #d9b6c9;
+  --c-text: #3a2634;
+  --c-muted: #6f5466;
+  --c-faint: #8a6d80;
+  --c-warning-text: #b43e5c;
+  --c-grid: #e3cad7;
+  --c-on-accent: #ffffff;
+
+  /* 粉色 / 浅紫 / 淡黄大面积柔和圆形色块层 */
+  --c-pink-blobs:
+    radial-gradient(circle 42vmax at 12% 14%, rgb(255 174 212 / 42%) 0%, rgb(255 202 228 / 16%) 46%, transparent 74%),
+    radial-gradient(circle 40vmax at 88% 18%, rgb(214 186 255 / 38%) 0%, rgb(230 212 255 / 14%) 48%, transparent 74%),
+    radial-gradient(circle 44vmax at 78% 88%, rgb(255 229 156 / 46%) 0%, rgb(255 241 196 / 18%) 46%, transparent 74%),
+    radial-gradient(circle 34vmax at 18% 84%, rgb(255 194 218 / 30%) 0%, rgb(255 218 232 / 10%) 50%, transparent 74%);
+  --c-pink-blobs-stage:
+    radial-gradient(circle 38vmax at 14% 16%, rgb(255 176 214 / 30%) 0%, rgb(255 204 228 / 12%) 48%, transparent 74%),
+    radial-gradient(circle 36vmax at 86% 20%, rgb(214 186 255 / 28%) 0%, rgb(230 214 255 / 10%) 48%, transparent 74%),
+    radial-gradient(circle 40vmax at 80% 86%, rgb(255 230 160 / 34%) 0%, rgb(255 243 202 / 13%) 48%, transparent 74%),
+    radial-gradient(circle 30vmax at 16% 86%, rgb(255 196 220 / 24%) 0%, transparent 70%);
+
+  /* 轻拟物多层柔软阴影与材质令牌 */
+  --c-shadow-card:
+    0 10px 26px -6px rgb(179 112 148 / 16%),
+    0 3px 10px -2px rgb(179 112 148 / 9%),
+    inset 0 1px 0 rgb(255 255 255 / 92%);
+  --c-shadow-float:
+    0 22px 46px -12px rgb(166 96 134 / 22%),
+    0 8px 20px -6px rgb(166 96 134 / 12%),
+    inset 0 1px 0 rgb(255 255 255 / 95%);
+  --c-pink-btn-surface: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff6fa 100%);
+  --c-pink-btn-shadow:
+    0 4px 12px -3px rgb(179 112 148 / 16%),
+    0 1px 2px rgb(179 112 148 / 8%),
+    inset 0 1px 0 rgb(255 255 255 / 96%);
+  --c-pink-well-shadow:
+    inset 0 2px 5px rgb(179 112 148 / 10%),
+    0 1px 0 rgb(255 255 255 / 88%);
+  --c-pink-primary-bg: linear-gradient(
+    180deg var(--in-oklab),
+    var(--c-primary-top, var(--c-accent)) 0%,
+    var(--c-primary-bottom, color-mix(in oklab, var(--c-accent) 88%, black)) 100%
+  );
+  --c-pink-primary-hover-bg: linear-gradient(
+    180deg var(--in-oklab),
+    var(--c-primary-hover-top, color-mix(in oklab, var(--c-accent) 92%, black)) 0%,
+    var(--c-primary-hover-bottom, color-mix(in oklab, var(--c-accent) 80%, black)) 100%
+  );
+  --c-pink-primary-shadow:
+    0 9px 20px -5px var(--c-primary-glow, color-mix(in oklab, var(--c-accent) 36%, transparent)),
+    0 3px 8px -2px color-mix(in oklab, var(--c-accent) 22%, transparent),
+    inset 0 1px 0 rgb(255 232 243 / 68%);
+  scrollbar-color: #b77595 transparent;
+}
+
 /* ---------- 界面主色 ---------- */
 html[data-accent='ink'] {
   --c-accent: #1f2a24;
@@ -149,6 +224,17 @@ html[data-accent='orange'] {
   --c-accent-line: rgba(182, 106, 23, 0.32);
 }
 
+html[data-accent='pink'] {
+  --c-accent: #cf1f6f;
+  --c-accent-soft: rgb(232 58 140 / 12%);
+  --c-accent-line: rgb(220 36 120 / 34%);
+  --c-primary-top: #dc2478;
+  --c-primary-bottom: #c41865;
+  --c-primary-hover-top: #d11d6f;
+  --c-primary-hover-bottom: #b5135b;
+  --c-primary-glow: rgb(220 36 120 / 38%);
+}
+
 /* 暗色皮肤下把过深的主色调亮，保证可读性 */
 html[data-theme='dark'][data-accent='ink'] {
   --c-accent: #9fb4a8;
@@ -178,6 +264,12 @@ html[data-theme='dark'][data-accent='orange'] {
   --c-accent: #e0a35c;
   --c-accent-soft: rgba(224, 163, 92, 0.16);
   --c-accent-line: rgba(224, 163, 92, 0.44);
+}
+
+html[data-theme='dark'][data-accent='pink'] {
+  --c-accent: #f472b6;
+  --c-accent-soft: rgb(244 114 182 / 16%);
+  --c-accent-line: rgb(244 114 182 / 44%);
 }
 
 /* ---------- 界面字体 ---------- */
@@ -266,4 +358,31 @@ html[data-theme='dark'] select {
 
 html[data-theme='dark'] ::placeholder {
   color: var(--c-faint);
+}
+
+html[data-theme='pink'] ::selection {
+  background: rgb(236 72 153 / 18%);
+  color: var(--c-text);
+}
+
+html[data-theme='pink'] dialog.settings-dialog {
+  border-color: var(--c-line);
+  border-radius: var(--c-radius-lg);
+  background-color: var(--c-panel);
+  background-image: var(--c-pink-blobs-stage);
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] dialog.settings-dialog::backdrop {
+  background: rgb(74 42 64 / 26%);
+  backdrop-filter: blur(10px);
+}
+
+@media (forced-colors: active) {
+  html[data-theme='pink'] {
+    --c-pink-blobs: none;
+    --c-pink-blobs-stage: none;
+    --c-shadow-card: none;
+    --c-shadow-float: none;
+  }
 }

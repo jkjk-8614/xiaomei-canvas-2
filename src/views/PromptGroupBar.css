@@ -1,0 +1,550 @@
+@property --pgb-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --pgb-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+html.pgb-dragging-cursor,
+html.pgb-dragging-cursor * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.pgb-root {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pgb-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pgb-bar.is-expanded {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 8px;
+}
+
+.pgb-pinned {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--desktop-line);
+}
+
+.pgb-bar.is-expanded .pgb-pinned {
+  grid-column: 1 / 2;
+  border-inline-end: 0;
+  padding-inline-end: 0;
+}
+
+.pgb-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.pgb-bar.is-expanded .pgb-actions {
+  grid-column: 2 / 3;
+  grid-row: 1 / 2;
+}
+
+/* 可滚动/展开分组容器 */
+.pgb-chips {
+  --pgb-fade-size: 26px;
+  --pgb-fade-dir: right;
+  --pgb-fade-start-pos: 0;
+  --pgb-fade-end-pos: 100%;
+  --pgb-scroll-thumb: color-mix(in srgb, var(--desktop-muted) 58%, transparent);
+  --pgb-scroll-track: transparent;
+
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 2px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-padding-inline: var(--pgb-fade-size);
+  scrollbar-width: thin;
+  scrollbar-color: var(--pgb-scroll-thumb) var(--pgb-scroll-track);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to var(--pgb-fade-dir), black, transparent) var(--pgb-fade-start-pos) 0 / var(--pgb-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to var(--pgb-fade-dir), transparent, black) var(--pgb-fade-end-pos) 0 / var(--pgb-fade-end) 100% no-repeat no-clip;
+  animation: pgb-reveal-fade-start linear both, pgb-hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--pgb-fade-size), calc(100% - var(--pgb-fade-size)) 100%;
+  transition: --pgb-fade-start 0.18s, --pgb-fade-end 0.18s;
+}
+
+.pgb-chips:dir(rtl) {
+  --pgb-fade-dir: left;
+  --pgb-fade-start-pos: 100%;
+  --pgb-fade-end-pos: 0;
+}
+
+.pgb-chips.more-start {
+  --pgb-fade-start: var(--pgb-fade-size);
+}
+
+.pgb-chips.more-end {
+  --pgb-fade-end: var(--pgb-fade-size);
+}
+
+@keyframes pgb-reveal-fade-start {
+  to {
+    --pgb-fade-start: var(--pgb-fade-size);
+  }
+}
+
+@keyframes pgb-hide-fade-end {
+  from {
+    --pgb-fade-end: var(--pgb-fade-size);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .pgb-chips {
+    scrollbar-width: auto;
+  }
+  .pgb-chips::-webkit-scrollbar {
+    height: 6px;
+    width: 6px;
+  }
+  .pgb-chips::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--pgb-scroll-thumb);
+  }
+  .pgb-chips::-webkit-scrollbar-track {
+    background: var(--pgb-scroll-track);
+  }
+}
+
+.pgb-chips.is-expanded {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 152px;
+  padding: 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-neutral) 52%, var(--desktop-panel));
+  mask: none;
+  animation: none;
+}
+
+/* 拖拽插入指示线（fixed 锚定在列表容器伪元素上，避免写入 body 且兼容 top-layer dialog） */
+.pgb-chips[data-drop='horizontal']::before,
+.pgb-chips[data-drop='horizontal']::after,
+[data-drop='vertical']::before,
+[data-drop='vertical']::after {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  z-index: 2147483640;
+}
+
+.pgb-chips[data-drop='horizontal']::after {
+  left: var(--drop-x, 0px);
+  top: var(--drop-y, 0px);
+  width: var(--drop-w, 2px);
+  height: var(--drop-h, 24px);
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--ui-accent, #0e7490);
+}
+
+.pgb-chips[data-drop='horizontal']::before {
+  left: var(--drop-x, 0px);
+  top: calc(var(--drop-y, 0px) - 3px);
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  border: 2px solid var(--ui-accent, #0e7490);
+  background: var(--desktop-panel);
+}
+
+[data-drop='vertical']::after {
+  left: var(--drop-x, 0px);
+  top: var(--drop-y, 0px);
+  width: var(--drop-w, 120px);
+  height: var(--drop-h, 2px);
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: var(--ui-accent, #0e7490);
+}
+
+[data-drop='vertical']::before {
+  left: calc(var(--drop-x, 0px) - 3px);
+  top: var(--drop-y, 0px);
+  width: 8px;
+  height: 8px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  border: 2px solid var(--ui-accent, #0e7490);
+  background: var(--desktop-panel);
+}
+
+@media (forced-colors: active) {
+  .pgb-chips[data-drop='horizontal']::after,
+  [data-drop='vertical']::after {
+    background: Highlight;
+  }
+  .pgb-chips[data-drop='horizontal']::before,
+  [data-drop='vertical']::before {
+    border-color: Highlight;
+  }
+}
+
+/* 分组标签按钮（提高选择器权重以压过 .canvas-node-tools button 通用规则） */
+.pgb-root button.pgb-chip,
+.pgb-root button.pgb-tool-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 29px;
+  min-height: 29px;
+  min-block-size: 29px;
+  padding: 0 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 999px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.pgb-root button.pgb-tool-btn {
+  border-radius: 8px;
+  padding: 0 9px;
+  background: var(--desktop-neutral);
+  font-size: 0.72rem;
+}
+
+.pgb-root button.pgb-chip:hover:not(:disabled),
+.pgb-root button.pgb-tool-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--desktop-accent) 48%, var(--desktop-line));
+  background: var(--desktop-neutral);
+}
+
+.pgb-root button.pgb-chip:focus-visible,
+.pgb-root button.pgb-tool-btn:focus-visible,
+.pgb-root button.pgb-mini-btn:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 1px;
+}
+
+.pgb-root button.pgb-chip small {
+  color: var(--desktop-muted);
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pgb-root button.pgb-chip-sortable {
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-x;
+}
+
+.pgb-root .pgb-chips.is-expanded button.pgb-chip-sortable {
+  touch-action: pan-y;
+}
+
+.pgb-root button.pgb-chip-sortable.is-drag-source {
+  opacity: 0.36;
+  border-style: dashed;
+}
+
+.pgb-root button.pgb-chip-fav svg {
+  color: var(--desktop-muted);
+}
+
+.pgb-root button.pgb-chip-fav.has-favs:not(.is-active) svg {
+  color: #d97706;
+}
+
+/* 选中态：使用高对比度 --ui-accent + 白字 + 非纯色内框，避免暗黑模式下白底白字 */
+.pgb-root button.pgb-chip.is-active {
+  border-color: var(--ui-accent, #0e7490);
+  background: var(--ui-accent, #0e7490);
+  color: #ffffff;
+  font-weight: var(--c-weight-semibold);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ui-accent, #0e7490) 32%, transparent);
+}
+
+.pgb-root button.pgb-chip.is-active small,
+.pgb-root button.pgb-chip.is-active svg {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.pgb-root button.pgb-chip.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-accent, #0e7490) 88%, black);
+  border-color: var(--ui-accent, #0e7490);
+  color: #ffffff;
+}
+
+.pgb-root button.pgb-expand-btn svg {
+  transition: transform 0.16s ease;
+}
+
+.pgb-root button.pgb-expand-btn.is-open svg {
+  transform: rotate(180deg);
+}
+
+.pgb-root button.pgb-tool-btn.is-open {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: var(--desktop-tint);
+}
+
+.pgb-root button.pgb-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 管理分组面板 */
+.pgb-manager {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-neutral) 58%, var(--desktop-panel));
+}
+
+.pgb-manager-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pgb-manager-head strong {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: var(--c-weight-semibold);
+}
+
+.pgb-manager-head small {
+  display: block;
+  margin-top: 2px;
+  color: var(--desktop-muted);
+  font-size: 0.6875rem;
+}
+
+.pgb-manager-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.pgb-manager-list {
+  display: grid;
+  gap: 5px;
+  max-height: 204px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pgb-manager-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-panel);
+}
+
+.pgb-root button.pgb-manager-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  min-block-size: 24px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pgb-root button.pgb-manager-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pgb-root button.pgb-manager-name.is-active {
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-medium);
+}
+
+.pgb-root button.pgb-manager-name small {
+  color: var(--desktop-muted);
+  font-size: 0.68rem;
+  flex: none;
+}
+
+.pgb-root button.pgb-manager-name em {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 0.625rem;
+}
+
+.pgb-root button.pgb-manager-name em.is-custom {
+  background: color-mix(in srgb, var(--desktop-accent) 14%, transparent);
+  color: var(--desktop-accent);
+}
+
+.pgb-root button.pgb-manager-name em.is-builtin {
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+}
+
+.pgb-manager-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.pgb-root button.pgb-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-height: 24px;
+  min-block-size: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.6875rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pgb-root button.pgb-mini-btn.pgb-mini-icon {
+  width: 24px;
+  padding: 0;
+}
+
+.pgb-root button.pgb-mini-btn:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  background: var(--desktop-neutral);
+}
+
+.pgb-root button.pgb-mini-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.pgb-root button.pgb-mini-btn.is-primary {
+  border-color: var(--ui-accent, #0e7490);
+  background: var(--ui-accent, #0e7490);
+  color: #ffffff;
+}
+
+.pgb-root button.pgb-mini-btn.is-danger {
+  color: #dc2626;
+}
+
+html[data-theme='dark'] .pgb-root button.pgb-mini-btn.is-danger {
+  color: #f87171;
+}
+
+.pgb-manager-rename {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+
+.pgb-root .pgb-manager-rename input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  min-height: 26px;
+  min-block-size: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.pgb-manager-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+}
+
+.pgb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pgb-chip,
+  .pgb-tool-btn,
+  .pgb-expand-btn svg,
+  .pgb-chips {
+    transition: none;
+  }
+}

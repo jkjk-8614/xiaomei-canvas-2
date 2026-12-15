@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import {
   IconCheck,
@@ -8,6 +9,7 @@ import {
   IconPlus,
   IconSearch,
   IconShare,
+  IconStar,
   IconTrash,
   IconUpload,
   IconUsers,
@@ -17,12 +19,29 @@ import { useWorkbench } from '../store'
 import type { CanvasProject } from '../types'
 import { downloadGraph } from './canvasGraph'
 import { CanvasBotDrawer } from './CanvasBotDrawer'
+import { PromptGroupBar } from './PromptGroupBar'
 import {
+  buildGroupRenameUpdate,
   importPromptFiles,
   mergePromptTemplates,
   type PromptLibraryScope,
   type UnifiedPromptTemplate,
 } from './promptLibraryData'
+import {
+  FAVORITES_GROUP_KEY,
+  promoteTemplateInOrder,
+  removeGroupFromOrder,
+  renameGroupInOrder,
+  reorderVisibleItems,
+  saveGroupOrder,
+  saveTemplateOrder,
+  setBuiltinPromptFavorite,
+  sortPromptGroups,
+  sortPromptTemplates,
+  toggleBuiltinPromptFavorite,
+  usePromptLibraryPrefs,
+} from './promptLibraryPrefs'
+import { useVerticalListReorder } from './useListReorder'
 import './CanvasExtraPanels.css'
 
 export { CanvasBotDrawer as CanvasAgentDrawer }
@@ -38,54 +57,96 @@ export function CanvasPromptQuickPanel({
   onInsertPromptNode: (title: string, body: string) => void
   onClose: () => void
 }) {
-  const { prompts, createPromptTemplate, updatePromptTemplate, deletePromptTemplate, pushToast } = useWorkbench()
+  const { prompts, createPromptTemplate, updatePromptTemplate, deletePromptTemplate, refreshPrompts, pushToast } = useWorkbench()
+  const prefs = usePromptLibraryPrefs()
   const [libraryScope, setLibraryScope] = useState<PromptLibraryScope>('all')
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState('全部')
+  const [activeGroup, setActiveGroup] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [editingMode, setEditingMode] = useState<'view' | 'create' | 'edit'>('view')
   const [draftTitle, setDraftTitle] = useState('')
   const [draftCategory, setDraftCategory] = useState('电商视觉')
   const [draftBody, setDraftBody] = useState('')
+  const [draftFavorite, setDraftFavorite] = useState(false)
   const [saving, setSaving] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
 
   const allItems: PromptDisplayItem[] = useMemo(
-    () => mergePromptTemplates(prompts, libraryScope),
-    [prompts, libraryScope],
+    () => mergePromptTemplates(prompts, libraryScope, prefs.builtinFavoriteIds),
+    [prompts, libraryScope, prefs.builtinFavoriteIds],
   )
 
-  const categoryCounts = useMemo(() => {
+  const favoriteCount = useMemo(
+    () => allItems.filter((item) => item.favorite).length,
+    [allItems],
+  )
+
+  const customGroupNames = useMemo(
+    () => [...new Set(prompts.flatMap((item) => [item.category, ...item.tags].map((v) => v?.trim() ?? '').filter(Boolean)))],
+    [prompts],
+  )
+
+  const sortedGroups = useMemo(() => {
     const counts = new Map<string, number>()
     for (const item of allItems) {
-      counts.set(item.category, (counts.get(item.category) ?? 0) + 1)
+      const cat = item.category || item.tags[0] || '未分组'
+      counts.set(cat, (counts.get(cat) ?? 0) + 1)
     }
-    return [['全部', allItems.length] as const, ...counts.entries()]
-  }, [allItems])
+    return sortPromptGroups([...counts.entries()], prefs.groupOrder)
+  }, [allItems, prefs.groupOrder])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return allItems.filter((item) => {
-      if (category !== '全部' && item.category !== category) return false
+    const matched = allItems.filter((item) => {
+      if (activeGroup === FAVORITES_GROUP_KEY) {
+        if (!item.favorite) return false
+      } else if (activeGroup && item.category !== activeGroup && !item.tags.includes(activeGroup)) {
+        return false
+      }
       if (!q) return true
       return (
         item.title.toLowerCase().includes(q) ||
         item.body.toLowerCase().includes(q) ||
         item.description?.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
+        item.category.toLowerCase().includes(q) ||
+        item.tags.some((tag) => tag.toLowerCase().includes(q))
       )
     })
-  }, [allItems, category, query])
+    return sortPromptTemplates(matched, prefs.templateOrder)
+  }, [allItems, activeGroup, query, prefs.templateOrder])
 
   const activeItem =
     filtered.find((item) => item.id === selectedId) ??
     filtered[0] ??
     null
 
+  const filteredIds = useMemo(() => filtered.map((item) => item.id), [filtered])
+  const titleById = useMemo(
+    () => new Map(filtered.map((item) => [item.id, item.title])),
+    [filtered],
+  )
+
+  const {
+    setListEl: setCardListEl,
+    draggingKey: draggingCardId,
+    announcement: cardReorderAnnouncement,
+    shouldSuppressClick: shouldSuppressCardClick,
+    bindItem: bindCardItem,
+  } = useVerticalListReorder({
+    keys: filteredIds,
+    disabled: saving,
+    getLabel: (id) => titleById.get(id) ?? '模板',
+    onMove: (fromIndex, toIndex) => {
+      const nextOrder = reorderVisibleItems(prefs.templateOrder, filteredIds, fromIndex, toIndex)
+      saveTemplateOrder(nextOrder)
+    },
+  })
+
   function startCreate() {
     setDraftTitle('')
-    setDraftCategory(category === '全部' ? '电商视觉' : category)
+    setDraftCategory(activeGroup && activeGroup !== FAVORITES_GROUP_KEY ? activeGroup : '电商视觉')
     setDraftBody('')
+    setDraftFavorite(activeGroup === FAVORITES_GROUP_KEY)
     setEditingMode('create')
   }
 
@@ -93,7 +154,73 @@ export function CanvasPromptQuickPanel({
     setDraftTitle(item.title)
     setDraftCategory(item.category)
     setDraftBody(item.body)
+    setDraftFavorite(item.favorite)
     setEditingMode('edit')
+  }
+
+  async function toggleFavorite(item: PromptDisplayItem) {
+    if (saving) return
+    if (item.builtin) {
+      const nextFav = toggleBuiltinPromptFavorite(item.id)
+      pushToast({
+        title: nextFav ? '已收藏提示词' : '已取消收藏',
+        body: item.title,
+        tone: 'success',
+      })
+      return
+    }
+    setSaving(true)
+    try {
+      const nextFav = !item.favorite
+      const updated = await updatePromptTemplate(item.id, {
+        title: item.title,
+        body: item.body,
+        negativeBody: item.negativeBody,
+        description: item.description,
+        parameters: item.parameters,
+        category: item.category,
+        favorite: nextFav,
+        tags: item.tags,
+      })
+      if (updated) {
+        if (nextFav) promoteTemplateInOrder(item.id)
+        pushToast({
+          title: nextFav ? '已收藏提示词' : '已取消收藏',
+          body: item.title,
+          tone: 'success',
+        })
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleChangeGroup(from: string, to: string) {
+    if (saving) return
+    setSaving(true)
+    try {
+      const trimmedTo = to.trim()
+      const affected = prompts.filter((item) => item.category === from || item.tags.includes(from))
+      const results = await Promise.allSettled(
+        affected.map((item) => api.updatePromptTemplate(item.id, buildGroupRenameUpdate(item, from, trimmedTo))),
+      )
+      await refreshPrompts()
+      if (results.some((r) => r.status === 'rejected')) {
+        pushToast({ title: '部分模板分组未更新', body: from, tone: 'error' })
+        return
+      }
+      saveGroupOrder(
+        trimmedTo ? renameGroupInOrder(prefs.groupOrder, from, trimmedTo) : removeGroupFromOrder(prefs.groupOrder, from),
+      )
+      if (activeGroup === from) setActiveGroup(trimmedTo)
+      pushToast({
+        title: trimmedTo ? '已重命名分组' : '已移除分组',
+        body: trimmedTo ? `${from} → ${trimmedTo}` : from,
+        tone: 'success',
+      })
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleSaveTemplate(event: React.FormEvent) {
@@ -104,20 +231,31 @@ export function CanvasPromptQuickPanel({
       if (editingMode === 'edit' && activeItem && !activeItem.builtin) {
         await updatePromptTemplate(activeItem.id, {
           negativeBody: activeItem.negativeBody,
+          description: activeItem.description,
+          parameters: activeItem.parameters,
           title: draftTitle.trim(),
           body: draftBody.trim(),
           category: draftCategory.trim() || '我的预设',
+          favorite: draftFavorite,
           tags: [draftCategory.trim() || '我的预设'],
         })
+        if (draftFavorite) promoteTemplateInOrder(activeItem.id)
         pushToast({ title: '已更新模板', body: draftTitle.trim(), tone: 'success' })
       } else {
         const created = await createPromptTemplate({
           title: draftTitle.trim(),
           body: draftBody.trim(),
           category: draftCategory.trim() || '我的预设',
+          favorite: draftFavorite,
           tags: [draftCategory.trim() || '我的预设'],
         })
-        if (created) setSelectedId(created.id)
+        if (created) {
+          if (editingMode === 'edit' && activeItem?.builtin && draftFavorite) {
+            setBuiltinPromptFavorite(activeItem.id, false)
+          }
+          if (draftFavorite) promoteTemplateInOrder(created.id)
+          setSelectedId(created.id)
+        }
         pushToast({ title: '已新建模板', body: draftTitle.trim(), tone: 'success' })
       }
       setEditingMode('view')
@@ -143,7 +281,7 @@ export function CanvasPromptQuickPanel({
       const summary = await importPromptFiles(Array.from(files), prompts, createPromptTemplate)
       if (summary.imported.length > 0) {
         setLibraryScope('all')
-        setCategory('全部')
+        setActiveGroup('')
         setQuery('')
         setSelectedId(summary.imported[0].id)
         setEditingMode('view')
@@ -182,7 +320,7 @@ export function CanvasPromptQuickPanel({
           value={libraryScope}
           onChange={(e) => {
             setLibraryScope(e.target.value as typeof libraryScope)
-            setCategory('全部')
+            setActiveGroup('')
           }}
         >
           <option value="all">系统提示词库</option>
@@ -200,33 +338,19 @@ export function CanvasPromptQuickPanel({
           />
         </label>
 
-        <div className="cpl-tags-row">
-          <div className="cpl-tags-scroll" role="tablist" aria-label="提示词分类">
-            {categoryCounts.map(([cat, count]) => (
-              <button
-                key={cat}
-                type="button"
-                role="tab"
-                aria-selected={category === cat}
-                className={`cpl-tag-pill ${category === cat ? 'active' : ''}`}
-                onClick={() => setCategory(cat)}
-              >
-                <span>{cat}</span>
-                <small>{count}</small>
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="cpl-manage-groups"
-            onClick={() => {
-              onClose()
-              useWorkbench.getState().setTab('assets')
-            }}
-          >
-            管理分组
-          </button>
-        </div>
+        <PromptGroupBar
+          variant="panel"
+          groups={sortedGroups}
+          totalCount={allItems.length}
+          favoriteCount={favoriteCount}
+          activeGroup={activeGroup}
+          onSelectGroup={setActiveGroup}
+          groupOrder={prefs.groupOrder}
+          customGroupNames={customGroupNames}
+          busy={saving}
+          onRenameGroup={(from, to) => handleChangeGroup(from, to)}
+          onRemoveGroup={(name) => handleChangeGroup(name, '')}
+        />
       </div>
 
       <div className="cpl-split">
@@ -243,30 +367,64 @@ export function CanvasPromptQuickPanel({
             <input ref={importInputRef} type="file" multiple accept=".json,.txt,.md,application/json,text/plain,text/markdown" hidden
               onChange={(e) => void handleImportFiles(e.target.files)} />
           </div>
-          <div className="cpl-cards-scroll">
+          <div ref={setCardListEl} className="cpl-cards-scroll" aria-label="提示词模板列表（可拖动调整顺序）">
             {filtered.length === 0 ? (
-              <p className="cpl-empty">未找到匹配的提示词模板。</p>
+              <p className="cpl-empty">
+                {activeGroup === FAVORITES_GROUP_KEY
+                  ? '还没有收藏的提示词，点击模板右上角星标即可加入收藏。'
+                  : '未找到匹配的提示词模板。'}
+              </p>
             ) : (
-              filtered.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`cpl-card ${activeItem?.id === item.id && editingMode === 'view' ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedId(item.id)
-                    setEditingMode('view')
-                  }}
-                >
-                  <div className="cpl-card-head">
-                    <strong>{item.title}</strong>
-                    <span className="cpl-badge">{item.builtin ? '内置' : '预设'}</span>
+              filtered.map((item) => {
+                const isSelected = activeItem?.id === item.id && editingMode === 'view'
+                const isDragging = draggingCardId === item.id
+                return (
+                  <div
+                    key={item.id}
+                    {...bindCardItem(item.id)}
+                    className={`cpl-card-wrap${isSelected ? ' active' : ''}${isDragging ? ' is-drag-source' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      data-reorder-focus="true"
+                      className="cpl-card-main"
+                      aria-pressed={isSelected}
+                      aria-keyshortcuts={filtered.length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                      title={filtered.length > 1 ? `点击查看「${item.title}」，按住上下拖动或 Alt+方向键可排序` : item.title}
+                      onClick={(event) => {
+                        if (shouldSuppressCardClick(event.detail)) return
+                        setSelectedId(item.id)
+                        setEditingMode('view')
+                      }}
+                    >
+                      <div className="cpl-card-head">
+                        <strong>{item.title}</strong>
+                        <span className="cpl-badge">{item.builtin ? '内置' : '预设'}</span>
+                      </div>
+                      <p>{item.body}</p>
+                      <small>{item.category}</small>
+                    </button>
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      className={`cpl-card-star${item.favorite ? ' is-fav' : ''}`}
+                      aria-label={item.favorite ? `取消收藏 ${item.title}` : `收藏 ${item.title}`}
+                      aria-pressed={item.favorite}
+                      title={item.favorite ? '取消收藏' : '收藏到置顶'}
+                      disabled={saving}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void toggleFavorite(item)
+                      }}
+                    >
+                      <IconStar size={13} filled={item.favorite} />
+                    </button>
                   </div>
-                  <p>{item.body}</p>
-                  <small>{item.category}</small>
-                </button>
-              ))
+                )
+              })
             )}
           </div>
+          <span className="pgb-sr-only" role="status" aria-live="polite">{cardReorderAnnouncement}</span>
         </aside>
 
         <div className="cpl-right-detail">
@@ -287,6 +445,10 @@ export function CanvasPromptQuickPanel({
                 <span>分类分组</span>
                 <input value={draftCategory} onChange={(e) => setDraftCategory(e.target.value)} placeholder="如：电商视觉" />
               </label>
+              <label className="cpl-fav-check">
+                <input type="checkbox" checked={draftFavorite} onChange={(e) => setDraftFavorite(e.target.checked)} />
+                <span>加入我的收藏（置顶展示）</span>
+              </label>
               <label className="field" style={{ flex: 1 }}>
                 <span>正向提示词</span>
                 <textarea rows={9} value={draftBody} onChange={(e) => setDraftBody(e.target.value)} placeholder="输入完整提示词内容…" required />
@@ -306,6 +468,17 @@ export function CanvasPromptQuickPanel({
                   <small>{activeItem.category} · {activeItem.builtin ? '内置模板' : '我的预设'}</small>
                 </div>
                 <div className="cpl-detail-ops">
+                  <button
+                    type="button"
+                    className={`cpl-icon-square${activeItem.favorite ? ' is-fav' : ''}`}
+                    aria-pressed={activeItem.favorite}
+                    title={activeItem.favorite ? '取消收藏' : '收藏此模板'}
+                    disabled={saving}
+                    onClick={() => void toggleFavorite(activeItem)}
+                  >
+                    <IconStar size={13} filled={activeItem.favorite} />
+                    <span>{activeItem.favorite ? '已收藏' : '收藏'}</span>
+                  </button>
                   <button type="button" className="cpl-icon-square" onClick={() => startEdit(activeItem)}>
                     <IconEdit size={13} />
                     <span>编辑</span>

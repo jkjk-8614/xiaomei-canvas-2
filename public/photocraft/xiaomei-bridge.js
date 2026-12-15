@@ -84,12 +84,12 @@
   function readInitialHostTheme() {
     try {
       const param = new URLSearchParams(window.location.search).get('theme');
-      if (param === 'dark' || param === 'soft' || param === 'paper' || param === 'light') {
+      if (param === 'dark' || param === 'soft' || param === 'paper' || param === 'light' || param === 'pink') {
         return param;
       }
       if (window.parent && window.parent !== window && window.parent.document) {
         const parentTheme = window.parent.document.documentElement.dataset.theme;
-        if (parentTheme === 'dark' || parentTheme === 'soft' || parentTheme === 'paper' || parentTheme === 'light') {
+        if (parentTheme === 'dark' || parentTheme === 'soft' || parentTheme === 'paper' || parentTheme === 'light' || parentTheme === 'pink') {
           return parentTheme;
         }
       }
@@ -152,7 +152,7 @@
   }
 
   function syncPhotoCraftTheme(themeMode, forceConverge) {
-    if (themeMode === 'dark' || themeMode === 'soft' || themeMode === 'paper' || themeMode === 'light') {
+    if (themeMode === 'dark' || themeMode === 'soft' || themeMode === 'paper' || themeMode === 'light' || themeMode === 'pink') {
       desiredHostTheme = themeMode;
     }
     try {

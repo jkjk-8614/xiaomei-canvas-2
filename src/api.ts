@@ -177,8 +177,42 @@ export type CanvasVectorSettings = {
 export type CanvasImageRotation = { quarterTurns: number; flipHorizontal: boolean; flipVertical: boolean }
 export type CanvasLayerModel = { providerId: string; model: string }
 export type CanvasLayerResolution = 'auto' | '1K' | '2K' | '4K'
+export type LayerColorAdjustments = {
+  brightness: number
+  contrast: number
+  saturation: number
+  hue: number
+  temperature: number
+}
+export type LayerTextData = {
+  content: string
+  fontSize: number
+  color: string
+  fontWeight: number
+  fontFamily: string
+  align: 'left' | 'center' | 'right'
+  lineHeight: number
+  letterSpacing: number
+  boxRect: [number, number, number, number]
+  strokeColor?: string
+  strokeWidth: number
+  sourceImagePath?: string
+}
+export type LayerPlane = {
+  group?: string; groupName?: string; order?: number; restoreAt?: number
+  kind?: 'image' | 'text' | 'background'
+  adjustments?: LayerColorAdjustments
+  textData?: LayerTextData
+  uid: string; name: string; versions: string[]; version: number; sources?: LayerPlane[]
+  x: number; y: number; scale: number; rotation: number; opacity: number; feather: number
+  hidden: boolean; locked: boolean
+}
+export const layerMedia = (p: LayerPlane) => p.versions[p.version]
+export type StudioAction = 'jpg' | 'replace' | 'extract' | 'draft' | 'publish' | 'merge' | 'split' | 'import' | 'edit' | 'upscale' | 'enhance'
+  | 'png' | 'single' | 'psd' | 'photoshop' | 'zip' | 'rasterize_text' | 'extract_canvas'
 export type CanvasLayerSettings = {
-  analysis: CanvasLayerModel; image: CanvasLayerModel; layerCount: number | null
+  preserve?: boolean
+  analysis: CanvasLayerModel | null; image: CanvasLayerModel; layerCount: number | null
   resolution: CanvasLayerResolution; concurrency: number; maxRetries: number
 }
 export type CanvasLayerSource = { canvasId: string; sourceNodeId: string; sourcePath: string }
@@ -186,7 +220,8 @@ export type CanvasLayerJob = {
   id: string; settings: CanvasLayerSettings; status: 'analyzing' | 'generating' | 'complete' | 'partial' | 'failed' | 'interrupted'
   updatedAt: number; size?: [number, number] | null; compositePath?: string | null; error?: string | null
   retryLayer?: number
-  layers: { name: string; path?: string | null; warning?: string | null; attempts: number }[]
+  draft?: LayerPlane[] | null; revision?: number
+  layers: { uid?: string | null; hidden?: boolean; name: string; path?: string | null; warning?: string | null; attempts: number }[]
 }
 export type CanvasCompressionInfo = {
   bytes: number
@@ -238,10 +273,11 @@ export interface CanvasVideoInput {
   reference?: string
   references?: string[]
   lastFrame?: string
+  referenceSource?: AppPreferences['videoReferenceSource']
   uploadToMediaStorage?: boolean
 }
 
-export type MediaStorageProvider = 'r2' | 'alibabaOss' | 'cloudinary' | 'qiniu'
+export type MediaStorageProvider = 'r2' | 'alibabaOss' | 'cloudinary' | 'qiniu' | 'temp6789'
 
 export interface MediaStorageConfig {
   provider: MediaStorageProvider
@@ -253,6 +289,7 @@ export interface MediaStorageConfig {
 }
 
 export interface MediaStorageSettings {
+  temporaryReady: boolean
   provider: MediaStorageProvider
   autoUpload: boolean
   profiles: Partial<Record<MediaStorageProvider, { config: MediaStorageConfig; hasCredentials: boolean }>>
@@ -384,9 +421,15 @@ export const api = {
   prepareCanvasBackground: () => call<void>('prepare_canvas_background'),
   removeCanvasBackground: (source: string) => call<string>('remove_canvas_background', { source }),
   vectorizeCanvasImage: (source: string, settings: CanvasVectorSettings) => call<string>('vectorize_canvas_image', { source, settings }),
+  layerExample: (canvasId:string,sourceNodeId:string,settings:CanvasLayerSettings,images:string[]) =>
+    call<[string,string]>('canvas_layer_example',{canvasId,sourceNodeId,settings,images}),
+  layerStudio: (source: CanvasLayerSource, jobId: string, request: {
+    action: StudioAction; scale?: number; library?: boolean; revision: number; planes: LayerPlane[]; input?: string; model?: CanvasLayerModel
+  }) => call<string[]>('canvas_layer_studio', { source, jobId, request }),
   getCanvasLayerJobs: (source: CanvasLayerSource) => call<CanvasLayerJob[]>('get_canvas_layer_jobs', { source }),
   startCanvasLayerJob: (source: CanvasLayerSource, requestId: string, settings: CanvasLayerSettings) =>
     call<CanvasLayerJob>('start_canvas_layer_job', { source, requestId, settings }),
+  cancelLayerJob: (source: CanvasLayerSource, jobId:string) => call<CanvasLayerJob>('cancel_canvas_layer_job',{source,jobId}),
   retryCanvasLayer: (source: CanvasLayerSource, jobId: string, index: number) =>
     call<CanvasLayerJob>('retry_canvas_layer', { source, jobId, index }),
   exportCanvasLayerPsd: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
@@ -453,8 +496,8 @@ export const api = {
   updateSkill: (id: string, input: SkillUpdate) => call<Skill>('update_skill', { id, input }),
   deleteSkill: (id: string) => call<void>('delete_skill', { id }),
 
-  runMultimodalChat: (input: ChatRequest, options?: { previewLargeImages?: boolean }) =>
-    call<ChatResponse>('run_multimodal_chat', { input, previewLargeImages: options?.previewLargeImages }),
+  runMultimodalChat: (input: ChatRequest, options?: { previewLargeImages?: boolean; reversePrompt?: boolean }) =>
+    call<ChatResponse>('run_multimodal_chat', { input, ...options }),
   runCanvasChatStream: (input: ChatRequest) =>
     call<ChatResponse>('run_canvas_chat_stream', { input }),
   cancelCanvasChat: (runId: string) =>

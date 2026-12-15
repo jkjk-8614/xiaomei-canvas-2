@@ -4,7 +4,7 @@ use ag_psd::psd::{
     ColorMode, Layer, LayerAdditionalInfo, PixelData, PlacedLayer, PlacedLayerType, Psd,
     WriteOptions,
 };
-use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
+use image::{imageops, DynamicImage, ImageFormat, RgbaImage};
 
 use crate::error::{AppError, AppResult};
 
@@ -92,7 +92,7 @@ fn append_png_asset(assets: &mut Vec<u8>, id: &str, name: &str, png: &[u8]) {
 pub(crate) fn write_layered_psd(
     size: [u32; 2],
     original: &Path,
-    ordered: &[(&str, &Path)],
+    ordered: &[(&str, &Path, bool)],
 ) -> AppResult<Vec<u8>> {
     let [width, height] = size;
     let mut layers = Vec::with_capacity(ordered.len() + 1);
@@ -108,7 +108,7 @@ pub(crate) fn write_layered_psd(
         ..Default::default()
     });
 
-    for (name, path) in ordered {
+    for (name, path, hidden) in ordered {
         let id = uuid::Uuid::new_v4().to_string();
         append_png_asset(
             &mut assets,
@@ -134,12 +134,18 @@ pub(crate) fn write_layered_psd(
                 }),
                 ..Default::default()
             },
+            hidden: Some(*hidden),
             image_data: Some(bitmap(read(path)?)),
             ..Default::default()
         });
     }
 
-    let composite = compose(size, ordered.iter().map(|(_, path)| path))?;
+    let composite = compose(
+        size,
+        ordered
+            .iter()
+            .filter_map(|(_, path, hidden)| (!hidden).then_some(path)),
+    )?;
     let psd = Psd {
         width: f64::from(width),
         height: f64::from(height),
@@ -189,8 +195,12 @@ mod tests {
         })
         .save(&top)
         .unwrap();
-        let bytes =
-            write_layered_psd([4, 3], &original, &[("背景", &bottom), ("前景", &top)]).unwrap();
+        let bytes = write_layered_psd(
+            [4, 3],
+            &original,
+            &[("背景", &bottom, false), ("前景", &top, false)],
+        )
+        .unwrap();
         let psd = ag_psd::read_psd(
             &bytes,
             &ag_psd::psd::ReadOptions {
@@ -234,6 +244,31 @@ mod tests {
         );
         let composite = psd.image_data.unwrap();
         assert_eq!(&composite.data[..8], &[255, 0, 0, 255, 0, 0, 90, 255]);
+        let hidden = write_layered_psd(
+            [4, 3],
+            &original,
+            &[("底图", &bottom, false), ("隐藏", &top, true)],
+        )
+        .unwrap();
+        let saved = ag_psd::read_psd(
+            &hidden,
+            &ag_psd::psd::ReadOptions {
+                use_image_data: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            saved
+                .children
+                .unwrap()
+                .iter()
+                .find(|l| l.additional_info.name.as_deref() == Some("隐藏"))
+                .unwrap()
+                .hidden,
+            Some(true)
+        );
+        assert_eq!(&saved.image_data.unwrap().data[..4], &[0, 0, 90, 255]);
         for path in [original, bottom, top] {
             std::fs::remove_file(path).unwrap();
         }

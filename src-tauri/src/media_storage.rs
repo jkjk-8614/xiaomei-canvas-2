@@ -20,6 +20,7 @@ use crate::error::{AppError, AppResult};
 use crate::secrets;
 
 pub(crate) mod gallery;
+mod temporary;
 
 const SETTINGS_KEY: &str = "media_storage";
 const KEYRING_ACCOUNT: &str = "media-storage";
@@ -33,6 +34,7 @@ pub enum Provider {
     AlibabaOss,
     Cloudinary,
     Qiniu,
+    Temp6789,
 }
 
 impl Provider {
@@ -42,6 +44,7 @@ impl Provider {
             Self::AlibabaOss => "阿里云 OSS",
             Self::Cloudinary => "Cloudinary",
             Self::Qiniu => "七牛云",
+            Self::Temp6789 => "6789 临时图床",
         }
     }
 }
@@ -57,7 +60,7 @@ pub struct StorageConfig {
     asset_prefix: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Credentials {
     access_key: String,
@@ -87,6 +90,7 @@ struct ProfileView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
+    temporary_ready: bool,
     provider: Provider,
     auto_upload: bool,
     profiles: BTreeMap<Provider, ProfileView>,
@@ -95,6 +99,7 @@ pub struct SettingsView {
 impl From<Settings> for SettingsView {
     fn from(settings: Settings) -> Self {
         Self {
+            temporary_ready: temporary_origin(&settings).is_ok(),
             provider: settings.provider,
             auto_upload: settings.auto_upload,
             profiles: settings
@@ -167,6 +172,7 @@ pub async fn save_media_storage(
         let mut settings = read_settings(&transaction)?;
         let old_id = settings.profiles.get(&config.provider).map(|profile| profile.credential_id.clone());
         let new_id = match input.credentials {
+            _ if config.provider == Provider::Temp6789 => None,
             Some(credentials) => {
                 let credentials = credentials.normalized()?;
                 let serialized = serde_json::to_string(&credentials).map_err(|_| invalid("无法保存图床密钥"))?;
@@ -177,6 +183,7 @@ pub async fn save_media_storage(
             None => None,
         };
         let credential_id = new_id.clone().or_else(|| old_id.clone())
+            .or_else(|| (config.provider == Provider::Temp6789).then(String::new))
             .ok_or_else(|| invalid("请填写访问密钥 ID 和访问密钥"))?;
         settings.provider = config.provider;
         settings.auto_upload = input.auto_upload;
@@ -213,6 +220,7 @@ pub async fn test_media_storage(
     worker(move || {
         let config = input.config.normalized()?;
         let credentials = match input.credentials {
+            _ if config.provider == Provider::Temp6789 => Credentials::default(),
             Some(credentials) => credentials.normalized()?,
             None => {
                 let conn = lock(&state)?;
@@ -235,6 +243,9 @@ pub async fn test_media_storage(
             &format!("{}.png", uuid::Uuid::new_v4()),
         );
         let url = uploader.upload(&key, "image/png", png.into_inner())?;
+        if uploader.config.provider == Provider::Temp6789 {
+            return Ok(url.to_string()); // 临时直链已通过 HEAD 验证
+        }
         let response = uploader
             .client
             .get(url.as_str())
@@ -261,6 +272,62 @@ pub async fn test_media_storage(
     .await
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoSource {
+    #[default]
+    Auto,
+    Temp6789,
+    PublicUrl,
+}
+
+fn temporary_origin(settings: &Settings) -> AppResult<&str> {
+    let origin = option_env!("XIAOMEI_6789_ORIGIN")
+        .filter(|value| !value.is_empty())
+        .or_else(|| settings.profiles.get(&Provider::Temp6789).map(|p| p.config.endpoint.as_str()))
+        .ok_or_else(|| invalid("此版本尚未配置 6789 应用授权，请联系软件提供方或切换参考图方式"))?;
+    temporary::validate_origin(origin)?;
+    Ok(origin)
+}
+
+fn public_base(prefix: &str) -> AppResult<Url> {
+    Url::parse(prefix.trim()).ok().filter(|url| {
+        matches!(url.scheme(), "http" | "https") && url.has_host()
+            && url.username().is_empty() && url.password().is_none()
+            && url.query().is_none() && url.fragment().is_none()
+    }).ok_or_else(|| invalid("请在视频工作台配置中填写自有公网地址，不含账号、查询参数或片段"))
+}
+
+pub(crate) fn public_image_url(prefix: &str, name: &str) -> AppResult<String> {
+    let base = public_base(prefix)?;
+    Ok(format!("{}/{}", base.as_str().trim_end_matches('/'), encode_key(name)))
+}
+
+pub(crate) fn video_uploader(
+    state: &AppState, source: VideoSource, requested: bool, prefix: &str,
+) -> AppResult<Option<MediaUploader>> {
+    match source {
+        VideoSource::Auto => active_uploader(state, requested),
+        VideoSource::PublicUrl => {
+            public_base(prefix)?;
+            Ok(None)
+        }
+        VideoSource::Temp6789 => {
+            let conn = lock(state)?;
+            let settings = read_settings(&conn)?;
+            let config = StorageConfig {
+                provider: Provider::Temp6789,
+                endpoint: temporary_origin(&settings)?.to_owned(),
+                bucket: String::new(),
+                public_base_url: String::new(),
+                api_folder: String::new(),
+                asset_prefix: String::new(),
+            };
+            Ok(Some(MediaUploader::new(config, Credentials::default())?))
+        }
+    }
+}
+
 pub(crate) fn active_uploader(
     state: &AppState,
     requested: bool,
@@ -274,7 +341,11 @@ pub(crate) fn active_uploader(
         .profiles
         .get(&settings.provider)
         .ok_or_else(|| invalid("请先在「资产管理设置 → 图床 / 媒体存储」保存图床配置"))?;
-    let credentials = keyring_credentials(&profile.credential_id)?;
+    let credentials = if settings.provider == Provider::Temp6789 {
+        Credentials::default()
+    } else {
+        keyring_credentials(&profile.credential_id)?
+    };
     Ok(Some(MediaUploader::new(
         profile.config.clone(),
         credentials,
@@ -288,6 +359,9 @@ pub async fn upload_canvas_assets(state: State<'_, AppState>, paths: Vec<String>
         let Some(uploader) = active_uploader(&state, false)? else {
             return Ok(());
         };
+        if uploader.config.provider == Provider::Temp6789 {
+            return Ok(());
+        }
         let mut first_error = None;
         let mut seen = std::collections::HashSet::new();
         for path in paths {
@@ -332,6 +406,10 @@ impl Credentials {
 impl StorageConfig {
     fn normalized(mut self) -> AppResult<Self> {
         self.endpoint = self.endpoint.trim().to_owned();
+        if self.provider == Provider::Temp6789 {
+            temporary::validate_origin(&self.endpoint)?;
+            return Ok(self);
+        }
         self.bucket = self.bucket.trim().to_owned();
         self.api_folder = folder(&self.api_folder)?;
         self.asset_prefix = folder(&self.asset_prefix)?;
@@ -366,7 +444,7 @@ impl StorageConfig {
                 }),
             Provider::AlibabaOss => oss_region(host).is_some(),
             Provider::Qiniu => host.ends_with(".qiniup.com") || host.ends_with(".qbox.me"),
-            Provider::Cloudinary => unreachable!(),
+            Provider::Cloudinary | Provider::Temp6789 => unreachable!(),
         };
         let path = endpoint.path().trim_matches('/');
         if !valid_host
@@ -472,6 +550,9 @@ impl MediaUploader {
     }
 
     pub(crate) fn upload_file(&self, path: &Path, mime: &str, asset: bool) -> AppResult<String> {
+        if self.config.provider == Provider::Temp6789 {
+            return temporary::upload_path(&self.client, &self.config.endpoint, path, mime);
+        }
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_UPLOAD_SIZE {
             return Err(invalid("图床上传仅支持 200 MB 以内的非空文件"));
@@ -511,6 +592,7 @@ impl MediaUploader {
     fn upload(&self, key: &str, mime: &str, bytes: Vec<u8>) -> AppResult<Url> {
         let now = Utc::now();
         let response = match self.config.provider {
+            Provider::Temp6789 => return temporary::upload(&self.client, &self.config.endpoint, mime, bytes),
             Provider::R2 => {
                 let host = https_url(&self.config.endpoint, "上传端点")?;
                 let uri = format!("/{}/{}", self.config.bucket, encode_key(key));
@@ -763,6 +845,17 @@ fn qiniu_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_source_validates_prefix_and_encodes_filename() {
+        assert_eq!(public_image_url("https://cdn.example.org/files/", "图 #1.png").unwrap(),
+            "https://cdn.example.org/files/%E5%9B%BE%20%231.png");
+        for bad in ["", "file:///tmp", "https://user@host", "https://cdn.example.org/?q"] {
+            assert!(public_image_url(bad, "a.jpg").is_err());
+        }
+        assert_eq!(serde_json::to_string(&VideoSource::Temp6789).unwrap(), r#""temp6789""#);
+        assert_eq!(serde_json::to_string(&VideoSource::PublicUrl).unwrap(), r#""publicUrl""#);
+    }
 
     #[test]
     fn key_escaping_and_folder_validation_preserve_paths() {

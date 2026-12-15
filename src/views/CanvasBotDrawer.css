@@ -747,3 +747,25 @@ html[data-theme='dark'] .cb-team-card.active {
 }
 .cca-model-col button:hover { background: var(--desktop-neutral); }
 .cca-model-col button.active { border-color: #0e7490; background: #e6f4f6; color: #0e7490; font-weight: var(--c-weight-medium); }
+
+html[data-theme='pink'] .canvas-bot-workspace {
+  border: 1px solid rgb(240 218 231 / 92%);
+  border-radius: 22px;
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] :is(.cb-team-card.active, .cca-switch-card.active, .cca-model-col button.active) {
+  border-color: var(--c-accent-line);
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .cb-role-badge {
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .cca-ratio-grid button.active {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}

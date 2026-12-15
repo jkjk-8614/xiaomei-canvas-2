@@ -425,7 +425,7 @@ struct ReferenceImage {
     mime: &'static str,
 }
 
-fn is_6789_api(base_url: &str) -> bool {
+pub(crate) fn is_6789_api(base_url: &str) -> bool {
     reqwest::Url::parse(base_url.trim()).is_ok_and(|url| {
         matches!(url.host_str(), Some("6789api.top" | "www.6789api.top"))
     })
@@ -816,6 +816,46 @@ pub struct CanvasImageRequest<'a> {
     pub count: u8,
     pub source: Vec<u8>,
     pub mask: Option<Vec<u8>>,
+}
+
+pub(crate) fn decompose_canvas_image(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    source: Vec<u8>,
+    count: Option<u8>,
+    resolution: &str,
+) -> Result<Vec<Vec<u8>>, String> {
+    let total = count.map_or_else(|| "2 to 6".into(), |n| n.to_string());
+    let prompt = format!(
+        "Separate this image into {total} individually returned PNG layers, including the background. \
+         Return them in stacking order, bottom first. Start with an opaque background, filling in \
+         occluded areas. Isolate objects and lettering on separate transparent RGBA canvases. \
+         Keep the original framing, coordinates, colors and typography. All canvases must have \
+         identical dimensions. Do not include a preview, contact sheet or combined image."
+    );
+    let req = UnifiedImageRequest {
+        model, prompt: &prompt, kind: TaskKind::Image2Image,
+        size: None, gemini_image_size: None, quality: None, output_format: None,
+        count: 1, mask: None,
+        references: vec![ReferenceImage {
+            bytes: source, file_name: "source.png".into(), mime: "image/png",
+        }],
+    };
+    let client = image_request_client(&req)?;
+    let mut payload = build_gemini_payload(&req, false);
+    payload["generationConfig"] = serde_json::json!({
+        "responseModalities": ["TEXT", "IMAGE"],
+        "thinkingConfig": {"thinkingLevel": "HIGH"},
+        "imageConfig": {"imageSize": resolution, "imageOutputOptions": {"mimeType": "image/png"}}
+    });
+    let url = gemini_generate_content_endpoint(base_url, model);
+    let response = gemini_request(&client, &url, api_key).json(&payload).send();
+    let items = read_image_response(response, true, extract_gemini_images).map_err(|e| e.message)?;
+    if !(2..=6).contains(&items.len()) {
+        return Err(format!("接口返回了 {} 张图片，请确认平台支持 Nano Banana 3 原生多图层 PNG 输出（2–6 层）", items.len()));
+    }
+    items.iter().map(|item| image_item_bytes(&client, item)).collect()
 }
 
 pub fn edit_canvas_image_bytes(
@@ -2247,6 +2287,44 @@ mod tests {
         }
         fs::remove_file(source).unwrap();
         fs::remove_dir(working_dir).unwrap();
+    }
+
+    #[test]
+    fn native_decomposition_uses_one_request_and_keeps_all_layers() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use serde_json::json;
+
+        for n in [1, 3] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (headers, body) = read_http_request(&mut stream);
+                assert!(headers.starts_with("POST /v1beta/models/gemini-nano-banana-3:generateContent "));
+                let request: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(request["contents"][0]["parts"][0]["inlineData"]["data"], "CQ==");
+                let config = &request["generationConfig"]["imageConfig"];
+                assert_eq!(config["imageOutputOptions"]["mimeType"], "image/png");
+                assert_eq!(config["imageSize"], "2K");
+                assert!(config.get("background").is_none() && config.get("task").is_none());
+                let mut parts = vec![json!({"thought":true,"inlineData":{"data":"ignored"}})];
+                for i in 0..n {
+                    let data = base64::engine::general_purpose::STANDARD.encode([i]);
+                    parts.push(json!({"inlineData":{"mimeType":"image/png","data":data}}));
+                }
+                let body = json!({"candidates":[{"content":{"parts":parts}}]}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let result = decompose_canvas_image(&format!("http://{address}"), "test",
+                "gemini-nano-banana-3", vec![9], None, "2K");
+            server.join().unwrap();
+            if n == 1 {
+                assert!(result.unwrap_err().contains("原生多图层"));
+            } else {
+                assert_eq!(result.unwrap(), vec![vec![0], vec![1], vec![2]]);
+            }
+        }
     }
 
     #[test]

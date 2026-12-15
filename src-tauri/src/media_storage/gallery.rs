@@ -123,6 +123,7 @@ pub async fn list_media_storage_images(
             Provider::R2 | Provider::AlibabaOss => uploader.list_s3_images(cursor)?,
             Provider::Cloudinary => uploader.list_cloudinary_images(cursor)?,
             Provider::Qiniu => uploader.list_qiniu_images(cursor)?,
+            Provider::Temp6789 => return Err(invalid("6789 临时图床不支持浏览历史图片")),
         };
         Ok(GalleryPage {
             provider: uploader.config.provider,

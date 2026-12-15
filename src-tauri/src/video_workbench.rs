@@ -400,7 +400,7 @@ fn video_image_references(
             return uploader.upload_file(path, mime, false).map_err(|error| error.to_string());
         }
         if !public_prefix.is_empty() {
-            return Ok(format!("{public_prefix}/{name}"));
+            return crate::media_storage::public_image_url(public_prefix, name).map_err(|e| e.to_string());
         }
         let mut bytes = Vec::new();
         std::fs::File::open(path)

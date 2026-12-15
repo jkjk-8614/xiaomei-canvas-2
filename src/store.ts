@@ -7,7 +7,6 @@ import type {
   Asset,
   AssetImportInput,
   AssetUpdateInput,
-  ChatRequest,
   ChatResponse,
   ImageOutputFormat,
   PromptTemplate,
@@ -125,7 +124,7 @@ interface WorkbenchStore {
   createSkill: (input: SkillInput) => Promise<Skill | null>
   updateSkill: (id: string, input: SkillUpdate) => Promise<Skill | null>
   deleteSkill: (id: string) => Promise<void>
-  runMultimodalChat: (input: ChatRequest) => Promise<ChatResponse | null>
+  runMultimodalChat: (...args: Parameters<typeof api.runMultimodalChat>) => Promise<ChatResponse | null>
 
   createProvider: (input: ProviderInput) => Promise<Provider | null>
   updateProvider: (id: string, input: ProviderInput) => Promise<Provider | null>
@@ -423,9 +422,9 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     }
   },
 
-  runMultimodalChat: async (input) => {
+  runMultimodalChat: async (input, options) => {
     try {
-      const res = await api.runMultimodalChat(input)
+      const res = await api.runMultimodalChat(input, options)
       set({ bannerError: null })
       return res
     } catch (err) {

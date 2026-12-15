@@ -316,11 +316,11 @@ export interface ChatStreamEvent {
 }
 
 export interface AppearancePreferences {
-  themeMode: 'dark' | 'soft' | 'paper' | 'light'
+  themeMode: 'dark' | 'soft' | 'paper' | 'light' | 'pink'
   uiFont: 'system' | 'sans' | 'rounded' | 'serif'
   uiScale: number
   interfaceScale: number
-  accentColor: 'ink' | 'teal' | 'green' | 'purple' | 'orange'
+  accentColor: 'ink' | 'teal' | 'green' | 'purple' | 'orange' | 'pink'
   canvasGridStyle: 'dots' | 'lines' | 'solid'
 }
 
@@ -333,6 +333,7 @@ export interface AppPreferences extends AppearancePreferences {
   assetStorageMode?: 'local' | 'cloud'
   reversePromptTemplate?: string
   smartClassifyPrompt?: string
+  videoReferenceSource?: 'auto' | 'temp6789' | 'publicUrl'
   videoAssetPublicBaseUrl?: string
   videoAssetDir?: string
   videoOutputDir?: string

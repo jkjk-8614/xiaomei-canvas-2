@@ -1950,7 +1950,16 @@ html[data-theme='dark'] .btn.dark-run:hover:not(:disabled) {
 .shell-compact .side-label, .shell-compact .clock-date { display: none; }
 .shell-compact .clock-card { min-height: 56px; padding: 0; display: grid; place-items: center; }
 .shell-compact .clock-time { font-size: var(--c-font-caption); letter-spacing: 0; }
-.shell-compact .more-settings-stack { position: fixed; z-index: 30; bottom: 90px; left: 64px; padding: 8px; background: #f3f3f3; border: 1px solid #ddd; border-radius: 9px; }
+.shell-compact .more-settings-stack {
+  position: fixed;
+  z-index: 30;
+  bottom: 90px;
+  left: 64px;
+  padding: 8px;
+  background: var(--desktop-panel);
+  border: 1px solid var(--desktop-line);
+  border-radius: 9px;
+}
 
 .commerce-workbench {
   display: flex;

@@ -1072,23 +1072,30 @@ export function AssetsView() {
       pushToast({ title: '尚未配置可用视觉对话模型', body: '请先在 API 设置中配置支持识图的模型平台', tone: 'error' })
       return
     }
+    const batch = imgs.slice(0, 6)
+    let completed = 0
     setReverseBusy(true)
     setAiBusy(true)
     try {
-      for (const img of imgs.slice(0, 6)) {
+      for (const img of batch) {
         const res = await runMultimodalChat({
           providerId: activeAiProvider.id,
           model: activeAiModel,
           systemPrompt: '你是资深商业摄影与 AI 生图提示词专家。请根据图片精准反推中文生图提示词，涵盖主体、构图、材质、光影与镜头语言。',
           userPrompt: customHint?.trim() || '请直接输出这张图片的完整中文生图提示词，不要寒暄。',
           imagePaths: [img.path],
-        })
-        if (res?.reply) {
+        }, { reversePrompt: true })
+        if (res?.reply.trim()) {
+          completed++
           updateMetaForAsset(img.id, { reversePrompt: res.reply.trim() })
           if (selected?.id === img.id) setReverseDraftState({ assetId: img.id, text: res.reply.trim() })
         }
       }
-      pushToast({ title: '提示词反推完成', body: `已处理 ${Math.min(imgs.length, 6)} 张图片`, tone: 'success' })
+      pushToast({
+        title: completed === batch.length ? '提示词反推完成' : completed ? '部分图片反推失败' : '提示词反推失败',
+        body: `成功 ${completed} / ${batch.length} 张图片`,
+        tone: completed === batch.length ? 'success' : 'error',
+      })
     } finally {
       setReverseBusy(false)
       setAiBusy(false)

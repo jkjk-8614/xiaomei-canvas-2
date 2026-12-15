@@ -59,6 +59,7 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoLockCamera?: boolean
   videoWatermark?: boolean
   videoTrustedAssets?: boolean
+  videoReferenceSource?: CanvasVideoInput['referenceSource']
   videoUploadToMediaStorage?: boolean
   videoDuration?: number
   flowCount?: number
@@ -452,6 +453,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
           ...(effectiveReference && { reference: effectiveReference }),
           ...(effectiveMultimodal && { references: effectiveReferences }),
           ...(keyframeMode && { lastFrame: effectiveKeyframes[1] }),
+          referenceSource: data.videoReferenceSource,
           uploadToMediaStorage: data.videoUploadToMediaStorage ?? false,
         })
         patch({ videoTask: { providerId: active.id, id: remoteId }, videoRun, videoStatus: 'PENDING', videoError: null }, false)
@@ -566,10 +568,22 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
         {visibleReferences.length > 0 && <VideoReferenceStrip paths={visibleReferences} linked={linked} keyframes={keyframeMode}
           onRemove={running ? undefined : removeReference} />}
         {!flow && visibleReferences.length > 0 && (
-          <label className="canvas-video-option-pill">
-            <input type="checkbox" checked={data.videoUploadToMediaStorage ?? false} disabled={running}
-              onChange={event => patch({ videoUploadToMediaStorage: event.target.checked })} />上传到图床
-          </label>
+          <select className="canvas-video-option-pill nodrag" aria-label="视频参考图发送方式" disabled={running}
+            title={data.videoReferenceSource === 'temp6789' ? '原图会上传到 6789，持链接者可查看，通常有效 72 小时'
+              : '自有公网使用视频工作台配置中的地址前缀，请先上传同名图片'}
+            value={data.videoUploadToMediaStorage ? 'saved' : data.videoReferenceSource ?? 'auto'}
+            onChange={event => {
+              const value = event.target.value
+              patch({
+                videoUploadToMediaStorage: value === 'saved',
+                videoReferenceSource: value === 'temp6789' || value === 'publicUrl' ? value : 'auto',
+              })
+            }}>
+            <option value="auto">跟随图床设置</option>
+            <option value="saved">上传到已存图床</option>
+            <option value="temp6789">6789 临时图床</option>
+            <option value="publicUrl">自有公网</option>
+          </select>
         )}
         <button ref={referencePicker} type="button" disabled={running || selectionLocked || !data.pickCanvasImages} onClick={pickMedia}>从画布选择</button>
       </div>

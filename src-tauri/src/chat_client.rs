@@ -220,7 +220,7 @@ fn read_completion_body(mut reader: impl BufRead) -> Result<(String, String), St
     }
     if head.starts_with('<') {
         return Err(
-            "文本模型接口返回了网页，请重试或切换文本模型。若持续失败，请在 API 设置中验证连接。"
+            "文本模型接口返回了网页，未收到模型回复。请检查平台服务、API 地址和网络代理。"
                 .into(),
         );
     }
@@ -241,11 +241,54 @@ fn read_completion_body(mut reader: impl BufRead) -> Result<(String, String), St
         .unwrap_or_default())
 }
 
+#[cfg(test)]
 pub fn complete_with_options(
     base_url: &str,
     api_key: &str,
     input: &ChatRequest,
     preview_cache: Option<&Path>,
+) -> Result<ChatResponse, String> {
+    complete_with_timeout(
+        base_url,
+        api_key,
+        input,
+        preview_cache.map(ChatImages::Preview),
+        DEFAULT_CHAT_TIMEOUT,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChatImages<'a> {
+    Preview(&'a Path),
+    Reverse(&'a Path),
+}
+
+fn reverse_image_url(path: &str, cache: &Path, count: usize) -> Result<String, String> {
+    // 按整次请求分摊约 2 MiB 的 Base64 预算，保留能满足预算的最大预览。
+    let budget = 2 * 1024 * 1024 / count.max(1);
+    let mut smallest: Option<String> = None;
+    for edge in [2048, 1536, 1024, 768, 512] {
+        let Ok(preview) = crate::assets::canvas_preview(Path::new(path), cache, edge) else {
+            break;
+        };
+        if preview.data_url.len() <= budget || preview.data_url.starts_with("data:image/gif;") {
+            return Ok(preview.data_url);
+        }
+        if smallest.as_ref().is_none_or(|url| preview.data_url.len() < url.len()) {
+            smallest = Some(preview.data_url);
+        }
+    }
+    smallest.map_or_else(|| file_to_data_url(path), Ok)
+}
+
+pub(crate) const DEFAULT_CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(crate) fn complete_with_timeout(
+    base_url: &str,
+    api_key: &str,
+    input: &ChatRequest,
+    images: Option<ChatImages<'_>>,
+    timeout: Duration,
 ) -> Result<ChatResponse, String> {
     if input.user_prompt.trim().is_empty() {
         return Err("用户要求不能为空".into());
@@ -257,8 +300,11 @@ pub fn complete_with_options(
     for p in &input.image_paths {
         let trimmed = p.trim();
         if !trimmed.is_empty() {
-            let data_url = match preview_cache {
-                Some(cache_dir) => canvas_chat_image_data_url(trimmed, cache_dir)?,
+            let data_url = match images {
+                Some(ChatImages::Reverse(cache)) => {
+                    reverse_image_url(trimmed, cache, input.image_paths.len())?
+                }
+                Some(ChatImages::Preview(cache_dir)) => canvas_chat_image_data_url(trimmed, cache_dir)?,
                 None => file_to_data_url(trimmed)?,
             };
             data_urls.push(data_url);
@@ -270,10 +316,12 @@ pub fn complete_with_options(
         &input.user_prompt,
         &data_urls,
     );
+    let stream = matches!(images, Some(ChatImages::Reverse(_)))
+        && crate::image_client::is_6789_api(base_url);
     let mut payload = serde_json::json!({
         "model": input.model.trim(),
         "messages": messages,
-        "stream": false,
+        "stream": stream,
     });
     if let Some(obj) = payload.as_object_mut() {
         if let Some(temp) = input.temperature.filter(|t| t.is_finite()) {
@@ -284,7 +332,7 @@ pub fn complete_with_options(
         }
     }
     let client = Client::builder()
-        .timeout(Duration::from_secs(180))
+        .timeout(timeout)
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
 
@@ -293,7 +341,15 @@ pub fn complete_with_options(
         .bearer_auth(api_key)
         .json(&payload)
         .send()
-        .map_err(|e| format!("对话请求失败：{e}"))?;
+        .map_err(|e| {
+            if e.is_connect() {
+                "无法连接对话服务，请检查网络和 API 地址。".to_owned()
+            } else if e.is_timeout() {
+                format!("对话请求超时（{} 秒），请稍后重试或换用响应更快的模型。", timeout.as_secs())
+            } else {
+                format!("对话请求失败：{}", e.without_url())
+            }
+        })?;
 
     let status = resp.status();
     if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
@@ -305,6 +361,9 @@ pub fn complete_with_options(
             && let Some(msg) = env.error.and_then(|d| d.message)
         {
             return Err(format!("对话接口返回 {}：{msg}", status.as_u16()));
+        }
+        if text.trim_start().starts_with('<') {
+            return Err(format!("对话接口返回了网页（HTTP {}），请检查平台服务和网络代理。", status.as_u16()));
         }
         let snippet: String = text.chars().take(200).collect();
         return Err(format!("对话接口返回 {}：{snippet}", status.as_u16()));
@@ -357,6 +416,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slow_chat_reports_timeout_without_endpoint() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let input = serde_json::from_value(serde_json::json!({
+            "providerId":"test", "model":"test", "userPrompt":"test"
+        })).unwrap();
+        let error = complete_with_timeout(&url, "test", &input, None, Duration::from_secs(1))
+            .unwrap_err();
+        assert!(error.contains("请求超时（1 秒）"), "{error}");
+        assert!(!error.contains("127.0.0.1"));
+    }
+
+    #[test]
     fn reads_json_completion_and_keeps_the_first_choice() {
         let body = r#"
         {
@@ -386,6 +458,24 @@ mod tests {
             let error = read_completion_body(body.as_bytes()).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn reverse_prompt_compresses_medium_images_and_reports_missing_files() {
+        let root = std::env::temp_dir().join(format!("xm-reverse-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("reference.png");
+        let file = path.to_str().unwrap();
+        assert!(reverse_image_url(file, &root, 1).is_err());
+        image::RgbImage::new(800, 600).save(&path).unwrap();
+        assert_eq!(reverse_image_url(file, &root, 1).unwrap(), file_to_data_url(file).unwrap());
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap()
+            .set_len(3 * 1024 * 1024).unwrap();
+        let url = reverse_image_url(file, &root, 4).unwrap();
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+        assert!(url.len() < 512 * 1024);
+        assert_eq!(path.metadata().unwrap().len(), 3 * 1024 * 1024);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

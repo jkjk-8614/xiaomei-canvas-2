@@ -101,6 +101,8 @@ export function VideoWorkbenchView() {
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
   const [prefs, setPrefs] = useState<Partial<AppPreferences>>({})
   const [publicBaseUrlDraft, setPublicBaseUrlDraft] = useState<string | null>(null)
+  const [sourceDraft, setSourceDraft] = useState<AppPreferences['videoReferenceSource']>()
+  const source = sourceDraft ?? prefs.videoReferenceSource ?? 'auto'
   const publicBaseUrl = savedPublicBaseUrl ?? prefs.videoAssetPublicBaseUrl ?? ''
 
   const [activeTemplate, setActiveTemplate] = useState<string>(PROMPT_TEMPLATES[0].id)
@@ -432,6 +434,7 @@ export function VideoWorkbenchView() {
     setError('')
     try {
       const saved = await api.saveAppPreferences({
+        videoReferenceSource: source,
         ...(publicBaseUrlDraft !== null && { videoAssetPublicBaseUrl: publicBaseUrlDraft.trim() }),
         videoAssetDir: prefs.videoAssetDir ?? '',
         videoOutputDir: prefs.videoOutputDir ?? '',
@@ -461,13 +464,13 @@ export function VideoWorkbenchView() {
     }
   }
 
-  const storage = videoStorageStatus(mediaStorage, publicBaseUrl)
-  const storageDetail = videoStorageStatus(mediaStorage, publicBaseUrlDraft ?? publicBaseUrl).detail
+  const storage = videoStorageStatus(mediaStorage, publicBaseUrl, prefs.videoReferenceSource)
+  const draftStorage = videoStorageStatus(mediaStorage, publicBaseUrlDraft ?? publicBaseUrl, source)
   const videoStatus = !activeProvider ? '请配置视频 API 平台和模型'
     : !activeProvider.hasKey ? '请配置视频 API 密钥'
     : !activeModel ? '请选择视频模型' : '视频模型已配置'
   const isConfigReady = Boolean(activeProvider?.hasKey && activeModel && mediaStorage
-    && (!mediaStorage.autoUpload || storage.uploading))
+    && !storage.blocked && (prefs.videoReferenceSource === 'publicUrl' || !mediaStorage.autoUpload || storage.uploading))
   const assetDirDisplay = prefs.videoAssetDir || '默认应用数据目录\\video_workbench\\assets'
   const outputDirDisplay = prefs.videoOutputDir || '默认应用数据目录\\video_workbench\\outputs'
 
@@ -1073,6 +1076,7 @@ export function VideoWorkbenchView() {
         aria-labelledby="vw-config-title"
         {...({ closedby: 'any' } as Record<string, string>)}
         onClose={() => {
+          setSourceDraft(undefined)
           setPublicBaseUrlDraft(null)
           setConfigOpen(false)
         }}
@@ -1087,11 +1091,17 @@ export function VideoWorkbenchView() {
         </header>
         <div className="ec-modal-body">
           <div className="field">
-            <span>视频参考图</span>
-            <small className="muted" style={{ overflowWrap: 'anywhere' }}>{storageDetail}</small>
-            {!storage.uploading && (
+            <label htmlFor="video-reference-source">视频参考图发送方式</label>
+            <select id="video-reference-source" value={source} disabled={busy}
+              onChange={event => setSourceDraft(event.target.value as AppPreferences['videoReferenceSource'])}>
+              <option value="auto">沿用资产管理设置</option>
+              <option value="temp6789">6789 临时图床（无需自有公网）</option>
+              <option value="publicUrl">自有公网（使用已上传的图片）</option>
+            </select>
+            <small className="muted" aria-live="polite" style={{ overflowWrap: 'anywhere' }}>{draftStorage.detail}</small>
+            {(source === 'publicUrl' || (source === 'auto' && !draftStorage.uploading)) && (
               <label className="field">
-                <span>素材公网地址前缀（可选）</span>
+                <span>{source === 'publicUrl' ? '自有公网地址前缀' : '素材公网地址前缀（可选）'}</span>
                 <input
                   value={publicBaseUrlDraft ?? publicBaseUrl}
                   placeholder="例如：https://cdn.example.com/video-assets"
@@ -1158,7 +1168,7 @@ export function VideoWorkbenchView() {
               <button
                 type="button"
                 className="btn primary"
-                disabled={busy}
+                disabled={busy || draftStorage.blocked || (source === 'temp6789' && !mediaStorage)}
                 onClick={() => void saveVideoConfig()}
               >
                 保存配置

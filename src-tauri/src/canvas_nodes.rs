@@ -2171,6 +2171,8 @@ pub struct VideoInput {
     last_frame: Option<String>,
     #[serde(default)]
     upload_to_media_storage: bool,
+    #[serde(default)]
+    reference_source: crate::media_storage::VideoSource,
 }
 
 fn runway(state: &AppState, provider_id: &str) -> AppResult<(Client, String)> {
@@ -2431,14 +2433,25 @@ pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppR
             })? <= 3_700_000;
         let (client, key) = runway(&state, &input.provider_id)?;
         let route = request.route;
+        let public = input.reference_source == crate::media_storage::VideoSource::PublicUrl;
+        let prefix = if public {
+            let conn = crate::commands::lock(&state)?;
+            crate::commands::read_app_preferences(&conn, &state.current_output_dir())?.video_asset_public_base_url
+        } else {
+            String::new()
+        };
         let uploader = if request.primary.is_some() || !request.references.is_empty() || request.last_frame.is_some() {
-            crate::media_storage::active_uploader(&state, input.upload_to_media_storage)?
+            crate::media_storage::video_uploader(&state, input.reference_source, input.upload_to_media_storage, &prefix)?
         } else {
             None
         };
         let body = request.attach_references(|reference| match &uploader {
-            Some(uploader) => uploader.upload_file(reference.path, reference.mime, false),
-            None => runway_reference(&client, &key, reference.path, reference.mime, inline),
+            None if public && reference.mime.starts_with("image/") => {
+                let name = reference.path.file_name().and_then(|s| s.to_str()).ok_or_else(|| failed("无法读取参考图文件名"))?;
+                crate::media_storage::public_image_url(&prefix, name)
+            }
+            Some(uploader) if uploader.supports_reference(reference.mime) => uploader.upload_file(reference.path, reference.mime, false),
+            _ => runway_reference(&client, &key, reference.path, reference.mime, inline),
         })?;
         let response = client
             .post(format!("https://api.dev.runwayml.com/v1/{route}"))
@@ -3174,6 +3187,7 @@ mod tests {
             reference: None,
             references: Vec::new(),
             last_frame: None,
+            reference_source: Default::default(),
             upload_to_media_storage: false,
         };
         assert_eq!(video_request(&input).unwrap().route, "text_to_video");
@@ -3203,6 +3217,7 @@ mod tests {
             references: ["后视图.webp", "运镜.mp4", "节奏.wav", "正面.png", "节奏.wav"]
                 .into_iter().map(str::to_owned).collect(),
             last_frame: None,
+            reference_source: Default::default(),
             upload_to_media_storage: false,
         };
         let request = video_request(&input).unwrap();
@@ -3229,6 +3244,7 @@ mod tests {
             provider_id: "runway".into(), mode: VideoMode::Reference, model: "seedance2_5".into(),
             prompt: "Follow the movement".into(), ratio: "1280:720".into(), duration: 5,
             reference: Some("reference.mp4".into()), references: Vec::new(), last_frame: None,
+            reference_source: Default::default(),
             upload_to_media_storage: false,
         };
         for (model, field) in [("seedance2_5", "promptVideo"), ("gemini_omni_flash_1.2", "videoUri")] {
@@ -3249,6 +3265,7 @@ mod tests {
             provider_id: "runway".into(), mode: VideoMode::Image, model: "seedance2_5".into(),
             prompt: "Turn the bottle".into(), ratio: "1280:720".into(), duration: 5,
             reference: Some("first.jpg".into()), references: Vec::new(), last_frame: Some("last.png".into()),
+            reference_source: Default::default(),
             upload_to_media_storage: false,
         };
         let request = video_request(&input).unwrap();

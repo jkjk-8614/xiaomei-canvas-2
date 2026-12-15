@@ -238,15 +238,25 @@ export function hasImportedLibrary(prompts: PromptTemplate[]) {
 export function mergePromptTemplates(
   customPrompts: PromptTemplate[],
   scope: PromptLibraryScope = 'all',
+  builtinFavoriteIds: readonly string[] = [],
 ): UnifiedPromptTemplate[] {
   const customItems = customPrompts.map(toUnifiedCustomPrompt)
-  if (scope === 'system') return [...BUILTIN_PROMPT_TEMPLATES]
+  const builtinFavSet = builtinFavoriteIds.length ? new Set(builtinFavoriteIds) : null
+  const builtinItems = builtinFavSet
+    ? BUILTIN_PROMPT_TEMPLATES.map((item) =>
+        builtinFavSet.has(item.id) ? { ...item, favorite: true } : item,
+      )
+    : [...BUILTIN_PROMPT_TEMPLATES]
+  if (scope === 'system') return builtinItems
   if (scope === 'custom' || hasImportedLibrary(customPrompts)) return customItems
-  return [...customItems, ...BUILTIN_PROMPT_TEMPLATES]
+  return [...customItems, ...builtinItems]
 }
 
-export function asPickerPromptTemplates(customPrompts: PromptTemplate[]): PromptTemplate[] {
-  return mergePromptTemplates(customPrompts, 'all').map((item) => ({
+export function asPickerPromptTemplates(
+  customPrompts: PromptTemplate[],
+  builtinFavoriteIds: readonly string[] = [],
+): PromptTemplate[] {
+  return mergePromptTemplates(customPrompts, 'all', builtinFavoriteIds).map((item) => ({
     id: item.id,
     title: item.title,
     body: item.body,
@@ -257,6 +267,33 @@ export function asPickerPromptTemplates(customPrompts: PromptTemplate[]): Prompt
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }))
+}
+
+export function buildGroupRenameUpdate(
+  template: PromptTemplate,
+  from: string,
+  to: string,
+): PromptTemplateInput {
+  const trimmedTo = to.trim()
+  const nextTags = [
+    ...new Set(
+      template.tags.flatMap((tag) => (tag !== from ? [tag] : trimmedTo ? [trimmedTo] : [])),
+    ),
+  ]
+  const nextCategory =
+    template.category === from
+      ? trimmedTo || nextTags[0] || ''
+      : (template.category ?? '')
+  return {
+    title: template.title,
+    body: template.body,
+    negativeBody: template.negativeBody ?? '',
+    description: template.description,
+    parameters: template.parameters,
+    category: nextCategory,
+    favorite: template.favorite,
+    tags: nextTags,
+  }
 }
 
 function asTrimmedString(value: unknown): string {

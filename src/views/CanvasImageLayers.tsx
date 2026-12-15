@@ -1,334 +1,663 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { api, type CanvasLayerJob, type CanvasLayerModel, type CanvasLayerResolution, type CanvasLayerSettings, type CanvasLayerSource } from '../api'
-import { IconX } from '../components/NavIcons'
-import { canvasChatOptions, canvasImageEditProviders } from '../providerCapabilities'
+import { useEffect, useRef, useState } from 'react'
+import {
+  api,
+  type CanvasLayerJob,
+  type CanvasLayerModel,
+  type CanvasLayerSettings,
+  type CanvasLayerSource,
+} from '../api'
+import { canvasChatOptions, canvasImageEditProviders, imageModelsForProvider, isNanoBanana3ImageModel } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { Provider } from '../types'
-import { useNodeAction } from './canvasNodeData'
+import { Glyph, RangeSlider, Tool } from './LayerControls'
+import { LayerStudio, LayerWorkspace } from './LayerStudio'
 import { NodeImage, NodePorts } from './CanvasNodeTools'
+import { useNodeAction } from './canvasNodeData'
+import { pickDefaultImageModel } from './canvasPaintParams'
 import './CanvasImageLayers.css'
 
 const statusLabels: Record<CanvasLayerJob['status'], string> = {
-  analyzing: '正在分析原图…', generating: '正在生成并检查图层…', complete: '已完成',
-  partial: '有图层需要检查', failed: '分层失败', interrupted: '分层中断',
+  analyzing: '正在分析原图结构…',
+  generating: '正在提取并生成图层…',
+  complete: '已完成',
+  partial: '部分图层待检查',
+  failed: '分层失败',
+  interrupted: '分层已中断',
 }
 
-const active = (job?: CanvasLayerJob) => job?.status === 'analyzing' || job?.status === 'generating'
-const emptyModel = { providerId: '', model: '' }
-const modelKey = (model: CanvasLayerModel) => JSON.stringify([model.providerId, model.model])
-const modelOptions = (providers: Provider[]) => providers.flatMap(provider => provider.models.map(model => ({
-  model, providerId: provider.id, label: `${provider.name} · ${model}`,
-})))
+const isJobActive = (job?: CanvasLayerJob) => job?.status === 'analyzing' || job?.status === 'generating'
+const emptyModel: CanvasLayerModel = { providerId: '', model: '' }
+const modelKey = (model: CanvasLayerModel | null) => JSON.stringify([model?.providerId, model?.model])
+const modelOptions = (provider: Pick<Provider, 'id' | 'name'>, names: string[]) =>
+  names.map(model => ({ model, providerId: provider.id, label: `${provider.name} · ${model}` }))
+
 const pendingBySource = new Map<string, { id: string; settings: CanvasLayerSettings; sending: boolean }>()
 
-export function CanvasImageLayers({ source, jobId, onAccepted, onClose }: {
-  source: CanvasLayerSource; jobId?: string; onAccepted: (source: CanvasLayerSource, job: CanvasLayerJob) => void; onClose: () => void
-}) {
+function useLayerModelChoices() {
   const providers = useWorkbench(state => state.providers)
-  const pushToast = useWorkbench(state => state.pushToast)
-  const vision = modelOptions(canvasChatOptions(providers.filter(provider => provider.transport !== 'http' || provider.hasKey)).providers)
-  const generation = modelOptions(canvasImageEditProviders(providers))
-  const key = JSON.stringify([source.canvasId, source.sourceNodeId, source.sourcePath])
-  const [pending, setPending] = useState(() => pendingBySource.get(key))
-  const [jobs, setJobs] = useState<CanvasLayerJob[]>([])
-  const [selectedId, setSelectedId] = useState(jobId)
-  const [view, setView] = useState<'source' | 'composite' | number>('source')
+  const vision = canvasChatOptions(providers.filter(p => p.transport !== 'http' || p.hasKey)).providers.flatMap(
+    ({ models, ...provider }) => modelOptions(provider, models),
+  )
+  const editors = canvasImageEditProviders(providers)
+  const generation = editors.flatMap(provider => modelOptions(provider, imageModelsForProvider(provider)))
+  const defaultImage =
+    generation.find(item => item.providerId === editors[0]?.id && item.model === pickDefaultImageModel(editors[0])) ??
+    emptyModel
+  return { vision, generation, defaultImage }
+}
+
+function resolveSettings(
+  saved: CanvasLayerSettings | undefined,
+  vision: (CanvasLayerModel & { label: string })[],
+  generation: (CanvasLayerModel & { label: string })[],
+  defaultImage: CanvasLayerModel,
+): CanvasLayerSettings {
+  const raw: CanvasLayerSettings = saved ?? {
+    analysis: null, image: defaultImage, layerCount: null, preserve: false,
+    resolution: '2K', concurrency: 3, maxRetries: 1,
+  }
+  const images = raw.analysis ? generation : generation.filter(item => isNanoBanana3ImageModel(item.model))
+  const fallback = raw.analysis ? defaultImage : images[0] ?? emptyModel
+  return {
+    ...raw,
+    preserve: raw.preserve ?? true,
+    resolution: raw.resolution || '2K',
+    concurrency: raw.concurrency || 3,
+    maxRetries: raw.maxRetries ?? 1,
+    analysis: !raw.analysis ? null : vision.find(option => modelKey(option) === modelKey(raw.analysis)) ?? vision[0] ?? emptyModel,
+    image: images.find(option => modelKey(option) === modelKey(raw.image)) ?? fallback,
+  }
+}
+
+function LayerSettingsFields({ id, settings, vision, generation, frozen, onChange }: {
+  id: string
+  settings: CanvasLayerSettings
+  frozen: boolean
+  onChange: (next: CanvasLayerSettings) => void
+} & Pick<ReturnType<typeof useLayerModelChoices>, 'vision' | 'generation'>) {
   const [customCount, setCustomCount] = useState(5)
-  const [form, setForm] = useState<CanvasLayerSettings>(() => pending?.settings ?? {
-    analysis: vision[0] ?? emptyModel, image: generation[0] ?? emptyModel,
-    layerCount: null, resolution: '2K', concurrency: 3, maxRetries: 1,
-  })
+  const native = !settings.analysis
+  const images = native ? generation.filter(item => isNanoBanana3ImageModel(item.model)) : generation
+  const limit = native ? 6 : 12
+  function changeSetting<K extends keyof CanvasLayerSettings>(field: K, value: CanvasLayerSettings[K]) {
+    onChange({ ...settings, [field]: value })
+  }
+
+  return (
+    <>
+      <div className="ls-setup-field">
+        <label htmlFor={`mode-${id}`}>分层模式</label>
+        <select
+          id={`mode-${id}`}
+          disabled={frozen}
+          value={native ? 'native' : settings.preserve ? 'original' : 'generate'}
+          onChange={e => onChange({
+            ...settings,
+            preserve: e.target.value === 'original',
+            analysis: e.target.value === 'native' ? null : settings.analysis ?? vision[0] ?? emptyModel,
+            layerCount: e.target.value === 'native' && (settings.layerCount ?? 0) > 6 ? null : settings.layerCount,
+          })}
+        >
+          <option value="native">原生分层（Nano Banana 3）</option>
+          <option value="original">高级 · 原图保真（独立分析）</option>
+          <option value="generate">高级 · 智能重构（独立分析）</option>
+        </select>
+      </div>
+
+      <div className="ls-setup-field">
+        <label htmlFor={`count-${id}`}>图层数量</label>
+        <select
+          id={`count-${id}`}
+          disabled={frozen}
+          value={settings.layerCount == null ? 'auto' : 'custom'}
+          onChange={e => changeSetting('layerCount', e.target.value === 'auto' ? null : Math.min(customCount, limit))}
+        >
+          <option value="auto">智能分配（背景 + 主体 + 文字）</option>
+          <option value="custom">自定义数量（2–{limit} 层）</option>
+        </select>
+        {settings.layerCount != null && (
+          <RangeSlider
+            label="目标层数"
+            value={settings.layerCount}
+            min={2}
+            max={limit}
+            unit=" 层"
+            disabled={frozen}
+            onChange={val => {
+              const rounded = Math.round(val)
+              setCustomCount(rounded)
+              changeSetting('layerCount', rounded)
+            }}
+          />
+        )}
+      </div>
+
+      {settings.analysis && (
+        <div className="ls-setup-field">
+          <label htmlFor={`vision-${id}`}>高级分析模型</label>
+          <select
+            id={`vision-${id}`}
+            disabled={frozen || !vision.length}
+            value={modelKey(settings.analysis)}
+            onChange={e => {
+              const found = vision.find(item => modelKey(item) === e.target.value)
+              if (found) changeSetting('analysis', found)
+            }}
+          >
+            {!vision.length && <option value="">请先配置支持识图的模型</option>}
+            {vision.map(option => (
+              <option key={modelKey(option)} value={modelKey(option)}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="ls-setup-field">
+        <label htmlFor={`image-${id}`}>生图模型</label>
+        <select
+          id={`image-${id}`}
+          disabled={frozen || !images.length}
+          value={modelKey(settings.image)}
+          onChange={e => {
+            const found = images.find(item => modelKey(item) === e.target.value)
+            if (found) changeSetting('image', found)
+          }}
+        >
+          {!images.length && <option value="">{native ? '请先配置 Nano Banana 3 和密钥' : '请先配置支持图片编辑的生图模型'}</option>}
+          {images.map(option => (
+            <option key={modelKey(option)} value={modelKey(option)}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </>
+  )
+}
+
+export type CanvasLayerOutputData = {
+  layerSource: CanvasLayerSource
+  layerJobId?: string
+  layerOrigin: { x: number; y: number }
+  layerUids?: string[]
+  layerPaths?: (string | null)[]
+  resultPath?: string
+  resultReplacements?: Record<string, string>
+  onEditLayerOutput?: (source: CanvasLayerSource, jobId?: string, nodeId?: string) => void
+  onPublishLayerOutput?: (nodeId: string, job: CanvasLayerJob) => void
+  onExtractLayerNodes?: (nodeId: string, items: { path: string; name: string }[]) => void
+  onDelete?: (nodeId: string) => void
+}
+
+/**
+ * 画布内嵌「图层分解」大交互节点（呼应图1的无限画布直接交互形态）。
+ */
+export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerOutputData }) {
+  const {
+    layerSource,
+    layerJobId,
+    onEditLayerOutput,
+    onPublishLayerOutput,
+    onExtractLayerNodes,
+    onDelete,
+  } = data
+  const pushToast = useWorkbench(state => state.pushToast)
+  const { vision, generation, defaultImage } = useLayerModelChoices()
+  const sourceKey = JSON.stringify([layerSource.canvasId, layerSource.sourceNodeId, layerSource.sourcePath])
+  const [pending, setPending] = useState(() => pendingBySource.get(sourceKey))
+  const [jobs, setJobs] = useState<CanvasLayerJob[]>([])
+  const [pickedId, setPickedId] = useState<string>()
+  const activeJobId = pickedId ?? (layerJobId || undefined)
+  const [showSettings, setShowSettings] = useState(false)
+  const [form, setForm] = useState<CanvasLayerSettings>()
   const [historyDraft, setHistoryDraft] = useState<{ jobId: string; settings: CanvasLayerSettings }>()
   const [loadError, setLoadError] = useState('')
-  const [currentMessage, setCurrentMessage] = useState('')
-  const dialog = useRef<HTMLDialogElement>(null)
   const jobRevision = useRef(0)
-  const historyLoaded = useRef(false)
-  const title = useId()
+  const initialLoaded = useRef(false)
   const action = useNodeAction()
-  const selected = jobs.find(job => job.id === selectedId)
-  const savedSettings = historyDraft && historyDraft.jobId === selected?.id ? historyDraft.settings : selected?.settings
-  const settings = pending?.settings ?? savedSettings ?? form
-  const running = jobs.some(active)
-  const frozen = !!pending || action.busy || running
-  const layers = selected?.layers ?? []
-  const readyLayers = layers.flatMap((layer, index) => layer.path ? [index] : [])
-  const inspectedLayer = typeof view === 'number' ? layers[view] : undefined
-  const modelReady = vision.some(option => modelKey(option) === modelKey(settings.analysis)) && generation.some(option => modelKey(option) === modelKey(settings.image))
-  const requestLimit = (settings.layerCount ?? 12) * (1 + settings.maxRetries)
-  const ratio = selected?.size ? selected.size[0] / selected.size[1] : 1
-  const layerPreviewStyle = { width: `min(100%, calc(100cqh * ${ratio}))`, aspectRatio: ratio }
-  const retrying = selected?.retryLayer == null ? undefined : layers[selected.retryLayer]
-  const progressTotal = retrying ? 0 : layers.length
-  const progressLabel = retrying ? `正在重试「${retrying.name}」…` : selected && statusLabels[selected.status]
 
-  useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal()
-  }, [])
+  const selected = jobs.find(job => job.id === activeJobId) ?? (activeJobId ? undefined : jobs[0])
+  const readyLayers = selected?.layers.flatMap((layer, index) => (layer.path ? [index] : [])) ?? []
+  const running = jobs.some(isJobActive)
+  const canEdit = Boolean(selected && !isJobActive(selected) && selected.size && readyLayers.length > 0)
+  const editingEmbedded = canEdit && !showSettings
+
+  const savedSettings =
+    historyDraft && historyDraft.jobId === selected?.id ? historyDraft.settings : selected?.settings
+  const settings = resolveSettings(pending?.settings ?? savedSettings ?? form, vision, generation, defaultImage)
+  const frozen = !!pending || action.busy || running
+  const modelReady = !!settings.image.model && (!settings.analysis || !!settings.analysis.model)
 
   useEffect(() => {
     let stopped = false
     let timer: number | undefined
     async function poll() {
-      const revision = jobRevision.current
+      const rev = jobRevision.current
       try {
-        const next = await api.getCanvasLayerJobs(source)
-        if (stopped || revision !== jobRevision.current) return
+        const next = await api.getCanvasLayerJobs(layerSource)
+        if (stopped || rev !== jobRevision.current) return
         setJobs(next)
-        setPending(pendingBySource.get(key))
+        setPending(pendingBySource.get(sourceKey))
         setLoadError('')
-        if (!historyLoaded.current) {
-          historyLoaded.current = true
-          setSelectedId(current => current ?? next[0]?.id)
+        if (!initialLoaded.current) {
+          initialLoaded.current = true
+          if (!activeJobId && next[0]) setPickedId(next[0].id)
         }
+        const activeJob = next.find(item => item.id === (activeJobId ?? next[0]?.id))
+        if (activeJob) onPublishLayerOutput?.(id, activeJob)
       } catch (error) {
-        if (!stopped && revision === jobRevision.current) setLoadError(String(error))
+        if (!stopped && rev === jobRevision.current) setLoadError(String(error))
       } finally {
-        if (!stopped) timer = window.setTimeout(poll, 950)
+        if (!stopped) {
+          const interval = editingEmbedded ? 3200 : 1000
+          timer = window.setTimeout(poll, interval)
+        }
       }
     }
     void poll()
-    return () => { stopped = true; window.clearTimeout(timer) }
-  }, [key, source])
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [activeJobId, editingEmbedded, id, layerSource, onPublishLayerOutput, sourceKey])
 
-  function change<K extends keyof CanvasLayerSettings>(field: K, value: CanvasLayerSettings[K]) {
-    if (selected) setHistoryDraft({ jobId: selected.id, settings: { ...settings, [field]: value } })
-    else setForm(previous => ({ ...previous, [field]: value }))
+  function changeSettings(next: CanvasLayerSettings) {
+    if (selected) setHistoryDraft({ jobId: selected.id, settings: next })
+    else setForm(next)
   }
 
-  function selectJob(id?: string) {
-    setSelectedId(id)
-    setHistoryDraft(undefined)
-    setView('source')
-    setCurrentMessage('')
-  }
-
-  function accept(job: CanvasLayerJob) {
-    jobRevision.current += 1
-    setJobs(current => [job, ...current.filter(entry => entry.id !== job.id)])
-    selectJob(job.id)
-    if (pendingBySource.get(key)?.id === job.id) pendingBySource.delete(key)
-    setPending(pendingBySource.get(key))
-    onAccepted(source, job)
-  }
-
-  function submit(submittedSettings: CanvasLayerSettings) {
+  function startDecompose(submitted: CanvasLayerSettings) {
     void action.run(async () => {
-      const request = { id: crypto.randomUUID(), settings: submittedSettings, sending: true }
+      const request = { id: crypto.randomUUID(), settings: submitted, sending: true }
       setPending(request)
-      pendingBySource.set(key, request)
+      pendingBySource.set(sourceKey, request)
       try {
-        accept(await api.startCanvasLayerJob(source, request.id, submittedSettings))
+        const job = await api.startCanvasLayerJob(layerSource, request.id, submitted)
+        jobRevision.current += 1
+        setJobs(current => [job, ...current.filter(entry => entry.id !== job.id)])
+        setPickedId(job.id)
+        setHistoryDraft(undefined)
+        setShowSettings(false)
+        pendingBySource.delete(sourceKey)
+        setPending(undefined)
+        onPublishLayerOutput?.(id, job)
+        pushToast({ title: '已开始图层分解', body: '完成后将自动进入 3D 爆炸视图', tone: 'success' })
       } catch (error) {
         const receipt = { ...request, sending: false }
-        pendingBySource.set(key, receipt)
+        pendingBySource.set(sourceKey, receipt)
         setPending(receipt)
         throw error
       }
     })
   }
 
-  function exportPsd(openInPhotoshop: boolean) {
+  function cancelDecompose() {
     if (!selected) return
     void action.run(async () => {
-      if (openInPhotoshop) {
-        await api.openCanvasLayerPhotoshop(source, selected.id, readyLayers)
-      } else if (await api.exportCanvasLayerPsd(source, selected.id, readyLayers)) {
-        pushToast({ title: '已导出 PSD', body: '', tone: 'success' })
-      }
+      const stopped = await api.cancelLayerJob(layerSource, selected.id)
+      jobRevision.current += 1
+      setJobs(items => items.map(j => (j.id === stopped.id ? stopped : j)))
     })
   }
 
-  function confirm() {
+  function exportPsd() {
+    if (!selected || !readyLayers.length) return
     void action.run(async () => {
-      const history = await api.getCanvasLayerJobs(source)
-      const previous = history.find(job => job.id === pending?.id)
-      if (previous) accept(previous)
-      else {
-        setPending(undefined)
-        pendingBySource.delete(key)
-        setCurrentMessage('未找到上次分层任务，可以重新提交。')
+      if (await api.exportCanvasLayerPsd(layerSource, selected.id, readyLayers)) {
+        pushToast({ title: '已导出分层 PSD', body: '', tone: 'success' })
       }
     })
   }
 
-  return <dialog ref={dialog} aria-labelledby={title} className="canvas-node-edit-dialog canvas-layer-dialog nodrag nopan nowheel"
-    onClose={onClose} onKeyDown={event => event.stopPropagation()}>
-    <header>
-      <div><h2 id={title}>AI 分层</h2><p>由 AI 生成独立图层，保留原图对照</p></div>
-      <form method="dialog"><button type="submit" aria-label="关闭" title="收起窗口，不停止已提交的分层任务"><IconX size={16} /></button></form>
-    </header>
-    <div className="canvas-layer-body">
-      <section className="canvas-layer-left" aria-label="分层预览">
-        <div className="canvas-layer-view-modes" role="group" aria-label="预览内容">
-          <button type="button" aria-pressed={view === 'source'} onClick={() => setView('source')}>原图</button>
-          <button type="button" aria-pressed={view === 'composite'} disabled={!readyLayers.length} onClick={() => setView('composite')}>合成预览</button>
-        </div>
-        <div className="canvas-layer-preview">
-          {view === 'source' ? <NodeImage path={source.sourcePath} label="分层原图" />
-            : <div className="canvas-layer-stack" role="group" aria-label={inspectedLayer ? '单层预览' : '合成预览'} style={layerPreviewStyle}>
-              {inspectedLayer ? <NodeImage path={inspectedLayer.path ?? undefined} label={`${inspectedLayer.name}预览`} />
-                : readyLayers.map(index => <NodeImage key={index} path={layers[index].path ?? undefined} label={layers[index].name} />)}
-            </div>}
-        </div>
-      </section>
-      <aside className="canvas-layer-settings">
-        {selected && !!layers.length && <section className="canvas-layer-results" aria-label="分层图层">
-          <h3>分层图层</h3>
-          <ol className="canvas-layer-list" aria-label="图层">
-            {layers.map((layer, index) => <li key={index}>
-              <button type="button" className="canvas-layer-thumb" aria-label={`预览 ${layer.name}`} aria-pressed={view === index}
-                disabled={!layer.path} onClick={() => setView(index)}><NodeImage path={layer.path ?? undefined} label="" /></button>
-              <div><strong>{layer.name}</strong><small>{layer.warning || (layer.path ? '已生成' : layer.attempts ? '生成失败' : '等待生成')}</small></div>
-              {layer.path && <LayerPngLink path={layer.path} name={layer.name} />}
-              <button type="button" className="canvas-layer-retry" disabled={action.busy || running} aria-label={`重试 ${layer.name}`}
-                onClick={() => void action.run(async () => {
-                  const job = await api.retryCanvasLayer(source, selected.id, index)
-                  jobRevision.current += 1
-                  setJobs(current => current.map(existing => existing.id === job.id ? job : existing))
-                })}>重试</button>
-            </li>)}
-          </ol>
-        </section>}
-        <h3>分层设置</h3>
-        <label>图层数量<select autoFocus aria-label="图层数量模式" disabled={frozen} value={settings.layerCount == null ? 'auto' : 'custom'}
-          onChange={event => change('layerCount', event.target.value === 'auto' ? null : customCount)}>
-          <option value="auto">智能</option><option value="custom">自定义</option>
-        </select></label>
-        <small>包含一个背景层，其余按主体、文字和装饰分配。</small>
-        {settings.layerCount != null && <label className="canvas-layer-count">目标层数 {settings.layerCount} 层
-          <input type="range" min={2} max={12} value={settings.layerCount} disabled={frozen}
-            aria-label="目标层数" aria-valuetext={`${settings.layerCount} 层`} onChange={event => {
-              setCustomCount(event.target.valueAsNumber)
-              change('layerCount', event.target.valueAsNumber)
-            }} /></label>}
-        <label>分析模型<select disabled={frozen || !vision.length} value={modelKey(settings.analysis)} onChange={event => {
-          const option = vision.find(item => modelKey(item) === event.target.value)
-          if (option) change('analysis', option)
-        }}>
-          {!vision.some(option => modelKey(option) === modelKey(settings.analysis)) && <option value={modelKey(settings.analysis)}>{settings.analysis.model || '请选择分析模型'}</option>}
-          {vision.map(option => <option key={modelKey(option)} value={modelKey(option)}>{option.label}</option>)}
-        </select></label>
-        <label>生图模型<select disabled={frozen || !generation.length} value={modelKey(settings.image)} onChange={event => {
-          const option = generation.find(item => modelKey(item) === event.target.value)
-          if (option) change('image', option)
-        }}>
-          {!generation.some(option => modelKey(option) === modelKey(settings.image)) && <option value={modelKey(settings.image)}>{settings.image.model || '请选择生图模型'}</option>}
-          {generation.map(option => <option key={modelKey(option)} value={modelKey(option)}>{option.label}</option>)}
-        </select></label>
-        <div className="canvas-layer-parameter-row">
-          <label>输出分辨率<select disabled={frozen} value={settings.resolution} onChange={event => change('resolution', event.target.value as CanvasLayerResolution)}>
-            <option value="auto">auto</option><option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option>
-          </select></label>
-          <label>同时处理<select aria-label="同时生成层数" disabled={frozen} value={settings.concurrency} onChange={event => change('concurrency', Number(event.target.value))}>
-            {[1, 2, 3].map(count => <option key={count} value={count}>{count} 层</option>)}
-          </select></label>
-        </div>
-        <label>自动纠错<select aria-label="自动纠错次数" disabled={frozen} value={settings.maxRetries} onChange={event => change('maxRetries', Number(event.target.value))}>
-          <option value={0}>关闭，仅标记问题</option><option value={1}>每层最多 1 次</option><option value={2}>每层最多 2 次</option>
-        </select></label>
-        <hr />
-        <label>分层记录<select disabled={!!pending || action.busy} value={selectedId ?? ''} onChange={event => selectJob(event.target.value || undefined)}>
-          <option value="">新建分层</option>
-          {jobs.map(job => <option key={job.id} value={job.id}>
-            {new Date(job.updatedAt * 1000).toLocaleString()} · {statusLabels[job.status]}
-          </option>)}
-        </select></label>
-        <details><summary>分层与费用说明</summary><p>分析和检查会调用分析模型，每张图层和每次纠错会调用生图模型。手动重试另计。</p></details>
-        <div className="canvas-layer-status">
-          <div role="status">
-            {pending && !pending.sending && <p>上次提交尚未确认，继续查询原请求；确认后才能修改参数。</p>}
-            <p>{action.error || loadError || currentMessage || selected?.error || progressLabel || (pending?.sending ? '正在提交分层任务…'
-              : modelReady ? '选择模型后开始分层' : '请先在 API 设置中配置分析模型和生图模型')}</p>
-            {selected && !!layers.length && <p>已生成 {readyLayers.length}/{layers.length} 层 · 未生成 {layers.length - readyLayers.length} 层</p>}
+  const layerCount = selected?.draft?.length ?? readyLayers.length
+  const titleCountText = isJobActive(selected)
+    ? selected?.layers.length
+      ? `分解中 ${readyLayers.length}/${selected.layers.length}`
+      : selected?.status === 'generating'
+        ? '分解中…'
+        : '分析中…'
+    : layerCount > 0
+      ? `${layerCount} 层`
+      : '待分解'
+  const metaText = selected?.size
+    ? `${selected.size[0]} × ${selected.size[1]} · ${layerCount || selected.layers.length} 层`
+    : '连接原图进行分层分解'
+
+  return (
+    <article className="canvas-layer-node" aria-label="图层分解节点">
+      <NodePorts inputs={['image']} outputs={['image']} />
+
+      {/* 节点顶部外部悬浮标题栏（可拖拽节点位置，复刻图1风格） */}
+      <header className="canvas-layer-node-header">
+        <div className="canvas-layer-node-title">
+          <span className="canvas-layer-node-badge" aria-hidden="true">
+            <Glyph name="layers" size={14} />
+          </span>
+          <div className="canvas-layer-node-heading">
+            <strong>图层分解 · {titleCountText}</strong>
+            <span>{metaText}</span>
           </div>
-          {active(selected) && <progress aria-label={retrying ? `重试 ${retrying.name} 的进度` : '图层生成进度'} max={progressTotal || undefined}
-            value={progressTotal ? layers.filter(layer => layer.path || layer.warning).length : undefined} />}
         </div>
-      </aside>
-    </div>
-    <footer>
-      <div><strong>本次自动流程最多调用生图 {requestLimit} 次{settings.layerCount == null && '（智能分层按最多 12 层估算）'}，另有分析与检查调用。手动重试另计。</strong>
-        <p>合成预览不代表检查通过。PSD 包含独立图层、智能对象及隐藏的原图对照。</p></div>
-      <div className="canvas-layer-footer-actions">
-        {pending ? <button type="button" className="is-main" disabled={action.busy || pending.sending} onClick={confirm}>{pending.sending ? '正在提交…' : '确认上次提交'}</button>
-          : selected ? <>
-            <button type="button" disabled={action.busy || active(selected) || !readyLayers.length} onClick={() => exportPsd(false)}>下载 PSD</button>
-            <button type="button" disabled={action.busy || active(selected) || !readyLayers.length} onClick={() => exportPsd(true)}>在 Photoshop 打开</button>
-            <button type="button" className="is-main" disabled={action.busy || running || !modelReady} onClick={() => submit(settings)}>重新分层</button>
-          </> : <button type="button" className="is-main" disabled={action.busy || running || !modelReady} onClick={() => submit(form)}>开始分层</button>}
+        <div className="canvas-layer-node-header-actions nodrag nopan">
+          {canEdit && (
+            <Tool
+              label="全屏精修"
+              name="expand"
+              size={14}
+              onClick={() => onEditLayerOutput?.(layerSource, selected?.id, id)}
+            />
+          )}
+          {onDelete && (
+            <Tool label="删除图层分解节点" name="close" size={14} onClick={() => onDelete(id)} />
+          )}
+        </div>
+      </header>
+
+      {/* 节点主体深色圆角卡片 */}
+      <div className="canvas-layer-node-card nodrag nopan nowheel">
+        {editingEmbedded && selected ? (
+          <LayerWorkspace
+            key={selected.id}
+            job={selected}
+            source={layerSource}
+            models={generation}
+            visionModels={vision}
+            variant="embedded"
+            onOpenSettings={() => setShowSettings(true)}
+            onExpand={() => onEditLayerOutput?.(layerSource, selected.id, id)}
+            onDeleteNode={onDelete ? () => onDelete(id) : undefined}
+            onExtractToCanvas={items => onExtractLayerNodes?.(id, items)}
+            onDraftSaved={(rev, draft) => {
+              jobRevision.current += 1
+              setJobs(items => items.map(item => (item.id === selected.id ? { ...item, revision: rev, draft } : item)))
+            }}
+            onPublished={async (rev, draft) => {
+              jobRevision.current += 1
+              setJobs(items => items.map(item => (item.id === selected.id ? { ...item, revision: rev, draft } : item)))
+              try {
+                const latest = (await api.getCanvasLayerJobs(layerSource)).find(item => item.id === selected.id)
+                if (latest) onPublishLayerOutput?.(id, latest)
+              } catch {
+                // 静默等待下次轮询同步
+              }
+            }}
+          />
+        ) : (
+          <div className="ls-workspace is-embedded is-setup-mode">
+            {/* 左侧：原图 / 分解进度预览舞台 */}
+            <section className="ls-setup-stage" aria-label="原图预览">
+              <div className="ls-setup-stage-frame" aria-busy={isJobActive(selected)}>
+                <NodeImage path={layerSource.sourcePath} label="待分解原图" />
+              </div>
+              <div className="ls-setup-stage-footer">
+                {isJobActive(selected) ? (
+                  <div className="ls-progress-pill" role="status">
+                    <span>
+                      {selected?.layers.length
+                        ? `正在提取图层 (${readyLayers.length}/${selected.layers.length})`
+                        : statusLabels[selected?.status ?? 'analyzing']}
+                    </span>
+                    <progress
+                      max={selected?.layers.length || undefined}
+                      value={
+                        selected?.layers.length
+                          ? selected.layers.filter(l => l.path || l.warning).length
+                          : undefined
+                      }
+                    />
+                  </div>
+                ) : (
+                  <p className="ls-stage-hint">
+                    {selected
+                      ? '调整模型或模式后点击「重新图层分解」，或点击右上角返回 3D 视图继续编辑'
+                      : '在右侧选择模型后点击「开始图层分解」，完成后自动进入 3D 爆炸视图'}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <aside className="ls-panel ls-setup-panel" aria-label="分层设置">
+              <header className="ls-panel-top">
+                <div className="ls-panel-title-row">
+                  <strong>分层设置</strong>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="ls-back-edit-btn"
+                      onClick={() => setShowSettings(false)}
+                    >
+                      返回编辑
+                    </button>
+                  )}
+                </div>
+              </header>
+
+              <div className="ls-setup-scroll">
+                <LayerSettingsFields id={id} settings={settings} vision={vision} generation={generation} frozen={frozen} onChange={changeSettings} />
+
+                {jobs.length > 1 && (
+                  <div className="ls-setup-field">
+                    <label htmlFor={`hist-${id}`}>历史分层记录</label>
+                    <select
+                      id={`hist-${id}`}
+                      disabled={frozen}
+                      value={selected?.id ?? ''}
+                      onChange={e => {
+                        setPickedId(e.target.value || undefined)
+                        setHistoryDraft(undefined)
+                      }}
+                    >
+                      {jobs.map(job => (
+                        <option key={job.id} value={job.id}>
+                          {new Date(job.updatedAt * 1000).toLocaleTimeString()} · {statusLabels[job.status]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {(action.error || loadError || selected?.error) && (
+                  <div className="ls-setup-error" role="status">
+                    {action.error || loadError || selected?.error}
+                  </div>
+                )}
+              </div>
+
+              <footer className="ls-setup-foot">
+                {isJobActive(selected) ? (
+                  <button
+                    type="button"
+                    className="ls-primary-btn is-danger-fill"
+                    disabled={action.busy}
+                    onClick={cancelDecompose}
+                  >
+                    取消分层
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="ls-primary-btn"
+                      disabled={frozen || !modelReady}
+                      onClick={() => startDecompose(settings)}
+                    >
+                      <Glyph name="layers" size={15} />
+                      <span>{selected ? '重新图层分解' : '开始图层分解'}</span>
+                    </button>
+                    {canEdit && (
+                      <div className="ls-setup-sub-actions">
+                        <button type="button" className="ls-outline-btn" onClick={() => setShowSettings(false)}>
+                          进入 3D 编辑
+                        </button>
+                        <button type="button" className="ls-outline-btn" disabled={action.busy} onClick={exportPsd}>
+                          导出 PSD
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </footer>
+            </aside>
+          </div>
+        )}
       </div>
-    </footer>
-  </dialog>
+    </article>
+  )
 }
 
-function LayerPngLink({ path, name }: { path: string; name: string }) {
-  const url = useWorkbench(state => state.imageCache[path])
-  return <a className="canvas-layer-png" href={url} download={`${name}.png`} aria-label={`下载 ${name} PNG`}>PNG</a>
-}
-
-export type CanvasLayerOutputData = {
-  layerSource: CanvasLayerSource
-  layerJobId: string
-  layerOrigin: { x: number; y: number }
-  layerPaths?: (string | null)[]
-  resultPath?: string
-  resultReplacements?: Record<string, string>
-  onEditLayerOutput?: (source: CanvasLayerSource, jobId: string) => void
-  onPublishLayerOutput?: (nodeId: string, job: CanvasLayerJob) => void
-}
-
-export function CanvasLayerOutput({ id, data, children }: { id: string; data: CanvasLayerOutputData; children?: ReactNode }) {
-  const { layerSource, layerJobId, resultPath, onEditLayerOutput, onPublishLayerOutput } = data
-  const [job, setJob] = useState<CanvasLayerJob>()
-  const [loadError, setLoadError] = useState('')
-  const action = useNodeAction()
+/**
+ * 全屏精修模式入口（点击画布「图层分解」大节点上的放大按钮时打开）。
+ */
+export function CanvasImageLayers({
+  source,
+  jobId,
+  nodeId,
+  onAccepted,
+  onExtractLayerNodes,
+  onClose,
+}: {
+  source: CanvasLayerSource
+  jobId?: string
+  nodeId?: string
+  onSource?: (path: string, example?: { sourceNodeId: string; jobId: string }) => void
+  onAccepted: (source: CanvasLayerSource, job: CanvasLayerJob) => void
+  onExtractLayerNodes?: (nodeId: string, items: { path: string; name: string }[]) => void
+  onClose: () => void
+}) {
+  const { vision, generation, defaultImage } = useLayerModelChoices()
   const pushToast = useWorkbench(state => state.pushToast)
+  const [jobs, setJobs] = useState<CanvasLayerJob[]>([])
+  const [selectedId, setSelectedId] = useState(jobId)
+  const [showSettings, setShowSettings] = useState(false)
+  const [form, setForm] = useState<CanvasLayerSettings>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const action = useNodeAction()
+  const selected = jobs.find(j => j.id === selectedId) ?? jobs[0]
+  const ready = selected?.layers.filter(l => l.path) ?? []
+  const settings = resolveSettings(form ?? selected?.settings, vision, generation, defaultImage)
+  const modelReady = !!settings.image.model && (!settings.analysis || !!settings.analysis.model)
+
   useEffect(() => {
     let stopped = false
     let timer: number | undefined
     async function poll() {
       try {
-        const next = (await api.getCanvasLayerJobs(layerSource)).find(item => item.id === layerJobId)
+        const next = await api.getCanvasLayerJobs(source)
         if (stopped) return
-        setJob(next)
-        setLoadError(next ? '' : '找不到分层记录')
-        if (next) onPublishLayerOutput?.(id, next)
-      } catch (error) {
-        if (!stopped) setLoadError(String(error))
+        setJobs(next)
+        if (!selectedId && next[0]) setSelectedId(next[0].id)
+      } catch {
+        // 忽略瞬时读取错误
       } finally {
-        if (!stopped) timer = window.setTimeout(poll, 1350)
+        if (!stopped) timer = window.setTimeout(poll, 1600)
       }
     }
     void poll()
-    return () => { stopped = true; window.clearTimeout(timer) }
-  }, [id, layerJobId, layerSource, onPublishLayerOutput])
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [source, selectedId])
 
-  const ready = job?.layers.flatMap((layer, index) => layer.path ? [index] : []) ?? []
-  const canExport = !!job && !active(job) && ready.length > 0
-  function exportPsd(openInPhotoshop: boolean) {
-    void action.run(async () => {
-      if (openInPhotoshop) {
-        await api.openCanvasLayerPhotoshop(layerSource, layerJobId, ready)
-      } else if (await api.exportCanvasLayerPsd(layerSource, layerJobId, ready)) {
-        pushToast({ title: '已导出 PSD', body: '', tone: 'success' })
-      }
-    })
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) {
+      dialog.current.showModal()
+    }
+  }, [showSettings, selected?.status])
+
+  if (selected && !isJobActive(selected) && selected.size && ready.length > 0 && !showSettings) {
+    return (
+      <LayerStudio
+        key={selected.id}
+        job={selected}
+        source={source}
+        models={generation}
+        visionModels={vision}
+        onClose={onClose}
+        onOpenSettings={() => setShowSettings(true)}
+        onExtractToCanvas={items => {
+          if (nodeId) onExtractLayerNodes?.(nodeId, items)
+        }}
+        onDraftSaved={(rev, draft) => {
+          setJobs(items => items.map(item => (item.id === selected.id ? { ...item, revision: rev, draft } : item)))
+        }}
+        onPublished={async () => {
+          const latest = (await api.getCanvasLayerJobs(source)).find(item => item.id === selected.id)
+          if (latest) onAccepted(source, latest)
+        }}
+      />
+    )
   }
-  return <article className={`canvas-layer-output${resultPath ? '' : ' nx-node is-pending'}`} aria-label="AI 分层输出">
-    {resultPath ? children : <>
-      <NodePorts inputs={['image']} outputs={['image']} />
-      <div className="canvas-layer-output-empty">
-        <strong>AI 分层</strong>
-        <span role="status">{loadError || (job ? statusLabels[job.status] : '正在读取分层任务…')}</span>
-        {active(job) && <progress aria-label="图层生成进度" />}
+
+  return (
+    <dialog
+      ref={dialog}
+      className="layer-studio is-settings-modal nodrag nopan nowheel"
+      aria-label="图层分解设置"
+      onCancel={e => {
+        e.preventDefault()
+        if (selected && ready.length > 0) setShowSettings(false)
+        else onClose()
+      }}
+    >
+      <div className="ls-dialog-topbar">
+        <div className="ls-dialog-title">
+          <Glyph name="layers" size={16} />
+          <h1>重新图层分解</h1>
+        </div>
+        <button
+          type="button"
+          className="ls-dialog-close"
+          onClick={() => (selected && ready.length > 0 ? setShowSettings(false) : onClose())}
+        >
+          <Glyph name="close" size={16} />
+          <span>{selected && ready.length > 0 ? '返回全屏编辑' : '关闭'}</span>
+        </button>
       </div>
-    </>}
-    <div className="canvas-layer-card-tools nodrag nopan" role="group" aria-label="分层输出操作">
-      <button type="button" aria-label="编辑分层" title="编辑分层" aria-haspopup="dialog" onClick={() => onEditLayerOutput?.(layerSource, layerJobId)}>编辑</button>
-      <button type="button" aria-label="在 Photoshop 打开" title="在 Photoshop 打开完整分层 PSD" disabled={!canExport || action.busy} onClick={() => exportPsd(true)}>Ps</button>
-      <button type="button" aria-label="下载 PSD" title="下载 PSD" disabled={!canExport || action.busy} onClick={() => exportPsd(false)}>↓ PSD</button>
-    </div>
-    {(action.error || job?.error) && <div className="canvas-layer-card-error" role="status">{action.error || job?.error}</div>}
-  </article>
+      <div className="ls-dialog-body">
+        <div className="ls-workspace is-fullscreen is-setup-mode">
+          <section className="ls-setup-stage">
+            <div className="ls-setup-stage-frame" aria-busy={isJobActive(selected)}>
+              <NodeImage path={source.sourcePath} label="待分解原图" />
+            </div>
+          </section>
+          <aside className="ls-panel ls-setup-panel">
+            <header className="ls-panel-top">
+              <div className="ls-panel-title-row">
+                <strong>分层设置</strong>
+              </div>
+            </header>
+            <div className="ls-setup-scroll">
+              <LayerSettingsFields id="fs" settings={settings} vision={vision} generation={generation} frozen={action.busy || isJobActive(selected)} onChange={setForm} />
+              {(action.error || selected?.error) && (
+                <div className="ls-setup-error" role="status">
+                  {action.error || selected?.error}
+                </div>
+              )}
+            </div>
+            <footer className="ls-setup-foot">
+              <button
+                type="button"
+                className="ls-primary-btn"
+                disabled={action.busy || isJobActive(selected) || !modelReady}
+                onClick={() =>
+                  void action.run(async () => {
+                    const job = await api.startCanvasLayerJob(source, crypto.randomUUID(), settings)
+                    onAccepted(source, job)
+                    pushToast({ title: '已提交重新分层任务', body: '', tone: 'success' })
+                    onClose()
+                  })
+                }
+              >
+                <Glyph name="layers" size={15} />
+                <span>重新图层分解</span>
+              </button>
+            </footer>
+          </aside>
+        </div>
+      </div>
+    </dialog>
+  )
 }

@@ -1638,11 +1638,97 @@
   min-height: 104px;
   align-content: start;
   padding: 10px;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.prompt-library .prompt-card-item.is-drag-source {
+  opacity: 0.36;
+  border-style: dashed;
 }
 
 .prompt-library .prompt-card-item.selected {
   background: linear-gradient(105deg, var(--desktop-tint), var(--desktop-panel) 45%);
   border-color: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-line));
+}
+
+.prompt-group-divider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 2px 6px;
+  color: var(--desktop-muted);
+  font-size: 0.7rem;
+}
+
+.prompt-group-reset {
+  padding: 1px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.prompt-group-reset:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.prompt-group-sortable-list {
+  position: relative;
+  display: grid;
+  gap: 2px;
+}
+
+.prompt-group-tree-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.prompt-group-tree-item.is-drag-source {
+  opacity: 0.36;
+}
+
+.prompt-group-tree-btn {
+  flex: 1;
+  min-width: 0;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.prompt-group-pin-btn {
+  position: absolute;
+  right: 34px;
+  padding: 1px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.65rem;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.prompt-group-tree-item:is(:hover, :focus-within) .prompt-group-pin-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.prompt-group-pin-btn:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
 }
 
 .prompt-preview-box textarea {

@@ -823,7 +823,7 @@ pub async fn save_canvas_clipboard_image(state: State<'_, AppState>, data: Strin
     }).await.map_err(|err| AppError::State(err.to_string()))?
 }
 
-fn decode_canvas_clipboard_image(data: &str) -> AppResult<(&'static str, Vec<u8>)> {
+pub(crate) fn decode_canvas_clipboard_image(data: &str) -> AppResult<(&'static str, Vec<u8>)> {
     use base64::Engine;
     const MAX_BYTES: usize = 50 * 1024 * 1024;
     let (mime, encoded) = data.split_once(";base64,")
@@ -1022,13 +1022,19 @@ pub async fn run_multimodal_chat(
     state: State<'_, AppState>,
     input: ChatRequest,
     preview_large_images: Option<bool>,
+    reverse_prompt: Option<bool>,
 ) -> AppResult<ChatResponse> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let preview_cache = preview_large_images
-            .unwrap_or_default()
-            .then(|| state.0.data_dir.join("preview-cache"));
-        request_chat(&state, input, preview_cache.as_deref())
+        let cache = state.0.data_dir.join("preview-cache");
+        let images = if reverse_prompt.unwrap_or_default() {
+            Some(chat_client::ChatImages::Reverse(&cache))
+        } else if preview_large_images.unwrap_or_default() {
+            Some(chat_client::ChatImages::Preview(&cache))
+        } else {
+            None
+        };
+        request_chat(&state, input, images, chat_client::DEFAULT_CHAT_TIMEOUT)
     })
     .await
     .map_err(|err| AppError::State(err.to_string()))?
@@ -1186,7 +1192,8 @@ pub async fn run_canvas_chat_stream(
 pub(crate) fn request_chat(
     state: &AppState,
     input: ChatRequest,
-    preview_cache: Option<&Path>,
+    images: Option<chat_client::ChatImages<'_>>,
+    timeout: Duration,
 ) -> AppResult<ChatResponse> {
     let (provider, key) = {
         let conn = lock(state)?;
@@ -1206,7 +1213,7 @@ pub(crate) fn request_chat(
     }
     let api_key = key
         .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?;
-    chat_client::complete_with_options(&provider.base_url, &api_key, &input, preview_cache)
+    chat_client::complete_with_timeout(&provider.base_url, &api_key, &input, images, timeout)
         .map_err(AppError::Invalid)
 }
 
@@ -1233,6 +1240,8 @@ pub struct AppPreferences {
     pub reverse_prompt_template: String,
     #[serde(default)]
     pub smart_classify_prompt: String,
+    #[serde(default)]
+    pub video_reference_source: crate::media_storage::VideoSource,
     #[serde(default)]
     pub video_asset_public_base_url: String,
     #[serde(default)]
@@ -1264,6 +1273,7 @@ pub enum AccentColor {
     Green,
     Purple,
     Orange,
+    Pink,
 }
 
 fn default_interface_scale() -> u32 {
@@ -1291,6 +1301,7 @@ impl AppPreferences {
             asset_storage_mode: default_asset_storage_mode(),
             reverse_prompt_template: String::new(),
             smart_classify_prompt: String::new(),
+            video_reference_source: Default::default(),
             video_asset_public_base_url: String::new(),
             video_asset_dir: dir.join("video_workbench").join("assets").to_string_lossy().into_owned(),
             video_output_dir: dir.join("video_workbench").join("outputs").to_string_lossy().into_owned(),
@@ -1306,7 +1317,7 @@ pub fn get_app_preferences(state: State<'_, AppState>) -> AppResult<AppPreferenc
     read_app_preferences(&conn, &state.current_output_dir())
 }
 
-fn read_app_preferences(conn: &Connection, fallback_dir: &std::path::Path) -> AppResult<AppPreferences> {
+pub(crate) fn read_app_preferences(conn: &Connection, fallback_dir: &std::path::Path) -> AppResult<AppPreferences> {
     use rusqlite::OptionalExtension;
     let raw = conn
         .query_row(
@@ -1413,6 +1424,15 @@ mod app_preferences_tests {
         assert_eq!(updated.comfy_server_url, "http://localhost:8189");
         assert_eq!(updated.asset_storage_mode, "local");
         assert_eq!(updated.reverse_prompt_template, "主体材质与布光拆解");
+
+        let pink_patch = serde_json::json!({
+            "themeMode": "pink",
+            "accentColor": "pink"
+        });
+        let pink_updated =
+            merge_app_preferences(updated, serde_json::from_value(pink_patch).unwrap()).unwrap();
+        assert_eq!(pink_updated.theme_mode, "pink");
+        assert!(matches!(pink_updated.accent_color, AccentColor::Pink));
     }
 
     #[test]
@@ -2424,13 +2444,13 @@ fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Op
         let default_dir = state.current_output_dir();
         let prefs = read_app_preferences(&conn, &default_dir)?;
         let output_dir = video_output_dir(&prefs, &default_dir);
-        Ok((provider.base_url, key, prefs.video_asset_public_base_url, output_dir))
+        Ok((provider.base_url, key, prefs.video_asset_public_base_url, prefs.video_reference_source, output_dir))
     })().map_err(|error| error.to_string())?;
-    let (base_url, key, public_base_url, output_dir) = config;
+    let (base_url, key, public_base_url, source, output_dir) = config;
     let uploader = if job.image_paths.is_empty() {
         None
     } else {
-        crate::media_storage::active_uploader(state, false).map_err(|error| error.to_string())?
+        crate::media_storage::video_uploader(state, source, false, &public_base_url).map_err(|error| error.to_string())?
     };
     video_workbench::submit_remote_video_job(
         &base_url, &key, job, &public_base_url, &output_dir, uploader.as_ref(),

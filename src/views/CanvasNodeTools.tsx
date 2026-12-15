@@ -8,6 +8,7 @@ import { canvasFileKind, fileName, portType } from './canvasNodePorts'
 import { DEFAULT_CAMERA, useNodeAction, type Camera, type Table } from './canvasNodeData'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { asPickerPromptTemplates } from './promptLibraryData'
+import { sortPromptTemplates, usePromptLibraryPrefs } from './promptLibraryPrefs'
 
 export type NodePatch = (patch: Record<string, unknown>, undoable?: boolean) => void
 export type ConnectedInputs = Record<string, string[]>
@@ -311,7 +312,17 @@ export function CanvasTemplatePicker({ label, templates, onUse, icon, iconOnly, 
   icon?: ReactNode; iconOnly?: boolean; triggerClassName?: string
 }) {
   const [query, setQuery] = useState('')
-  const merged = asPickerPromptTemplates(templates)
+  const prefs = usePromptLibraryPrefs()
+  const merged = sortPromptTemplates(
+    asPickerPromptTemplates(templates, prefs.builtinFavoriteIds).map((item) => ({
+      ...item,
+      negativeBody: item.negativeBody ?? '',
+      category: item.category ?? '',
+      favorite: Boolean(item.favorite),
+      builtin: item.id.startsWith('builtin-'),
+    })),
+    prefs.templateOrder,
+  )
   const search = query.trim().toLocaleLowerCase()
   const matches = merged.filter(template => [template.title, template.category ?? '', ...template.tags, template.body]
     .some(value => value.toLocaleLowerCase().includes(search)))
@@ -321,7 +332,7 @@ export function CanvasTemplatePicker({ label, templates, onUse, icon, iconOnly, 
         onChange={event => setQuery(event.target.value)} placeholder="标题、标签或正文" /></label>
       <div className="paint-template-list">
         {matches.map(template => <details key={template.id}>
-          <summary>{template.title}</summary>
+          <summary>{template.favorite ? '★ ' : ''}{template.title}</summary>
           <pre>{template.body}</pre>
           <form method="dialog"><button type="submit" onClick={() => onUse(template.body)}>使用模板</button></form>
         </details>)}

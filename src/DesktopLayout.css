@@ -105,6 +105,208 @@ html:is([data-theme='soft'], [data-theme='paper']) .canvas-fullscreen {
   background: var(--desktop-bg);
 }
 
+/* ---------- 奶油粉彩皮肤：柔和色块、大圆角、轻拟物、柔软阴影、亮粉色主按钮 ---------- */
+html[data-theme='pink'] .shell {
+  --desktop-bg: var(--c-bg);
+  --desktop-panel: rgb(255 253 251 / 92%);
+  --desktop-neutral: var(--c-soft);
+  --desktop-line: var(--c-line);
+  --desktop-fg: var(--c-text);
+  --desktop-muted: var(--c-muted);
+  --desktop-icon: #7d5b71;
+  --desktop-tint: color-mix(in oklab, var(--desktop-accent) 12%, #ffffff);
+  --side-bg: linear-gradient(
+    180deg var(--in-oklab),
+    rgb(255 252 248 / 94%) 0%,
+    rgb(253 243 248 / 92%) 56%,
+    rgb(254 248 237 / 94%) 100%
+  );
+  --side-text: #593e50;
+}
+
+html[data-theme='pink'] .shell > .sidebar-light {
+  background-color: #fffaf6;
+  background-image:
+    radial-gradient(circle 14rem at 14% 8%, rgb(255 182 216 / 34%) 0%, transparent 72%),
+    radial-gradient(circle 13rem at 92% 52%, rgb(216 190 255 / 26%) 0%, transparent 72%),
+    radial-gradient(circle 15rem at 45% 96%, rgb(255 232 164 / 36%) 0%, transparent 72%),
+    var(--side-bg);
+  border-color: var(--c-line);
+  box-shadow: 1px 0 24px rgb(179 112 148 / 8%);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .brand-pill {
+  border-radius: 14px;
+  border-color: rgb(255 255 255 / 92%);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .brand-dot {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 1px var(--desktop-accent);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .side-item {
+  border-radius: 14px;
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .side-item:not(.active):hover {
+  background: rgb(255 255 255 / 78%);
+  box-shadow: 0 4px 12px -4px rgb(179 112 148 / 12%);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light :is(.side-item.active, .side-item.drawer-active) {
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff2f8 100%);
+  color: var(--desktop-accent);
+  box-shadow:
+    0 6px 16px -4px color-mix(in oklab, var(--desktop-accent) 20%, transparent),
+    0 2px 5px -1px rgb(179 112 148 / 10%),
+    inset 0 1px 0 rgb(255 255 255 / 96%);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .footer-action {
+  border-radius: 13px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .footer-action:is(:hover, .active) {
+  border-color: var(--c-accent-line);
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff0f7 100%);
+  color: var(--desktop-accent);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .clock-card {
+  border: 1px solid rgb(255 255 255 / 92%);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle 7rem at 15% 20%, rgb(255 186 218 / 45%) 0%, transparent 72%),
+    radial-gradient(circle 7rem at 88% 22%, rgb(216 190 255 / 40%) 0%, transparent 72%),
+    radial-gradient(circle 8rem at 64% 96%, rgb(255 232 164 / 46%) 0%, transparent 72%),
+    linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff5f9 100%);
+  color: var(--c-text);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .clock-card::before {
+  background: linear-gradient(to bottom, transparent, var(--desktop-accent), transparent);
+}
+
+html[data-theme='pink'] .shell > .sidebar-light .clock-date {
+  color: var(--c-muted);
+}
+
+html[data-theme='pink'] .main {
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs);
+}
+
+html[data-theme='pink'] .canvas-fullscreen {
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs-stage);
+}
+
+html[data-theme='pink'] :is(.main .card, .history-drawer .card, .main .page-banner, .research-panel, .research-source, .toast-card, .commerce-browser-bar, .commerce-subbar, .comfy-offline-card) {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: var(--c-radius);
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] :is(.main input, .main select, .main textarea, .research-search, .research-url, .commerce-address-box) {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line-strong);
+  background: rgb(255 255 255 / 90%);
+  box-shadow: var(--c-pink-well-shadow);
+}
+
+html[data-theme='pink'] :is(.main .segmented, .history-drawer .history-filters .segmented) {
+  border-radius: 14px;
+  border-color: var(--c-line);
+  background: rgb(250 238 243 / 88%);
+  box-shadow: var(--c-pink-well-shadow);
+}
+
+html[data-theme='pink'] .main .segmented button {
+  border-radius: 10px;
+}
+
+html[data-theme='pink'] .main .segmented button.active {
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] :is(.btn, .top-pill-btn, .research-translate-btn) {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] :is(.btn, .top-pill-btn, .research-translate-btn):hover:not(:disabled) {
+  border-color: var(--c-accent-line);
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff0f7 100%);
+}
+
+html[data-theme='pink'] :is(.btn.primary, .main .btn.primary, .btn.dark-run, .history-drawer .history-heading .btn.primary) {
+  border-radius: 13px;
+  border-color: transparent;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] :is(.btn.primary, .main .btn.primary, .btn.dark-run, .history-drawer .history-heading .btn.primary):hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+  border-color: transparent;
+  box-shadow:
+    0 12px 24px -5px var(--c-primary-glow, color-mix(in oklab, var(--c-accent) 44%, transparent)),
+    0 4px 10px -2px color-mix(in oklab, var(--c-accent) 26%, transparent),
+    inset 0 1px 0 rgb(255 236 245 / 76%);
+}
+
+html[data-theme='pink'] :is(.btn.primary, .main .btn.primary, .btn.dark-run):active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow:
+    0 4px 10px -3px var(--c-primary-glow, color-mix(in oklab, var(--c-accent) 34%, transparent)),
+    inset 0 2px 4px rgb(120 12 62 / 22%);
+}
+
+html[data-theme='pink'] .history-overlay {
+  background: rgb(74 42 64 / 24%);
+  backdrop-filter: blur(4px);
+}
+
+html[data-theme='pink'] .history-drawer {
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs-stage);
+  border-radius: 0 26px 26px 0;
+  box-shadow: 16px 0 42px rgb(166 96 134 / 18%);
+}
+
+html[data-theme='pink'] .history-drawer .history-close {
+  border-radius: 12px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  color: var(--c-text);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .history-drawer .history-filters button.active {
+  border-radius: 11px;
+  background: var(--c-pink-primary-bg);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .shell-compact .more-settings-stack {
+  background: rgb(255 253 251 / 96%);
+  border-color: var(--c-line);
+  border-radius: 16px;
+  box-shadow: var(--c-shadow-float);
+}
+
 .main {
   background: var(--desktop-bg);
   color: var(--desktop-fg);

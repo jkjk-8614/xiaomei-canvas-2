@@ -139,7 +139,9 @@ const RENDER_RESULT_WIDTH = 440
 const EXPANSION_TASK_WIDTH = 400
 const PAINT_FAILURE_WIDTH = 400
 const EXPANSION_TASK_HEIGHT = 168
-const LAYER_OUTPUT_SIZE = { width: 320, height: 427 }
+const LAYER_OUTPUT_SIZE = { width: 980, height: 680 }
+const LAYER_EXTRACT_SIZE = { width: 280, height: 360 }
+const LAYER_OUTPUT_MINIMUM = [720, 480] as const
 const LAYER_OUTPUT_GAP = 140
 const PROMPT_LLM_MINIMUM = [260, 490] as const
 const CHAT_SYSTEM_PLACEHOLDER = '设定身份、规则和输出格式'
@@ -569,7 +571,7 @@ function selectionNodeMinSize(node: Node): readonly [number, number] {
   if (node.type === 'uploadNode' || node.type === 'assetNode') {
     return canvasUploadItems(node.data).length > 1 ? [160, 120] : [48, 48]
   }
-  if (node.type === 'layerOutputNode') return [48, 48]
+  if (node.type === 'layerOutputNode') return LAYER_OUTPUT_MINIMUM
   if (node.type === 'paintNode' || node.type === 'generatorNode') return [128, 128]
   const defined = canvasNodeMinimumSize(node.data.kind ?? node.type)
   if (defined) return [Math.max(48, defined[0]), Math.max(90, defined[1])]
@@ -1064,7 +1066,7 @@ export interface NodeCatalogEntry {
   icon: string
   title: string
   subtitle: string
-  accent: string
+  accent?: string
   engineType:
     | 'uploadNode'
     | 'paintNode'
@@ -1106,7 +1108,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '☁️',
     title: '上传节点',
     subtitle: '图片、影音、WPS / Office、PDF、XMind',
-    accent: '#374151',
     engineType: 'uploadNode',
   },
   {
@@ -1114,7 +1115,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🎨',
     title: '绘画',
     subtitle: '使用模型生成或编辑图片',
-    accent: '#374151',
     engineType: 'paintNode',
   },
   {
@@ -1122,7 +1122,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🎞️',
     title: '视频',
     subtitle: '文生视频、图生视频和参考视频',
-    accent: '#7c3aed',
+    accent: 'light-dark(#7c3aed, #c4a7ff)',
     engineType: 'specialistNode',
   },
   {
@@ -1130,7 +1130,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✨',
     title: 'AI 渲染',
     subtitle: '白模、风格和产品参考，生成电商视觉',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1138,7 +1137,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '❐',
     title: '一键复刻',
     subtitle: '用商品图替换版式模板中的商品',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1146,7 +1144,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🎨',
     title: '色彩还原',
     subtitle: '参考图调色，保留原有明暗',
-    accent: '#0891b2',
+    accent: 'light-dark(#0891b2, #67e8f9)',
     engineType: 'specialistNode',
   },
   {
@@ -1154,7 +1152,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⌖',
     title: '视角控制',
     subtitle: '内置相机控制，参考图可传递到绘画',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1162,7 +1159,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⊞',
     title: '分组',
     subtitle: '把提示词、图片、循环收进同一组',
-    accent: '#374151',
     engineType: 'group',
   },
   {
@@ -1170,7 +1166,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '¶',
     title: '提示词',
     subtitle: '手写或用 LLM 生成文本',
-    accent: '#374151',
     engineType: 'promptNode',
   },
   {
@@ -1178,7 +1173,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✦',
     title: '反推提示词',
     subtitle: '连接图片，一键生成生图提示词',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1186,7 +1180,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⇄',
     title: '批量生成',
     subtitle: '循环执行绘画节点，生成多张图片',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1194,7 +1187,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🤖',
     title: '智能对话',
     subtitle: '持久分析节点；仅用于高级工作流',
-    accent: '#374151',
     engineType: 'chatNode',
   },
   {
@@ -1202,7 +1194,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '品',
     title: '专家协作',
     subtitle: '在一个节点内连接多位 Skill 专家',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1210,7 +1201,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '◫',
     title: '对比',
     subtitle: '滑动对比两张图片',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1218,7 +1208,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✒️',
     title: '手绘板',
     subtitle: '支持鼠绘、手写和数位板压感',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1226,7 +1215,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '☍',
     title: 'ComfyUI',
     subtitle: '调用本地工作流，接入上游素材',
-    accent: '#ea580c',
+    accent: 'light-dark(#ea580c, #ffad73)',
     engineType: 'specialistNode',
   },
   {
@@ -1234,7 +1223,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '田',
     title: '多维表格',
     subtitle: '整理商品、镜头和提示词数据',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1242,7 +1230,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🎬',
     title: '视频时间线',
     subtitle: VIDEO_TIMELINE_DESCRIPTION,
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1250,7 +1237,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '🛡️',
     title: '产品保护',
     subtitle: '保护产品形状、文字和花纹',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1258,7 +1244,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '⬚',
     title: '智能局部融合',
     subtitle: '修好局部，再无缝融回完整原图',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
   {
@@ -1266,7 +1251,6 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: '✦',
     title: '产品精修',
     subtitle: '连接商品图，优化材质、光影与清晰度',
-    accent: '#374151',
     engineType: 'specialistNode',
   },
 ]
@@ -1716,21 +1700,20 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
 }
 
 const LayerOutputCard = memo(function LayerOutputCard(props: NodeProps<Node<CanvasLayerOutputData & Partial<UploadNodeData>>>) {
-  const { id, data } = props
-  const [previewPath, setPreviewPath] = useState<string>()
-  const result = data.resultPath
-  const path = result && (data.resultReplacements?.[result] ?? result)
-  return <CanvasLayerOutput id={id} data={data}>
-    {result && path && <>
-      <UploadedImageCard {...props} data={{ ...data, path, label: '分层合成图' }} baseSize={LAYER_OUTPUT_SIZE}
-        originalPath={data.layerSource.sourcePath} deleteLabel="删除分层合成节点"
-        onPreviewImage={setPreviewPath}
-        onReplaceImage={replacement => data.onChange?.(id, { resultReplacements: { ...data.resultReplacements, [result]: replacement } })} />
-      {previewPath === path && <CanvasNodeImageEditor id={id} data={data} path={path}
-        originalPath={data.layerSource.sourcePath}
-        galleryPreview={{ paths: [path], onSelect: setPreviewPath, onClose: () => setPreviewPath(undefined) }} />}
-    </>}
-  </CanvasLayerOutput>
+  const { id, data, selected } = props
+  return (
+    <div className={`canvas-layer-node-shell${selected ? ' is-selected' : ''}`} style={{ width: '100%', height: '100%' }}>
+      <CanvasLayerOutput id={id} data={data} />
+      {selected && data.onFirstResize && data.onSizeChange && (
+        <CanvasNodeResize
+          id={id}
+          minimum={LAYER_OUTPUT_MINIMUM}
+          onFirstChange={data.onFirstResize}
+          onSizeChange={data.onSizeChange}
+        />
+      )}
+    </div>
+  )
 }, areCanvasNodePropsEqual)
 
 function PendingCloneUpload({ id, data, run, selected, dragging, onPreview }: NodeProps<Node<UploadNodeData>> & {
@@ -3724,7 +3707,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const [composerInsets, setComposerInsets] = useState(DEFAULT_COMPOSER_INSETS)
   const [ocrSource, setOcrSource] = useState<{ id: string; path: string }>()
   const [smartEditSource, setSmartEditSource] = useState<{ id: string; path: string }>()
-  const [layerDialog, setLayerDialog] = useState<{ source: CanvasLayerSource; jobId?: string }>()
+  const [layerDialog, setLayerDialog] = useState<{ source: CanvasLayerSource; jobId?: string; nodeId?: string }>()
   const [sliceSource, setSliceSource] = useState<{ id: string; path: string }>()
   const [imageSelection, setImageSelection] = useState<{
     nodeId: string; paths: string[]; limit: number; apply: (paths: string[]) => void; media: CanvasSelectionMedia
@@ -4256,8 +4239,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     return save
   }, [canvas.id])
 
-  const addCanvasFiles = useCallback((paths: string[], position: XYPosition, { replaceId, groupId, labels, groupUploads, center }:
-    { replaceId?: string; groupId?: string; labels?: string[]; groupUploads?: boolean; center?: boolean } = {}) => {
+  const addCanvasFiles = useCallback((paths: string[], position: XYPosition, { replaceId, groupId, labels, groupUploads, center, firstId }:
+    { replaceId?: string; groupId?: string; labels?: string[]; groupUploads?: boolean; center?: boolean; firstId?:string } = {}) => {
     if (!paths.length) return
     void api.uploadCanvasAssets(paths).catch((error: unknown) => {
       pushToast({ title: '画布素材上传失败', body: String(error), tone: 'error' })
@@ -4319,7 +4302,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         const desired = { x: position.x + (index + offset) * 34, y: position.y + (index + offset) * 30 }
         const placed = resolveAutoAvoid(desired, { width: 300, height: 260 }, acc)
         acc.push({
-          id: crypto.randomUUID(),
+          id: index===0 && firstId ? firstId : crypto.randomUUID(),
           type: 'uploadNode',
           position: placed,
           data,
@@ -5116,7 +5099,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             systemPrompt: instruction,
             userPrompt: '请结合附带图片，直接输出高质量 AI 生图提示词正文，不要输出多余寒暄。',
             imagePaths: sources,
-          })
+          }, { reversePrompt: true })
           const text = reply.reply.trim()
           if (!text) throw new Error('模型未返回反推提示词')
           patchNodeData(reverseId, { outputText: text, reverseRunSignature: sig }, false)
@@ -6010,12 +5993,37 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     if (path) revealCanvasResult(source, current, position, 80, 400, 472)
   }, [recordEdit, revealCanvasResult, setEdges, setNodes])
 
-  const editLayerOutput = useCallback((source: CanvasLayerSource, jobId: string) => setLayerDialog({ source, jobId }), [])
+  const editLayerOutput = useCallback(
+    (source: CanvasLayerSource, jobId?: string, nodeId?: string) => setLayerDialog({ source, jobId, nodeId }),
+    [],
+  )
 
   const attachLayerOutput = useCallback((source: CanvasLayerSource, job: CanvasLayerJob) => {
     setLayerDialog(current => current && current.source.canvasId === source.canvasId &&
       current.source.sourceNodeId === source.sourceNodeId && current.source.sourcePath === source.sourcePath ? undefined : current)
     const current = graphRef.current.nodes
+    const existing = current.find(node => {
+      if (node.type !== 'layerOutputNode') return false
+      const d = node.data as CanvasLayerOutputData
+      return d.layerSource?.sourceNodeId === source.sourceNodeId && d.layerSource?.sourcePath === source.sourcePath
+    })
+    if (existing) {
+      setNodes(list =>
+        list.map(node =>
+          node.id === existing.id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  layerJobId: job.id,
+                  ...(job.compositePath ? { resultPath: job.compositePath } : {}),
+                },
+              }
+            : node,
+        ),
+      )
+      return
+    }
     const original = current.find(node => node.id === source.sourceNodeId)
     const id = `layer-output-${job.id}`
     if (!original || current.some(node => node.id === id)) return
@@ -6023,47 +6031,91 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     position.y += ((original.measured?.height ?? original.height ?? LAYER_OUTPUT_SIZE.height) - LAYER_OUTPUT_SIZE.height) / 2
     const data: CanvasLayerOutputData = { layerSource: source, layerJobId: job.id, layerOrigin: position }
     recordEdit()
-    setNodes(list => list.some(node => node.id === id) ? list : [...list, { id, type: 'layerOutputNode', position, data }])
+    setNodes(list => list.some(node => node.id === id) ? list : [...list, { id, type: 'layerOutputNode', position, ...LAYER_OUTPUT_SIZE, data }])
     if (canvasPorts(original).outputs.includes('image')) {
       setEdges(list => addEdge({ source: original.id, target: id, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, list))
     }
-    pushToast({ title: '分层已开始', body: '请在画布查看输出节点和进度。', tone: 'success' })
-  }, [pushToast, recordEdit, setEdges, setNodes])
+    revealCanvasResult(original, current, position, 60, LAYER_OUTPUT_SIZE.width, LAYER_OUTPUT_SIZE.height)
+    pushToast({ title: '分层已开始', body: '可在画布「图层分解」节点内查看实时进度。', tone: 'success' })
+  }, [pushToast, recordEdit, revealCanvasResult, setEdges, setNodes])
 
   const publishLayerOutput = useCallback((id: string, job: CanvasLayerJob) => {
     const current = graphRef.current.nodes
     const bundle = current.find(node => node.id === id)
-    if (!bundle || !job.layers.some(layer => layer.path)) return
+    if (!bundle) return
     const data = bundle.data as CanvasLayerOutputData
     const paths = job.layers.map(layer => layer.path ?? null)
+    const uids = job.layers.map((layer, index) => layer.uid ?? String(index))
+    const previous = new Map(data.layerPaths?.map((path, index) => [data.layerUids?.[index] ?? String(index), path]))
     const resultPath = job.compositePath ?? data.resultPath
-    if (resultPath === data.resultPath && paths.every((path, index) => path === data.layerPaths?.[index])) return
-    const move = (index: number) => ({ x: data.layerOrigin.x + index * (LAYER_OUTPUT_SIZE.width + LAYER_OUTPUT_GAP), y: data.layerOrigin.y })
-    const newLayers = job.layers.flatMap((layer, index) => layer.path && !data.layerPaths?.[index] ? [{
-      id: `${id}-${index}`, type: 'uploadNode', position: move(index), ...LAYER_OUTPUT_SIZE,
-      data: { path: layer.path, label: `${layer.name}.png`, originalPath: data.layerSource.sourcePath },
-    }] : [])
-    setNodes(list => {
-      if (!list.some(node => node.id === id)) return list
-      const known = new Set(list.map(node => node.id))
-      const updated = list.map(node => {
-        if (node.id === id) {
-          const atOrigin = node.position.x === data.layerOrigin.x && node.position.y === data.layerOrigin.y
-          return { ...node, position: atOrigin && !data.layerPaths ? move(paths.length) : node.position,
-            data: { ...node.data, resultPath, layerPaths: paths } }
-        }
-        const index = paths.findIndex((_, layerIndex) => node.id === `${id}-${layerIndex}`)
-        const path = paths[index]
-        return path && data.layerPaths?.[index] && node.data.path === data.layerPaths[index] && path !== node.data.path
-          ? { ...node, data: { ...node.data, path } } : node
-      })
-      return [...updated, ...newLayers.filter(node => !known.has(node.id))]
-    })
-    if (newLayers.length && current.some(node => node.id === data.layerSource.sourceNodeId && canvasPorts(node).outputs.includes('image'))) {
-      setEdges(list => newLayers.reduce((edges, node) => addEdge({ source: data.layerSource.sourceNodeId,
-        target: node.id, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges), list))
+    if (
+      data.layerJobId === job.id &&
+      resultPath === data.resultPath &&
+      paths.length === previous.size &&
+      paths.every((path, index) => path === previous.get(uids[index]))
+    ) {
+      return
     }
-  }, [setEdges, setNodes])
+    setNodes(list =>
+      list.map(node =>
+        node.id === id
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                layerJobId: job.id,
+                resultPath,
+                layerPaths: paths,
+                layerUids: uids,
+              },
+            }
+          : node,
+      ),
+    )
+  }, [setNodes])
+
+  const extractLayerNodes = useCallback((nodeId: string, items: { path: string; name: string }[]) => {
+    if (!items.length) return
+    const current = graphRef.current.nodes
+    const host = current.find(node => node.id === nodeId)
+    if (!host) return
+    const hostData = host.data as CanvasLayerOutputData
+    const base = canvasResultPositionBeside(host, current, LAYER_EXTRACT_SIZE, 80)
+    const created: Node[] = items.map((item, idx) => ({
+      id: crypto.randomUUID(),
+      type: 'uploadNode',
+      selected: idx === 0,
+      position: {
+        x: base.x + (idx % 2) * (LAYER_EXTRACT_SIZE.width + 36),
+        y: base.y + Math.floor(idx / 2) * (LAYER_EXTRACT_SIZE.height + 36),
+      },
+      ...LAYER_EXTRACT_SIZE,
+      data: {
+        path: item.path,
+        label: `${item.name}.png`,
+        originalPath: hostData.layerSource?.sourcePath,
+      },
+    }))
+    recordEdit()
+    setNodes(list => [...list.map(n => ({ ...n, selected: false })), ...created])
+    setEdges(list =>
+      created.reduce(
+        (edgesAcc, node) =>
+          addEdge(
+            {
+              source: host.id,
+              target: node.id,
+              type: 'removable',
+              sourceHandle: 'image',
+              targetHandle: 'image',
+            },
+            edgesAcc,
+          ),
+        list,
+      ),
+    )
+    revealCanvasResult(host, current, base, 60, LAYER_EXTRACT_SIZE.width, LAYER_EXTRACT_SIZE.height)
+  }, [recordEdit, revealCanvasResult, setEdges, setNodes])
 
   const addEditedImage = useCallback(async (id: string, input: CanvasImageEdit, label?: string) =>
     addEditedResult(id, await api.editCanvasImage(input), label), [addEditedResult])
@@ -6374,8 +6426,51 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [addCanvasFiles, pushToast, recordEdit, revealCanvasResult, setNodes])
 
   const openLayers = useCallback(
-    (sourceNodeId: string, sourcePath: string) => setLayerDialog({ source: { canvasId: canvas.id, sourceNodeId, sourcePath } }),
-    [canvas.id],
+    (sourceNodeId: string, sourcePath: string) => {
+      const source: CanvasLayerSource = { canvasId: canvas.id, sourceNodeId, sourcePath }
+      const current = graphRef.current.nodes
+      const existing = current.find(node => {
+        if (node.type !== 'layerOutputNode') return false
+        const d = node.data as CanvasLayerOutputData
+        return d.layerSource?.sourceNodeId === sourceNodeId && d.layerSource?.sourcePath === sourcePath
+      })
+      if (existing) {
+        setNodes(list => list.map(n => ({ ...n, selected: n.id === existing.id })))
+        revealCanvasResult(
+          existing,
+          current,
+          existing.position,
+          48,
+          existing.measured?.width ?? existing.width ?? LAYER_OUTPUT_SIZE.width,
+          existing.measured?.height ?? existing.height ?? LAYER_OUTPUT_SIZE.height,
+        )
+        return
+      }
+      const original = current.find(node => node.id === sourceNodeId)
+      if (!original) {
+        setLayerDialog({ source })
+        return
+      }
+      const position = canvasResultPositionBeside(original, current, LAYER_OUTPUT_SIZE, LAYER_OUTPUT_GAP)
+      position.y += ((original.measured?.height ?? original.height ?? LAYER_OUTPUT_SIZE.height) - LAYER_OUTPUT_SIZE.height) / 2
+      const id = `layer-decompose-${crypto.randomUUID()}`
+      const data: CanvasLayerOutputData = { layerSource: source, layerOrigin: position }
+      recordEdit()
+      setNodes(list => [
+        ...list.map(n => ({ ...n, selected: false })),
+        { id, type: 'layerOutputNode', selected: true, position, ...LAYER_OUTPUT_SIZE, data },
+      ])
+      if (canvasPorts(original).outputs.includes('image')) {
+        setEdges(list =>
+          addEdge(
+            { source: original.id, target: id, type: 'removable', sourceHandle: 'image', targetHandle: 'image' },
+            list,
+          ),
+        )
+      }
+      revealCanvasResult(original, current, position, 60, LAYER_OUTPUT_SIZE.width, LAYER_OUTPUT_SIZE.height)
+    },
+    [canvas.id, recordEdit, revealCanvasResult, setEdges, setNodes],
   )
   const removeSingleImageBackground = useCallback(
     (id: string, path: string) => removeGroupBackground(id, [path], true),
@@ -6558,6 +6653,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           onOpenLongSlices: openLongSlices,
           onEditLayerOutput: editLayerOutput,
           onPublishLayerOutput: publishLayerOutput,
+          onExtractLayerNodes: extractLayerNodes,
           onRemoveImageBackground: removeSingleImageBackground,
           onRetouchUploads: addImageRetouch,
           onFirstResize: recordEdit,
@@ -6591,6 +6687,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     openLayers,
     editLayerOutput,
     publishLayerOutput,
+    extractLayerNodes,
     saveImageBrush,
     addDetailRepair,
     editPaintResult,
@@ -9034,8 +9131,17 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       {smartEditSource && <CanvasSmartEdit key={`${smartEditSource.id}:${smartEditSource.path}`} path={smartEditSource.path}
         preferred={nodes.find(node => node.id === smartEditSource.id)?.data as PaintNodeData | undefined}
         onClose={() => setSmartEditSource(undefined)} onSubmit={input => generateEditedImage(smartEditSource, input)} />}
-      {layerDialog && <CanvasImageLayers source={layerDialog.source} jobId={layerDialog.jobId}
-        onAccepted={attachLayerOutput} onClose={() => setLayerDialog(undefined)} />}
+      {layerDialog && (
+        <CanvasImageLayers
+          key={`${layerDialog.source.sourceNodeId}:${layerDialog.jobId ?? ''}`}
+          source={layerDialog.source}
+          jobId={layerDialog.jobId}
+          nodeId={layerDialog.nodeId}
+          onExtractLayerNodes={extractLayerNodes}
+          onAccepted={attachLayerOutput}
+          onClose={() => setLayerDialog(undefined)}
+        />
+      )}
       {sliceSource && <CanvasLongSlices path={sliceSource.path} onClose={() => setSliceSource(undefined)}
         onOutput={(paths, grouped) => outputLongSlices(sliceSource.id, paths, grouped)} />}
 

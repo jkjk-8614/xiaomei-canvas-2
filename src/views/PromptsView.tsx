@@ -18,6 +18,21 @@ import {
   mergePromptTemplates,
   type UnifiedPromptTemplate,
 } from './promptLibraryData'
+import {
+  pinItemToFront,
+  promoteTemplateInOrder,
+  reorderVisibleItems,
+  resetGroupOrder,
+  saveGroupOrder,
+  saveTemplateOrder,
+  setBuiltinPromptFavorite,
+  sortPromptGroups,
+  sortPromptTemplates,
+  toggleBuiltinPromptFavorite,
+  usePromptLibraryPrefs,
+} from './promptLibraryPrefs'
+import { useVerticalListReorder } from './useListReorder'
+import './PromptGroupBar.css'
 import './AssetHubPanels.css'
 
 function parseTags(raw: string): string[] {
@@ -46,21 +61,24 @@ export function PromptsView() {
   // 新增 / 编辑弹窗状态
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingBuiltinId, setEditingBuiltinId] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('')
   const [body, setBody] = useState('')
   const [negativeBody, setNegativeBody] = useState('')
   const [tagsText, setTagsText] = useState('')
+  const [draftFavorite, setDraftFavorite] = useState(false)
   const [importing, setImporting] = useState(false)
   const editorRef = useRef<HTMLDialogElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const lightDismiss = useDialogLightDismiss()
+  const prefs = usePromptLibraryPrefs()
 
   const imported = hasImportedLibrary(prompts)
   const [standard, setStandard] = useState(false)
   const allPrompts = useMemo(
-    () => mergePromptTemplates(prompts, standard ? 'system' : 'all'),
-    [prompts, standard],
+    () => mergePromptTemplates(prompts, standard ? 'system' : 'all', prefs.builtinFavoriteIds),
+    [prompts, standard, prefs.builtinFavoriteIds],
   )
 
   useEffect(() => {
@@ -78,19 +96,36 @@ export function PromptsView() {
         counts.set(k, (counts.get(k) ?? 0) + 1)
       }
     }
-    if (imported && !standard) {
-      const order = ['视角', '产品', '光影', '买家秀-评论', '电商视觉', '分镜', '角色']
-      const rank = (name: string) => order.includes(name) ? order.indexOf(name) : order.length
-      return [...counts.entries()].sort(([a], [b]) => rank(a) - rank(b))
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
-  }, [allPrompts, imported, standard])
+    const base = imported && !standard
+      ? (() => {
+          const order = ['视角', '产品', '光影', '买家秀-评论', '电商视觉', '分镜', '角色']
+          const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length)
+          return [...counts.entries()].sort(([a], [b]) => rank(a) - rank(b))
+        })()
+      : [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+    return sortPromptGroups(base, prefs.groupOrder)
+  }, [allPrompts, imported, standard, prefs.groupOrder])
+
+  const groupKeys = useMemo(() => categoriesAndTags.map(([label]) => label), [categoriesAndTags])
+  const {
+    setListEl: setGroupListEl,
+    draggingKey: draggingGroupKey,
+    announcement: groupAnnouncement,
+    shouldSuppressClick: shouldSuppressGroupClick,
+    bindItem: bindGroupItem,
+  } = useVerticalListReorder({
+    keys: groupKeys,
+    getLabel: (key) => `分组 ${key}`,
+    onMove: (fromIndex, toIndex) => {
+      saveGroupOrder(reorderVisibleItems(prefs.groupOrder, groupKeys, fromIndex, toIndex))
+    },
+  })
 
   const favCount = useMemo(() => allPrompts.filter((p) => p.favorite).length, [allPrompts])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return allPrompts.filter((p) => {
+    const matched = allPrompts.filter((p) => {
       if (activeFilter === 'custom' && p.builtin) return false
       if (activeFilter === 'favorites' && !p.favorite) return false
       if (
@@ -112,7 +147,25 @@ export function PromptsView() {
         p.tags.some((t) => t.toLowerCase().includes(q))
       )
     })
-  }, [allPrompts, query, activeFilter])
+    return sortPromptTemplates(matched, prefs.templateOrder)
+  }, [allPrompts, query, activeFilter, prefs.templateOrder])
+
+  const filteredIds = useMemo(() => filtered.map((p) => p.id), [filtered])
+  const titleById = useMemo(() => new Map(filtered.map((p) => [p.id, p.title])), [filtered])
+  const {
+    setListEl: setCardListEl,
+    draggingKey: draggingCardId,
+    announcement: cardAnnouncement,
+    shouldSuppressClick: shouldSuppressCardClick,
+    bindItem: bindCardItem,
+  } = useVerticalListReorder({
+    keys: filteredIds,
+    disabled: manageMode,
+    getLabel: (id) => titleById.get(id) ?? '提示词',
+    onMove: (fromIndex, toIndex) => {
+      saveTemplateOrder(reorderVisibleItems(prefs.templateOrder, filteredIds, fromIndex, toIndex))
+    },
+  })
 
   const selected = useMemo(
     () => filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null,
@@ -121,21 +174,25 @@ export function PromptsView() {
 
   function openCreate() {
     setEditingId(null)
+    setEditingBuiltinId(null)
     setTitle('')
     setCategory(activeFilter !== 'all' && activeFilter !== 'custom' && activeFilter !== 'favorites' ? activeFilter : '')
     setBody('')
     setNegativeBody('')
     setTagsText('')
+    setDraftFavorite(activeFilter === 'favorites')
     setEditorOpen(true)
   }
 
   function openEdit(tpl: UnifiedPromptTemplate) {
     setEditingId(tpl.builtin ? null : tpl.id)
+    setEditingBuiltinId(tpl.builtin ? tpl.id : null)
     setTitle(tpl.title)
     setCategory(tpl.category ?? '')
     setBody(tpl.body)
     setNegativeBody(tpl.negativeBody ?? '')
     setTagsText(tpl.tags.join(', '))
+    setDraftFavorite(tpl.favorite)
     setEditorOpen(true)
   }
 
@@ -146,12 +203,17 @@ export function PromptsView() {
       body,
       negativeBody,
       category,
+      favorite: draftFavorite,
       tags: parseTags(tagsText),
     }
     const saved = editingId
       ? await updatePromptTemplate(editingId, payload)
       : await createPromptTemplate(payload)
     if (saved) {
+      if (editingBuiltinId && draftFavorite) {
+        setBuiltinPromptFavorite(editingBuiltinId, false)
+      }
+      if (draftFavorite) promoteTemplateInOrder(saved.id)
       setStandard(false)
       setActiveFilter('all')
       setQuery('')
@@ -162,29 +224,26 @@ export function PromptsView() {
 
   async function toggleFavorite(tpl: UnifiedPromptTemplate) {
     if (tpl.builtin) {
-      const saved = await createPromptTemplate({
-        title: tpl.title,
-        body: tpl.body,
-        negativeBody: tpl.negativeBody ?? '',
-        category: tpl.category ?? '',
-        favorite: true,
-        tags: tpl.tags,
+      const nextFav = toggleBuiltinPromptFavorite(tpl.id)
+      pushToast({
+        title: nextFav ? '已加入我的收藏' : '已取消收藏',
+        body: tpl.title,
+        tone: 'success',
       })
-      if (saved) {
-        setStandard(false)
-        setSelectedId(saved.id)
-        pushToast({ title: '已收藏到我的预设', body: saved.title, tone: 'success' })
-      }
       return
     }
-    await updatePromptTemplate(tpl.id, {
+    const nextFav = !tpl.favorite
+    const updated = await updatePromptTemplate(tpl.id, {
       title: tpl.title,
       body: tpl.body,
       negativeBody: tpl.negativeBody ?? '',
+      description: tpl.description,
+      parameters: tpl.parameters,
       category: tpl.category ?? '',
-      favorite: !tpl.favorite,
+      favorite: nextFav,
       tags: tpl.tags,
     })
+    if (updated && nextFav) promoteTemplateInOrder(tpl.id)
   }
 
   async function handleImportFiles(files: FileList | null) {
@@ -318,20 +377,65 @@ export function PromptsView() {
               <span className={`am-tree-badge ${activeFilter === 'favorites' ? 'is-active' : ''}`}>{favCount}</span>
             </button>
 
-            {categoriesAndTags.map(([label, count]) => (
-              <button
-                key={label}
-                type="button"
-                className={`am-tree-sub-row ${activeFilter === label ? 'is-active' : ''}`}
-                onClick={() => setActiveFilter(label)}
-              >
-                <span className="am-tree-row-left">
-                  <span className="am-tree-dash" aria-hidden="true">—</span>
-                  <span className="am-tree-label">{label}</span>
-                </span>
-                <span className={`am-tree-badge ${activeFilter === label ? 'is-active' : ''}`}>{count}</span>
-              </button>
-            ))}
+            <div className="prompt-group-divider">
+              <small>分组（可拖动排序）</small>
+              {prefs.groupOrder.length > 0 && (
+                <button
+                  type="button"
+                  className="prompt-group-reset"
+                  onClick={() => {
+                    resetGroupOrder()
+                    pushToast({ title: '已恢复默认分组顺序', body: '', tone: 'success' })
+                  }}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+
+            <div ref={setGroupListEl} className="prompt-group-sortable-list">
+              {categoriesAndTags.map(([label, count], idx) => (
+                <div
+                  key={label}
+                  {...bindGroupItem(label)}
+                  className={`prompt-group-tree-item${draggingGroupKey === label ? ' is-drag-source' : ''}`}
+                >
+                  <button
+                    type="button"
+                    data-reorder-focus="true"
+                    className={`am-tree-sub-row prompt-group-tree-btn ${activeFilter === label ? 'is-active' : ''}`}
+                    aria-keyshortcuts={categoriesAndTags.length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                    title={categoriesAndTags.length > 1 ? `点击筛选「${label}」，按住拖动或 Alt+方向键可调整顺序` : label}
+                    onClick={(event) => {
+                      if (shouldSuppressGroupClick(event.detail)) return
+                      setActiveFilter(label)
+                    }}
+                  >
+                    <span className="am-tree-row-left">
+                      <span className="am-tree-dash" aria-hidden="true">—</span>
+                      <span className="am-tree-label">{label}</span>
+                    </span>
+                    <span className={`am-tree-badge ${activeFilter === label ? 'is-active' : ''}`}>{count}</span>
+                  </button>
+                  {idx > 0 && (
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      className="prompt-group-pin-btn"
+                      title={`置顶分组「${label}」`}
+                      aria-label={`置顶分组 ${label}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        saveGroupOrder(pinItemToFront(prefs.groupOrder, groupKeys, label))
+                      }}
+                    >
+                      置顶
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <span className="pgb-sr-only" role="status" aria-live="polite">{groupAnnouncement}</span>
           </div>
         </div>
       </aside>
@@ -401,7 +505,7 @@ export function PromptsView() {
         </header>
 
         <div className="am-main-scroll">
-          <div className="prompt-card-stack">
+          <div ref={setCardListEl} className="prompt-card-stack">
             {filtered.length === 0 ? (
               <div className="nx-desktop-empty">
                 <span>暂无匹配的提示词模板</span>
@@ -412,17 +516,26 @@ export function PromptsView() {
             ) : (
               filtered.map((tpl) => {
                 const isSelected = selected?.id === tpl.id
+                const isDragging = draggingCardId === tpl.id
                 return (
                   <article
                     key={tpl.id}
-                    className={`prompt-card-item ${isSelected ? 'selected' : ''}`}
-                    onClick={() => setSelectedId(tpl.id)}
+                    {...bindCardItem(tpl.id)}
+                    data-reorder-focus="true"
+                    tabIndex={0}
+                    className={`prompt-card-item ${isSelected ? 'selected' : ''}${isDragging ? ' is-drag-source' : ''}`}
+                    title={!manageMode && filtered.length > 1 ? '点击查看，按住拖动或 Alt+方向键可调整顺序' : undefined}
+                    onClick={(event) => {
+                      if (shouldSuppressCardClick(event.detail)) return
+                      setSelectedId(tpl.id)
+                    }}
                   >
                     <div className="row between">
                       <div className="row" style={{ gap: '0.45rem', minWidth: 0 }}>
                         {manageMode && !tpl.builtin && (
                           <input
                             type="checkbox"
+                            data-no-drag="true"
                             checked={checkedIds.includes(tpl.id)}
                             onClick={(e) => e.stopPropagation()}
                             onChange={() =>
@@ -439,6 +552,7 @@ export function PromptsView() {
                       </div>
                       <button
                         type="button"
+                        data-no-drag="true"
                         className={`star-btn ${tpl.favorite ? 'active' : ''}`}
                         aria-label={tpl.favorite ? '取消收藏' : '收藏提示词'}
                         onClick={(e) => {
@@ -456,6 +570,7 @@ export function PromptsView() {
               })
             )}
           </div>
+          <span className="pgb-sr-only" role="status" aria-live="polite">{cardAnnouncement}</span>
         </div>
       </section>
 

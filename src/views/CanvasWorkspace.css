@@ -15,7 +15,7 @@
   background: var(--work-surface);
   font-size: var(--c-font-body);
 }
-html:is([data-theme='soft'], [data-theme='paper']) .canvas-workspace {
+html:is([data-theme='soft'], [data-theme='paper'], [data-theme='pink']) .canvas-workspace {
   --work-bg: var(--desktop-bg);
   --work-side: var(--desktop-neutral);
   --work-surface: var(--desktop-panel);
@@ -400,6 +400,70 @@ html[data-theme='dark'] .canvas-workflow-panel { background: #252a30; border-col
 html[data-theme='dark'] .canvas-workflow-content section, html[data-theme='dark'] .canvas-workflow-panel > header { border-color: #3a414b; }
 html[data-theme='dark'] .canvas-workflow-item { background: #323842; }
 html[data-theme='dark'] .canvas-workflow-panel small { color: #b6c0cb; }
+
+html[data-theme='pink'] .canvas-workspace {
+  --work-bg: var(--c-bg);
+  --work-side: rgb(255 251 248 / 86%);
+  --work-surface: rgb(255 255 255 / 92%);
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs-stage);
+}
+
+html[data-theme='pink'] .workspace-board {
+  background-color: transparent;
+  background-image: var(--c-pink-blobs-stage);
+}
+
+html[data-theme='pink'][data-canvas-grid='lines'] .workspace-board:not(.workspace-trash) {
+  background-image:
+    linear-gradient(var(--work-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--work-line) 1px, transparent 1px),
+    var(--c-pink-blobs-stage);
+}
+
+html[data-theme='pink'] .nx-workspace-toolbar {
+  background: rgb(255 252 250 / 78%);
+  backdrop-filter: blur(8px);
+}
+
+html[data-theme='pink'] .workspace-card,
+html[data-theme='pink'] .canvas-workflow-panel {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: var(--c-radius);
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .workspace-thumbnail {
+  border-radius: 14px;
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] :is(.workspace-icon, .workspace-trash-actions button) {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .canvas-workspace .workspace-primary {
+  border-radius: 13px;
+  border-color: transparent;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .canvas-workspace .workspace-primary:hover:not(:disabled) {
+  filter: none;
+  background: var(--c-pink-primary-hover-bg);
+}
+
+html[data-theme='pink'] .workspace-folder,
+html[data-theme='pink'] .workspace-home,
+html[data-theme='pink'] .workspace-child {
+  border-radius: 11px;
+}
 
 @media (max-width: 760px) {
   .canvas-workspace { grid-template-columns: 182px minmax(0, 1fr); }
