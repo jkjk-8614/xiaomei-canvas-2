@@ -36,7 +36,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer' }
           $windowsReady = $false
           for ($attempt = 0; $attempt -lt 45; $attempt++) {
-            $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/49569365226/jobs" | ConvertFrom-Json
+            $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/49573062085/jobs" | ConvertFrom-Json
             $windowsJob = $jobs.jobs | Where-Object { $_.name -like 'build (windows-*' } | Select-Object -First 1
             if ($windowsJob.status -eq 'completed') {
               if ($windowsJob.conclusion -ne 'success') { throw 'The Windows build failed' }
@@ -46,13 +46,13 @@ jobs:
             Start-Sleep -Seconds 20
           }
           if (-not $windowsReady) { throw 'The Windows build did not finish in time' }
-          gh run download 49569365226 --repo $env:GITHUB_REPOSITORY --name desktop-Windows-x64 --dir $newer
+          gh run download 49573062085 --repo $env:GITHUB_REPOSITORY --name desktop-Windows-x64 --dir $newer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.13 installer' }
           $env:GH_TOKEN = $null
           $publicManifest = Invoke-RestMethod -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/update.json" -TimeoutSec 25
           $checkAutomaticUpdate = $publicManifest.version -eq '2.0.13'
           $receipt = Get-Content -LiteralPath (Join-Path $newer 'Windows-x64.exe.json') -Raw | ConvertFrom-Json
-          if ($receipt.commit -ne 'f4212e4bb46a76d5baff12a3aef7bfa59a11e5b3' -or $receipt.tag -ne 'v2.13' -or $receipt.version -ne '2.0.13' -or $receipt.buildRevision -ne 17 -or $receipt.fileName -ne $newName -or $receipt.size -ne (Get-Item -LiteralPath (Join-Path $newer $newName)).Length) {
+          if ($receipt.commit -ne 'f4212e4bb46a76d5baff12a3aef7bfa59a11e5b3' -or $receipt.tag -ne 'v2.13' -or $receipt.version -ne '2.0.13' -or $receipt.buildRevision -ne 19 -or $receipt.fileName -ne $newName -or $receipt.size -ne (Get-Item -LiteralPath (Join-Path $newer $newName)).Length) {
             throw 'The verified Windows artifact does not match v2.13'
           }
 
@@ -346,7 +346,7 @@ jobs:
             $metadata = @(Get-ChildItem -LiteralPath $installDir -Filter 'release-build.json' -File -Recurse)
             if ($metadata.Count -ne 1) { throw 'Expected one installed release build record' }
             $built = Get-Content -LiteralPath $metadata[0].FullName -Raw | ConvertFrom-Json
-            if ($built.commit -ne $receipt.commit -or $built.tag -ne 'v2.13' -or $built.buildRevision -ne 17) {
+            if ($built.commit -ne $receipt.commit -or $built.tag -ne 'v2.13' -or $built.buildRevision -ne 19) {
               throw 'The restarted app does not match the verified release'
             }
             $versionInfo = (Get-Item -LiteralPath $installedExe).VersionInfo
@@ -378,7 +378,7 @@ jobs:
       - name: Stage verified installers on the release draft
         run: |
           for attempt in $(seq 1 54); do
-            state=$(gh run view 49569365226 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + "/" + .conclusion')
+            state=$(gh run view 49573062085 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + "/" + .conclusion')
             if [ "$state" = 'completed/success' ]; then
               break
             fi
@@ -388,7 +388,7 @@ jobs:
             fi
             sleep 20
           done
-          gh run download 49569365226 --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
+          gh run download 49573062085 --repo "$GITHUB_REPOSITORY" --name verified-release-assets --dir release-assets
           python - <<'PY'
           import hashlib
           import json
@@ -400,7 +400,7 @@ jobs:
           root = Path("release-assets")
           repo = os.environ["GITHUB_REPOSITORY"]
           assert repo == "jkjk-8614/xiaomei-canvas-2"
-          tag, version, display, revision = "v2.13", "2.0.13", "2.13", 17
+          tag, version, display, revision = "v2.13", "2.0.13", "2.13", 19
           release_id = 483403299
           api = f"https://api.github.com/repos/{repo}"
           headers = {
