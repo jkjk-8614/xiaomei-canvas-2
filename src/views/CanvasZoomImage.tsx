@@ -61,7 +61,7 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
     }
   }, [needsOriginal, path])
 
-  return <img {...props} ref={image} src={original ?? src}
+  return <img {...props} data-original-image={path} ref={image} src={original ?? src}
     onLoad={event => {
       const { naturalWidth: width, naturalHeight: height } = event.currentTarget
       if (!original && !size && isDownscaledPreview(preview, { width, height })) {

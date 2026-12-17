@@ -2195,7 +2195,7 @@ fn runway(state: &AppState, provider_id: &str) -> AppResult<(Client, String)> {
             "请在 API 设置添加地址为 https://api.dev.runwayml.com/v1 的视频平台",
         ));
     }
-    let client = Client::builder()
+    let client = crate::network::blocking()
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|err| failed(err.to_string()))?;

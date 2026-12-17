@@ -7,21 +7,22 @@ function doubaoPage({ kind, step, model, ratio, seconds }) {
   const prefix = image ? 'Seedream' : 'Seedance'
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
   const label = el => (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')
-  const outsideChat = el => !el.closest('aside,nav,[contenteditable=true],article,[data-message-id],[data-testid*="message"],[data-testid*="sidebar"]')
+  const outsideChat = el => !el.closest('aside,nav,header,[contenteditable=true],article,[data-message-id],[data-testid*="sidebar"]')
   const widgets = '[role=dialog],[role=menu],[role=listbox],[data-popper-placement],[data-radix-popper-content-wrapper],[class*=popover],[class*=quota],[data-testid*=quota]'
-  const editor = [...document.querySelectorAll('textarea,[contenteditable=true]')].find(el => visible(el) && el.getBoundingClientRect().top > innerHeight * .4)
-  let composer = editor?.parentElement
-  while (composer && composer.parentElement && composer.parentElement.getBoundingClientRect().height < innerHeight * .48) composer = composer.parentElement
+  // The message composer and the skill toolbar can be siblings.
+  const bottom = el => !el.closest('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper]') &&
+    el.getBoundingClientRect().bottom > innerHeight * .62 && el.getBoundingClientRect().height < 70
   const controls = [...document.querySelectorAll('button,[role=button],[role=option],[role=menuitem],span,div,li')]
     .filter(el => el.childElementCount < 9 && outsideChat(el) && !el.querySelector('textarea,[contenteditable=true],input[type=password]') &&
-      (!composer || composer.contains(el) || el.closest(widgets) || el.closest('[class*=popup],[class*=dropdown],[class*=tooltip]')) &&
+      (bottom(el) || el.closest(widgets) || el.closest('[class*=popup],[class*=dropdown],[class*=tooltip]')) &&
       visible(el) && el.textContent.length < 100)
-  const bottom = el => el.getBoundingClientRect().top > innerHeight * .55
-  const find = (re, low = false) => controls.find(el => (!low || bottom(el)) && re.test(label(el)))
-  const modelButton = find(/^模型\s*Seed(?:ream|ance)\s+\d+\.\d+(?: (?:Fast|Mini|Pro|Flash))?$/i, true)
-  const current = modelButton && label(modelButton).replace(/^模型\s*/, '')
-  const ratios = /^(自动(?:比例)?|[1-9]\d?:[1-9]\d?)(?:\s*[·•]\s*(?:保留背景|透明背景|\d+s))?$/
-  const ratioButton = controls.find(el => bottom(el) && ratios.test(label(el)) && /[·•]/.test(label(el)))
+  const toolbar=controls.filter(bottom)
+  const find = re => toolbar.find(el=>el.matches('button,[role=button]') && re.test(label(el))) ||
+    toolbar.find(el=>re.test(label(el)))
+  const modelButton = find(/^(?:模型\s*)?Seed(?:ream|ance)\s*\d+\.\d+(?: (?:Fast|Mini|Pro|Flash))?$/i)
+  const current = modelButton && label(modelButton).replace(/^模型\s*/, '').replace(/^(Seedream|Seedance)\s*/, '$1 ')
+  const ratios = /^(自动(?:比例)?|[1-9]\d?:[1-9]\d?)\s*[·•]?\s*(?:保留背景|透明背景|\d+\s*s)$/
+  const ratioButton = find(ratios)
   const row = new RegExp('^(' + prefix + ' \\d+\\.\\d+(?: (?:Pro|Flash|Mini|Fast))?)(?=\\s|升级|$)', 'i')
   const options = new Map()
   const sizes = new Set()
@@ -43,6 +44,12 @@ function doubaoPage({ kind, step, model, ratio, seconds }) {
   }
   const click = el => {
     if (!el || el.closest('[disabled],[aria-disabled=true],a,[type=submit],form button:not([type])')) return false
+    if (el.getAttribute('aria-haspopup')==='menu') {
+      if (el.getAttribute('aria-expanded')==='true') return true
+      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))
+      el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,pointerType:'mouse'}))
+      if (el.getAttribute('aria-expanded')==='true' || !el.isConnected) return true
+    }
     el.click()
     return true
   }
@@ -51,9 +58,10 @@ function doubaoPage({ kind, step, model, ratio, seconds }) {
     return { models: sameMode && options.size >= 2 ? [...options.values()] : [], ratios: sameMode && sizes.size >= 2 ? [...sizes] : [], quota, current: sameMode ? current : null }
   }
   if (step === 'mode') {
+    if (document.readyState !== 'complete' || performance.now()<2000) return false
     if (current?.startsWith(prefix)) return true
     if (current) return false
-    return click(controls.find(el => bottom(el) && label(el) === mode))
+    return click(controls.find(el => bottom(el) && el.matches('button,[role=button]') && label(el) === mode))
   }
   if (!current?.startsWith(prefix)) return false
   if (step === 'models') return current === model || click(modelButton)
@@ -68,7 +76,8 @@ function doubaoPage({ kind, step, model, ratio, seconds }) {
   if (step === 'ratio') {
     const choices = controls.filter(el => /^(自动(?:比例)?|[1-9]\d?:[1-9]\d?)$/.test(label(el)) && !ratioButton.contains(el))
     if (choices.length < 3) return false
-    return click(choices.find(el => label(el).replace('自动比例','自动') === ratio))
+    const targets=choices.filter(el => label(el).replace('自动比例','自动') === ratio)
+    return click(targets.find(el=>el.matches('button,[role=button],[role=option]')) || targets.at(-1))
   }
   if (step === 'duration' && !image) {
     const sliders = [...document.querySelectorAll('input[type=range],[role=slider]')].filter(el => visible(el) && outsideChat(el))
@@ -77,20 +86,28 @@ function doubaoPage({ kind, step, model, ratio, seconds }) {
     const native = slider instanceof HTMLInputElement
     const min = Number(native ? slider.min : slider.getAttribute('aria-valuemin'))
     const max = Number(native ? slider.max : slider.getAttribute('aria-valuemax'))
-    if (min !== 4 || max !== 15 || seconds < min || seconds > max) return false
+    // The current Seedance picker numbers the 4s–15s stops from zero.
+    const offset = min === 0 && max === 11 ? 4 : 0
+    if (min + offset !== 4 || max + offset !== 15 || seconds < 4 || seconds > 15) return false
+    const target = seconds - offset
     if (native) {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider, String(seconds))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider, String(target))
       for (const type of ['input','change']) slider.dispatchEvent(new Event(type,{bubbles:true}))
     } else {
-      const delta = seconds - Number(slider.getAttribute('aria-valuenow'))
-      if (Math.abs(delta) > 11) return false
-      for (let i=0;i<Math.abs(delta);i++) slider.dispatchEvent(new KeyboardEvent('keydown',{key:delta>0?'ArrowRight':'ArrowLeft',bubbles:true}))
+      const delta = target - Number(slider.getAttribute('aria-valuenow'))
+      if (!Number.isInteger(delta) || Math.abs(delta) > 11) return false
+      if (delta) {
+        slider.focus()
+        slider.dispatchEvent(new KeyboardEvent('keydown',{key:delta>0?'ArrowRight':'ArrowLeft',bubbles:true,cancelable:true}))
+        // Let the controlled slider render before reading its next position.
+        return false
+      }
     }
     return true
   }
   if (step === 'verify') {
     const text = label(ratioButton)
-    return text.match(ratios)?.[1].replace('自动比例','自动') === ratio && (image || Number(text.match(/(\d+)s$/)?.[1]) === seconds)
+    return text.match(ratios)?.[1].replace('自动比例','自动') === ratio && (image || Number(text.match(/(\d+)\s*s$/)?.[1]) === seconds)
   }
   return false
 }

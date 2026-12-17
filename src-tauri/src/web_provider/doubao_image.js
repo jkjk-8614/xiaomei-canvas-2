@@ -4,27 +4,37 @@ function doubaoImage(job, action, arg) {
   const path=location.pathname
   const key=job.id
   let s=window[key]
-  if (action==='clean') {
-    s?.restore?.()
-    delete window[key]
-    return 'ok'
-  }
-  if (!/^\/chat(?:\/|$)/.test(path)) return action==='home'?'wait':'changed'
   const visible=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden'
   const all=(sel,r=document)=>[...r.querySelectorAll(sel)].filter(visible)
   const text=e=>(e?.innerText||e?.getAttribute('aria-label')||e?.title||'').replace(/\s+/g,' ').trim()
   const box=e=>e.getBoundingClientRect()
   const editor=all('textarea,[contenteditable=true]').filter(e=>!e.closest('aside,nav,[role=dialog]') && box(e).bottom>innerHeight*.45).at(-1)
   const draft=()=>(editor?.value??editor?.innerText??'').replace(/[\u200b\ufeff]/g,'').trim()
+  const samePrompt=(actual,expected)=>actual.replace(/[\s\u200b\ufeff]+/g,'')===expected.replace(/[\s\u200b\ufeff]+/g,'')
+  if (action==='clean') {
+    // Never leave a draft that this task inserted into an otherwise empty editor.
+    if (!s?.sent && s?.prompt && editor && samePrompt(draft(), s.prompt)) {
+      editor.focus()
+      document.execCommand('selectAll', false)
+      document.execCommand('delete', false)
+    }
+    s?.restore?.()
+    delete window[key]
+    return 'ok'
+  }
+  if (!/^\/chat(?:\/|$)/.test(path)) return action==='home'?'wait':'changed'
   const disabled=e=>e.closest('[disabled],[aria-disabled=true],[inert]')
   const point=e=>{
     if (!e || disabled(e)) return null
     const r=box(e)
+    const style=getComputedStyle(e)
+    if (r.width<1 || r.height<1 || style.visibility==='hidden' || style.display==='none' || style.pointerEvents==='none') return null
     const x=r.left+r.width/2,y=r.top+r.height/2
     const hit=document.elementFromPoint(x,y)
     return hit && (e.contains(hit) || hit===e.parentElement) ? JSON.stringify([x,y]) : null
   }
-  const blocked=all('[role=dialog],[aria-modal=true],[class*=captcha]').some(e=>/登录|验证|支付|开通会员|确认购买/.test(text(e)))
+  const verifying=[...document.querySelectorAll('iframe')].some(e=>visible(e) && /verifycenter\/captcha|verify\.zijieapi\.com|captcha/i.test(e.src||''))
+  const blocked=verifying || all('[role=dialog],[aria-modal=true],[class*=captcha]').some(e=>/登录|验证|支付|开通会员|确认购买|安全验证/.test(text(e)))
   if (blocked) return 'blocked'
   const home=/^\/chat\/?$/.test(path)
   const thumbnails=()=>{
@@ -67,7 +77,16 @@ function doubaoImage(job, action, arg) {
     }
     return 'ok'
   }
-  const images=()=>all('img,canvas,[style*=background-image]').filter(e=>!e.closest('aside,nav,header') && box(e).width>=120 && box(e).height>=120)
+  const images=()=>all('img,canvas,[style*=background-image]').filter(e=>{
+    if (e.closest('aside,nav,header') || box(e).width<120 || box(e).height<120) return false
+    if (e instanceof HTMLImageElement) {
+      // Doubao keeps a transparent SVG layout placeholder beside the real image.
+      if (e.getAttribute('aria-hidden')==='true') return false
+      const value=e.currentSrc||e.src||''
+      if (!value || /^data:image\/svg/i.test(value)) return false
+    }
+    return true
+  })
   const src=e=>e.currentSrc||e.src
   if (action==='confirm') {
     return s.sent && s.chat===path && s.downloadClicked && !s.interrupted ? 'ok':'changed'
@@ -105,13 +124,31 @@ function doubaoImage(job, action, arg) {
       }
       return 'wait'
     }
-    if (!s.hovered) {
-      s.hoverAt=Date.now()
-      s.hovered=true
-      s.deadline=Date.now()+20000
+    // Start the download window only after the real image appears, and restart it
+    // while the card is still resolving from preview to final image.
+    const imageBox=img.closest('[data-testid=mdbox_image]')||img.parentElement
+    const sig=[img.tagName,src(img)||'',img.naturalWidth||0,img.naturalHeight||0,
+      Math.round(box(img).width),Math.round(box(img).height),imageBox?imageBox.querySelectorAll('*').length:0].join('|')
+    if (!s.deadline || s.imgSig!==sig) {
+      s.imgSig=sig
+      s.deadline=Date.now()+30000
+      s.hoverKind=null
+      s.hoverAt=0
       img.scrollIntoView({block:'nearest'})
-      const r=box(img)
-      return 'hover:'+JSON.stringify([r.left+r.width/2,r.top+r.height/2])
+    }
+    const hover=(element,kind)=>{
+      if (s.hoverKind===kind && Date.now()-s.hoverAt<1500) return 'downloading'
+      const r=box(element)
+      if (r.bottom<=0 || r.top>=innerHeight || r.right<=0 || r.left>=innerWidth) {
+        element.scrollIntoView({block:'nearest'})
+        return 'downloading'
+      }
+      const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2
+      const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2
+      if (x<0 || x>=innerWidth || y<0 || y>=innerHeight) return 'downloading'
+      s.hoverKind=kind
+      s.hoverAt=Date.now()
+      return 'hover:'+JSON.stringify([x,y])
     }
     const controls='button,[role=button],[data-testid],[aria-label],[title],[class*=download],svg'
     let card=img.parentElement, download
@@ -121,7 +158,7 @@ function doubaoImage(job, action, arg) {
       if (download) break
       card=card.parentElement
     }
-    if (!download && Date.now()-s.hoverAt>750) {
+    if (!download && s.hoverKind && (s.hoverKind==='icon' || Date.now()-s.hoverAt>750)) {
       // Compact image cards show quote, regenerate, download and edit in that order.
       const r=box(img)
       const icons=all('svg').filter(e=>{
@@ -130,18 +167,14 @@ function doubaoImage(job, action, arg) {
           b.top>=r.bottom-45 && b.bottom<=r.bottom
       }).sort((a,b)=>box(a).left-box(b).left)
       if (icons.length===4 && icons.every(e=>Math.abs(box(e).top-box(icons[0]).top)<5)) {
-        const b=box(icons[2])
-        if (!s.tooltip) {
-          s.tooltip=true
-          return 'hover:'+JSON.stringify([b.left+b.width/2,b.top+b.height/2])
-        }
-        if (all('[role=tooltip],div,span').some(e=>e.textContent.length<12 && /^下载(?:图片|原图)?$/.test(text(e)))) download=icons[2]
+        if (s.hoverKind==='icon' && all('[role=tooltip],div,span').some(e=>e.textContent.length<12 && /^下载(?:图片|原图)?$/.test(text(e)))) download=icons[2]
+        else return hover(icons[2],'icon')
       }
     }
-    if (!download) return 'downloading'
+    if (!download) return hover(img,'image')
     const target=download.closest('button,[role=button]')||download
     const pos=point(target)
-    if (!pos) return 'downloading'
+    if (!pos) return hover(img,'image')
     // Arm the native download handler before clicking. A second user action invalidates the association.
     const interrupt=e=>{
       if (!e.isTrusted) return
@@ -159,16 +192,19 @@ function doubaoImage(job, action, arg) {
   }
   if (s.sent) return 'changed'
   if (!editor) return 'wait'
-  const widgets=all('button,[role=button],div,span,li,[role=option]').filter(e=>!e.closest('aside,nav,header,article,[contenteditable=true],[data-message-id]') && e.textContent.length<95)
-  const low=widgets.filter(e=>box(e).bottom>innerHeight*.62 && box(e).height<70)
+  const widgets=all('button,[role=button],div,span,li,[role=option],[role=menuitem],[role=radio]').filter(e=>!e.closest('aside,nav,header,article,[contenteditable=true],[data-message-id]') && e.textContent.length<95)
+  const popup='[role=menu],[role=listbox],[role=dialog],[data-popper-placement],[data-radix-popper-content-wrapper],[class*=popover-content]'
+  const low=widgets.filter(e=>!e.closest(popup) && box(e).bottom>innerHeight*.62 && box(e).height<70)
   const modelRe=/^(?:模型\s*)?(Seedream\s*\d+\.\d+(?:\s*(?:Pro|Flash))?)$/i
   const modelButton=low.find(e=>/^模型/.test(text(e)) && modelRe.test(text(e))) || low.find(e=>modelRe.test(text(e)))
   const current=text(modelButton).match(modelRe)?.[1].replace(/^Seedream\s*/i,'Seedream ')
   // Flash has no background selector. Its button contains only the ratio.
-  const sizeRe=/^(自动(?:比例)?|\d+:\d+)(?:\s*[·•]?\s*(保留背景|透明背景))?$/
-  const sizeButton=modelButton && low.find(e=>sizeRe.test(text(e)) &&
+  const sizeText=e=>text(e).replace(/\s*[:：]\s*/g,':').replace(/^自动比例/,'自动')
+  const sizeRe=/^(自动|\d+:\d+)(?:\s*[·•]?\s*(保留背景|透明背景))?$/
+  const sizeCandidates=modelButton && low.filter(e=>sizeRe.test(sizeText(e)) &&
     box(e).left>=box(modelButton).right-2 && box(e).bottom>box(modelButton).top && box(e).top<box(modelButton).bottom)
-  const ratio=text(sizeButton).match(sizeRe)?.[1].replace('自动比例','自动')
+  const sizeButton=sizeCandidates?.find(e=>e.matches('button,[role=button]')) || sizeCandidates?.[0]
+  const ratio=sizeText(sizeButton).match(sizeRe)?.[1]
   if (action==='configure') {
     if (draft()) return 'draft'
     const click=(el,stage)=>{
@@ -180,10 +216,13 @@ function doubaoImage(job, action, arg) {
     }
     if (Date.now()<s.delay) return s.stage
     if (!current) {
-      const mode=low.find(e=>text(e)==='图片生成')
-      if (!mode || (s.mode && Date.now()<s.delay+1000)) return s.mode?'model':'mode'
-      s.mode=!!point(mode)
-      return click(mode,'mode')
+      const modeButton=low.find(e=>e.matches('button,[role=button]') && text(e)==='图片生成')
+      // An active skill pill has the same label but must not be clicked again:
+      // that would exit image generation while its controls are still loading.
+      if (!modeButton && low.some(e=>text(e)==='图片生成')) return 'controls'
+      if (!modeButton || (s.mode && Date.now()<s.delay+1000)) return s.mode?'model':'mode'
+      s.mode=!!point(modeButton)
+      return click(modeButton,'mode')
     }
     if (current!==job.model) {
       if (!s.menu) {
@@ -196,13 +235,29 @@ function doubaoImage(job, action, arg) {
       s.chose=true
       return click(widgets.find(e=>row.contains(e) && text(e)===job.model)||row,'model')
     }
-    if (!sizeButton) return 'ratio'
-    const choices=widgets.filter(e=>/^(自动(?:比例)?|\d+:\d+)$/.test(text(e)) && !sizeButton.contains(e))
-    if (ratio!==job.ratio) {
-      if (choices.length<3) return click(sizeButton,'ratio')
-      return click(choices.find(e=>text(e).replace('自动比例','自动')===job.ratio),'ratio')
+    if (!sizeButton) return 'ratio-control'
+    // A single label can have several nested wrappers. Require distinct
+    // values in the same panel, separate from the composer and its trigger.
+    const choices=widgets.filter(e=>!sizeButton.contains(e) && !e.contains(sizeButton) &&
+      /^(自动|\d+:\d+)$/.test(sizeText(e)))
+    const panels=new Map()
+    for (const el of choices) {
+      for (let p=el.parentElement;p && p!==document.body && !p.contains(sizeButton) && !p.contains(editor);p=p.parentElement) {
+        if (!panels.has(p)) panels.set(p,new Set())
+        panels.get(p).add(sizeText(el))
+        if (p.matches(popup)) break
+      }
     }
-    if (choices.length>=3) return click(sizeButton,'ratio')
+    const panel=[...panels].filter(([,values])=>values.size>=2)
+      .sort((a,b)=>b[1].size-a[1].size)[0]?.[0]
+    if (ratio!==job.ratio) {
+      if (!panel) return click(sizeButton,'ratio')
+      const targets=choices.filter(e=>panel.contains(e) && sizeText(e)===job.ratio)
+      if (!targets.length) return 'ratio-option'
+      const controls=targets.filter(e=>e.matches('button,[role=button],[role=option],[role=menuitem],[role=radio]'))
+      return click((controls.length?controls:targets.reverse()).find(e=>point(e)),'ratio')
+    }
+    if (panel) return click(sizeButton,'panel-open')
     if (low.some(e=>/^(今日)?剩余\s*0\s*(次|张|点)/.test(text(e)))) return 'locked'
     return 'ok'
   }
@@ -242,11 +297,15 @@ function doubaoImage(job, action, arg) {
     if (draft()) return 'draft'
     editor.focus()
     if (!document.execCommand('insertText',false,arg)) return 'editor'
-    s.prompt=arg.trim()
+    // Contenteditable editors can normalize blank lines and whitespace while
+    // inserting. Keep the text that actually landed so submit can verify it.
+    const inserted=draft()
+    if (!inserted || !samePrompt(inserted,arg)) return 'editor'
+    s.prompt=inserted
     return 'ok'
   }
   if (action==='submit') {
-    if (!s.prompt || draft()!==s.prompt) return 'editor'
+    if (!s.prompt || !samePrompt(draft(),s.prompt)) return 'editor'
     if (current!==job.model || ratio!==job.ratio || s.uploaded!==job.refs || thumbnails().length!==job.refs) return 'mismatch'
     let root=editor.parentElement
     while (root && !root.contains(sizeButton)) root=root.parentElement

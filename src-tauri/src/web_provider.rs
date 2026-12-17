@@ -224,24 +224,60 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
     let _operation = ProfileOperation::start(site)?;
     let label = site.label();
     if let Some(window) = app.get_webview_window(&label) {
+        if window
+            .outer_position()
+            .is_ok_and(|position| position.x <= -10_000 || position.y <= -10_000)
+        {
+            let _ = window.set_skip_taskbar(false);
+            let _ = window.center();
+        }
+        window.show().map_err(window_error)?;
         window.unminimize().map_err(window_error)?;
         return window.set_focus().map_err(window_error);
     }
-    let root = browser::profile(&app, site.directory())?;
+    build_web_platform_window(&app, site, true)
+}
+
+// Canvas tasks reuse or create the provider window without taking focus or
+// raising it above the main window. Users can reveal it from API settings.
+pub(crate) async fn ensure_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
+    if app.get_webview_window(&site.label()).is_some() {
+        return Ok(());
+    }
+    let _operation = ProfileOperation::start(site)?;
+    if app.get_webview_window(&site.label()).is_some() {
+        return Ok(());
+    }
+    build_web_platform_window(&app, site, false)
+}
+
+fn build_web_platform_window(app: &AppHandle, site: Site, reveal: bool) -> AppResult<()> {
+    let label = site.label();
+    let root = browser::profile(app, site.directory())?;
     let staging = root.join("staging");
     fs::create_dir_all(&staging)?;
     let dev = app.config().build.dev_url.clone();
     let navigation = app.clone();
     let popup = app.clone();
     let pending = Mutex::new(std::collections::HashMap::<PathBuf, ([u8; 32], Option<flow::Ticket>)>::new());
+    // Keep background provider pages alive without disturbing the user: a
+    // hidden or occluded WebView2 pauses layout and lazy controls such as the
+    // Doubao model/ratio pickers. An off-screen visible window stays active
+    // while never taking focus or appearing in the taskbar.
+    let visible = reveal && !cfg!(test);
     let window = WebviewWindowBuilder::new(
-        &app,
+        app,
         label,
         WebviewUrl::External(Url::parse(site.home()).unwrap()),
     )
     .title(format!("{} · 小美画布", site.name()))
-    .visible(!cfg!(test))
+    .visible(visible)
+    .focused(visible)
+    .skip_taskbar(!visible)
     .inner_size(1100., 780.)
+    .additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
+    )
     .data_directory(root.join("webview-profile"))
     .on_navigation(move |url| {
         let ok = site.allowed(url, dev.as_ref());
@@ -357,9 +393,39 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
     })
     .build()
     .map_err(window_error)?;
+    if !visible {
+        // Tao refuses an off-screen initial position, so place the window after
+        // creation and reveal it without activation.
+        #[cfg(windows)]
+        if let Ok(hwnd) = window.hwnd() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+                ShowWindow,
+            };
+            unsafe {
+                SetWindowPos(
+                    hwnd.0 as _,
+                    std::ptr::null_mut(),
+                    -20_000,
+                    -20_000,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
+            }
+        }
+        #[cfg(windows)]
+        let _ = window.with_webview(|platform| unsafe {
+            let _ = platform.controller().SetIsVisible(true);
+        });
+        #[cfg(not(windows))]
+        let _ = window.set_position(tauri::PhysicalPosition::new(-20_000, -20_000));
+    }
+    let window_app = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            notice(&app, site, "已关闭窗口，网站登录数据保留在本机");
+            notice(&window_app, site, "已关闭窗口，网站登录数据保留在本机");
         }
     });
     Ok(())

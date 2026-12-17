@@ -10,6 +10,7 @@ mod canvas_long_slices;
 mod canvas_nodes;
 mod canvas_perspective;
 mod canvas_poisson;
+mod canvas_storyboard;
 mod canvas_vector;
 mod canvas_workflow_zip;
 mod canvases;
@@ -30,6 +31,7 @@ mod image_notifications;
 mod local_cli;
 mod google_flow;
 mod media_storage;
+mod network;
 mod prompts;
 mod providers;
 mod secrets;
@@ -165,6 +167,8 @@ pub fn run() {
       canvas_nodes::split_canvas_grid,
       canvas_long_slices::download_canvas_long_slices,
       canvas_long_slices::split_canvas_long_image,
+      canvas_storyboard::compose_storyboard_grid,
+      canvas_storyboard::export_storyboard,
       canvas_vector::vectorize_canvas_image,
       canvas_nodes::prepare_canvas_fusion,
       canvas_nodes::cancel_canvas_fusion,

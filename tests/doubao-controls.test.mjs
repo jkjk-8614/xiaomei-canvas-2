@@ -24,6 +24,7 @@ test('Doubao scopes options to the current mode, reads quota and prepares withou
     document.querySelector('[type=submit]').onclick=()=>window.submitted=true
   })
   const data=await run('scan')
+  await page.waitForFunction(()=>performance.now()>=2000)
   assert.equal(data.quota,'7次')
   assert.equal(data.current,'Seedance 2.0 Mini')
   assert.deepEqual(data.ratios,['自动','16:9','9:16'])
@@ -35,7 +36,47 @@ test('Doubao scopes options to the current mode, reads quota and prepares withou
   await page.evaluate(()=>document.querySelector('#credits').remove())
   assert.equal((await run('scan')).quota,null)
   for (const step of ['mode','models','choose','sizes','ratio','duration','verify']) assert.equal(await run(step),true,step)
+  await page.evaluate(()=>{
+    const slider=document.querySelector('#duration')
+    slider.min='0'
+    slider.max='11'
+    slider.value='6'
+    slider.oninput=()=>document.querySelector('#size').textContent='9:16 · '+(Number(slider.value)+4)+'s'
+  })
+  for (const seconds of [4,10,15]) {
+    assert.equal(await run('duration',{seconds}),true)
+    assert.equal(await run('verify',{seconds}),true)
+  }
   assert.equal(await page.evaluate(()=>!!window.submitted),false)
+  await page.setContent(`
+    <article><button onclick="window.wrong=true">视频生成</button></article>
+    <div data-testid="message-composer" style="position:fixed;bottom:5px">
+      <textarea></textarea>
+      <button id="video">视频生成</button>
+      <button id="model" hidden>模型 Seedance 2.0 Fast</button>
+      <button id="params" aria-haspopup="menu" hidden>自动 · 10s</button>
+    </div>
+    <div role="menu" hidden>
+      <button>自动</button><button>16:9</button><button id="vertical">9:16</button>
+      <div role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="11" aria-valuenow="6">10s</div>
+    </div>`)
+  await page.evaluate(()=>{
+    const params=document.querySelector('#params')
+    document.querySelector('#video').onclick=()=>{
+      document.querySelector('#model').hidden=params.hidden=false
+    }
+    params.onpointerdown=()=>document.querySelector('[role=menu]').hidden=false
+    document.querySelector('#vertical').onclick=()=>params.textContent='9:16 · 10s'
+    document.querySelector('[role=slider]').onkeydown=e=>{
+      const value=Number(e.target.ariaValueNow)+(e.key==='ArrowLeft'?-1:1)
+      e.target.ariaValueNow=String(value)
+      params.textContent='9:16 · '+(value+4)+'s'
+    }
+  })
+  for (const step of ['mode','models','choose','sizes','ratio']) assert.equal(await run(step),true,step)
+  for (const ready of [false,false,true]) assert.equal(await run('duration'),ready)
+  assert.equal(await run('verify'),true)
+  assert.equal(await page.evaluate(()=>!!window.wrong),false)
   await page.goto('https://example.org/chat/')
   assert.equal(await run('scan'),null)
 })

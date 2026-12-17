@@ -32,7 +32,7 @@ export function canvasUploadImages(data: Record<string, unknown>) {
 export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?: Pick<Node, 'type' | 'data'>) {
   if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
   if (target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
-      target?.data.kind !== 'product_retouch' && target?.data.kind !== 'batch_gen') return
+      target?.data.kind !== 'product_retouch' && target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen') return
   const images = canvasUploadImages(source.data)
   return images.length ? images.map(item => item.path) : undefined
 }
@@ -78,6 +78,7 @@ const imageSlots: Record<string, [string, string][]> = {
   reverse_prompt: [['image', '源图片']],
   product_guard: [['image', '商品原图']],
   local_fusion: [['image', '原图'], ['image:patch', '修改图']],
+  smart_storyboard: [['image', '主体参考'], ['image:style', '画风参考']],
   batch_gen: [['image', '产品图'], ['image:reference', '参考图']],
   batch_gen_sku: [['image', '产品图'], ['image:gift', '赠品图'], ['image:style', '风格参考图']],
 }
@@ -125,6 +126,7 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
         }
         case 'local_fusion': return { inputs: ['fusion-input'], outputs: ['image'] }
         case 'product_retouch': return { inputs: ['image'], outputs: ['image'] }
+        case 'smart_storyboard': return { inputs: [...slots, 'prompt'], outputs: ['prompt', 'image'] }
         case 'batch_gen': {
           const loopActive = Boolean((node.data.batchLoop as { active?: boolean } | undefined)?.active)
           const isSku = node.data.generationType === 'SKU' || node.data.generationType === '批量 SKU'

@@ -234,7 +234,7 @@ fn endpoint(base: &str, path: &str) -> AppResult<Url> {
 }
 
 fn client() -> AppResult<Client> {
-    Client::builder()
+    crate::network::blocking()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()

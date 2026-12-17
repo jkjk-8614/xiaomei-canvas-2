@@ -1,3 +1,4 @@
+import { normalizeStoryboardState, formatStoryboardScriptMarkdown, getOrderedOutputImages, stripStoryboardTransientForCopy } from './canvasStoryboardModel.ts'
 import type { Connection, Edge, Node, XYPosition } from '@xyflow/react'
 import { canvasFileKind, canvasPortMatches, canvasPorts, canvasUploadItems, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
@@ -661,6 +662,12 @@ export function canvasNodeMinimumSize(kind: unknown) {
 }
 
 function upgradeCanvasNode(node: Node): Node {
+  if (node.data.kind === 'smart_storyboard') {
+    const story = normalizeStoryboardState(node.data.story)
+    const active = story.modes[story.mode]
+    return { ...node, data: { ...node.data, story, storyImages: getOrderedOutputImages(active),
+      outputText: active.items.some(i => i.prompt.trim()) ? formatStoryboardScriptMarkdown(story) : '' } }
+  }
   const data = node.data
   if (node.type === 'specialistNode' && data.kind === 'video_timeline' && typeof data.timelineSubtitle !== 'string') {
     const timelineSubtitle = typeof data.subtitle === 'string' && data.subtitle !== VIDEO_TIMELINE_DESCRIPTION ? data.subtitle : ''
@@ -738,19 +745,28 @@ export function canvasSelectionIds(nodes: Node[], selectedIds: string[]) {
 }
 
 const chatRunFields = ['chatRun', 'chatStartedAt', 'activeRunId', 'thinkingActive', 'reasoningText']
+const videoRunFields = ['videoTask', 'videoRun', 'videoStatus', 'videoError', 'resultPath', 'flowVideos']
 const paintRunFields = [
   'lastTaskId', 'taskIds', 'paintSubmissionError', 'resultPath', 'resultReplacements', 'resultDisplayWidth',
+  'resultSplitTaskId', 'resultSplitNodeIds', 'resultTaskIndex', 'resultSplitFrom',
   'importedMedia', 'gridSlices', 'gridSlicesFolded', 'gridSliceGap',
 ]
 
-// 复制可编辑的流程时保留输入和对话正文，任务和出图记录只属于原节点。
+// 复制可编辑的流程时保留输入和对话正文，生成任务和结果只属于原节点。
 export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
   const copies = nodes.map(node => {
     const editablePaint = (node.type === 'paintNode' || node.type === 'generatorNode')
       && !node.data.renderResult && !node.data.comfyOutcome && !node.data.retouchRunId
-    if (!editablePaint && node.type !== 'chatNode') return node
+    let fields: string[]
+    if (node.data.kind === 'smart_storyboard') {
+      return { ...node, data: { ...node.data, story: stripStoryboardTransientForCopy(node.data.story), storyImages: [], taskIds: [] } }
+    }
+    if (editablePaint) fields = paintRunFields
+    else if (node.type === 'chatNode') fields = chatRunFields
+    else if (node.type === 'specialistNode' && node.data.kind === 'video') fields = videoRunFields
+    else return node
     const data = { ...node.data }
-    for (const field of editablePaint ? paintRunFields : chatRunFields) delete data[field]
+    for (const field of fields) delete data[field]
     return { ...node, data }
   })
   return serializeCanvasGraph(copies, edges)

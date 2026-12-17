@@ -642,7 +642,7 @@ pub async fn search_web(query: String, key: Option<String>) -> AppResult<Vec<Web
             None => secrets::read_key(SEARCH_CREDENTIAL)
                 .map_err(|_| AppError::Invalid("请先在 API 设置的「联网搜索」中保存 Tavily Key".into()))?,
         };
-        let response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20))
+        let response = crate::network::blocking().timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none()).build()
             .map_err(|_| AppError::State("无法初始化搜索连接".into()))?
             .post("https://api.tavily.com/search").bearer_auth(key.trim())
@@ -1627,7 +1627,7 @@ fn probe_comfy_blocking(url: &str) -> ComfyProbe {
             system: None,
         };
     }
-    let client = match reqwest::blocking::Client::builder()
+    let client = match crate::network::blocking()
         .timeout(std::time::Duration::from_secs(5))
         .build()
     {

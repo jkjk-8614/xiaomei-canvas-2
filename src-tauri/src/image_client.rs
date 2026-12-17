@@ -371,7 +371,7 @@ pub fn models_endpoint(base_url: &str) -> String {
 }
 
 pub fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<DiscoveredModel>, String> {
-    let client = Client::builder()
+    let client = crate::network::blocking()
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
@@ -1906,14 +1906,20 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
     Ok(items)
 }
 
-fn image_request_client(req: &UnifiedImageRequest<'_>) -> Result<Client, String> {
-    let timeout = if req.requests_8k() || req.output_format == Some(ImageOutputFormat::LayeredSvg) {
-        300
+fn image_request_timeout(req: &UnifiedImageRequest<'_>) -> Duration {
+    let minutes = if req.output_format == Some(ImageOutputFormat::LayeredSvg) {
+        5
+    } else if req.requests_8k() || req.gemini_image_size == Some("8K") {
+        15
     } else {
-        180
+        10
     };
-    Client::builder()
-        .timeout(Duration::from_secs(timeout))
+    Duration::from_secs(minutes * 60)
+}
+
+fn image_request_client(req: &UnifiedImageRequest<'_>) -> Result<Client, String> {
+    crate::network::blocking()
+        .timeout(image_request_timeout(req))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
 }
@@ -2029,6 +2035,23 @@ fn image_item_bytes(client: &Client, item: &ImageItem) -> Result<Vec<u8>, String
 mod tests {
     use super::*;
     use crate::tasks::TaskStatus;
+
+    #[test]
+    fn image_timeout_depends_on_resolution_and_output_format() {
+        let mut req = UnifiedImageRequest {
+            model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
+            size: Some("2480x3312"), gemini_image_size: None, quality: None,
+            output_format: None, count: 1, references: vec![], mask: None,
+        };
+        assert_eq!(image_request_timeout(&req).as_secs(), 600);
+        req.gemini_image_size = Some("8K");
+        assert_eq!(image_request_timeout(&req).as_secs(), 900);
+        req.gemini_image_size = None;
+        req.size = Some("8192x8192");
+        assert_eq!(image_request_timeout(&req).as_secs(), 900);
+        req.output_format = Some(ImageOutputFormat::LayeredSvg);
+        assert_eq!(image_request_timeout(&req).as_secs(), 300);
+    }
 
     #[test]
     fn image_request_timeout_uses_a_chinese_reason() {

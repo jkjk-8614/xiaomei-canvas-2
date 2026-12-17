@@ -2,7 +2,7 @@ use std::{ffi::OsStr, time::Duration};
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, PackageInfo, WebviewWindow, async_runtime::Mutex, ipc::Channel};
+use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, PackageInfo, WebviewWindow};
 
 use crate::{
     canvas_nodes::open_with_default_app,
@@ -69,10 +69,10 @@ fn unreachable() -> AppError {
 }
 
 fn update_client() -> AppResult<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::network::asynchronous()
         .https_only(true)
-        .connect_timeout(Duration::from_secs(7))
-        .read_timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             match attempt.url().host_str() {
                 Some(
@@ -89,28 +89,78 @@ fn update_client() -> AppResult<reqwest::Client> {
         .map_err(|_| unreachable())
 }
 
-async fn fetch_release(client: &reqwest::Client) -> AppResult<ReleaseManifest> {
-    let mut response = client
-        .get(MANIFEST_URL)
-        .timeout(Duration::from_secs(15))
-        .send()
+async fn retry_delay(attempt: u32) -> AppResult<()> {
+    let delay = Duration::from_secs(1 << (attempt - 1));
+    tauri::async_runtime::spawn_blocking(move || std::thread::sleep(delay))
         .await
-        .map_err(|_| unreachable())?
-        .error_for_status()
-        .map_err(|error| {
-            let status = error.status().map_or(String::new(), |status| {
-                format!("（HTTP {}）", status.as_u16())
-            });
-            AppError::Invalid(format!("GitHub 更新源暂时不可用{status}。请稍后重试。"))
-        })?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unreachable())? {
-        if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
-            return Err(invalid_manifest());
+        .map_err(|_| unreachable())
+}
+
+async fn fetch_release(
+    url: &str,
+    make_client: impl Fn() -> AppResult<reqwest::Client>,
+    mut reconnect: impl FnMut(),
+) -> AppResult<(reqwest::Client, ReleaseManifest)> {
+    use reqwest::StatusCode;
+    // Re-read proxy settings on retries. Reuse the working route for the installer.
+    'attempt: for attempt in 0..=3 {
+        if attempt > 0 {
+            reconnect();
+            retry_delay(attempt).await?;
         }
-        body.extend_from_slice(&chunk);
+        let client = make_client()?;
+        let mut response = match client
+            .get(url)
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) if error.is_redirect() || error.is_builder() => return Err(unreachable()),
+            Err(_) => continue,
+        };
+        let status = response.status();
+        if !status.is_success() {
+            let transient = status.is_server_error()
+                || matches!(
+                    status,
+                    StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+                );
+            if transient
+                && attempt < 3
+                && !response
+                    .headers()
+                    .contains_key(reqwest::header::RETRY_AFTER)
+            {
+                continue;
+            }
+            if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+                return Err(AppError::Invalid(
+                    "系统代理要求身份验证，请检查代理设置。".into(),
+                ));
+            }
+            return Err(AppError::Invalid(format!(
+                "GitHub 更新源暂时不可用（HTTP {}）。请稍后重试。",
+                status.as_u16()
+            )));
+        }
+        let mut body = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_MANIFEST_BYTES => {
+                    body.extend_from_slice(&chunk)
+                }
+                Ok(Some(_)) => return Err(invalid_manifest()),
+                Ok(None) => break,
+                Err(_) => continue 'attempt,
+            }
+        }
+        let release = serde_json::from_slice(&body).map_err(|_| invalid_manifest())?;
+        return Ok((client, release));
     }
-    serde_json::from_slice(&body).map_err(|_| invalid_manifest())
+    Err(AppError::Invalid(
+        "连接 GitHub 更新源失败，已重试 3 次。请检查网络或系统代理后再试。".into(),
+    ))
 }
 
 #[tauri::command]
@@ -122,8 +172,10 @@ pub async fn check_app_update(
     let _check = UPDATE_CHECK
         .try_lock()
         .map_err(|_| AppError::State("正在检查或安装更新。".into()))?;
-    let client = update_client()?;
-    let release = fetch_release(&client).await?;
+    let (client, release) = fetch_release(MANIFEST_URL, update_client, || {
+        let _ = progress.send(None);
+    })
+    .await?;
     let result = compare_release(app.package_info(), &release)?;
     #[cfg(all(windows, target_arch = "x86_64"))]
     if result.update_available && windows::is_installed() {
@@ -131,7 +183,7 @@ pub async fn check_app_update(
         return Ok(result);
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
-    let _ = progress;
+    let _ = (client, progress);
     if result.update_available {
         let open = "打开下载页";
         let choice = AsyncMessageDialog::new()
@@ -158,6 +210,64 @@ pub async fn check_app_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn simulated_check(responses: &[&'static str]) -> (AppResult<ReleaseManifest>, usize) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let replies = responses.to_vec();
+        let worker = std::thread::spawn(move || {
+            for reply in replies {
+                let (mut socket, _) = listener.accept().unwrap();
+                for line in BufReader::new(&socket).lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let mut retries = 0;
+        let result = tauri::async_runtime::block_on(fetch_release(
+            &url,
+            || Ok(reqwest::Client::builder().no_proxy().build().unwrap()),
+            || retries += 1,
+        ));
+        worker.join().unwrap();
+        (result.map(|(_, release)| release), retries)
+    }
+
+    #[test]
+    fn retries_unavailable_and_interrupted_manifest() {
+        let (result, retries) = simulated_check(&[
+            "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 88\r\n\r\n{",
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"schemaVersion\":2,\"version\":\"2.0.14\",\"displayVersion\":\"2.14\",\"channel\":\"stable\"}",
+        ]);
+        assert_eq!(retries, 2);
+        assert_eq!(result.unwrap().version, "2.0.14");
+    }
+
+    #[test]
+    fn stops_after_three_retries() {
+        let (result, retries) =
+            simulated_check(&["HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"; 4]);
+        assert_eq!(retries, 3);
+        assert!(result.err().unwrap().to_string().contains("502"));
+    }
+
+    #[test]
+    fn permanent_errors_and_server_backoff_do_not_retry() {
+        for reply in [
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+        ] {
+            let (result, retries) = simulated_check(&[reply]);
+            assert!(result.is_err());
+            assert_eq!(retries, 0);
+        }
+    }
 
     fn package(version: &str) -> PackageInfo {
         PackageInfo {
@@ -203,7 +313,9 @@ mod tests {
     #[ignore = "reaches the public GitHub update manifest"]
     fn live_manifest_detects_a_newer_release_from_v2_01() {
         let release = tauri::async_runtime::block_on(async {
-            fetch_release(&update_client().unwrap()).await
+            fetch_release(MANIFEST_URL, update_client, || {})
+                .await
+                .map(|(_, release)| release)
         })
         .unwrap();
         assert!(

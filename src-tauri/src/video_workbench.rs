@@ -457,7 +457,7 @@ pub fn submit_remote_video_job(
         body["images"] = serde_json::json!(image_refs);
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::network::blocking()
         .timeout(std::time::Duration::from_secs(90))
         .build()
         .map_err(|e| format!("初始化请求客户端失败：{e}"))?;
@@ -530,7 +530,7 @@ pub fn poll_remote_video_job(
         format!("{base}/v1/videos/generations/{remote_id}")
     };
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::network::blocking()
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| format!("初始化请求客户端失败：{e}"))?;

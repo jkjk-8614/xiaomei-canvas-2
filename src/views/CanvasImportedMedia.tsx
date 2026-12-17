@@ -38,6 +38,7 @@ export const CanvasImportedImage = memo(function CanvasImportedImage({ media, cl
   return (
     <span ref={container} className="canvas-imported-image" title={media.name}>
       {preview ? <img src={preview} alt={media.name} loading="lazy" decoding="async" className={className} draggable={false}
+        data-original-image={media.missing ? undefined : media.path}
         data-canvas-image={canDrag && !media.missing ? media.path : undefined} />
         : <span className="muted">{media.missing ? `素材缺失 · ${media.name}` : media.previewPath ? '图片预览' : media.name}</span>}
     </span>

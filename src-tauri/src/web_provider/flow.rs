@@ -69,6 +69,49 @@ impl Drop for Session<'_> {
                 self.id
             ));
         }
+        #[cfg(windows)]
+        if self.site == Site::Doubao {
+            // Close model/ratio menus left open by a failed configure step.
+            let _ = self.close_settings();
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn page_reply(site: Site, action: &str, result: AppResult<String>) -> Result<String, String> {
+    // During initial navigation WebView2 may time out or return null before the
+    // document is ready. Only the read-only home check can safely be repeated.
+    let checking_home = site == Site::Flow && action == "home";
+    let raw = match result {
+        Err(_) if checking_home => return Ok("wait".into()),
+        Ok(raw) if checking_home && raw.trim() == "null" => return Ok("wait".into()),
+        Ok(raw) => raw,
+        Err(_) => {
+            return Err(format!(
+                "Flow 页面无响应（{action}），请核对网页，避免重复生成"
+            ));
+        }
+    };
+    serde_json::from_str(&raw)
+        .map_err(|_| format!("Flow 网页操作未确认（{action}），请核对网页，避免重复生成"))
+}
+
+#[test]
+fn only_flow_home_waits_for_an_unresponsive_document() {
+    let timeout = || Err(AppError::State("timeout".into()));
+    assert_eq!(page_reply(Site::Flow, "home", timeout()).unwrap(), "wait");
+    assert_eq!(
+        page_reply(Site::Flow, "home", Ok("null".into())).unwrap(),
+        "wait"
+    );
+    assert_eq!(
+        page_reply(Site::Flow, "home", Ok(r#""ok""#.into())).unwrap(),
+        "ok"
+    );
+    assert!(page_reply(Site::Doubao, "home", timeout()).is_err());
+    for action in ["create", "submit", "result"] {
+        assert!(page_reply(Site::Flow, action, timeout()).is_err());
+        assert!(page_reply(Site::Flow, action, Ok("null".into())).is_err());
     }
 }
 
@@ -120,12 +163,10 @@ impl Session<'_> {
         } else {
             script
         };
-        let raw = tauri::async_runtime::block_on(crate::commerce_browser::eval_webview_json(
+        let result = tauri::async_runtime::block_on(crate::commerce_browser::eval_webview_json(
             view, &script,
-        ))
-        .map_err(|_| format!("Flow 页面无响应（{action}），请核对网页，避免重复生成"))?;
-        let reply = serde_json::from_str::<String>(&raw)
-            .map_err(|_| format!("Flow 网页操作未确认（{action}），请核对网页，避免重复生成"))?;
+        ));
+        let reply = page_reply(self.site, action, result)?;
         if reply.starts_with("exception:")
             && reply.len() < 52
             && reply
@@ -149,11 +190,14 @@ impl Session<'_> {
         if action == "result" && reply.starts_with("hover:") {
             let [x, y]: [f64; 2] =
                 serde_json::from_str(&reply[6..]).map_err(|_| "Flow 图卡位置无效")?;
-            self.dispatch_input(
+            let moved = self.try_dispatch_input(
                 "Input.dispatchMouseEvent",
                 json!({"type":"mouseMoved","x":x,"y":y,"buttons":0}),
-                "Flow 无法显示原图菜单，请在项目中下载",
             )?;
+            if !moved {
+                // The page script retries hovering until its download deadline. Never retry clicks.
+                log::warn!("{:?} result hover input was not confirmed", self.site);
+            }
             return Ok("downloading".into());
         }
         if action == "submit" && reply == "keyboard-send" {
@@ -210,6 +254,15 @@ impl Session<'_> {
         payload: Value,
         error: &str,
     ) -> Result<(), String> {
+        if self.try_dispatch_input(method, payload)? {
+            Ok(())
+        } else {
+            Err(error.into())
+        }
+    }
+
+    #[cfg(windows)]
+    fn try_dispatch_input(&self, method: &'static str, payload: Value) -> Result<bool, String> {
         let view = self.view()?;
         let url = view.url().map_err(|e| e.to_string())?;
         if url.origin().ascii_serialization() != self.origin()
@@ -222,28 +275,41 @@ impl Session<'_> {
         }
         {
             let params = payload.to_string();
-            let (tx, rx) = mpsc::channel();
-            view.with_webview(move |platform| unsafe {
+            let (tx, rx) = mpsc::channel::<Result<(), String>>();
+            let result_tx = tx.clone();
+            let dispatched = view.with_webview(move |platform| unsafe {
                 let handler = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(
                     Box::new(move |result, _| {
-                        let _ = tx.send(result.is_ok());
+                        let _ = tx.send(result.map_err(|e| e.to_string()));
                         Ok(())
                     }),
                 );
-                let _ = platform.controller().CoreWebView2().and_then(|core| {
+                if let Err(e) = platform.controller().CoreWebView2().and_then(|core| {
                     core.CallDevToolsProtocolMethod(
                         &windows_core::HSTRING::from(method),
                         &windows_core::HSTRING::from(params.as_str()),
                         &handler,
                     )
-                });
-            })
-            .map_err(|_| error)?;
-            if !rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false) {
-                return Err(error.into());
+                }) {
+                    let _ = result_tx.send(Err(e.to_string()));
+                }
+            });
+            if let Err(e) = dispatched {
+                log::warn!("WebView2 CDP {method} was not scheduled: {e}");
+                return Ok(false);
+            }
+            match rx.recv_timeout(Duration::from_secs(8)) {
+                Ok(Ok(())) => Ok(true),
+                Ok(Err(e)) => {
+                    log::warn!("WebView2 CDP {method} failed: {e}");
+                    Ok(false)
+                }
+                Err(_) => {
+                    log::warn!("WebView2 CDP {method} timed out");
+                    Ok(false)
+                }
             }
         }
-        Ok(())
     }
     #[cfg(not(windows))]
     fn send_once(&self, _: f64, _: f64) -> Result<(), String> {
@@ -270,8 +336,11 @@ impl Session<'_> {
             let reply = self.step(action, &arg)?;
             let reason = match reply.as_str() {
                 "mode" => Some("未切换到图片生成"),
+                "controls" => Some("未找到豆包模型与比例控件，请检查内置窗口"),
                 "model" => Some("未能选择指定模型，请核对账号权限"),
                 "ratio" => Some("未能选择指定比例"),
+                "ratio-control" => Some("未找到比例按钮，请检查豆包图片生成工具栏"),
+                "ratio-option" => Some("比例菜单中未找到所选比例，请核对当前模型的可用比例"),
                 "attachment" => Some("未能确认参考图上传"),
                 "panel-open" => Some("参数面板仍展开，请按 Esc 收起"),
                 "no-toolbar" => Some("未找到提示词工具栏"),
@@ -280,6 +349,11 @@ impl Session<'_> {
                 "multiple-send" => Some("输入区有多个发送按钮，无法确定目标"),
                 "disabled-send" => Some("发送按钮未启用，请检查参考图和提示词"),
                 "outside-send" => Some("发送按钮在窗口外，请恢复或放大窗口"),
+                "modal-send" => Some("请在 Google Flow 窗口处理弹窗后重试"),
+                "focus-send" => Some("发送按钮无法获得焦点，请恢复 Google Flow 窗口后重试"),
+                "covered-send" if self.site == Site::Flow => Some(
+                    "发送按钮被遮挡，请打开 Google Flow 窗口，按 Esc 收起浮层并放大窗口后重试",
+                ),
                 "covered-send" => Some("发送按钮被遮挡，请检查网页弹窗"),
                 _ => None,
             };
@@ -295,6 +369,9 @@ impl Session<'_> {
                     "Flow 返回的尺寸与原图不符，未保存预览图。请在原项目下载原始大小，无需重新生成"
                         .into(),
                 ),
+                "original-timeout" | "media-error" if self.config["video"] == true => {
+                    return Err("Flow 视频回传失败，请在原项目下载「原始尺寸」并查看素材库，无需重新生成".into());
+                }
                 "original-timeout" => {
                     return Err(
                         "Flow 未能获取原始文件，请在项目中选择下载原始大小，无需重新生成".into(),
@@ -313,7 +390,7 @@ impl Session<'_> {
                 "failed" => return Err("Flow 生成失败或额度不足，请查看网页提示".into()),
                 "mismatch" => {
                     return Err(
-                        "Flow 网页参数与画布不一致，未提交生成，请检查模型、比例和数量".into(),
+                        "Flow 网页参数与画布不一致，未提交生成，请检查模型、比例、清晰度、时长和数量".into(),
                     );
                 }
                 "editor" => return Err("Flow 提示词未正确填入，未提交生成".into()),
@@ -343,7 +420,10 @@ impl Session<'_> {
                     return Err(format!("Flow 未提交：{detail}"));
                 }
                 let stage = match action {
-                    "configure" => "选择模型、比例、分辨率、思考等级或数量，请检查当前模型可用选项",
+                    "home" if self.site == Site::Flow => {
+                        return Err("Google Flow 首页加载超时，尚未提交生成。请检查网络或代理，关闭 Flow 窗口后重新打开并确认已登录。".into());
+                    }
+                    "configure" => "选择模型、比例、清晰度、时长或数量，请检查当前模型可用选项",
                     "upload" => "上传并确认参考图",
                     "submit" => "查找生成按钮",
                     "result" => "等待生成结果，请先检查项目，避免重复提交",
@@ -383,7 +463,7 @@ pub(super) fn run_site(
         Site::Doubao => e
             .replace("Flow", "豆包")
             .replace("项目", "对话")
-            .replace("、分辨率、思考等级或数量", ""),
+            .replace("、清晰度、时长或数量", ""),
         Site::Flow => e,
     })
 }
@@ -416,7 +496,7 @@ fn run_inner(
         }
         refs.push((path, ext));
     }
-    tauri::async_runtime::block_on(open_web_platform(app.clone(), site))
+    tauri::async_runtime::block_on(ensure_web_platform(app.clone(), site))
         .map_err(|e| e.to_string())?;
     let id = Uuid::new_v4();
     config["id"] = json!(format!("xm-flow-{id}"));
@@ -524,6 +604,11 @@ fn run_inner(
         session.wait("create", Value::Null, 150, &cancelled)?;
         let path = session.wait("project", Value::Null, 50, &cancelled)?;
         session.config["path"] = json!(path);
+        #[cfg(windows)]
+        if site == Site::Doubao {
+            let _ = session.close_settings();
+            std::thread::sleep(Duration::from_millis(120));
+        }
         session.wait("init", Value::Null, 20, &cancelled)?;
         session.wait("configure", Value::Null, 35, &cancelled)?;
         for (index, (path, ext)) in refs.iter().enumerate() {

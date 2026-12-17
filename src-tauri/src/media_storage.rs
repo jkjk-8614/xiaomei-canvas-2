@@ -523,7 +523,7 @@ pub(crate) struct MediaUploader {
 
 impl MediaUploader {
     fn new(config: StorageConfig, credentials: Credentials) -> AppResult<Self> {
-        let client = Client::builder()
+        let client = crate::network::blocking()
             .connect_timeout(Duration::from_secs(12))
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())

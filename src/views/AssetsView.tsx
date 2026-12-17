@@ -32,6 +32,7 @@ import { useWorkbench } from '../store'
 import type { Asset, CanvasWorkspace } from '../types'
 import {
   buildCanvasWorkspaceIndex,
+  indexSliceProjects,
   buildFolderTree,
   classifyAssetBucket,
   copyImageDataUrlToClipboard,
@@ -561,13 +562,24 @@ export function AssetsView() {
   const lightDismiss = useDialogLightDismiss()
   const lightboxDismiss = useDialogLightDismiss()
 
+  const workspaceRequest = useRef(0)
+  const refreshWorkspace = useCallback(() => {
+    const request = ++workspaceRequest.current
+    void api.getCanvasWorkspace().then(next => {
+      if (request === workspaceRequest.current) setWorkspace(next)
+    }).catch(() => {})
+  }, [])
+
   useEffect(() => {
     void scanAssets()
     void api.listAssetFolders().then(setCustomFolders).catch(() => {})
-    void api.getCanvasWorkspace().then(setWorkspace).catch(() => {})
-  }, [scanAssets])
+    window.addEventListener('xiaomei:canvas-graph-saved', refreshWorkspace)
+    refreshWorkspace()
+    return () => window.removeEventListener('xiaomei:canvas-graph-saved', refreshWorkspace)
+  }, [scanAssets, refreshWorkspace])
 
-  const workspaceIndex = useMemo(() => buildCanvasWorkspaceIndex(workspace), [workspace])
+  const references = useMemo(() => buildCanvasWorkspaceIndex(workspace), [workspace])
+  const workspaceIndex = useMemo(() => indexSliceProjects(references, assets), [references, assets])
 
   const activeAssets = useMemo(() => assets.filter((a) => a.deletedAt === null), [assets])
   const trashedAssets = useMemo(() => assets.filter((a) => a.deletedAt !== null), [assets])
@@ -805,6 +817,8 @@ export function AssetsView() {
     (asset: Asset) => {
       const links = workspaceIndex.pathToCanvases.get(normalizeFsPath(asset.path))
       if (links && links.length > 0) return links[0].folderTitle
+      const inferred = workspaceIndex.inferred.get(normalizeFsPath(asset.path))
+      if (inferred) return inferred.title
       const rel = stripBucketFolderPrefix(asset.folder, bucket)
       return rel || (bucket === 'local' ? '根目录' : BUCKET_META[bucket].label)
     },
@@ -1677,7 +1691,7 @@ export function AssetsView() {
                 disabled={scanning}
                 onClick={() => {
                   void scanAssets()
-                  void api.getCanvasWorkspace().then(setWorkspace).catch(() => {})
+                  refreshWorkspace()
                 }}
               >
                 <IconRefresh size={13} /> {scanning ? '刷新中…' : '刷新'}

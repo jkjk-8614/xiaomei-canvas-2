@@ -323,6 +323,38 @@ function collectMediaStrings(value: unknown, out: Set<string>, depth = 0) {
   }
 }
 
+// 同批切片可以归入同一个项目，但只有实际出现在画布上的文件才建立画布链接。
+export function indexSliceProjects(index: WorkspaceReferenceIndex, assets: Pick<Asset, 'path'>[]) {
+  const batches = new Map<string, WorkspaceProjectGroup | null>()
+  const batchPattern = /^(.*\\long-slices-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})\\[^\\]+_\d{2,}\.(?:png|jpg)$/
+  for (const project of index.projects) {
+    for (const path of project.paths) {
+      const batch = batchPattern.exec(path)?.[1]
+      if (!batch) continue
+      const previous = batches.get(batch)
+      batches.set(batch, previous === undefined || previous === project ? project : null)
+    }
+  }
+  const inferred = new Map<string, WorkspaceProjectGroup>()
+  if (batches.size) {
+    for (const asset of assets) {
+      const path = normalizeFsPath(asset.path)
+      if (index.allReferencedPaths.has(path)) continue
+      const batch = batchPattern.exec(path)?.[1]
+      const project = batch && batches.get(batch)
+      if (project) inferred.set(path, project)
+    }
+  }
+  const projects = index.projects.map(project => ({ ...project, paths: new Set(project.paths) }))
+  const byId = new Map(projects.map(project => [project.id, project]))
+  const allReferencedPaths = new Set(index.allReferencedPaths)
+  for (const [path, project] of inferred) {
+    byId.get(project.id)?.paths.add(path)
+    allReferencedPaths.add(path)
+  }
+  return { ...index, projects, allReferencedPaths, inferred }
+}
+
 export function buildCanvasWorkspaceIndex(workspace: CanvasWorkspace | null): WorkspaceReferenceIndex {
   const pathToCanvases = new Map<string, CanvasPathLink[]>()
   const allReferencedPaths = new Set<string>()

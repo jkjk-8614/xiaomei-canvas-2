@@ -85,10 +85,7 @@ async fn download(
     for attempt in 0..=3 {
         if attempt > 0 {
             report(None);
-            let delay = Duration::from_secs(1 << (attempt - 1));
-            tauri::async_runtime::spawn_blocking(move || std::thread::sleep(delay))
-                .await
-                .map_err(|_| download_failed())?;
+            retry_delay(attempt).await?;
         }
         let offset = installer.len() as u64;
         let mut request = client
@@ -368,8 +365,9 @@ mod tests {
     #[ignore = "downloads and checks the public release but does not run it"]
     fn live_download_passes_size_and_hash_validation() {
         tauri::async_runtime::block_on(async {
-            let client = update_client().unwrap();
-            let release = fetch_release(&client).await.unwrap();
+            let (client, release) = fetch_release(MANIFEST_URL, update_client, || {})
+                .await
+                .unwrap();
             let installer = select_installer(&release).unwrap();
             let bytes = download(&client, installer, |_| {}).await.unwrap();
             assert_eq!(bytes.len() as u64, installer.size);

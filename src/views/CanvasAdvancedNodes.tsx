@@ -24,6 +24,7 @@ import { CanvasCloneCopy, type CloneCopyByTemplate } from './CanvasCloneCopy'
 import { CloneRunBadge, CloneRunDetails } from './CanvasCloneRun'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasReversePromptNode, type ReversePromptNodeData } from './CanvasReversePromptNode'
+import { CanvasStoryboard } from './CanvasStoryboard'
 import { CanvasVideoNode } from './CanvasVideoNode'
 import { formatChatElapsed } from './canvasChatUtils'
 import { canvasNodeMinimumSize } from './canvasGraph'
@@ -48,7 +49,7 @@ export type BatchPaintDraft = {
   model?: ModelConfig
 }
 
-type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
+export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   kind: string
   title: string
   connected: ConnectedInputs
@@ -56,6 +57,7 @@ type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   upstreamText?: string
   upstreamWaitingLabel?: string
   pendingUpstreamNames?: string[]
+  onFrameVideo?: (id: string, paths: string[], request: string) => void
   onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs; replacements?: Map<string, string> } | null>
   onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
   onDelete?: (id: string) => void
@@ -2643,7 +2645,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
-    && (render || clone || color || camera || expert || batch || fusion || data.kind === 'product_guard' || retouch)
+    && (render || clone || color || camera || expert || batch || data.kind === 'smart_storyboard' || fusion || data.kind === 'product_guard' || retouch)
   const batchSlotKeys = batchIsSku ? ['image', 'image:gift', 'image:style'] : ['image', 'image:reference']
   const batchSourceCount = batch ? new Set([
     ...batchSlotKeys.flatMap(slot => connected[slot]?.length ? connected[slot] : data.slotPaths?.[slot] ?? []),
@@ -2735,6 +2737,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     <div className={`canvas-node-tools nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
       {data.kind === 'multi_table' ? <CanvasTable table={data.table} upstreamText={data.upstreamText ?? ''} files={connected.file ?? []} patch={patch} />
         : data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
+        : data.kind === 'smart_storyboard' ? <CanvasStoryboard id={id} data={data} patch={patch} />
         : data.kind === 'batch_gen' ? <BatchTool id={id} data={data} patch={patch} />
         : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
         : color ? <ColorTool data={data} patch={patch} />

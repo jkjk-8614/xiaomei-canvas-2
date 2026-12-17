@@ -17,6 +17,25 @@ const paint = {
   data: { lastTaskId: 'task', extraPrompt: 'paint', model: 'model', referencePaths: ['input.png'], resultPath: 'first.png' },
 }
 
+test('video copies keep inputs without sharing a task, error or previous clips', () => {
+  const inputs = {
+    kind: 'video', model: 'Omni 1.2 Flash', videoDuration: 8, videoRatio: '16:9',
+    videoReferences: ['ref.png'], videoKeyframes: ['first.png'], request: '唱歌',
+  }
+  for (const videoStatus of ['RUNNING', 'FAILED', 'SUCCEEDED']) {
+    const data = {
+      ...inputs, videoStatus, videoTask: { providerId: 'provider', id: 'task', queued: true },
+      videoRun: { startedAt: 100, model: inputs.model }, videoError: videoStatus === 'FAILED' ? 'error' : null,
+      resultPath: 'last.mp4', flowVideos: ['last.mp4', 'second.mp4'],
+    }
+    const video = { id: 'video', type: 'specialistNode', position: { x: 0, y: 0 }, data }
+    const original = structuredClone(data)
+    assert.deepEqual(readCanvasGraph(serializeCanvasCopy([video], [])).nodes[0].data, inputs)
+    assert.deepEqual(prepareAltDragNodes([video], new Set([video.id]))[0].data, inputs)
+    assert.deepEqual(readCanvasGraph(serializeCanvasGraph([video], [])).nodes[0].data, original)
+  }
+})
+
 test('Alt + right drag copies only the displayed result into a sized upload node', () => {
   const [copy] = prepareAltDragNodes([paint], new Set([paint.id]), () => ({
     path: 'D:\\images\\edited.png', width: 199, height: 329,
@@ -82,6 +101,31 @@ test('a completed retouch upload stays independent of its original task on eithe
   for (const getResult of [undefined, () => assert.fail('an upload is already a result')]) {
     const [copy] = prepareAltDragNodes([upload], new Set([upload.id]), getResult)
     assert.deepEqual(copy.data, { path: 'done.png', label: 'Done' })
+  }
+})
+
+test('copying a Flow paint node keeps its model, thinking level and generation parameters', () => {
+  const flow = {
+    ...paint,
+    data: {
+      providerId: 'flow', model: 'Nano Banana 3',
+      flowImage: { resolution: '2K', thinking: 'high' },
+      paintResolution: '2K', paintRatio: '2:3', quality: 'auto', size: '1360x2048',
+      n: 2, extraPrompt: 'paint', referencePaths: ['input.png'], lastTaskId: 'task', resultPath: 'first.png',
+    },
+  }
+  for (const copy of [
+    readCanvasGraph(serializeCanvasCopy([flow], [])).nodes[0],
+    prepareAltDragNodes([flow], new Set([flow.id]))[0],
+  ]) {
+    assert.equal(copy.data.providerId, 'flow')
+    assert.equal(copy.data.model, 'Nano Banana 3')
+    assert.deepEqual(copy.data.flowImage, { resolution: '2K', thinking: 'high' })
+    assert.equal(copy.data.paintResolution, '2K')
+    assert.equal(copy.data.paintRatio, '2:3')
+    assert.equal(copy.data.n, 2)
+    assert.equal(copy.data.lastTaskId, undefined)
+    assert.equal(copy.data.resultPath, undefined)
   }
 })
 

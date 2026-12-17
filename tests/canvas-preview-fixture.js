@@ -1,0 +1,11 @@
+import * as react from 'react'
+import * as dom from 'react-dom/client'
+import {CanvasImageCrop} from '../src/views/CanvasImageCrop.tsx'
+import {useWorkbench} from '../src/store.ts'
+import {api} from '../src/api.ts'
+import '../src/theme.css'
+import '../src/App.css'
+import '../src/index.css'
+import '../src/views/CanvasEditor.css'
+
+window.fixture={api,react,dom,useWorkbench,CanvasImageCrop}

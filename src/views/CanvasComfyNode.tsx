@@ -39,7 +39,7 @@ const ComfyInlineResultImage = memo(function ComfyInlineResultImage({ path, inde
   useEffect(() => { void ensureCanvasPreview(path) }, [path, ensureCanvasPreview])
   if (!url) return null
   return <img src={url} alt={`工作流结果 ${index + 1}`} className="paint-result-img"
-    draggable={false} decoding="async" data-canvas-image={canDrag ? path : undefined} />
+    draggable={false} decoding="async" data-original-image={path} data-canvas-image={canDrag ? path : undefined} />
 })
 
 export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete,

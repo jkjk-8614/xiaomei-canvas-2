@@ -18,8 +18,11 @@ function flowStep(job, action, arg) {
     e.click()
     return true
   }
-  const editor = all('[contenteditable=true],textarea').filter(e=>!e.closest('[role=dialog],aside,nav') && !e.disabled).at(-1)
+  const editor = all('[contenteditable=true],textarea').filter(e=>!e.closest('[role=dialog],aside,nav') && !e.disabled &&
+    e.getAttribute('aria-hidden') !== 'true' && !e.matches('.g-recaptcha-response,textarea[name="g-recaptcha-response"]')).at(-1)
   const draft = () => (editor?.value ?? editor?.innerText ?? '').replace(/[\u200b\ufeff]/g,'').trim()
+  const samePrompt = (actual, expected) =>
+    actual.replace(/[\s\u200b\ufeff]+/g,'').trim() === expected.replace(/[\s\u200b\ufeff]+/g,'').trim()
   const path = location.pathname
   const project = /^\/(?:[^/]+\/)?project\/[^/]+\/?$/.test(path)
   if (action === 'home') {
@@ -53,6 +56,12 @@ function flowStep(job, action, arg) {
   const s = window[key]
   if (!s) return 'changed'
   if (action === 'clean') {
+    // Never leave a draft that this task inserted into an otherwise empty editor.
+    if (!s.sent && s.prompt && editor && samePrompt(draft(), s.prompt)) {
+      editor.focus()
+      document.execCommand('selectAll', false)
+      document.execCommand('delete', false)
+    }
     s.restoreDownload?.()
     for (const link of s.links) URL.revokeObjectURL(link)
     delete window[key]
@@ -82,14 +91,19 @@ function flowStep(job, action, arg) {
     }
     if (s.fetching) return 'downloading'
     // Keep the bytes supplied by Flow. Decoding here checks dimensions only.
-    const receive = async (source, preview) => {
+    const receive = async (source, preview, fallback) => {
       s.fetching=true
       s.deadline=Date.now()+90000
       try {
-        const response=await fetch(source)
+        const response=await fetch(source, fallback ? {signal:AbortSignal.timeout(15000)} : undefined)
         if (!response.ok) throw Error()
         const blob=await response.blob()
-        if (!blob.size || blob.size > (job.video?1024:128)*1024*1024 || !blob.type.startsWith(job.video?'video/':'image/')) throw Error()
+        if (!blob.size || blob.size > (job.video?1024:128)*1024*1024) throw Error()
+        if (job.video) {
+          // A player can expose a streaming manifest or an octet-stream MP4.
+          // Rust validates the complete container before importing the asset.
+          if (await blob.slice(4,8).text()!=='ftyp') throw Error()
+        } else if (!blob.type.startsWith('image/')) throw Error()
         if (!job.video) {
           const bitmap=await createImageBitmap(blob)
           const {width,height}=bitmap
@@ -101,22 +115,81 @@ function flowStep(job, action, arg) {
           }
         }
         if (window[key]!==s) return
+        if (fallback) s.seen.add(s.videoURL)
         s.blob=URL.createObjectURL(blob)
         s.links.push(s.blob)
-      } catch { s.error='media-error' }
+      } catch {
+        if (window[key]!==s || location.pathname!==job.path) return
+        if (fallback) {
+          s.retryVideo={el:fallback,url:s.videoURL}
+          s.deadline=Date.now()+30000
+          s.nativeHover=null
+        } else s.error='media-error'
+      }
       finally { s.fetching=false }
     }
-    const moreRe=/more_vert|更多操作|more options|^(更多|more)$/i
+    const armDownload=(preview,trigger,waitForFetch)=>{
+      s.restoreDownload?.()
+      const proto=HTMLAnchorElement.prototype
+      const old=Object.getOwnPropertyDescriptor(proto,'click')
+      const originalClick=proto.click
+      function capture(...args) {
+        if (window[key]!==s || location.pathname!==job.path || !this.href.startsWith('blob:https://flow.google.com/') ||
+            !this.hasAttribute('download') || !(job.video ? /\.mp4$/i : /\.(png|jpe?g|webp)$/i).test(this.download)) return originalClick.apply(this,args)
+        s.menu=null
+        s.retryVideo=null
+        s.restoreDownload()
+        void receive(this.href,preview)
+      }
+      const interrupt=e=>{
+        if (!e.isTrusted) return
+        s.restoreDownload?.()
+        s.error='media-error'
+      }
+      // Preparing a 2K original can take over a minute. Abort on user input
+      // so an unrelated manual download cannot be claimed by this task.
+      const timeout=job.video?90000:150000
+      const timer=setTimeout(()=>s.restoreDownload?.(),timeout+5000)
+      document.addEventListener('pointerdown',interrupt,true)
+      document.addEventListener('keydown',interrupt,true)
+      s.restoreDownload=()=>{
+        clearTimeout(timer)
+        document.removeEventListener('pointerdown',interrupt,true)
+        document.removeEventListener('keydown',interrupt,true)
+        if (proto.click===capture) {
+          if (old) Object.defineProperty(proto,'click',old)
+          else delete proto.click
+        }
+        s.restoreDownload=null
+      }
+      proto.click=capture
+      s.deadline=Date.now()+timeout
+      if (waitForFetch) s.fetching=true
+      let ok
+      try { ok=trigger() } catch { s.restoreDownload();return false }
+      if (ok===false) { s.restoreDownload();return false }
+      return true
+    }
+    // A single-result project also has a more_vert button in its header.
+    const moreRe=/^(?:more_vert\s*)?(?:更多操作|更多选项|more options|更多|more)?$/i
+    const tileMore=root=>buttons(root).find(b=>text(b) && moreRe.test(text(b)) &&
+      !b.closest('header,nav,aside,[role=banner]') && !/项目|project/i.test(b.getAttribute('aria-label')||''))
     const downloadRe=/^(?:download\s*)?(?:下载|download)(?:\s*(?:chevron_right|arrow_right))?$/i
     if (s.menu) {
       const {preview,previous}=s.menu
       const options=buttons().filter(b=>!previous.has(b) && enabled(b))
-      const originals=options.filter(b=>/原始大小|原始尺寸|原图|original (?:size|resolution)/i.test(text(b)) &&
-        !/升级|放大|upscale|upgrade|积分|点数|credits/i.test(text(b)))
+      const originals=options.filter(b=>{
+        const label=text(b)
+        if (/升级|放大|重塑|upscale|upgrade|积分|点数|credits|GIF/i.test(label)) return false
+        if (!job.video) return /原始大小|原始尺寸|原图|original (?:size|resolution)/i.test(label)
+        const tier=label.match(/(?:^|\D)(\d{3,4}p)/i)?.[1]
+        return /原始大小|原始尺寸|原始分辨率|original/i.test(label) &&
+          (!tier || tier.toUpperCase()===job.resolution.toUpperCase())
+      })
       if (originals.length===1) {
         const item=originals[0]
         const tier=text(item).match(/\b([12]K)\b/i)?.[1]
-        if (tier && job.resolution && tier.toUpperCase()!==job.resolution) return 'small-original'
+        if (!job.video && tier && job.resolution && tier.toUpperCase()!==job.resolution) return 'small-original'
         s.menu=null
         const link=item.closest('a[href]') || item.querySelector('a[href]')
         if (link && /^(https:|blob:)/.test(link.href)) {
@@ -124,38 +197,8 @@ function flowStep(job, action, arg) {
           return 'downloading'
         }
         // Flow can click a detached download anchor and immediately revoke its blob.
-        // Capture only the programmatic image download during this menu action.
-        const proto=HTMLAnchorElement.prototype
-        const old=Object.getOwnPropertyDescriptor(proto,'click')
-        const originalClick=proto.click
-        function capture(...args) {
-          if (window[key]!==s || location.pathname!==job.path || !this.href.startsWith('blob:https://flow.google.com/') ||
-              !this.hasAttribute('download') || !/\.(png|jpe?g|webp)$/i.test(this.download)) return originalClick.apply(this,args)
-          s.restoreDownload()
-          void receive(this.href,preview)
-        }
-        const interrupt=e=>{
-          if (!e.isTrusted) return
-          s.restoreDownload?.()
-          s.error='media-error'
-        }
-        const timer=setTimeout(()=>s.restoreDownload?.(),60000)
-        document.addEventListener('pointerdown',interrupt,true)
-        document.addEventListener('keydown',interrupt,true)
-        s.restoreDownload=()=>{
-          clearTimeout(timer)
-          document.removeEventListener('pointerdown',interrupt,true)
-          document.removeEventListener('keydown',interrupt,true)
-          if (proto.click===capture) {
-            if (old) Object.defineProperty(proto,'click',old)
-            else delete proto.click
-          }
-          s.restoreDownload=null
-        }
-        proto.click=capture
-        s.deadline=Date.now()+60000
-        s.fetching=true
-        try { item.click() } catch { s.restoreDownload?.();return 'media-error' }
+        // Capture only the programmatic media download during this menu action.
+        if (!armDownload(preview,()=>item.click(),true)) return 'media-error'
         return 'downloading'
       }
       const downloads=options.filter(b=>downloadRe.test(text(b)))
@@ -170,10 +213,41 @@ function flowStep(job, action, arg) {
     if (s.sentAt && !s.acknowledged) {
       if ((editor && !draft()) || all('[role=progressbar]').some(el=>!s.oldProgress.has(el) && !el.closest('aside,nav,header')) ||
         (statuses!==s.oldStatus && /已加入队列|queued/i.test(statuses))) s.acknowledged=true
-      else if (Date.now()-s.sentAt>30000 && draft()===s.prompt && !media().some(el=>src(el) && !s.seen.has(src(el)))) return 'unconfirmed'
+      else if (Date.now()-s.sentAt>30000 && samePrompt(draft(),s.prompt) && !media().some(el=>src(el) && !s.seen.has(src(el)))) return 'unconfirmed'
+    }
+    const hover = (el,url) => {
+      if (s.nativeHover!==url) {
+        s.nativeHover=url
+        s.nativeAt=0
+        s.nativeTries=0
+        if (!job.video) s.deadline=Date.now()+30000
+      }
+      if (s.nativeTries<8 && (!s.nativeAt || Date.now()-s.nativeAt>1200)) {
+        s.nativeAt=Date.now()
+        s.nativeTries++
+        el.scrollIntoView({block:'nearest'})
+        const box=el.getBoundingClientRect()
+        const left=Math.max(0,box.left), right=Math.min(innerWidth,box.right)
+        const top=Math.max(0,box.top), bottom=Math.min(innerHeight,box.bottom)
+        if (right>left && bottom>top) return 'hover:'+JSON.stringify([(left+right)/2,(top+bottom)/2])
+      }
+    }
+    // Flow may only mount a video player after hovering the new poster.
+    if (job.video && !s.retryVideo && !media().some(el=>src(el) && !s.seen.has(src(el)))) {
+      for (const el of all('video,img')) {
+        if (el.closest('aside,nav,header,form,[role=dialog],[contenteditable=true]')) continue
+        const key=el.poster || src(el) || el
+        if (s.posters?.has(key) || s.seen.has(key)) continue
+        const rect=el.getBoundingClientRect()
+        if (Math.max(rect.width,rect.height)<140) continue
+        const point=hover(el,key)
+        if (point) return point
+        break
+      }
     }
     for (const el of media()) {
       const url = src(el)
+      if (s.retryVideo && s.retryVideo.el!==el && s.retryVideo.url!==url) continue
       if (!url || s.seen.has(url) || !/^(https:|blob:)/.test(url)) continue
       if (!job.video && (!el.complete || Math.max(el.naturalWidth,el.naturalHeight)<256)) continue
       if (el.closest('form,[contenteditable=true]') || /参考图|reference|avatar/i.test(el.alt || '')) continue
@@ -186,27 +260,36 @@ function flowStep(job, action, arg) {
         for (const type of ['mouseover','mousemove']) el.dispatchEvent(new MouseEvent(type,pos))
       }
       let card = el.parentElement
-      while (card && card !== document.body && !find(moreRe,card) && !find(downloadRe,card) && !card.querySelector('a[download][href]')) card=card.parentElement
+      const tile=el.closest('flow-image-tile,flow-video-tile,[role=listitem],article')
+      while (card && card !== document.body && !tileMore(card) && !find(downloadRe,card) && !card.querySelector('a[download][href]')) {
+        card=card===tile ? null : card.parentElement
+      }
       if (!card || card===document.body || all(job.video?'video':'img',card).filter(i=>job.video || Math.max(i.naturalWidth,i.naturalHeight)>=256).length!==1) {
-        if (!job.video && s.nativeHover!==url) {
-          s.nativeHover=url
-          s.deadline=Date.now()+15000
-          el.scrollIntoView({block:'nearest'})
-          const box=el.getBoundingClientRect()
-          return 'hover:'+JSON.stringify([box.left+box.width/2,box.top+box.height/2])
-        }
+        const point=hover(el,url)
+        if (point) return point
         continue
       }
       const link = card.querySelector('a[download][href]')
-      const original = link?.href || (job.video ? url : '')
+      const original = s.retryVideo ? '' : link?.href || (job.video ? url : '')
       const preview={width:el.naturalWidth,height:el.naturalHeight}
+      const direct=find(downloadRe,card)
+      if (job.video && !s.retryVideo && !direct) {
+        s.videoURL=url
+        void receive(original,preview,el)
+        return 'downloading'
+      }
       s.seen.add(url)
-      if (/^(https:|blob:)/.test(original)) void receive(original,preview)
-      else {
-        const direct=find(downloadRe,card)
+      s.retryVideo=null
+      if (!job.video && /^(https:|blob:)/.test(original)) void receive(original,preview)
+      else if (direct) {
+        // Both image and video hotbars can download directly. Keep the menu
+        // watcher for legacy cards whose download button opens resolution options.
+        s.menu={preview,previous:new Set(buttons()),opened:true}
+        if (!armDownload(preview,()=>click(direct),false)) return 'media-error'
+      } else {
         s.menu={preview,previous:new Set(buttons()),opened:!!direct}
         s.deadline=Date.now()+12000
-        click(direct || find(moreRe,card))
+        if (!click(direct || tileMore(card))) return 'media-error'
       }
       return 'downloading'
     }
@@ -244,6 +327,30 @@ function flowStep(job, action, arg) {
     s.dismissed=true
     return 'escape-panel'
   }
+  const composer = () => {
+    const summary = settings()
+    let el = editor
+    while (el && el !== document.body) {
+      if (el.matches('flow-prompt-box,.base-prompt-box,.prompt-box-body') || (summary && el.contains(summary))) return el
+      el = el.parentElement
+    }
+    return null
+  }
+  const referenceImages = () => {
+    const usable = el => !el.closest('header,aside,nav,[role=dialog],[contenteditable=true]')
+    const chips = all('img').filter(el => usable(el) && (el.matches('.chip-image') ||
+      !!el.closest('flow-ingredient-bar,flow-ingredient-chip,.ingredient-bar-container,.chip-image-wrapper')))
+    if (chips.length) return chips
+    const box = composer()
+    return all('img').filter(el => usable(el) &&
+      ((box && box.contains(el)) || el.getBoundingClientRect().top > innerHeight * .48))
+  }
+  // Material icon ligatures are text nodes in innerText but not visible labels.
+  const plainText = e => {
+    const copy = e.cloneNode(true)
+    for (const icon of copy.querySelectorAll('mat-icon,.material-icons,.material-symbols-outlined,.material-symbols-rounded,.google-symbols,[aria-hidden=true]')) icon.remove()
+    return [...new Set([copy.textContent,e.getAttribute('aria-label'),e.title].filter(Boolean))].join(' ').replace(/\s+/g,' ').trim()
+  }
   if (action === 'configure') {
     const mode = job.video ? /(?:^|\s)(视频|Video)(?:\s|$)/i : /(?:^|\s)(图片|Image)(?:\s|$)/i
     const items = [mode]
@@ -271,14 +378,23 @@ function flowStep(job, action, arg) {
       const slider = all('input[type=range],[role=slider]').at(-1)
       if (!slider) return 'wait'
       const native=slider instanceof HTMLInputElement
-      const n=Number(native?slider.value:slider.getAttribute('aria-valuenow'))
-      if (n !== job.duration) {
+      const current=Number(native?slider.value:slider.getAttribute('aria-valuenow'))
+      const min=Number(native?slider.min:slider.getAttribute('aria-valuemin'))
+      const max=Number(native?slider.max:slider.getAttribute('aria-valuemax'))
+      const label=slider.closest('flow-duration-slider,.duration-slider-section')?.querySelector('.duration-slider-value')?.textContent || ''
+      const shown=Number(label.match(/\d+/)?.[0])
+      // Flow's native range is 0-based (0 = 3 s); the backend job carries seconds.
+      const offset=Number.isFinite(shown) && shown>0 ? shown-current : (min===0 && max===12 ? 3 : 0)
+      const target=job.duration-offset
+      if (!Number.isFinite(target) || target<min || target>max) return 'mismatch'
+      if (current !== target) {
         if (native) {
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,String(job.duration))
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,String(target))
           for (const type of ['input','change']) slider.dispatchEvent(new Event(type,{bubbles:true}))
-        } else slider.dispatchEvent(new KeyboardEvent('keydown',{key:n<job.duration?'ArrowRight':'ArrowLeft',bubbles:true}))
+        } else slider.dispatchEvent(new KeyboardEvent('keydown',{key:current<target?'ArrowRight':'ArrowLeft',bubbles:true}))
         return 'wait'
       }
+      if (Number.isFinite(shown) && shown>0 && shown!==job.duration) return 'mismatch'
     } else if (part==='model' || part==='ratio') {
       const re=part==='model'? /Nano Banana|Omni |Veo |Imagen /i : /\b\d{1,2}:\d{1,2}\b/
       const value=part==='model'?job.model:job.ratio
@@ -305,7 +421,7 @@ function flowStep(job, action, arg) {
   if (action === 'upload') {
     const file=s.files[s.uploaded]
     if (!file) return s.uploaded===job.refs?'ok':'changed'
-    const thumbnails=()=>all('img').filter(el=>!el.closest('header,aside,nav,[role=dialog]') && el.getBoundingClientRect().top>innerHeight*.48).map(src).filter(Boolean)
+    const thumbnails=()=>referenceImages().map(src).filter(Boolean)
     if (s.uploading) {
       if (all('[role=progressbar],[aria-busy=true]').length) return 'wait'
       const modal=all('[role=dialog],[role=listbox]').at(-1)
@@ -352,18 +468,26 @@ function flowStep(job, action, arg) {
     if (draft()) return 'draft'
     editor.focus()
     if (!document.execCommand('insertText',false,arg)) return 'editor'
-    s.prompt=arg.trim()
+    // Contenteditable editors normalize blank lines and whitespace when the
+    // prompt is inserted. Compare and send the text that actually landed.
+    const inserted=draft()
+    if (!inserted) return 'editor'
+    s.prompt=inserted
     return 'ok'
   }
   if (action === 'submit') {
-    if (!s.prompt || draft() !== s.prompt || s.uploaded!==job.refs) return 'editor'
+    if (!s.prompt || !samePrompt(draft(), s.prompt) || s.uploaded!==job.refs) return 'editor'
     if (panelOpen()) return dismissPanel()
+    const modalOpen=()=>all('dialog[open],[aria-modal=true],[role=alertdialog],dialog:modal').some(el=>!el.contains(editor))
+    if (modalOpen()) return 'modal-send'
     const summary=settings()
     if (summary) {
-      const label=text(summary)
+      const label=plainText(summary)
       const count=label.match(/[×x]\s*([1-4])\b/i)
       const ratio=label.match(/\b\d{1,2}:\d{1,2}\b/)
+      const seconds=job.video && label.match(/(\d+)\s*(?:秒|s\b)/i)
       if ((count && Number(count[1])!==job.count) || (ratio && ratio[0]!==job.ratio) ||
+        (seconds && Number(seconds[1])!==job.duration) ||
         (!job.video && /Nano Banana/i.test(label) && !label.includes(job.model))) return 'mismatch'
     }
     // Bind the action to the composer, never to a gallery card or global navigation.
@@ -393,26 +517,47 @@ function flowStep(job, action, arg) {
     if (targets.length!==1) return 'multiple-send'
     const start=targets[0]
     if (!enabled(start)) return 'disabled-send'
-    if (job.refs && all('img').filter(el=>!el.closest('header,aside,nav,[role=dialog]') && el.getBoundingClientRect().top>innerHeight*.48).length<job.refs) return 'mismatch'
+    if (job.refs && referenceImages().length<job.refs) return 'mismatch'
     const rect=start.getBoundingClientRect()
     const x=rect.left+rect.width/2, y=rect.top+rect.height/2
     if (x<0 || y<0 || x>=innerWidth || y>=innerHeight) {
       start.scrollIntoView({block:'nearest',inline:'nearest'})
       return 'outside-send'
     }
-    const point=[[0,0],[-.28,0],[.28,0],[0,-.28],[0,.28],[-.24,-.24],[.24,.24]]
+    const point=[[0,0],[-.28,0],[.28,0],[0,-.28],[0,.28],[-.24,-.24],[.24,.24],[-.24,.24],[.24,-.24],
+      [-.41,0],[.41,0],[0,-.41],[0,.41]]
       .map(([dx,dy])=>[x+dx*rect.width,y+dy*rect.height])
       .find(([px,py])=>start.contains(document.elementFromPoint(px,py)))
     if (!point) {
       const hit=document.elementFromPoint(x,y)
-      if (!hit || root===document.body || !root.contains(hit) ||
-          hit.closest('button,[role=button],a,input,[role=dialog],[role=menu]') ||
-          all('dialog[open],[aria-modal=true],[role=alertdialog]').length) return 'covered-send'
-      // Keyboard activation only when the composer itself owns the hit area.
+      if (!hit) return 'outside-send'
+      // Suggestions and tooltips can be rendered in a portal after filling the prompt.
+      // Dismiss once, then let the next poll revalidate the entire composer.
+      if (hit.closest('[role=menu],[role=listbox],[role=tooltip]')) {
+        if (s.dismissedOverlay) return 'covered-send'
+        s.dismissedOverlay=true
+        return 'escape-panel'
+      }
+      if (hit.closest('button,[role=button],a,input,textarea,[contenteditable=true],[role=dialog],[tabindex],[onclick]')) return 'covered-send'
+      if (root===document.body || !root.contains(hit)) {
+        // A transparent decoration can live outside the toolbar. Require the
+        // actual send button directly underneath it, never a full-page backdrop.
+        const layer=hit.getBoundingClientRect()
+        const style=getComputedStyle(hit)
+        if (!summary || !hit.matches('div:empty,span:empty') ||
+            layer.height>Math.max(96,rect.height*2) ||
+            style.backgroundColor!=='rgba(0, 0, 0, 0)' || style.backgroundImage!=='none' ||
+            !start.contains(document.elementsFromPoint(x,y)[1])) return 'covered-send'
+      }
       start.focus({preventScroll:true})
-      if (document.activeElement!==start || !enabled(start) || draft()!==s.prompt) return 'covered-send'
+      if (modalOpen()) return 'modal-send'
+      if (!start.isConnected || !visible(start) || !isSend(start)) return 'no-send'
+      if (!samePrompt(draft(),s.prompt)) return 'editor'
+      if (!enabled(start)) return 'disabled-send'
+      if (document.activeElement!==start) return 'focus-send'
     }
     s.seen=new Set(media().map(src))
+    if (job.video) s.posters=new Set(all('video,img').map(el=>el.poster || src(el) || el))
     s.oldProgress=new Set(all('[role=progressbar]'))
     s.oldStatus=statuses
     s.sent=true

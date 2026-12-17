@@ -61,7 +61,8 @@ export function DoubaoControls({kind, prompt, pending, value, onSelect}: {kind: 
         body: [model.name, size, video && seconds + 's', prompt && !pending && '提示词已复制，请粘贴后确认生成'].filter(Boolean).join(' · '),
         tone: ok ? 'success' : 'error'})
     } catch (error) {
-      setMessage(String(error))
+      if (button.isConnected) setMessage(String(error))
+      pushToast({title:'豆包参数未设置完成',body:String(error),tone:'error'})
     } finally { setBusy(false) }
   }
 

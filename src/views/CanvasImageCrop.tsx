@@ -320,19 +320,25 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     setRegion(current => changeBox(current, [direction[0] * step, direction[1] * step], handle, fixedRatio, minimum))
   }
 
+  function copyPreview() {
+    if (!url) return
+    void action.run(async () => { await copyCanvasImage(url); setCopied(true) })
+  }
+
+  function savePreview() {
+    void action.run(async () => { await api.saveCanvasFiles([path]) })
+  }
+
   const previewTools = <div className="canvas-image-preview-actions" role="group" aria-label="原图操作">
     <button type="button" disabled={!url || failed || action.busy} title="在内置 PS 修图中打开图片" onClick={() => {
       cancel()
       useWorkbench.setState({ requestedRetouchImage: path })
       useWorkbench.getState().setTab('ps')
     }}>PS 编辑</button>
-    <button type="button" disabled={!url || failed || action.busy} aria-label="复制图片" onClick={() => {
-      if (!url) return
-      void action.run(async () => { await copyCanvasImage(url); setCopied(true) })
-    }}><IconImageTool tool="copy" size={13} /><span role="status">{copied ? '已复制' : '复制图片'}</span></button>
-    <button type="button" disabled={!url || failed || action.busy} onClick={() => {
-      void action.run(async () => { await api.saveCanvasFiles([path]) })
-    }}><IconImageTool tool="download" size={13} />下载</button>
+    <button type="button" disabled={!url || failed || action.busy} aria-label="复制图片" onClick={copyPreview}>
+      <IconImageTool tool="copy" size={13} /><span role="status">{copied ? '已复制' : '复制图片'}</span></button>
+    <button type="button" disabled={!url || failed || action.busy} onClick={savePreview}>
+      <IconImageTool tool="download" size={13} />下载</button>
     {galleryPaths && galleryPaths.length > 1 && <button type="button" disabled={action.busy}
       onClick={() => void action.run(async () => { await api.saveCanvasFiles(galleryPaths) })}>
       <IconImageTool tool="download" size={13} />下载全部

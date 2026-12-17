@@ -13,6 +13,6 @@ async function pngBlob(url: string) {
   })
 }
 
-export function copyCanvasImage(url: string) {
-  return navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(url) })])
+export function copyCanvasImage(url: string | Promise<string>) {
+  return navigator.clipboard.write([new ClipboardItem({ 'image/png': Promise.resolve(url).then(pngBlob) })])
 }

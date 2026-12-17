@@ -1,5 +1,4 @@
 use super::*;
-use reqwest::blocking::Client;
 use std::fs;
 
 const DREAMINA: &str =
@@ -103,7 +102,7 @@ fn source(kind: Transport, backend: Backend) -> Result<String, String> {
 }
 
 fn fetch(url: &str, seconds: u64, limit: u64) -> Result<Vec<u8>, String> {
-    let response = Client::builder()
+    let response = crate::network::blocking()
         .https_only(true)
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(seconds))

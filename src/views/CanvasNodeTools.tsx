@@ -154,7 +154,7 @@ export const NodeImage = memo(function NodeImage({ path, label, canDrag, onLoad,
       preview?.width ?? event.currentTarget.naturalWidth,
       preview?.height ?? event.currentTarget.naturalHeight,
     ) : undefined}
-    data-canvas-image={canDrag ? path : undefined} /> : path ? <span title={path}>{fileName(path)}</span> : null
+    data-original-image={path} data-canvas-image={canDrag ? path : undefined} /> : path ? <span title={path}>{fileName(path)}</span> : null
 })
 
 export function NodeMedia({ path, inline = false, play = false, videoSize }: {

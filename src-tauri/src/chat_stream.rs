@@ -2,7 +2,6 @@ use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
 use crate::chat_sessions::ChatUsage;
@@ -267,7 +266,7 @@ pub fn stream_completion_with_options(
             obj.insert("max_tokens".into(), json!(max_t));
         }
     }
-    let client = Client::builder()
+    let client = crate::network::blocking()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(600))
         .build()

@@ -98,7 +98,13 @@ pub async fn doubao_controls(
                 continue;
             }
             let mut ready = false;
-            for _ in 0..if step == "mode" { 20 } else { 5 } {
+            let attempts = match step {
+                "mode" => 40, // Allow initial WebView navigation and hydration.
+                "duration" => 13, // Up to eleven slider steps, then verify.
+                "models" => 18,
+                _ => 5,
+            };
+            for _ in 0..attempts {
                 if evaluate(step).await? == true {
                     ready = true;
                     break;
@@ -106,7 +112,14 @@ pub async fn doubao_controls(
                 let _ = delay().await;
             }
             if !ready {
-                return Ok(serde_json::Value::Bool(false));
+                let field = match step {
+                    "mode" => "生成模式",
+                    "models" | "choose" => "模型",
+                    "sizes" | "ratio" => "画面比例",
+                    "duration" => "视频时长",
+                    _ => "最终参数",
+                };
+                return Err(AppError::Invalid(format!("豆包未能确认{field}，请在网页核对后生成")));
             }
             let _ = delay().await;
         }

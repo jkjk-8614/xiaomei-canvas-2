@@ -31,7 +31,7 @@ fn load_model(cache: &Path) -> AppResult<Vec<u8>> {
             }
         }
     }
-    let response = reqwest::blocking::Client::builder()
+    let response = crate::network::blocking()
         .timeout(Duration::from_secs(90))
         .user_agent("xiaomei-canvas")
         .build()

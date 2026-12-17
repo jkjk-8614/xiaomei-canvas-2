@@ -238,6 +238,18 @@ export type CanvasLongSliceInput = {
   format: 'png' | 'jpeg'
   slices: { number: number; top: number; bottom: number }[]
 }
+export type StoryboardExportFormat = 'zip' | 'long_image' | 'pdf'
+export interface StoryboardExportItem {
+  title: string
+  path: string
+}
+export interface StoryboardExportInput {
+  format: StoryboardExportFormat
+  title: string
+  items: StoryboardExportItem[]
+  scriptMarkdown?: string
+  gridPreviewPath?: string
+}
 export type CanvasImageEdit =
   | { operation: 'color'; source: string; reference: string; strength: number; preserve_light: boolean }
   | { operation: 'fusion'; source: string; patch: string; region: CanvasRegion; feather: number }
@@ -421,6 +433,9 @@ export const api = {
   downloadCanvasLongSlices: (input: CanvasLongSliceInput, archive: boolean) =>
     call<ArrayBuffer>('download_canvas_long_slices', { input, archive }),
   splitCanvasLongImage: (input: CanvasLongSliceInput) => call<string[]>('split_canvas_long_image', { input }),
+  composeStoryboardGrid: (slots: (string | null)[], options?: { columns?: number; rows?: number; gap?: number; longEdge?: number }) =>
+    call<string>('compose_storyboard_grid', { slots, ...options }),
+  exportStoryboard: (input: StoryboardExportInput) => call<string | null>('export_storyboard', { input }),
   prepareCanvasFusion: () => call<string>('prepare_canvas_fusion'),
   cancelCanvasFusion: (jobId: string) => call<boolean>('cancel_canvas_fusion', { jobId }),
   prepareCanvasBackground: () => call<void>('prepare_canvas_background'),

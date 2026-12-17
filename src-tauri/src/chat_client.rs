@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use base64::Engine;
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -350,7 +349,7 @@ pub(crate) fn complete_with_timeout(
             obj.insert("max_tokens".into(), serde_json::json!(max_t));
         }
     }
-    let client = Client::builder()
+    let client = crate::network::blocking()
         .timeout(timeout)
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;

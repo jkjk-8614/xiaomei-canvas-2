@@ -1825,7 +1825,7 @@ pub async fn commerce_export_materials(
                     return Err(AppError::Invalid("当前暂无可下载的公开商品图片".into()));
                 }
 
-                let client = reqwest::blocking::Client::builder()
+                let client = crate::network::blocking()
                     .timeout(Duration::from_secs(12))
                     .redirect(reqwest::redirect::Policy::limited(5))
                     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
@@ -1908,7 +1908,7 @@ pub async fn commerce_export_materials(
                     return Err(AppError::Invalid("当前商品页暂未检测到可下载视频".into()));
                 }
 
-                let client = reqwest::blocking::Client::builder()
+                let client = crate::network::blocking()
                     .timeout(Duration::from_secs(20))
                     .redirect(reqwest::redirect::Policy::limited(5))
                     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
@@ -2084,7 +2084,7 @@ fn download_public_images(
         return Err(AppError::Invalid("当前商品页暂无可下载的公开图片链接".into()));
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::network::blocking()
         .timeout(Duration::from_secs(14))
         .redirect(reqwest::redirect::Policy::limited(5))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
@@ -2311,7 +2311,7 @@ pub async fn commerce_prepare_reference_images(
         std::fs::create_dir_all(&cache_dir)
             .map_err(|err| AppError::State(format!("创建商品图片缓存目录失败：{err}")))?;
 
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::network::blocking()
             .timeout(Duration::from_secs(12))
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
@@ -2563,7 +2563,7 @@ pub async fn commerce_fetch_page_meta(app: AppHandle, url: String) -> AppResult<
         .ok_or_else(|| AppError::Invalid("仅支持提取公网 HTTP/HTTPS 商品网页信息".into()))?;
 
     tauri::async_runtime::spawn_blocking(move || -> AppResult<CommercePageMeta> {
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::network::blocking()
             .timeout(Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")

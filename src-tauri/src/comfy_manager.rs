@@ -138,7 +138,7 @@ fn download_installer_to_dir(
     std::fs::create_dir_all(dest_dir)
         .map_err(|err| format!("无法创建下载目录（{}）：{err}", dest_dir.display()))?;
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::network::blocking()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(1800))
         .redirect(reqwest::redirect::Policy::limited(10))
