@@ -15,6 +15,7 @@ pub enum Transport {
     Http,
     Dreamina,
     Flow,
+    Doubao,
     Codex,
     Antigravity,
 }
@@ -24,6 +25,7 @@ impl Transport {
         match self {
             Self::Http => "http",
             Self::Flow => "flow",
+            Self::Doubao => "doubao",
             Self::Dreamina => "dreamina",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
@@ -76,6 +78,7 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
     let transport = match row.get::<_, String>("transport")?.as_str() {
         "flow" => Transport::Flow,
+        "doubao" => Transport::Doubao,
         "dreamina" => Transport::Dreamina,
         "codex" => Transport::Codex,
         "antigravity" => Transport::Antigravity,
@@ -101,7 +104,7 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
 
 pub fn default_model_kind(transport: Transport, id: &str) -> ModelKind {
     match transport {
-        Transport::Dreamina | Transport::Flow => ModelKind::Image,
+        Transport::Dreamina | Transport::Flow | Transport::Doubao => ModelKind::Image,
         Transport::Codex | Transport::Antigravity => ModelKind::Chat,
         Transport::Http => model_kind(id, &[]),
     }
@@ -140,7 +143,7 @@ fn normalized_models(models: &[String]) -> Vec<String> {
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<Provider>> {
-    let mut stmt = conn.prepare("SELECT * FROM providers ORDER BY created_at, rowid")?;
+    let mut stmt = conn.prepare("SELECT * FROM providers WHERE transport != 'doubao' ORDER BY created_at, rowid")?;
     let rows = stmt.query_map([], row_to_provider)?;
     let mut providers = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     for provider in &mut providers {

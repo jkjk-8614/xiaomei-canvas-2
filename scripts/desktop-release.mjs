@@ -84,7 +84,7 @@ function prepare() {
   const commit = run('git', ['rev-parse', 'HEAD'], root).trim()
   writeJson(join(root, 'src-tauri', 'release-build.json'), { version, displayVersion, tag, buildRevision, commit })
   writeJson(join(root, 'src-tauri', 'release.bundle.json'), {
-    bundle: { resources: [...config.bundle.resources.map(file => file === '../node_modules/playwright-core/' ? 'playwright-core/' : file), 'release-build.json'] },
+    bundle: { resources: [...config.bundle.resources, 'release-build.json'] },
   })
 }
 
@@ -124,10 +124,7 @@ function collect() {
   const unexpected = files.filter((file) => blockedPath.test(file.replaceAll('\\', '/')) || gpuRuntime.test(basename(file)))
   assert(unexpected.length === 0, 'Unexpected installer contents: ' + unexpected.join(', '))
   for (const [suffix, source] of [
-    ['flow.cjs', 'src-tauri/flow.cjs'],
     ['web-extension/manifest.json', 'src-tauri/web-extension/manifest.json'],
-    ['playwright-core/package.json', 'node_modules/playwright-core/package.json'],
-    ['playwright-core/index.js', 'node_modules/playwright-core/index.js'],
   ]) {
     const actual = single(files.filter(file => file.replaceAll('\\', '/').endsWith('/' + suffix)), suffix)
     assert(sha256(actual) === sha256(join(root, source)), 'Incorrect runtime resource: ' + suffix)

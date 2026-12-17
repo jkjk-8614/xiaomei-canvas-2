@@ -24,6 +24,7 @@ export interface PaintInputSize {
 }
 
 export interface PaintParamFields {
+  flowImage?: TaskParams['flowImage']
   size?: string
   smartEdit?: { sourceSize?: PaintInputSize }
   ratioLabel?: string
@@ -216,6 +217,12 @@ export function computePaintDimensions(
   if (smartEdit && resolution === 'auto') return { width: 0, height: 0, size: 'auto' }
 
   const [rw, rh] = parseRatioTuple(ratio, ratioW, ratioH, inputSize)
+  // Avoid clipping the long edge before scaling Flow's extreme ratios.
+  if (resolution === '2K' && (ratio === '8:1' || ratio === '1:8')) {
+    const width = rw * 256
+    const height = rh * 256
+    return { width, height, size: `${width}x${height}` }
+  }
   if (resolution === '8K') {
     const [, , width, height] = closestNanoBanana8KSize(rw / rh)
     return { width, height, size: `${width}x${height}` }
@@ -310,7 +317,7 @@ export function resolvePaintParams(
   const inferred = inferFromLegacySize(fields.size)
 
   let resolution: PaintResolution = fields.paintResolution ?? (fields.smartEdit && fields.size === 'auto' ? 'auto' : inferred.resolution)
-  if (caps.isFlow) resolution = '1K'
+  if (caps.isFlow) resolution = modelName === 'Nano Banana 3' ? fields.flowImage?.resolution ?? '2K' : '1K'
   if (resolution === 'auto' && !caps.supportsAutoResolution) {
     resolution = '1K'
   }

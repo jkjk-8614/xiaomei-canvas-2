@@ -155,6 +155,6 @@ SOFTWARE.
 
 处理方式待定：批准保留（需补充上述许可证全文与版权声明），或替换依赖。
 
-## Google Flow
+## Browser tests (development only)
 
-- [playwright-core 1.66.0](https://github.com/microsoft/playwright) — Microsoft Corporation, Apache-2.0. See the bundled playwright-core/LICENSE, NOTICE and ThirdPartyNotices.txt.
+- [playwright-core 1.66.0](https://github.com/microsoft/playwright) — Microsoft Corporation, Apache-2.0. See node_modules/playwright-core/LICENSE, NOTICE and ThirdPartyNotices.txt.

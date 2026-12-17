@@ -101,7 +101,7 @@ import { AdvancedNodeCard, type BatchPaintDraft, type RenderResultPrompt, type R
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasPromptActions } from './CanvasPromptActions'
 import { CanvasPromptEditor } from './CanvasPromptEditor'
-import { CanvasPaintCount, CanvasPaintModel, CanvasPaintParameters } from './CanvasPaintControls'
+import { CanvasPaintCount, CanvasPaintModel, CanvasPaintParameters, DoubaoParameters } from './CanvasPaintControls'
 import { PaintProgressPanel } from './CanvasPaintProgress'
 import { isPaintBusy, usePaintProgress } from './paintProgressState'
 import { imageTaskFailureReason } from '../imageTaskFailure'
@@ -173,6 +173,13 @@ function pruneUploadEdges(edges: Edge[], id: string, { inputs, outputs }: Return
 }
 
 function buildPaintRequest(data: PaintNodeData, providers: Provider[], prompts: string[], images: string[], referenceSize?: PaintInputSize): TaskInput {
+  if (data.doubaoImage) {
+    const prompt = [...prompts, data.renderBasePrompt, data.extraPrompt].filter(Boolean).join('\n').trim()
+    if (!prompt) throw new Error('请输入豆包提示词或连接提示词节点')
+    const referencePaths = paintReferenceImages(data, images)
+    return { providerId:'doubao', model:data.doubaoImage.model, prompt, referencePaths,
+      kind:referencePaths.length ? 'image2image' : 'text2image', params:{size:data.doubaoImage.ratio,n:1} }
+  }
   const provider = providers.find(item => item.id === data.providerId) ?? providers[0]
   if (!provider) throw new Error('请先在 API 设置中添加生图平台')
   const prompt = [...prompts, data.renderBasePrompt, data.extraPrompt?.trim()].filter(Boolean).join('\n')
@@ -226,7 +233,9 @@ function buildPaintRequest(data: PaintNodeData, providers: Provider[], prompts: 
     model,
     prompt,
     referencePaths,
-    params: { size: size || '1024x1024', n: caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1, ...(quality ? { quality } : {}), ...(outputFormat ? { outputFormat } : {}) },
+    params: { size: size || '1024x1024', n: caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1,
+      ...(caps.isFlow && model === 'Nano Banana 3' ? {flowImage: data.flowImage ?? {resolution:'2K',thinking:'medium'}} : {}),
+      ...(quality ? { quality } : {}), ...(outputFormat ? { outputFormat } : {}) },
   }
 }
 
@@ -296,6 +305,8 @@ function samePaintRequest(input: TaskInput, task: Task) {
     && (input.params?.n ?? 1) === (task.params.n ?? 1)
     && (input.params?.quality ?? 'auto') === (task.params.quality ?? 'auto')
     && input.params?.outputFormat === task.params.outputFormat
+    && input.params?.flowImage?.resolution === task.params.flowImage?.resolution
+    && input.params?.flowImage?.thinking === task.params.flowImage?.thinking
     && sameExpansion(input.params?.canvasExpansion, task.params.canvasExpansion)
     && sameSmartEdit(input.params?.canvasSmartEdit, task.params.canvasSmartEdit)
     && JSON.stringify(input.referencePaths ?? []) === JSON.stringify(task.referencePaths)
@@ -1373,6 +1384,8 @@ export interface PaintNodeData extends Record<string, unknown> {
   size: string
   ratioLabel?: string
   paintResolution?: PaintResolution
+  flowImage?: TaskParams['flowImage']
+  doubaoImage?: {model: string; ratio: string}
   paintRatio?: PaintRatioKey
   paintCustomWidth?: number
   paintCustomHeight?: number
@@ -3008,8 +3021,12 @@ function PaintNodeFloatingOverlays({
         <div className="composer-bottom-bar">
           <div className="row composer-controls">
             <CanvasPaintModel providers={providers} activeProvider={activeProvider} model={modelName}
-              onSelect={(providerId, model) => data.onChange?.(id, { providerId, model })} />
-            <CanvasPaintParameters
+              doubao={data.smartEdit || data.canvasExpansion ? undefined : { prompt: [data.upstreamText, promptText].filter(Boolean).join('\n').trim(), pending: pendingUpstream,
+                value:data.doubaoImage, onSelect:doubaoImage=>data.onChange?.(id,{doubaoImage}) }}
+              onSelect={(providerId, model) => data.onChange?.(id, { providerId, model, doubaoImage:undefined })} />
+            {data.doubaoImage ? <DoubaoParameters value={data.doubaoImage}
+              prompt={[data.upstreamText, promptText].filter(Boolean).join('\n').trim()} pending={pendingUpstream}
+              onSelect={doubaoImage=>data.onChange?.(id,{doubaoImage})}/> : <><CanvasPaintParameters
               fields={data}
               activeProvider={activeProvider}
               modelName={modelName}
@@ -3022,7 +3039,7 @@ function PaintNodeFloatingOverlays({
               count={data.n ?? 1}
               max={activeProvider?.transport === 'flow' ? 4 : 8}
               onChange={n => data.onChange?.(id, { n })}
-            />
+            /></>}
           </div>
 
           <div className="row composer-actions">
@@ -3048,8 +3065,8 @@ function PaintNodeFloatingOverlays({
             <CanvasPromptActions mode="optimize" prompt={promptText} upstream={data.upstreamText}
               templates={prompts} onUse={extraPrompt => data.onChange?.(id, { extraPrompt })} />
             <button type="button" className="composer-go-btn"
-              aria-label="运行（Ctrl/Cmd + Enter）"
-              title="运行（Ctrl/Cmd + Enter）"
+              aria-label={data.doubaoImage ? '使用豆包生成' : '运行（Ctrl/Cmd + Enter）'}
+              title={data.doubaoImage ? '使用豆包生成并回传原图' : '运行（Ctrl/Cmd + Enter）'}
               disabled={busy} onClick={() => data.onRun?.(id)}>
               <IconImageTool tool="generate" size={18} />
             </button>

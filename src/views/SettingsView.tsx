@@ -3,7 +3,7 @@ import { api } from '../api'
 import { IconTrash } from '../components/NavIcons'
 import { WebProviders } from './WebProviders'
 import { useWorkbench } from '../store'
-import type { CliUpdate, CliStatus, CliTransport, FlowBrowser, FlowBrowserSelection, DiscoveredModel, Provider, ProviderInput } from '../types'
+import type { CliUpdate, CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
 type PresetKey = '6789api'
@@ -231,7 +231,7 @@ export function SettingsView() {
                 item.transport !== 'http' ? cliMeta[item.transport] : undefined
               const isSelected = active?.id === item.id
               const name = isHttp ? item.name : cliInfo?.shortName ?? item.name
-              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : item.transport === 'flow' ? '本机浏览器' : '本机 CLI'
+              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : item.transport === 'flow' ? '内置窗口' : '本机 CLI'
 
               return (
                 <button
@@ -1424,12 +1424,6 @@ function CliSettings({
   onEnable: () => void
 }) {
   const flow = kind === 'flow'
-  const [selection, setBrowser] = useState<FlowBrowserSelection>()
-  const browser = selection?.resolved
-  const system = selection?.choice === 'system'
-  const [savingBrowser, setSavingBrowser] = useState(false)
-  const [disconnectMessage, setDisconnectMessage] = useState('')
-  const shared = flow && browser !== 'isolated'
   const profile = cliMeta[kind]
   const [status, setStatus] = useState<CliStatus>()
   const [check, setCheck] = useState(0)
@@ -1438,11 +1432,6 @@ function CliSettings({
 
   useEffect(() => {
     let mounted = true
-    if (kind === 'flow') {
-      void api.flowBrowser().then(value => {
-        if (mounted) setBrowser(value)
-      }).catch(err => { if (mounted) setError(String(err)) })
-    }
     void api
       .detectCli(kind)
       .then(
@@ -1467,13 +1456,6 @@ function CliSettings({
     }
   }, [kind, check])
 
-  useEffect(() => {
-    if (!shared || status?.extensionInstalled !== false) return
-    const refresh = () => setCheck(current => current + 1)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [shared, status?.extensionInstalled])
-
   const checking = completeCheck !== check
   const login =
     status?.environment === 'Ubuntu WSL'
@@ -1485,7 +1467,7 @@ function CliSettings({
       <header className="api-panel-heading">
         <div>
           <h2>{profile.name}</h2>
-          <p>{profile.type} · {flow ? '使用所选浏览器中的 Google 账号' : '使用本机 CLI 登录'}</p>
+          <p>{profile.type} · {flow ? '使用小美画布内置窗口' : '使用本机 CLI 登录'}</p>
         </div>
         {!active && (
           <button
@@ -1500,39 +1482,9 @@ function CliSettings({
       </header>
       {kind !== 'flow' && <CliUpdates kind={kind} updates={updates} />}
       <section className="api-cli-status">
-        {flow && (
-          <label className="row">
-            <strong>生图浏览器</strong>
-            <select
-              className="api-button"
-              value={selection?.choice ?? ''}
-              disabled={checking || savingBrowser}
-              onChange={async event => {
-                const choice = event.target.value as FlowBrowser
-                setSavingBrowser(true)
-                try {
-                  setBrowser(await api.flowBrowser(choice))
-                  setCheck(c => c + 1)
-                } catch (err) {
-                  setError(String(err))
-                } finally {
-                  setSavingBrowser(false)
-                }
-              }}
-            >
-              {!selection && <option value="" disabled>选择浏览器</option>}
-              <option value="system">跟随系统默认浏览器</option>
-              <option value="edge">Microsoft Edge（我的浏览器）</option>
-              <option value="chrome">Google Chrome（我的浏览器）</option>
-              <option value="isolated">独立 Chrome 窗口</option>
-            </select>
-          </label>
-        )}
         <div className="row between">
           <strong>
-            {checking ? '正在检测…' : shared && status?.extensionInstalled !== undefined
-              ? status.extensionInstalled ? '已检测到 Playwright 扩展' : '首次生成需添加扩展'
-              : status ? '已安装' : system && !browser ? '仅支持打开网页' : '检测失败'}
+            {checking ? '正在检测…' : status ? (flow ? '内置窗口可用' : '已安装') : '检测失败'}
           </strong>
           <button
             type="button"
@@ -1558,51 +1510,23 @@ function CliSettings({
         )}
         {error && <p role="alert">{error}</p>}
         <div className="row">
-          {shared && browser && status && (
-            <button type="button" className={status.extensionInstalled ? 'api-button' : 'api-button api-button-primary'}
-              disabled={checking || savingBrowser}
-              onClick={() => {
-                setError('')
-                void api.openFlowExtensionStore().catch(err => setError(String(err)))
-              }}>
-              {status.extensionInstalled ? '查看扩展' : '安装扩展'}
-            </button>
-          )}
           <button
             type="button"
             className="api-button"
-            disabled={(!system && !status) || checking || savingBrowser}
+            disabled={!status || checking}
             onClick={() => {
               void api
                 .openCliLogin(kind)
                 .catch((err) => setError(String(err)))
             }}
           >
-            {system ? '用默认浏览器打开 Flow' : shared ? '在浏览器中打开 Flow' : '打开登录窗口'}
+            {flow ? '打开内置窗口' : '打开登录窗口'}
           </button>
-          {shared && browser && status?.extensionInstalled && (
-            <button type="button" className="api-button" disabled={checking || savingBrowser}
-              onClick={() => {
-                setError('')
-                setDisconnectMessage('')
-                void api.disconnectFlow().then(() => setDisconnectMessage('已断开，下次生成时将重新连接。'))
-                  .catch(err => setError(String(err)))
-              }}>断开连接</button>
-          )}
           <a href={profile.docs} target="_blank" rel="noreferrer">
             {flow ? 'Flow 帮助' : '安装与更新说明'} ↗
           </a>
         </div>
-        {system && !browser ? null : shared && browser ? (
-          <>
-            {!status?.extensionInstalled && <p>首次生成图片或视频会自动打开 Playwright Extension 商店页。请在 2 分钟内确认添加，画布会继续当前任务。{browser === 'edge' && 'Edge 可能先提示允许来自其他商店的扩展。'}</p>}
-            <p>请使用已登录 Flow 的浏览器个人资料，只批准自己发起的 Xiaomei Canvas - Google Flow 连接。画布会在任务标签页提交提示词和素材，使用当前账号额度。</p>
-            <p>连续生成会复用连接和任务标签页，每次新建项目。空闲 15 分钟后自动断开。扩展授权可能允许访问整个浏览器，包括其他标签页和登录会话。如需隔离，请选择独立 Chrome 窗口。</p>
-            {disconnectMessage && <p role="status">{disconnectMessage}</p>}
-          </>
-        ) : flow ? (
-          <p>登录 Google 并进入 Flow 后，关闭专用浏览器窗口。添加到平台列表后即可在画布生图。每次任务会新建项目并上传提示词和所选参考图，使用当前账号额度。遇到验证请在浏览器中完成。可用模型以网页为准。</p>
-        ) : <p>终端登录命令 <code>{login}</code></p>}
+        {flow ? <p>画布生成会在内置 Flow 新建项目，上传提示词和参考图，按所选参数生成并回传结果。提交会使用当前账号额度，遇到登录或验证请在内置窗口完成。</p> : <p>终端登录命令 <code>{login}</code></p>}
       </section>
     </div>
   )

@@ -42,6 +42,7 @@ impl Site {
     pub(crate) fn for_transport(transport: crate::providers::Transport) -> Option<Self> {
         match transport {
             crate::providers::Transport::Flow => Some(Self::Flow),
+            crate::providers::Transport::Doubao => Some(Self::Doubao),
             _ => None,
         }
     }
@@ -50,7 +51,7 @@ impl Site {
         use crate::tasks::TaskKind::*;
         match self {
             Self::Flow => &[Text2Image, Image2Image, Video],
-            Self::Doubao => &[],
+            Self::Doubao => &[Text2Image, Image2Image],
         }
     }
 
@@ -58,6 +59,7 @@ impl Site {
     // and collection stay in the adapter. Never retry an ambiguous submission.
     pub(crate) fn execute(
         self,
+        app: &AppHandle,
         task: &crate::tasks::Task,
         output: &Path,
         cancelled: impl Fn() -> bool,
@@ -66,8 +68,9 @@ impl Site {
             return Err("请在网页手动生成并下载".into());
         }
         match self {
-            Self::Flow => crate::google_flow::generate(task, output, cancelled),
-            Self::Doubao => Err("豆包目前仅支持网页手动生成".into()),
+            Self::Flow => crate::google_flow::generate(app, task, output, cancelled),
+            Self::Doubao => flow::run_site(self, app, task, &output.join(&task.id),
+                serde_json::json!({"model":task.model,"ratio":task.params["size"],"count":1,"video":false}), cancelled),
         }
     }
 
@@ -230,7 +233,7 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
     let dev = app.config().build.dev_url.clone();
     let navigation = app.clone();
     let popup = app.clone();
-    let pending = Mutex::new(std::collections::HashMap::<PathBuf, [u8; 32]>::new());
+    let pending = Mutex::new(std::collections::HashMap::<PathBuf, ([u8; 32], Option<flow::Ticket>)>::new());
     let window = WebviewWindowBuilder::new(
         &app,
         label,
@@ -293,7 +296,7 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
                     _ => "part",
                 };
                 *destination = staging.join(format!("{}.{ext}", Uuid::new_v4()));
-                files.insert(destination.clone(), Sha256::digest(url.as_str()).into());
+                files.insert(destination.clone(), (Sha256::digest(url.as_str()).into(), flow::ticket(site, url.as_str())));
                 true
             }
             DownloadEvent::Finished {
@@ -307,7 +310,7 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
                 if !success && path.is_none() {
                     let digest: [u8; 32] = Sha256::digest(url.as_str()).into();
                     if let Ok(mut files) = pending.lock() {
-                        let mut candidates = files.iter().filter(|(_, d)| **d == digest);
+                        let mut candidates = files.iter().filter(|(_, (d, _))| *d == digest);
                         if let Some((p, _)) = candidates.next()
                             && candidates.next().is_none()
                         {
@@ -318,10 +321,9 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
                     notice(app, site, "浏览器下载中断，请重试或使用本地导入");
                     return true;
                 }
-                let Some(path) = path.filter(|p| {
-                    pending
-                        .lock()
-                        .is_ok_and(|mut files| files.remove(p).is_some())
+                let Some((path, ticket)) = path.and_then(|p| {
+                    let (_, ticket) = pending.lock().ok()?.remove(&p)?;
+                    Some((p, ticket))
                 }) else {
                     notice(app, site, "未能确认下载文件，请手动导入");
                     return true;
@@ -329,7 +331,7 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
                 let handle = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     let result = if success {
-                        import(&handle.state::<AppState>(), site, &path).map(|_| ())
+                        import(&handle.state::<AppState>(), site, &path)
                     } else {
                         Err(AppError::State("下载未完成".into()))
                     };
@@ -337,7 +339,10 @@ pub async fn open_web_platform(app: AppHandle, site: Site) -> AppResult<()> {
                         let _ = fs::remove_file(&path);
                     }
                     match result {
-                        Ok(()) => media_saved(&handle, site),
+                        Ok(asset) => {
+                            media_saved(&handle, site);
+                            if let Some(ticket) = ticket { ticket.offer(asset.path); }
+                        }
                         Err(AppError::Invalid(_)) => {
                             let _ = fs::remove_file(&path);
                             notice(&handle, site, "文件不完整、过大或格式不支持")
@@ -626,5 +631,7 @@ pub async fn receive_web_downloads(
         .map_err(|_| AppError::State("接收下载文件中断".into()))?
 }
 
+pub mod doubao;
+pub(crate) mod flow;
 #[cfg(test)]
 mod tests;

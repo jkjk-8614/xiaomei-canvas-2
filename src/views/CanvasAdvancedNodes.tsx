@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type XYPosition } from '@xyflow/react'
 import { api, type CanvasFusionAdjustment, type CanvasFusionBlend, type CanvasFusionOverlap, type CanvasMaskStroke, type CanvasRegion,
   type CanvasTimelineAudioSettings } from '../api'
-import { IconCheck, IconImageTool, IconTrash } from '../components/NavIcons'
+import { IconArrowRight, IconCheck, IconImageTool, IconPlus, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { Provider, Task, TaskInput, TaskParams } from '../types'
@@ -1329,6 +1329,30 @@ function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
   </>
 }
 
+function BatchCompactNumber({ label, value, min, max, step = 1, disabled, onChange }: {
+  label: string; value: number; min: number; max?: number; step?: number; disabled?: boolean; onChange: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  return (
+    <input
+      type="number"
+      className="canvas-batch-compact-num"
+      aria-label={label}
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      value={draft ?? value}
+      onChange={event => {
+        setDraft(event.currentTarget.value)
+        const next = event.currentTarget.valueAsNumber
+        if (Number.isFinite(next) && event.currentTarget.validity.valid) onChange(next)
+      }}
+      onBlur={() => setDraft(undefined)}
+    />
+  )
+}
+
 function BatchImageSlotRow({
   slotKey,
   label,
@@ -1336,6 +1360,7 @@ function BatchImageSlotRow({
   localPaths,
   locked,
   canDragImage,
+  trailing,
   onPickCanvasImages,
   onChangeLocal,
 }: {
@@ -1345,6 +1370,7 @@ function BatchImageSlotRow({
   localPaths: string[]
   locked: boolean
   canDragImage?: boolean
+  trailing?: ReactNode
   onPickCanvasImages?: PickCanvasImages
   onChangeLocal: (paths: string[]) => void
 }) {
@@ -1375,7 +1401,7 @@ function BatchImageSlotRow({
       />
       <div className="canvas-batch-slot-label">
         <strong>{label}</strong>
-        <small>{paths.length} 张</small>
+        <small>{isLinked ? `已连 ${paths.length}` : `${paths.length} 张`}</small>
       </div>
       <div className="canvas-batch-slot-items">
         {paths.map((path, index) => (
@@ -1388,7 +1414,7 @@ function BatchImageSlotRow({
                 aria-label={`移除${label} ${index + 1}`}
                 onClick={() => onChangeLocal(localPaths.filter((_, i) => i !== index))}
               >
-                ×
+                <IconX size={9} />
               </button>
             )}
           </div>
@@ -1398,14 +1424,15 @@ function BatchImageSlotRow({
             type="button"
             className="canvas-batch-add-tile"
             aria-label={`添加${label}`}
+            title={`添加${label}`}
             disabled={locked || action.busy}
             onClick={handleAdd}
           >
-            <span className="canvas-batch-add-tile-plus" aria-hidden="true">+</span>
-            <span>添加</span>
+            <IconPlus size={14} />
           </button>
         )}
       </div>
+      {trailing && <div className="canvas-batch-slot-trailing">{trailing}</div>}
       <NodeError error={action.error} />
     </div>
   )
@@ -1450,6 +1477,11 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const cancelTask = useWorkbench(state => state.cancelTask)
   const chat = canvasChatOptions(providers, data.textModel)
   const action = useNodeAction()
+  const productNameId = useId()
+  const promptId = useId()
+  const visualId = useId()
+  const screenCountId = useId()
+  const giftNoteId = useId()
   const [maskOpen, setMaskOpen] = useState(false)
   const [eraseMask, setEraseMask] = useState(false)
   const [runningBatch, setRunningBatch] = useState(false)
@@ -1917,19 +1949,48 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   )
 
   const batchImage = canvasImageOptions(providers, data.imageModel)
-  const outputSection = (
-    <section className="canvas-batch-section" aria-label="输出">
-      <div className="canvas-batch-section-head">
+  const modelStyleValue = data.modelStyle ?? '自动判断'
+  const stylingValue = data.styling ?? '中等'
+  const colorRhythmValue = data.colorRhythm ?? '错落'
+
+  const outputGroup = (
+    <section className="canvas-batch-group is-output" aria-label="输出">
+      <div className="canvas-batch-group-head">
         <strong>输出</strong>
-        <small>{isSku ? '应用到全部 SKU' : '应用到全部屏'}</small>
+        <div className="canvas-batch-head-actions">
+          <button
+            type="button"
+            className="canvas-batch-ghost-btn"
+            aria-label={`生成顺序：${sequential ? '按顺序生成' : '同时生成'}，点击切换`}
+            title={sequential ? '当前：一张结束后再生成下一张（点击切为并发）' : '当前：多张并发生成（点击切为按顺序）'}
+            disabled={locked}
+            onClick={() => patch({ batchOrder: sequential ? '同时生成' : '按顺序生成' })}
+          >
+            {sequential ? '按顺序' : '并发'}
+          </button>
+          <button
+            type="button"
+            className="canvas-batch-ghost-btn"
+            title="切换到高级循环模式"
+            disabled={locked}
+            onClick={() => patch({ batchLoop: { ...loop, active: true } })}
+          >
+            <IconRefresh size={11} />
+            <span>循环</span>
+          </button>
+        </div>
       </div>
-      <ModelFields
-        label="生图"
-        providers={batchImage.providers}
-        value={batchImage.selection}
-        onChange={imageModel => patch({ imageModel })}
-      />
-      <div className="canvas-batch-grid-3">
+      <div className="canvas-batch-inline-row is-model">
+        <span className="canvas-batch-inline-label">生图模型</span>
+        <ModelFields
+          label="生图"
+          layout="compact"
+          providers={batchImage.providers}
+          value={batchImage.selection}
+          onChange={imageModel => patch({ imageModel })}
+        />
+      </div>
+      <div className="canvas-batch-grid-3 is-output-params">
         {options('画幅比例', BATCH_RATIOS, batchRatioValue, batchRatio => patch({ batchRatio }))}
         {options('清晰度', BATCH_RESOLUTIONS, batchResolutionValue, batchResolution => patch({ batchResolution }))}
         <label>
@@ -1946,486 +2007,461 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         </label>
       </div>
       {customBatchRatio && (
-        <div className="canvas-batch-grid-2">
-          <NumberField label="比例宽" value={data.batchCustomRatioW ?? 1} min={1} max={99} onChange={batchCustomRatioW => patch({ batchCustomRatioW })} />
-          <NumberField label="比例高" value={data.batchCustomRatioH ?? 1} min={1} max={99} onChange={batchCustomRatioH => patch({ batchCustomRatioH })} />
+        <div className="canvas-batch-pair-row">
+          <span className="canvas-batch-inline-label">宽高比</span>
+          <div className="canvas-batch-pair-inputs">
+            <BatchCompactNumber label="比例宽" value={data.batchCustomRatioW ?? 1} min={1} max={99} disabled={locked} onChange={batchCustomRatioW => patch({ batchCustomRatioW })} />
+            <span className="canvas-batch-pair-sep" aria-hidden="true">:</span>
+            <BatchCompactNumber label="比例高" value={data.batchCustomRatioH ?? 1} min={1} max={99} disabled={locked} onChange={batchCustomRatioH => patch({ batchCustomRatioH })} />
+          </div>
         </div>
       )}
       {customBatchRes && (
-        <div className="canvas-batch-grid-2">
-          <NumberField label="宽 (px)" value={data.batchCustomWidth ?? 1024} min={256} max={4096} step={64} onChange={batchCustomWidth => patch({ batchCustomWidth })} />
-          <NumberField label="高 (px)" value={data.batchCustomHeight ?? 1024} min={256} max={4096} step={64} onChange={batchCustomHeight => patch({ batchCustomHeight })} />
-        </div>
-      )}
-
-      <details className="canvas-batch-more-box">
-        <summary>
-          <span className="canvas-batch-more-summary-text">
-            <strong>更多设置</strong>
-            <small>生成顺序 · 高级循环模式</small>
-          </span>
-          <span className="canvas-batch-more-chevron" aria-hidden="true">⌄</span>
-        </summary>
-        <div className="canvas-batch-more-body">
-          <div className="canvas-batch-order-segmented">
-            <span>生成顺序</span>
-            <NodeChoices
-              label="生成顺序"
-              values={['同时生成', '按顺序生成']}
-              value={sequential ? '按顺序生成' : '同时生成'}
-              disabled={locked}
-              onChange={batchOrder => patch({ batchOrder })}
-            />
-            <small>{sequential ? '一张结束后，再生成下一张' : '多张一起生成，超过并发上限的任务排队'}</small>
+        <div className="canvas-batch-pair-row">
+          <span className="canvas-batch-inline-label">尺寸 (px)</span>
+          <div className="canvas-batch-pair-inputs">
+            <BatchCompactNumber label="宽 (px)" value={data.batchCustomWidth ?? 1024} min={256} max={4096} step={64} disabled={locked} onChange={batchCustomWidth => patch({ batchCustomWidth })} />
+            <span className="canvas-batch-pair-sep" aria-hidden="true">×</span>
+            <BatchCompactNumber label="高 (px)" value={data.batchCustomHeight ?? 1024} min={256} max={4096} step={64} disabled={locked} onChange={batchCustomHeight => patch({ batchCustomHeight })} />
           </div>
-          <button
-            type="button"
-            className="canvas-batch-loop-entry"
-            disabled={locked}
-            onClick={() => patch({ batchLoop: { ...loop, active: true } })}
-          >
-            <IconImageTool tool="settings" size={13} />
-            <span>高级循环模式</span>
-          </button>
-        </div>
-      </details>
-
-      {missingInputs && !pendingUpstream && (
-        <div className="canvas-batch-warn-bar" role="status">
-          <IconImageTool tool="info" size={13} />
-          <span>请先接入图片：把图片节点拖到左侧圆点。</span>
         </div>
       )}
-
-      <div className="canvas-batch-summary-line">
-        <span>
-          {isSku ? `${skuItems.length} 款 SKU` : `${screens.length} 屏`} · {sourceCount} 张素材 · {ratioDisplay} · {resDisplay}
-        </span>
-        <button
-          type="button"
-          className="canvas-batch-summary-overview-btn"
-          aria-expanded={showOverview}
-          onClick={() => {
-            if (!showOverview && !isSku && !screens.length) addItem()
-            else patch({ batchOverviewOpen: !showOverview }, false)
-          }}
-        >
-          {showOverview ? '收起总览' : '结果总览 →'}
-        </button>
-      </div>
-
-      <div className="canvas-tool-row">
-        <button
-          type="button"
-          className="canvas-batch-primary-run"
-          disabled={locked || !canGenerate}
-          onClick={() => void action.run(() =>
-            isSku
-              ? generateSkus()
-              : generateScreens(screens.map((_, i) => i)),
-          )}
-        >
-          <IconImageTool tool="play" size={13} />
-          <span role="status">{(!planning && data.upstreamWaitingLabel) || (runningBatch ? '正在生成…' : isSku ? '批量生成 SKU' : '批量生成')}</span>
-          <span className="canvas-batch-run-badge">{activeItems.length}</span>
-        </button>
-        {(runningBatch || !!working.length) && (
-          <button type="button" onClick={stop}>取消剩余任务</button>
-        )}
-      </div>
-      <NodeError error={action.error} />
     </section>
   )
 
   return (
-    <>
-      {isSku ? (
-        <>
-          <section className="canvas-batch-section" aria-label="素材">
-            <div className="canvas-batch-section-head">
-              <strong>素材</strong>
-              <small>产品图自动建 SKU · 赠品图各款共用</small>
-            </div>
-            <BatchImageSlotRow
-              slotKey="image"
-              label="产品图"
-              linkedPaths={linkedProducts}
-              localPaths={localProducts}
-              locked={locked}
-              canDragImage={data.canDragImage}
-              onPickCanvasImages={data.pickCanvasImages}
-              onChangeLocal={next => updateSlotLocal('image', next)}
-            />
-            <BatchImageSlotRow
-              slotKey="image:gift"
-              label="赠品图"
-              linkedPaths={linkedGifts}
-              localPaths={localGifts}
-              locked={locked}
-              canDragImage={data.canDragImage}
-              onPickCanvasImages={data.pickCanvasImages}
-              onChangeLocal={next => updateSlotLocal('image:gift', next)}
-            />
-            <span className="canvas-batch-hint-note">
-              赠品可连接图片组，每款共用，不单独建立 SKU；从图2开始提交，模板另行分析。
-            </span>
-            <div className="canvas-batch-field-wrap">
-              <Handle
-                id="prompt"
-                type="target"
-                position={Position.Left}
-                title="连接提示词或商品资料"
-                className="xm-handle canvas-batch-inline-port is-prompt-port"
+    <div className="canvas-batch-body">
+      <div className="canvas-batch-columns">
+        {isSku ? (
+          <>
+            <div className="canvas-batch-col canvas-batch-col-left" aria-label="输入素材与文案">
+              <div className="canvas-batch-group-head">
+                <strong>输入素材与文案</strong>
+                <small>产品图自动建款</small>
+              </div>
+              <BatchImageSlotRow
+                slotKey="image"
+                label="产品图"
+                linkedPaths={linkedProducts}
+                localPaths={localProducts}
+                locked={locked}
+                canDragImage={data.canDragImage}
+                onPickCanvasImages={data.pickCanvasImages}
+                onChangeLocal={next => updateSlotLocal('image', next)}
               />
-              <label>
-                赠品补充说明（可选，各款共用）
-                <textarea
-                  rows={3}
-                  value={data.giftNote ?? ''}
-                  disabled={locked}
-                  placeholder="填写各款共用的赠品资料；上方名称与对应图片一起展示"
-                  onChange={event => patch({ giftNote: event.target.value })}
+              <BatchImageSlotRow
+                slotKey="image:gift"
+                label="赠品图"
+                linkedPaths={linkedGifts}
+                localPaths={localGifts}
+                locked={locked}
+                canDragImage={data.canDragImage}
+                onPickCanvasImages={data.pickCanvasImages}
+                onChangeLocal={next => updateSlotLocal('image:gift', next)}
+              />
+              <div className="canvas-batch-style-slot">
+                <Handle
+                  id="image:style"
+                  type="target"
+                  position={Position.Left}
+                  title="连接风格参考模板图"
+                  className="xm-handle canvas-batch-inline-port is-section-port"
                 />
-              </label>
-            </div>
-            <span className="canvas-batch-hint-note">
-              商品与赠品直接使用原图：透明底素材可融入背景，带底色的素材保留原底色。
-            </span>
-            <div className="canvas-batch-sku-empty-row">
-              {!skuItems.length && (
-                <span>{products.length ? '可从产品图恢复已删除的款式。' : '先添加产品图，SKU 会按图片自动建立。'}</span>
-              )}
-              {missingSkuProducts.length > 0 && (
-                <button
-                  type="button"
-                  className="canvas-batch-sku-add-btn"
-                  disabled={locked || skuItems.length >= 20}
-                  onClick={() => {
-                    const restored = missingSkuProducts.slice(0, 20 - skuItems.length)
-                    patch({
-                      skuItems: addNewSkuProducts(skuItems, restored, undefined, data.productName),
-                      skuExcludedPaths: data.skuExcludedPaths?.filter(path => !restored.includes(path)),
-                      batchOverviewOpen: true,
-                    })
-                  }}
-                >从产品图补齐 SKU</button>
-              )}
-              <button
-                type="button"
-                className="canvas-batch-sku-add-btn"
-                disabled={locked || skuItems.length >= 20}
-                onClick={addItem}
-              >
-                + 添加 SKU
-              </button>
-            </div>
-          </section>
-
-          <section className="canvas-batch-section" aria-label="生成类型与产品名称">
-            <div className="canvas-batch-grid-2">
-              {options('生成类型', BATCH_GENERATION_TYPES, generationType, nextType => patch({ generationType: nextType }))}
-              <label>
-                产品名称
+                <div className="canvas-batch-field-head">
+                  <span className="canvas-batch-field-label">风格参考图</span>
+                  <small>提取背景与配色</small>
+                </div>
+                <div className="canvas-batch-sku-template-row">
+                  <select
+                    aria-label="从已连接图片选择模板"
+                    value={templateCandidate || activeSkuTemplate}
+                    disabled={locked}
+                    onChange={event => setTemplateCandidate(event.target.value)}
+                  >
+                    <option value="">选择模板图</option>
+                    {skuTemplateChoices.map(path => (
+                      <option key={path} value={path}>{fileName(path)}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={locked || !(templateCandidate || skuTemplateChoices[0])}
+                    onClick={() => {
+                      const chosen = templateCandidate || skuTemplateChoices[0]
+                      if (chosen) patch({ skuTemplatePath: chosen })
+                    }}
+                  >
+                    应用
+                  </button>
+                  <button type="button" disabled={locked} onClick={handleUploadSkuTemplate}>
+                    上传
+                  </button>
+                </div>
+                {activeSkuTemplate && (
+                  <div className="canvas-batch-sku-template-preview">
+                    <NodeImage path={activeSkuTemplate} label="SKU 风格参考模板" />
+                    <span title={activeSkuTemplate}>{fileName(activeSkuTemplate)}</span>
+                    <button type="button" disabled={locked} onClick={() => patch({ skuTemplatePath: undefined })}>清除</button>
+                  </div>
+                )}
+              </div>
+              <div className="canvas-batch-inline-row is-divided">
+                <label htmlFor={productNameId} className="canvas-batch-inline-label">产品名称</label>
                 <input
+                  id={productNameId}
                   value={data.productName ?? ''}
                   disabled={locked}
                   placeholder="例如：香薰礼盒"
                   onChange={event => patch({ productName: event.target.value })}
                 />
-              </label>
-            </div>
-          </section>
-
-          <section className="canvas-batch-section" aria-label="风格参考图">
-            <Handle
-              id="image:style"
-              type="target"
-              position={Position.Left}
-              title="连接风格参考模板图"
-              className="xm-handle canvas-batch-inline-port is-section-port"
-            />
-            <div className="canvas-batch-section-head">
-              <strong>风格参考图</strong>
-              <small>提取背景与配色</small>
-            </div>
-            <span className="canvas-batch-hint-note">
-              连接或上传参考图，提取背景、配色和光线；商品、文案与赠品会在首款样板中重新排版。
-            </span>
-            <label>
-              从已连接图片选择模板
-              <select
-                value={templateCandidate || activeSkuTemplate}
-                disabled={locked}
-                onChange={event => setTemplateCandidate(event.target.value)}
-              >
-                <option value="">选择已连接的模板图</option>
-                {skuTemplateChoices.map(path => (
-                  <option key={path} value={path}>{fileName(path)}</option>
-                ))}
-              </select>
-            </label>
-            <div className="canvas-batch-sku-template-btns">
-              <button
-                type="button"
-                disabled={locked || !(templateCandidate || skuTemplateChoices[0])}
-                onClick={() => {
-                  const chosen = templateCandidate || skuTemplateChoices[0]
-                  if (chosen) patch({ skuTemplatePath: chosen })
-                }}
-              >
-                使用选中模板
-              </button>
-              <button type="button" disabled={locked} onClick={handleUploadSkuTemplate}>
-                上传模板
-              </button>
-            </div>
-            {activeSkuTemplate && (
-              <div className="canvas-batch-sku-template-preview">
-                <NodeImage path={activeSkuTemplate} label="SKU 风格参考模板" />
-                <span title={activeSkuTemplate}>{fileName(activeSkuTemplate)}</span>
-                <button type="button" disabled={locked} onClick={() => patch({ skuTemplatePath: undefined })}>清除</button>
               </div>
-            )}
-            <span className="canvas-batch-hint-note">
-              选择喜欢的 SKU 图作为风格参考，再制作适合当前商品的样板。
-            </span>
-          </section>
-
-          <section className="canvas-batch-section" aria-label="AI 分析与文案">
-            <div className="canvas-batch-section-head">
-              <strong>AI 分析与文案</strong>
-              <small>分析产品与模板</small>
+              <div className="canvas-batch-field-wrap is-grow">
+                <Handle
+                  id="prompt"
+                  type="target"
+                  position={Position.Left}
+                  title="连接提示词或商品资料"
+                  className="xm-handle canvas-batch-inline-port is-prompt-port"
+                />
+                <div className="canvas-batch-field-head">
+                  <label htmlFor={giftNoteId} className="canvas-batch-field-label">赠品说明</label>
+                  <small>选填 · 各款共用</small>
+                </div>
+                <textarea
+                  id={giftNoteId}
+                  rows={2}
+                  value={data.giftNote ?? ''}
+                  disabled={locked}
+                  placeholder="填写各款共用的赠品资料，或连入上游文本"
+                  onChange={event => patch({ giftNote: event.target.value })}
+                />
+              </div>
             </div>
-            <ModelFields
-              label="分析"
-              labels={['分析平台', '分析模型']}
-              providers={chat.providers}
-              value={chat.selection}
-              onChange={textModel => patch({ textModel })}
-            />
-            <span className="canvas-batch-hint-note">
-              选择支持图片理解的文本模型，用于资料分析和逐款成图检查，在右侧核对文案；制作样板时会补齐分析。
-            </span>
-            {planButton}
-          </section>
 
-          {outputSection}
-        </>
-      ) : (
-        <>
-          <section className="canvas-batch-section" aria-label="素材">
-            <div className="canvas-batch-section-head">
-              <strong>素材</strong>
-              <small>产品图决定外观 · 参考图只借风格</small>
-            </div>
-            <BatchImageSlotRow
-              slotKey="image"
-              label="产品图"
-              linkedPaths={linkedProducts}
-              localPaths={localProducts}
-              locked={locked}
-              canDragImage={data.canDragImage}
-              onPickCanvasImages={data.pickCanvasImages}
-              onChangeLocal={next => updateSlotLocal('image', next)}
-            />
-            <div className="canvas-batch-protection-row">
-              <NodeDialog
-                title="标记商品区域"
-                button={hasProtection ? '编辑产品保护' : '设置产品保护'}
-                disabled={!product || locked}
-                triggerClassName={hasProtection ? 'has-mask' : undefined}
-                icon={<IconImageTool tool="repair" size={13} />}
-                onOpenChange={setMaskOpen}
-              >
-                {maskOpen && product && (
-                  <div className="canvas-node-tools">
-                    <NodeChoices
-                      label="标记方式"
-                      values={['涂抹商品', '橡皮擦']}
-                      value={eraseMask ? '橡皮擦' : '涂抹商品'}
-                      onChange={value => setEraseMask(value === '橡皮擦')}
-                    />
-                    <CanvasGuardMask
-                      key={product}
-                      path={product}
-                      strokes={strokes}
-                      erase={eraseMask}
-                      onChange={nextStrokes => patch({ guardMask: { source: product, strokes: nextStrokes } })}
+            <div className="canvas-batch-col canvas-batch-col-right">
+              <section className="canvas-batch-group" aria-label="AI 分析与文案">
+                <div className="canvas-batch-group-head">
+                  <strong>SKU 编排与文案</strong>
+                  <small>需支持识图</small>
+                </div>
+                <div className="canvas-batch-sku-actions">
+                  <button
+                    type="button"
+                    className="canvas-batch-sku-add-btn"
+                    disabled={locked || skuItems.length >= 20}
+                    onClick={addItem}
+                  >
+                    <IconPlus size={12} />
+                    <span>添加 SKU</span>
+                  </button>
+                  {missingSkuProducts.length > 0 && (
+                    <button
+                      type="button"
+                      className="canvas-batch-sku-add-btn"
+                      disabled={locked || skuItems.length >= 20}
+                      onClick={() => {
+                        const restored = missingSkuProducts.slice(0, 20 - skuItems.length)
+                        patch({
+                          skuItems: addNewSkuProducts(skuItems, restored, undefined, data.productName),
+                          skuExcludedPaths: data.skuExcludedPaths?.filter(path => !restored.includes(path)),
+                          batchOverviewOpen: true,
+                        })
+                      }}
+                    >从产品图补齐</button>
+                  )}
+                  <small>{skuItems.length ? `已建立 ${skuItems.length} 款` : products.length ? '可从产品图恢复款式' : '添加产品图将自动建款'}</small>
+                </div>
+                <span className="canvas-batch-hint-note">
+                  商品与赠品使用原图直出，透明底可融入背景；模板图用于提取背景、配色与光线，赠品图不单独建 SKU。
+                </span>
+                <div className="canvas-batch-plan-stack">
+                  <div className="canvas-batch-inline-row is-model">
+                    <span className="canvas-batch-inline-label">分析模型</span>
+                    <ModelFields
+                      label="分析"
+                      layout="compact"
+                      labels={['分析平台', '分析模型']}
+                      providers={chat.providers}
+                      value={chat.selection}
+                      onChange={textModel => patch({ textModel })}
                     />
                   </div>
-                )}
-              </NodeDialog>
-              <small>标记商品区域，控制比例与轮廓</small>
-            </div>
-            <BatchImageSlotRow
-              slotKey="image:reference"
-              label="参考图"
-              linkedPaths={linkedReferences}
-              localPaths={localReferences}
-              locked={locked}
-              canDragImage={data.canDragImage}
-              onPickCanvasImages={data.pickCanvasImages}
-              onChangeLocal={next => updateSlotLocal('image:reference', next)}
-            />
-          </section>
-
-          <section className="canvas-batch-section" aria-label="文案">
-            <div className="canvas-batch-section-head">
-              <strong>文案</strong>
-            </div>
-            <label>
-              产品名称
-              <input
-                value={data.productName ?? ''}
-                disabled={locked}
-                placeholder="例如：淋浴门"
-                onChange={event => patch({ productName: event.target.value })}
-              />
-            </label>
-            <div className="canvas-batch-field-wrap">
-              <Handle
-                id="prompt"
-                type="target"
-                position={Position.Left}
-                title="连接提示词或文本节点"
-                className="xm-handle canvas-batch-inline-port is-prompt-port"
-              />
-              <div className="canvas-batch-field-label-row">
-                <span>提示词 / 产品卖点</span>
-                <small>决定每屏画面内容</small>
-              </div>
-              <textarea
-                rows={3}
-                aria-label="提示词 / 产品卖点"
-                value={data.request ?? ''}
-                disabled={locked}
-                placeholder="输入产品卖点、画面要求，或连接已有分屏文案"
-                onChange={event => patch({ request: event.target.value })}
-              />
-            </div>
-            <span className="canvas-batch-sublabel">文本模型</span>
-            <ModelFields
-              label="文本"
-              labels={['平台', '模型']}
-              providers={chat.providers}
-              value={chat.selection}
-              onChange={textModel => patch({ textModel })}
-            />
-            <label>
-              统一视觉要求
-              <textarea
-                rows={3}
-                value={data.visual ?? ''}
-                disabled={locked}
-                placeholder="选填，补充整套图片共同遵守的视觉要求"
-                onChange={event => patch({ visual: event.target.value })}
-              />
-            </label>
-            {planButton}
-            {screens.length > 0 && (
-              <div className="canvas-batch-ready-line">
-                <span>
-                  <IconCheck size={12} />
-                  已准备 {screens.length} 屏提示词，可在右侧总览检查后生图。
-                </span>
-              </div>
-            )}
-          </section>
-
-          <section className="canvas-batch-section" aria-label="画面">
-            <div className="canvas-batch-section-head">
-              <strong>画面</strong>
-              <small>决定整套图的风格与信息量</small>
-            </div>
-            <div className="canvas-batch-grid-2">
-              {options(
-                '生成类型',
-                BATCH_GENERATION_TYPES.includes(generationType) ? BATCH_GENERATION_TYPES : [...BATCH_GENERATION_TYPES, generationType],
-                generationType,
-                nextType => patch({ generationType: nextType }),
-              )}
-              {options(
-                '平台',
-                data.market && !BATCH_MARKETS.includes(data.market) ? [...BATCH_MARKETS, data.market] : BATCH_MARKETS,
-                data.market ?? '亚马逊 · 主图组',
-                market => patch({ market }),
-              )}
-              <div className="canvas-batch-stepper">
-                <span>屏数</span>
-                <div>
-                  <button
-                    type="button"
-                    aria-label="减少一屏"
-                    disabled={locked || (data.screenCount ?? 7) <= 1}
-                    onClick={() => patch({ screenCount: Math.max(1, (data.screenCount ?? 7) - 1) })}
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    aria-label="屏数"
-                    min={1}
-                    max={20}
-                    disabled={locked}
-                    value={data.screenCount ?? 7}
-                    onChange={event => {
-                      const v = event.currentTarget.valueAsNumber
-                      if (Number.isFinite(v) && v >= 1 && v <= 20) patch({ screenCount: Math.round(v) })
-                    }}
-                  />
-                  <button
-                    type="button"
-                    aria-label="增加一屏"
-                    disabled={locked || (data.screenCount ?? 7) >= 20}
-                    onClick={() => patch({ screenCount: Math.min(20, (data.screenCount ?? 7) + 1) })}
-                  >
-                    +
-                  </button>
+                  <div className="canvas-batch-plan-row">
+                    {planButton}
+                  </div>
                 </div>
+              </section>
+              {outputGroup}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="canvas-batch-col canvas-batch-col-left" aria-label="输入素材与文案">
+              <div className="canvas-batch-group-head">
+                <strong>输入素材与文案</strong>
+                <small>左侧圆点可连线</small>
               </div>
-              {options(
-                '图中文字',
-                data.copyMode && !BATCH_COPY_MODES.includes(data.copyMode) ? [...BATCH_COPY_MODES, data.copyMode] : BATCH_COPY_MODES,
-                data.copyMode ?? '每屏可加短标题',
-                copyMode => patch({ copyMode }),
-              )}
-              {options(
-                '语种',
-                data.textLanguage && !BATCH_LANGUAGES.includes(data.textLanguage) ? [...BATCH_LANGUAGES, data.textLanguage] : BATCH_LANGUAGES,
-                data.textLanguage ?? '中文',
-                textLanguage => patch({ textLanguage }),
-              )}
-              {options(
-                '字体风格',
-                data.typography && !BATCH_TYPOGRAPHIES.includes(data.typography) ? [...BATCH_TYPOGRAPHIES, data.typography] : BATCH_TYPOGRAPHIES,
-                data.typography ?? '自动判断（跟首屏）',
-                typography => patch({ typography }),
-              )}
+              <BatchImageSlotRow
+                slotKey="image"
+                label="产品图"
+                linkedPaths={linkedProducts}
+                localPaths={localProducts}
+                locked={locked}
+                canDragImage={data.canDragImage}
+                onPickCanvasImages={data.pickCanvasImages}
+                onChangeLocal={next => updateSlotLocal('image', next)}
+                trailing={
+                  <span
+                    className="canvas-batch-protect-wrap"
+                    title={product ? '产品保护：标记商品区域，控制比例与轮廓' : '先添加产品图后可设置产品保护'}
+                  >
+                    <NodeDialog
+                      title="标记商品区域"
+                      button={hasProtection ? '已保护' : '保护'}
+                      disabled={!product || locked}
+                      triggerClassName={`canvas-batch-protect-btn${hasProtection ? ' has-mask' : ''}`}
+                      icon={<IconImageTool tool="repair" size={12} />}
+                      onOpenChange={setMaskOpen}
+                    >
+                      {maskOpen && product && (
+                        <div className="canvas-node-tools">
+                          <NodeChoices
+                            label="标记方式"
+                            values={['涂抹商品', '橡皮擦']}
+                            value={eraseMask ? '橡皮擦' : '涂抹商品'}
+                            onChange={value => setEraseMask(value === '橡皮擦')}
+                          />
+                          <CanvasGuardMask
+                            key={product}
+                            path={product}
+                            strokes={strokes}
+                            erase={eraseMask}
+                            onChange={nextStrokes => patch({ guardMask: { source: product, strokes: nextStrokes } })}
+                          />
+                        </div>
+                      )}
+                    </NodeDialog>
+                  </span>
+                }
+              />
+              <BatchImageSlotRow
+                slotKey="image:reference"
+                label="参考图"
+                linkedPaths={linkedReferences}
+                localPaths={localReferences}
+                locked={locked}
+                canDragImage={data.canDragImage}
+                onPickCanvasImages={data.pickCanvasImages}
+                onChangeLocal={next => updateSlotLocal('image:reference', next)}
+              />
+              <div className="canvas-batch-inline-row is-divided">
+                <label htmlFor={productNameId} className="canvas-batch-inline-label">产品名称</label>
+                <input
+                  id={productNameId}
+                  value={data.productName ?? ''}
+                  disabled={locked}
+                  placeholder="例如：淋浴门"
+                  onChange={event => patch({ productName: event.target.value })}
+                />
+              </div>
+              <div className="canvas-batch-field-wrap is-grow">
+                <Handle
+                  id="prompt"
+                  type="target"
+                  position={Position.Left}
+                  title="连接提示词或文本节点"
+                  className="xm-handle canvas-batch-inline-port is-prompt-port"
+                />
+                <label htmlFor={promptId} className="canvas-batch-field-label">提示词 / 产品卖点</label>
+                <textarea
+                  id={promptId}
+                  rows={3}
+                  value={data.request ?? ''}
+                  disabled={locked}
+                  placeholder="输入产品卖点、画面要求，或连入已有分屏文案"
+                  onChange={event => patch({ request: event.target.value })}
+                />
+              </div>
+              <div className="canvas-batch-field-wrap">
+                <div className="canvas-batch-field-head">
+                  <label htmlFor={visualId} className="canvas-batch-field-label">统一视觉要求</label>
+                  <small>选填 · 全套生效</small>
+                </div>
+                <textarea
+                  id={visualId}
+                  rows={2}
+                  className="is-visual-textarea"
+                  value={data.visual ?? ''}
+                  disabled={locked}
+                  placeholder="色调、光线、材质或背景风格…"
+                  onChange={event => patch({ visual: event.target.value })}
+                />
+              </div>
             </div>
-            <span className="canvas-batch-hint-note">
-              {generationType === '主图' ? '突出商品及重点卖点。' : '展示场景、卖点、细节和参数。'}
-            </span>
-            <span className="canvas-batch-sublabel">画面细节</span>
-            <div className="canvas-batch-grid-3">
-              {options(
-                '模特设置',
-                data.modelStyle && !BATCH_MODEL_STYLES.includes(data.modelStyle) ? [...BATCH_MODEL_STYLES, data.modelStyle] : BATCH_MODEL_STYLES,
-                data.modelStyle ?? '自动判断',
-                modelStyle => patch({ modelStyle }),
-              )}
-              {options('丰富度', ['精简', '中等', '丰富'], data.styling ?? '中等', styling => patch({ styling }))}
-              {options(
-                '色彩节奏',
-                data.colorRhythm && !BATCH_COLOR_RHYTHMS.includes(data.colorRhythm) ? [...BATCH_COLOR_RHYTHMS, data.colorRhythm] : BATCH_COLOR_RHYTHMS,
-                data.colorRhythm ?? '错落',
-                colorRhythm => patch({ colorRhythm }),
-              )}
-            </div>
-          </section>
 
-          {outputSection}
-        </>
+            <div className="canvas-batch-col canvas-batch-col-right">
+              <section className="canvas-batch-group" aria-label="画面设置与规划">
+                <div className="canvas-batch-group-head">
+                  <strong>画面设置</strong>
+                  <small>{generationType === '主图' ? '突出商品与卖点' : '场景 · 卖点 · 细节'}</small>
+                </div>
+                <div className="canvas-batch-grid-market">
+                  {options(
+                    '电商平台',
+                    data.market && !BATCH_MARKETS.includes(data.market) ? [...BATCH_MARKETS, data.market] : BATCH_MARKETS,
+                    data.market ?? '亚马逊 · 主图组',
+                    market => patch({ market }),
+                  )}
+                  <div className="canvas-batch-stepper">
+                    <label htmlFor={screenCountId}>屏数</label>
+                    <div>
+                      <button
+                        type="button"
+                        aria-label="减少一屏"
+                        disabled={locked || (data.screenCount ?? 7) <= 1}
+                        onClick={() => patch({ screenCount: Math.max(1, (data.screenCount ?? 7) - 1) })}
+                      >
+                        −
+                      </button>
+                      <input
+                        id={screenCountId}
+                        type="number"
+                        min={1}
+                        max={20}
+                        disabled={locked}
+                        value={data.screenCount ?? 7}
+                        onChange={event => {
+                          const v = event.currentTarget.valueAsNumber
+                          if (Number.isFinite(v) && v >= 1 && v <= 20) patch({ screenCount: Math.round(v) })
+                        }}
+                      />
+                      <button
+                        type="button"
+                        aria-label="增加一屏"
+                        disabled={locked || (data.screenCount ?? 7) >= 20}
+                        onClick={() => patch({ screenCount: Math.min(20, (data.screenCount ?? 7) + 1) })}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="canvas-batch-grid-copy">
+                  {options(
+                    '图中文字',
+                    data.copyMode && !BATCH_COPY_MODES.includes(data.copyMode) ? [...BATCH_COPY_MODES, data.copyMode] : BATCH_COPY_MODES,
+                    data.copyMode ?? '每屏可加短标题',
+                    copyMode => patch({ copyMode }),
+                  )}
+                  {options(
+                    '语种',
+                    data.textLanguage && !BATCH_LANGUAGES.includes(data.textLanguage) ? [...BATCH_LANGUAGES, data.textLanguage] : BATCH_LANGUAGES,
+                    data.textLanguage ?? '中文',
+                    textLanguage => patch({ textLanguage }),
+                  )}
+                </div>
+                {options(
+                  '字体风格',
+                  data.typography && !BATCH_TYPOGRAPHIES.includes(data.typography) ? [...BATCH_TYPOGRAPHIES, data.typography] : BATCH_TYPOGRAPHIES,
+                  data.typography ?? '自动判断（跟首屏）',
+                  typography => patch({ typography }),
+                )}
+                <div className="canvas-batch-grid-3">
+                  {options(
+                    '模特设置',
+                    data.modelStyle && !BATCH_MODEL_STYLES.includes(data.modelStyle) ? [...BATCH_MODEL_STYLES, data.modelStyle] : BATCH_MODEL_STYLES,
+                    modelStyleValue,
+                    modelStyle => patch({ modelStyle }),
+                  )}
+                  {options('丰富度', ['精简', '中等', '丰富'], stylingValue, styling => patch({ styling }))}
+                  {options(
+                    '色彩节奏',
+                    data.colorRhythm && !BATCH_COLOR_RHYTHMS.includes(data.colorRhythm) ? [...BATCH_COLOR_RHYTHMS, data.colorRhythm] : BATCH_COLOR_RHYTHMS,
+                    colorRhythmValue,
+                    colorRhythm => patch({ colorRhythm }),
+                  )}
+                </div>
+                <div className="canvas-batch-plan-stack">
+                  <div className="canvas-batch-inline-row is-model">
+                    <span className="canvas-batch-inline-label">文本模型</span>
+                    <ModelFields
+                      label="文本"
+                      layout="compact"
+                      labels={['文本平台', '文本模型']}
+                      providers={chat.providers}
+                      value={chat.selection}
+                      onChange={textModel => patch({ textModel })}
+                    />
+                  </div>
+                  <div className="canvas-batch-plan-row">
+                    {planButton}
+                    {screens.length > 0 && (
+                      <span className="canvas-batch-ready-badge">
+                        <IconCheck size={11} />
+                        <span>已备 {screens.length} 屏</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </section>
+              {outputGroup}
+            </div>
+          </>
+        )}
+      </div>
+
+      {action.error && (
+        <div className="canvas-batch-error-bar">
+          <NodeError error={action.error} />
+        </div>
       )}
+
+      <footer className="canvas-batch-footer-bar">
+        <div className="canvas-batch-footer-left">
+          {missingInputs && !pendingUpstream ? (
+            <div className="canvas-batch-warn-bar" role="status">
+              <IconImageTool tool="info" size={12} />
+              <span>{isSku ? '请先添加或连入产品图' : '请先添加或连入产品图或参考图'}</span>
+            </div>
+          ) : (
+            <span className="canvas-batch-summary-text">
+              {isSku ? `${skuItems.length} 款` : `${screens.length} 屏`} · {ratioDisplay} · {resDisplay}
+              {sourceCount > 0 && ` · ${sourceCount} 图`}
+            </span>
+          )}
+        </div>
+        <div className="canvas-batch-footer-right">
+          <button
+            type="button"
+            className="canvas-batch-summary-overview-btn"
+            aria-expanded={showOverview}
+            onClick={() => {
+              if (!showOverview && !isSku && !screens.length) addItem()
+              else patch({ batchOverviewOpen: !showOverview }, false)
+            }}
+          >
+            <span>{showOverview ? '收起总览' : '结果总览'}</span>
+            {!showOverview && <IconArrowRight size={11} />}
+          </button>
+          <button
+            type="button"
+            className="canvas-batch-primary-run"
+            disabled={locked || !canGenerate}
+            onClick={() => void action.run(() =>
+              isSku
+                ? generateSkus()
+                : generateScreens(screens.map((_, i) => i)),
+            )}
+          >
+            <IconImageTool tool="play" size={12} />
+            <span role="status">{(!planning && data.upstreamWaitingLabel) || (runningBatch ? '正在生成…' : isSku ? '批量生成 SKU' : '批量生成')}</span>
+            <span className="canvas-batch-run-badge">{activeItems.length}</span>
+          </button>
+          {(runningBatch || !!working.length) && (
+            <button type="button" className="canvas-batch-cancel-btn" onClick={stop}>取消剩余</button>
+          )}
+        </div>
+      </footer>
 
       {showOverview && (
         <CanvasBatchOverview
@@ -2451,7 +2487,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
             ? () => patch({ batchRatio: '9:16' }) : undefined}
         />
       )}
-    </>
+    </div>
   )
 }
 
@@ -2563,11 +2599,32 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
 export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string; data: AdvancedData; selected: boolean; dragging?: boolean }) {
   const updateNodeInternals = useUpdateNodeInternals()
   const tasks = useWorkbench(state => state.tasks)
+  const cardRef = useRef<HTMLDivElement>(null)
   const batchAdvanced = data.kind === 'batch_gen' && Boolean(data.batchLoop?.active)
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
   useEffect(() => {
     if (data.kind === 'batch_gen') updateNodeInternals(id)
   }, [id, data.kind, batchAdvanced, batchIsSku, updateNodeInternals])
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el || data.kind !== 'batch_gen' || batchAdvanced || typeof ResizeObserver === 'undefined') return
+    let lastSize = ''
+    let raf = 0
+    const observer = new ResizeObserver(entries => {
+      const box = entries[0]?.contentRect
+      if (!box) return
+      const nextSize = `${Math.round(box.width)}x${Math.round(box.height)}`
+      if (nextSize === lastSize) return
+      lastSize = nextSize
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => updateNodeInternals(id))
+    })
+    observer.observe(el)
+    return () => {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+    }
+  }, [id, data.kind, batchAdvanced, updateNodeInternals])
   if (data.kind === 'video') return <CanvasVideoNode id={id} data={data} selected={selected} dragging={dragging} />
   if (data.kind === 'reverse_prompt') {
     return <CanvasReversePromptNode id={id} data={data as unknown as ReversePromptNodeData} selected={selected} />
@@ -2597,12 +2654,17 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     const t = entry.taskId ? tasks.find(item => item.id === entry.taskId) : undefined
     return t && (t.status === 'queued' || t.status === 'running')
   })
+  const batchRawType = batch ? String(data.generationType ?? '详情页') : '详情页'
+  const batchGenerationType = batchRawType === 'SKU' ? '批量 SKU' : batchRawType
+  const batchGenerationChoices = BATCH_GENERATION_TYPES.includes(batchGenerationType)
+    ? BATCH_GENERATION_TYPES
+    : [...BATCH_GENERATION_TYPES, batchGenerationType]
   const batchHasDone = batch && batchEntries.some(entry => {
     const t = entry.taskId ? tasks.find(item => item.id === entry.taskId) : undefined
     return Boolean(t?.resultPaths.length)
   })
   const minimum = canvasNodeMinimumSize(data.kind)
-  return <div className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
+  return <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
     <ArchivedConnectionPorts data={data} />
@@ -2636,12 +2698,22 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         : clone ? <span className="canvas-clone-heading"><IconImageTool tool="copy" size={17} />{data.title}</span>
         : expert ? <div className="canvas-expert-heading"><span><IconImageTool tool="flow" size={19} /></span>
           <div><strong>{data.expertName?.trim() || data.title}</strong><small>{data.experts?.length ?? 0} 位专家 · {data.expertReview ? '待审阅' : data.outputText ? '已完成' : '未运行'}</small></div>
-        </div> : batch ? <div className="canvas-batch-heading"><span><IconImageTool tool="copy" size={15} /></span>
+        </div> : batch ? <div className="canvas-batch-heading"><span><IconImageTool tool="copy" size={14} /></span>
           <div><strong>{data.title === '批量生成' ? '批量生图' : data.title}</strong>
             <small>{batchIsSku ? `${data.skuItems?.length ?? 0} 款 SKU` : `${data.screens?.length ?? 0} 屏`} · {batchSourceCount} 张素材</small></div>
         </div> : <span>{repairMode ? '细节修复' : data.title}</span>}
       {batch && !batchAdvanced ? (
-        <div className="canvas-batch-header-right">
+        <>
+          <div className="canvas-batch-mode-bar nodrag nopan">
+            <NodeChoices
+              label="生成类型"
+              values={batchGenerationChoices}
+              value={batchGenerationType}
+              disabled={batchWorking}
+              onChange={nextType => patch({ generationType: nextType })}
+            />
+          </div>
+          <div className="canvas-batch-header-right">
           <button
             type="button"
             aria-label={`删除${data.title}节点`}
@@ -2655,6 +2727,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
             {batchWorking ? '处理中' : batchHasDone ? '已生成' : '待生成'}
           </span>
         </div>
+        </>
       ) : !batchAdvanced && <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`} className="node-close nodrag"
         onClick={() => data.onDelete?.(id)}>{clone || render || color || data.kind === 'multi_table' || data.kind === 'video_timeline'
           || data.kind === 'product_retouch' || data.kind === 'product_guard' || expert || fusion

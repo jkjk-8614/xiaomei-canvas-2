@@ -225,7 +225,7 @@ fn spawn_image_worker(
         let outcome = match (provider, web_site) {
             (Err(err), _) => Err(err.to_string()),
             (Ok(_), Some(site)) => site.execute(
-                &task, &out_dir,
+                &app, &task, &out_dir,
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
@@ -590,7 +590,10 @@ pub async fn detect_cli(transport: Transport) -> AppResult<local_cli::CliStatus>
 }
 
 #[tauri::command]
-pub async fn open_cli_login(transport: Transport) -> AppResult<()> {
+pub async fn open_cli_login(app: tauri::AppHandle, transport: Transport) -> AppResult<()> {
+    if transport == Transport::Flow {
+        return crate::web_provider::open_web_platform(app, crate::web_provider::Site::Flow).await;
+    }
     tauri::async_runtime::spawn_blocking(move || local_cli::open_login(transport).map_err(AppError::Invalid))
         .await.map_err(|err| AppError::State(err.to_string()))?
 }

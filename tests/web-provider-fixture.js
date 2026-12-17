@@ -5,4 +5,6 @@ import {api} from '../src/api.ts'
 import '../src/theme.css'
 import '../src/App.css'
 import '../src/index.css'
-window.fixture={api,react,dom,SettingsView}
+import {DoubaoControls} from '../src/views/DoubaoControls.tsx'
+import {CanvasPaintModel,CanvasPaintParameters} from '../src/views/CanvasPaintControls.tsx'
+window.fixture={api,react,dom,SettingsView,CanvasPaintModel,CanvasPaintParameters,DoubaoControls}

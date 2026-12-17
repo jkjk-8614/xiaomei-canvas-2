@@ -19,6 +19,7 @@ pub const PLACEHOLDER_MODEL: &str = "默认模型";
 
 pub fn profile(transport: Transport) -> (&'static str, &'static [&'static str]) {
     match transport {
+        Transport::Doubao => ("豆包", &["Seedream 5.5", "Seedream 5.0 Pro", "Seedream 5.0 Flash", "Seedream 4.5", "Seedream 4.0"]),
         Transport::Flow => ("Google Flow", &["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite", "Nano Banana Pro"]),
         Transport::Dreamina => (
             "即梦 CLI",
@@ -206,16 +207,12 @@ pub struct CliStatus {
     version: String,
     environment: &'static str,
     logged_in: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extension_installed: Option<bool>,
 }
 
 pub fn status(kind: Transport) -> Result<CliStatus, String> {
     if kind == Transport::Flow {
-        let (version, extension_installed) = crate::google_flow::status()?;
         return Ok(CliStatus {
-            version,
-            extension_installed,
+            version: "内置窗口".into(),
             environment: "Google Flow",
             logged_in: None,
         });
@@ -261,7 +258,6 @@ pub fn status(kind: Transport) -> Result<CliStatus, String> {
             Backend::Wsl => "Ubuntu WSL",
         },
         logged_in,
-        extension_installed: None,
     })
 }
 
@@ -356,7 +352,7 @@ fn parse_agy_models(output: &str) -> Vec<String> {
 }
 
 pub fn open_login(kind: Transport) -> Result<(), String> {
-    if kind == Transport::Flow { return crate::google_flow::login(); }
+    if kind == Transport::Flow { return Err("请从画布打开 Flow 内置窗口".into()); }
     if kind == Transport::Http {
         return Err("请选择 CLI 平台".into());
     }

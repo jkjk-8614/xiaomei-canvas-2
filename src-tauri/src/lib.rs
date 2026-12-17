@@ -76,7 +76,7 @@ pub fn run() {
       #[cfg(all(windows, target_arch = "x86_64"))]
       updates::cleanup_installed_package(app.handle());
       let data_dir = app.path().app_data_dir()?;
-      google_flow::init(app.path().resource_dir()?, app.path().app_local_data_dir()?);
+      google_flow::init(app.path().app_local_data_dir()?);
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
       let running = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(data_dir.join("canvas-runtime.lock"))?;
@@ -129,6 +129,7 @@ pub fn run() {
       commands::discover_provider_models,
       commands::enable_cli_provider,
       web_provider::web_platforms,
+      web_provider::doubao::doubao_controls,
       web_provider::open_web_platform,
       web_provider::clear_web_session,
       web_provider::web_media,
@@ -136,9 +137,6 @@ pub fn run() {
       web_provider::receive_web_downloads,
       web_provider::import_web_media,
       web_provider::send_web_media,
-      google_flow::flow_browser,
-      google_flow::disconnect_flow,
-      google_flow::open_flow_extension_store,
       commands::get_task,
       commands::detect_cli,
       local_cli::updates::check_cli_update,

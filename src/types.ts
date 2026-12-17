@@ -5,12 +5,6 @@ export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancel
 export type CliTransport = 'flow' | 'dreamina' | 'codex' | 'antigravity'
 export type ProviderTransport = 'http' | CliTransport
 
-export type FlowBrowser = 'system' | 'edge' | 'chrome' | 'isolated'
-export interface FlowBrowserSelection {
-  choice: FlowBrowser
-  resolved: Exclude<FlowBrowser, 'system'> | null
-}
-
 export interface CliUpdate {
   current: string
   latest: string
@@ -22,7 +16,6 @@ export interface CliStatus {
   version: string
   environment: string
   loggedIn: boolean | null
-  extensionInstalled?: boolean
 }
 
 export interface WebSearchResult {
@@ -70,6 +63,7 @@ export type CanvasRegion = { x: number; y: number; width: number; height: number
 export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
 
 export interface TaskParams {
+  flowImage?: { resolution: '1K' | '2K'; thinking: 'low' | 'medium' | 'high' }
   video?: { mode: 'frames' | 'ingredients'; ratio: string; duration: number; resolution: string; count: number }
   size?: string
   n?: number

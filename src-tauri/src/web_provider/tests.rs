@@ -145,6 +145,34 @@ fn live_webview_probe() {
                 assert_eq!(report["error"], false);
                 assert_eq!(report["content"], true);
                 assert!(site.allowed(&view.url().unwrap(), None));
+                if site == Site::Flow {
+                    use crate::{providers, tasks};
+                    crate::google_flow::init(dir.clone());
+                    // A pre-upgrade Edge choice must not start Node or an external browser.
+                    fs::write(dir.join("flow-browser.json"), br#""edge""#).unwrap();
+                    fs::write(dir.join("flow-browser-v2.json"), br#""chrome""#).unwrap();
+                    let db = db::open_in_memory().unwrap();
+                    let transport = providers::Transport::Flow;
+                    let (name, models) = crate::local_cli::profile(transport);
+                    let provider = providers::enable_cli(&db, transport, name, models).unwrap();
+                    let input = tasks::TaskInput {
+                        provider_id: provider.id,
+                        kind: if check_video { tasks::TaskKind::Video } else { tasks::TaskKind::Text2Image },
+                        model: if check_video { "Omni 1.2 Flash" } else { "Nano Banana 3" }.into(),
+                        prompt: "local test only".into(),
+                        reference_paths: vec![],
+                        params: if check_video { serde_json::json!({"video":{"mode":"ingredients","ratio":"16:9","duration":8,"resolution":"720P","count":1}}) } else { serde_json::json!({"n":1,"size":"1024x1024"}) },
+                    };
+                    tasks::create(&db, "embedded-test", input).unwrap();
+                    let task = tasks::claim_next(&db, false, &[]).unwrap().unwrap();
+                    let result = site.execute(&handle, &task, &dir, || false);
+                    let paths=result.unwrap();
+                    assert_eq!(paths.len(),1);
+                    assert_eq!(Path::new(&paths[0]).parent().unwrap(),dir.join("embedded-test"));
+                    let done = tasks::finish(&db, &task.id, Ok(paths)).unwrap();
+                    assert_eq!(done.status,tasks::TaskStatus::Succeeded);
+                    println!("Embedded Flow {:?} reached WebView without submitting", task.kind);
+                }
                 // Read only our synthetic marker, never credentials or site account data.
                 let marker = format!("xm_test_{profile}");
                 let storage = if check_video {
@@ -170,7 +198,7 @@ fn live_webview_probe() {
                 let script = format!(
                     "(()=>{{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([Uint8Array.from(atob('{png}'),x=>x.charCodeAt(0))],{{type:'image/png'}}));a.download='probe.png';a.click()}})()"
                 );
-                if check_video {
+                if site != Site::Flow && check_video {
                     view.eval(
                         script
                             .replace(&png, &video)
@@ -178,7 +206,7 @@ fn live_webview_probe() {
                             .replace("probe.png", "probe.mp4"),
                     )
                     .unwrap();
-                } else {
+                } else if site != Site::Flow {
                     view.eval(script).unwrap();
                 }
                 std::thread::sleep(Duration::from_millis(900));

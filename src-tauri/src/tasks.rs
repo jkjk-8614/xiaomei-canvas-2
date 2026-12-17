@@ -243,6 +243,16 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
 }
 
 pub fn create(conn: &Connection, id: &str, input: TaskInput) -> AppResult<Task> {
+    // The web-only picker owns the account options. Keep its queue identity out of API lists.
+    if input.provider_id == "doubao" {
+        let kind = providers::Transport::Doubao;
+        let (name, models) = crate::local_cli::profile(kind);
+        let p = providers::enable_cli(conn, kind, name, models)?;
+        if p.transport != kind || !matches!(input.params["size"].as_str(), Some("自动"|"1:1"|"3:4"|"4:3"|"2:3"|"3:2"|"9:16"|"16:9"|"9:21"|"21:9"))
+            || input.params["n"] != 1 {
+            return Err(AppError::Invalid("请检查豆包画面比例和数量".into()));
+        }
+    }
     validate(conn, &input)?;
     let ts = now();
     let params_text = if input.params.is_null() {
@@ -301,7 +311,7 @@ fn next_queued(
         .query_row(
             "SELECT * FROM tasks
              WHERE status = 'queued'
-               AND (?1 = 0 OR json_type(params, '$.concurrentBatch') = 'true')
+               AND (?1 = 0 OR (provider_id != 'doubao' AND json_type(params, '$.concurrentBatch') = 'true'))
                AND id NOT IN (SELECT value FROM json_each(?2))
              ORDER BY created_at ASC, rowid ASC LIMIT 1",
             params![concurrent_batch_only, serde_json::json!(in_flight).to_string()],
@@ -361,7 +371,8 @@ pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
     conn.execute(
         "UPDATE tasks
          SET status = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN 'failed' ELSE 'queued' END,
-             error = CASE WHEN provider_id IN (SELECT id FROM providers WHERE transport='flow')
+             error = CASE WHEN provider_id='doubao' THEN '豆包任务中断，请先检查网页，避免重复生成。'
+                          WHEN provider_id IN (SELECT id FROM providers WHERE transport='flow')
                           THEN 'Flow 任务中断，请先到网页确认是否生成，避免重复扣费。'
                           WHEN NULLIF(TRIM(remote_id), '') IS NULL
                           THEN '应用关闭时任务尚未完成，请重试。' ELSE NULL END,
@@ -600,6 +611,20 @@ mod tests {
         }).unwrap();
         assert_eq!(task.status, TaskStatus::Queued);
         assert_eq!(task.reference_paths.len(), 2);
+    }
+
+    #[test]
+    fn doubao_images_use_the_web_queue() {
+        let conn = setup();
+        let input = |model: &str| TaskInput {
+            provider_id: "doubao".into(), model: model.into(),
+            params: serde_json::json!({"size":"3:4","n":1}),
+            ..text_input("triangle")
+        };
+        assert!(create(&conn, "invalid", input("Seedance 2.5")).is_err());
+        let task = create(&conn, "web", input("Seedream 5.5")).unwrap();
+        assert_eq!(task.status, TaskStatus::Queued);
+        assert_eq!(providers::get(&conn, "doubao").unwrap().transport, providers::Transport::Doubao);
     }
 
     #[test]

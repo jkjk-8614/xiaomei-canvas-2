@@ -58,6 +58,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
   const root = useRef<HTMLElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const drag = useRef<CanvasDrag | null>(null)
+  const sweep = useRef<{ pointerId: number; x: number; y: number; active: boolean } | null>(null)
   useLayoutEffect(() => {
     const point = drag.current
     if (dragging && point) positionDragGhost(ghost.current, point.x, point.y)
@@ -179,6 +180,43 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
         )?.focus()
       },
     )
+  }
+
+  function startSweep(event: PointerEvent<HTMLDivElement>) {
+    skipPointerClick.current = false
+    if (busy || event.pointerType !== 'mouse' || event.button !== 0) return
+    // Capture on the label so a stationary click still toggles its checkbox.
+    const target = (event.target as Element).closest('.workspace-selectable') ?? event.currentTarget
+    target.setPointerCapture(event.pointerId)
+    sweep.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false }
+  }
+
+  function trackSweep(event: PointerEvent<HTMLDivElement>) {
+    const current = sweep.current
+    if (!current || current.pointerId !== event.pointerId || busy || !selection) return
+    const dx = event.clientX - current.x
+    const dy = event.clientY - current.y
+    const distance = Math.hypot(dx, dy)
+    if (!current.active && distance < 5) return
+    current.active = true
+    skipPointerClick.current = true
+    // Sample between events so fast strokes also cover the intervening cards.
+    const steps = Math.max(1, Math.ceil(distance / 16))
+    const hits = new Set<string>()
+    for (let i = 0; i <= steps; i++) {
+      const tile = document.elementFromPoint(current.x + dx * i / steps, current.y + dy * i / steps)
+        ?.closest<HTMLElement>('[data-sweep-id]')
+      if (tile?.dataset.sweepId && event.currentTarget.contains(tile) && !selection.has(tile.dataset.sweepId)) {
+        hits.add(tile.dataset.sweepId)
+      }
+    }
+    current.x = event.clientX
+    current.y = event.clientY
+    if (hits.size) setSelection(previous => previous && new Set([...previous, ...hits]))
+  }
+
+  function endSweep(event: PointerEvent) {
+    if (sweep.current?.pointerId === event.pointerId) sweep.current = null
   }
 
   function startDrag(event: PointerEvent<HTMLButtonElement>, canvas: CanvasProject) {
@@ -440,13 +478,22 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
             {visibleCanvases.length ? <section className="workspace-library-section"
               aria-label={sectionTitle}>
               {(search || !folder) && <h2>{sectionTitle}</h2>}
-              <div className="workspace-grid">
+              <div className="workspace-grid" {...(selection && {
+                onPointerDown: startSweep,
+                onPointerMove: trackSweep,
+                onPointerUp: (event) => { trackSweep(event); endSweep(event) },
+                onPointerCancel: endSweep,
+                onLostPointerCapture: endSweep,
+                onClickCapture: (event) => {
+                  if (event.detail > 0 && skipPointerClick.current) event.preventDefault()
+                },
+              })}>
                 {visibleCanvases.map((item) => {
                   const content = <CanvasCardContent canvas={item}
                     project={showRecent ? recent.titles.get(item.folderId) : undefined}
                     timestamp={showRecent ? lastCanvasUse(item, recent.times) : item.updatedAt} />
                   if (selection) return (
-                    <label key={item.id} className="workspace-tile workspace-tile-open workspace-selectable">
+                    <label key={item.id} data-sweep-id={item.id} className="workspace-tile workspace-tile-open workspace-selectable">
                       <input type="checkbox" checked={selection.has(item.id)} disabled={busy}
                         aria-label={item.title} onChange={event => {
                           const next = new Set(selection)

@@ -3,6 +3,7 @@ import { IconImage, IconImageTool } from '../components/NavIcons'
 import { closeDialogOrPopover, dismissOnMouseLeave, useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { imageModelsForProvider, isNonImageModelForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
 import type { ImageOutputFormat, Provider } from '../types'
+import { DoubaoControls, type DoubaoImage } from './DoubaoControls'
 import {
   QUALITY_OPTIONS,
   buildPaintParamPatch,
@@ -156,6 +157,8 @@ export function PaintPopover({
 }
 
 export function CanvasModelChoices({
+  doubaoActive,
+  doubao,
   providers,
   activeProvider,
   model,
@@ -171,8 +174,11 @@ export function CanvasModelChoices({
   modelsFor?: (provider: Provider) => string[]
   platformLabel?: string
   modelLabel?: string
+  doubao?: ReactNode
+  doubaoActive?: boolean
 }) {
-  const [browseId, setBrowseId] = useState(activeProvider?.id)
+  const [browseId, setBrowseId] = useState<string | null | undefined>(doubaoActive ? null : activeProvider?.id)
+  const browsingDoubao = !!doubao && (browseId === null || !providers.length)
   const provider = providers.find((item) => item.id === browseId) ?? activeProvider
   const active = provider?.id === activeProvider?.id
 
@@ -202,16 +208,18 @@ export function CanvasModelChoices({
             <button
               key={item.id}
               type="button"
-              title={item.name}
-              aria-pressed={provider?.id === item.id}
+              title={item.transport === 'flow' ? 'Flow' : item.name}
+              aria-pressed={!browsingDoubao && provider?.id === item.id}
               onClick={() => setBrowseId(item.id)}
             >
-              <span>{item.name}</span>
+              <span>{item.transport === 'flow' ? 'Flow' : item.name}</span>
             </button>
           ))}
+          {doubao && <button type="button" aria-pressed={browsingDoubao}
+            onClick={() => setBrowseId(null)}><span>豆包</span></button>}
         </div>
       </div>
-      <div className="paint-model-column">
+      {browsingDoubao ? doubao : <div className="paint-model-column">
         <span className="paint-model-label">
           {modelLabel}{models.length > 0 && <span>{models.length}</span>}
         </span>
@@ -253,12 +261,13 @@ export function CanvasModelChoices({
             </form>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }
 
 export function CanvasPaintModel({
+  doubao,
   providers,
   activeProvider,
   model,
@@ -272,15 +281,16 @@ export function CanvasPaintModel({
   onSelect: (providerId: string, model: string) => void
   disabled?: boolean
   buttonLabel?: string
+  doubao?: { prompt: string; pending?: string; value?: DoubaoImage; onSelect?: (choice: DoubaoImage)=>void }
 }) {
-  const label = model || activeProvider?.name || '未设置生图平台'
+  const label = doubao?.value?.model || model || activeProvider?.name || (doubao ? '选择生图平台' : '未设置生图平台')
   return (
     <PaintPopover
       label={buttonLabel}
       className="paint-model-trigger composer-pill-select"
       panelClassName="paint-image-model-popover"
       kind="model"
-      disabled={disabled || !providers.length}
+      disabled={disabled || (!providers.length && !doubao)}
       button={
         <>
           <IconImageTool tool="generate" size={14} />
@@ -289,6 +299,8 @@ export function CanvasPaintModel({
       }
     >
       <CanvasModelChoices
+        doubao={doubao && <DoubaoControls kind="image" {...doubao} />}
+        doubaoActive={!!doubao?.value}
         providers={providers}
         activeProvider={activeProvider}
         model={model}
@@ -296,6 +308,13 @@ export function CanvasPaintModel({
       />
     </PaintPopover>
   )
+}
+
+export function DoubaoParameters({value, onSelect, prompt, pending}: {value: DoubaoImage; onSelect:(choice: DoubaoImage)=>void; prompt:string; pending?:string}) {
+  return <PaintPopover label="豆包参数" title="豆包参数" kind="parameters" className="composer-parameter-btn"
+    button={<><IconImageTool tool="settings" size={13} />豆包 · {value.ratio}</>}>
+    <DoubaoControls kind="image" value={value} onSelect={onSelect} prompt={prompt} pending={pending} />
+  </PaintPopover>
 }
 
 function RatioTileGlyph({ option }: { option: PaintRatioOption }) {
@@ -383,7 +402,11 @@ export function CanvasPaintParameters({
   const outputFormat = supportsOutput ? fields.outputFormat : undefined
   const outputLabel = IMAGE_OUTPUT_OPTIONS.find(option => outputFormat && option.value === outputFormat)?.label
   const sizeSummary = formatPaintParamSummary(resolved, caps.supportsQuality, inputSize)
-  const summary = caps.isFlow ? `${resolved.ratio} · 原图` : outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
+  const nanoFlow = caps.isFlow && modelName === 'Nano Banana 3'
+  const thinking = fields.flowImage?.thinking ?? 'medium'
+  const levels = { low: '低', medium: '中', high: '高' }
+  const summary = nanoFlow ? `${resolved.ratio} · ${resolved.resolution} · 思考${levels[thinking]}`
+    : caps.isFlow ? resolved.ratio : outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
 
   const tiers = caps.supports8K ? ['1K', '2K', '4K', '8K'] as const : ['1K', '2K', '4K'] as const
   const resolutionItems: { value: PaintResolution; label: string; sub?: string }[] = [
@@ -416,6 +439,25 @@ export function CanvasPaintParameters({
       }
     >
       <div className="paint-params-body">
+        {nanoFlow && <>
+          <div className="paint-params-section">
+            <div className="paint-params-heading">分辨率</div>
+            <div className="paint-segment-track" role="group" aria-label="Flow 分辨率">
+              {(['1K','2K'] as const).map(resolution => <button type="button" key={resolution}
+                className="paint-segment-btn" aria-pressed={resolved.resolution === resolution}
+                onClick={() => onPatch({flowImage: {resolution, thinking}})}>{resolution}</button>)}
+            </div>
+          </div>
+          <div className="paint-params-section">
+            <div className="paint-params-heading">思考等级</div>
+            <div className="paint-segment-track" role="group" aria-label="思考等级">
+              {(['low','medium','high'] as const).map(level => <button type="button" key={level}
+                className="paint-segment-btn" aria-pressed={thinking === level}
+                onClick={() => onPatch({flowImage: {resolution: resolved.resolution, thinking: level}})}>{levels[level]}</button>)}
+            </div>
+            <small>{{low:'思考较少', medium:'深度适中', high:'深入思考'}[thinking]}</small>
+          </div>
+        </>}
         {supportsOutput && (
           <ImageOutputFormatPicker value={outputFormat} onChange={format => onPatch({ outputFormat: format })} />
         )}

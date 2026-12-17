@@ -1,307 +1,13 @@
 use crate::tasks::Task;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock, mpsc},
-    time::{Duration, Instant},
+    sync::OnceLock,
+    time::Duration,
 };
-
-static PATHS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-
-pub fn init(resources: PathBuf, local: PathBuf) {
-    let _ = PATHS.set((resources, local));
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FlowBrowser {
-    System,
-    Edge,
-    Chrome,
-    Isolated,
-}
-
-fn preference_path() -> Result<PathBuf, String> {
-    Ok(PATHS
-        .get()
-        .ok_or("Flow 未初始化")?
-        .1
-        .join("flow-browser.json"))
-}
-
-#[cfg(windows)]
-fn https_handler() -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::{
-        Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW},
-        core::w,
-    };
-    let mut buffer = vec![0u16; 32768];
-    let mut length = buffer.len() as u32;
-    // Windows resolves the current user's effective HTTPS association, including policy.
-    // The output length includes the terminating NUL.
-    let hr = unsafe {
-        AssocQueryStringW(
-            ASSOCF_IS_PROTOCOL,
-            ASSOCSTR_EXECUTABLE,
-            w!("https"),
-            w!("open"),
-            buffer.as_mut_ptr(),
-            &mut length,
-        )
-    };
-    if hr != 0 || length <= 1 || length as usize > buffer.len() {
-        return None;
-    }
-    Some(std::ffi::OsString::from_wide(&buffer[..length as usize - 1]).into())
-}
-
-#[cfg(not(windows))]
-fn https_handler() -> Option<PathBuf> {
-    None
-}
-
-fn resolve(choice: FlowBrowser, handler: Option<&Path>) -> Option<FlowBrowser> {
-    if choice != FlowBrowser::System {
-        return Some(choice);
-    }
-    match handler?
-        .file_name()?
-        .to_str()?
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "msedge.exe" => Some(FlowBrowser::Edge),
-        "chrome.exe" => Some(FlowBrowser::Chrome),
-        _ => None,
-    }
-}
-
-#[derive(serde::Serialize)]
-pub struct BrowserSelection {
-    choice: FlowBrowser,
-    resolved: Option<FlowBrowser>,
-}
-
-#[tauri::command]
-pub fn flow_browser(choice: Option<FlowBrowser>) -> Result<BrowserSelection, String> {
-    let choice = preference(&preference_path()?, choice)?;
-    let resolved = resolve(choice, https_handler().as_deref());
-    Ok(BrowserSelection { choice, resolved })
-}
-
-fn preference(file: &Path, choice: Option<FlowBrowser>) -> Result<FlowBrowser, String> {
-    if let Some(value) = choice {
-        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(file, serde_json::to_vec(&value).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        return Ok(value);
-    }
-    match std::fs::read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "请重新选择 Flow 浏览器".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FlowBrowser::System),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-fn command(mode: &str) -> Result<Command, String> {
-    let (resources, local) = PATHS.get().ok_or("Flow 未初始化")?;
-    let root = if cfg!(debug_assertions) {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-    } else {
-        resources.as_path()
-    };
-    let mut cmd = browser_command(root, local, mode)?;
-    let choice = preference(&preference_path()?, None)?;
-    let handler = if choice == FlowBrowser::System {
-        https_handler()
-    } else {
-        None
-    };
-    let channel = match resolve(choice, handler.as_deref()) {
-        Some(FlowBrowser::Edge) => "msedge",
-        Some(FlowBrowser::Chrome) => "chrome",
-        Some(FlowBrowser::Isolated) => "isolated",
-        _ => return Err("当前系统默认浏览器无法连接自动生图。可直接打开 Flow，或在 API 设置中选择 Edge、Chrome 或独立窗口。".into()),
-    };
-    cmd.env("XIAOMEI_FLOW_BROWSER", channel)
-        .env_remove("XIAOMEI_FLOW_HANDLER");
-    if let Some(exe) = handler {
-        cmd.env("XIAOMEI_FLOW_HANDLER", exe);
-    }
-    Ok(cmd)
-}
-
-fn browser_command(root: &Path, local: &Path, mode: &str) -> Result<Command, String> {
-    // Tauri canonicalizes the release directory. Node's module loader can
-    // fail with EISDIR on both a verbatim entry point and a verbatim cwd.
-    #[cfg(windows)]
-    let (root, local) = (dunce::simplified(root), dunce::simplified(local));
-    let script = root.join("flow.cjs");
-    if !script.is_file() {
-        return Err(format!(
-            "找不到 Flow 脚本，请检查程序文件：{}",
-            script.display()
-        ));
-    }
-    let mut cmd = Command::new("node");
-    cmd.arg(script)
-        .arg(mode)
-        .arg(local.join("flow-profile"))
-        .current_dir(root)
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    Ok(cmd)
-}
-
-// One private stdin/stdout worker per running app. Never persist browser credentials.
-static SESSION: Mutex<Option<Worker>> = Mutex::new(None);
-
-struct Worker {
-    child: Child,
-    replies: mpsc::Receiver<String>,
-    key: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>,
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.child.stdin.take();
-        for _ in 0..20 {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Worker {
-    fn start(mut cmd: Command) -> Result<Self, String> {
-        let key = Self::key(&cmd);
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("启动 Flow 失败，请安装 Node.js 20 或更高版本：{e}"))?;
-        let stdout = child.stdout.take().ok_or("无法读取 Flow 通道")?;
-        let (tx, replies) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Self {
-            child,
-            replies,
-            key,
-        })
-    }
-
-    fn key(cmd: &Command) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
-        cmd.get_envs()
-            .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
-            .collect()
-    }
-
-    fn request(
-        &mut self,
-        payload: &Value,
-        timeout: Duration,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<Value, String> {
-        let stdin = self.child.stdin.as_mut().ok_or("Flow 通道已关闭")?;
-        writeln!(stdin, "{payload}").map_err(|_| "无法发送 Flow 任务")?;
-        let start = Instant::now();
-        loop {
-            match self.replies.recv_timeout(Duration::from_millis(200)) {
-                Ok(line) => {
-                    return serde_json::from_str(&line)
-                        .map_err(|_| "Flow 脚本未返回有效结果".into());
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("Flow 进程已退出，请检查 Node.js 和 Playwright 安装".into());
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if cancelled() || start.elapsed() >= timeout {
-                let _ = writeln!(stdin, "cancel");
-                return Err("Flow 已取消或超时，已提交的生成请到网页查看".into());
-            }
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn disconnect_flow() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let mut session = SESSION
-            .try_lock()
-            .map_err(|_| "Flow 正在执行任务，请结束后再断开")?;
-        session.take();
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-fn run(mode: &str, payload: Value, cancelled: impl Fn() -> bool) -> Result<Value, String> {
-    let mut cmd = command(mode)?;
-    let reply = if mode == "generate" {
-        cmd.env("XIAOMEI_FLOW_SESSION", "1");
-        let mut session = SESSION.lock().map_err(|_| "Flow 会话不可用")?;
-        let mut existing = session.take();
-        let mut worker = if existing.as_mut().is_some_and(|active| {
-            active.key == Worker::key(&cmd) && matches!(active.child.try_wait(), Ok(None))
-        }) {
-            existing.take().unwrap()
-        } else {
-            drop(existing);
-            Worker::start(cmd)?
-        };
-        // A transport failure may follow a paid submission. Never replay it automatically.
-        let response = worker.request(&payload, Duration::from_secs(1200), cancelled)?;
-        *session = Some(worker);
-        response
-    } else {
-        Worker::start(cmd)?.request(&payload, Duration::from_secs(20), cancelled)?
-    };
-    if let Some(error) = reply["error"].as_str() {
-        return Err(error.to_owned());
-    }
-    Ok(reply)
-}
-
-pub fn status() -> Result<(String, Option<bool>), String> {
-    let reply = run("status", Value::Null, || false)?;
-    let browser = reply["browser"].as_str().ok_or("未找到浏览器")?;
-    Ok((browser.to_owned(), reply["extensionInstalled"].as_bool()))
-}
-
-#[tauri::command]
-pub async fn open_flow_extension_store() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| run("install", Value::Null, || false).map(|_| ()))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-pub fn login() -> Result<(), String> {
-    if preference(&preference_path()?, None)? == FlowBrowser::System {
-        return crate::commands::open_external_url("https://flow.google.com/".into())
-            .map_err(|e| e.to_string());
-    }
-    run("login", Value::Null, || false).map(|_| ())
+static LOCAL: OnceLock<PathBuf> = OnceLock::new();
+pub fn init(local: PathBuf) {
+    let _ = LOCAL.set(local);
 }
 
 fn ratio(size: &str) -> Result<&'static str, String> {
@@ -334,7 +40,7 @@ fn ratio(size: &str) -> Result<&'static str, String> {
 }
 
 fn acquire_browser(cancelled: &impl Fn() -> bool) -> Result<std::fs::File, String> {
-    let local = &PATHS.get().ok_or("Flow 未初始化")?.1;
+    let local = LOCAL.get().ok_or("Flow 未初始化")?;
     std::fs::create_dir_all(local).map_err(|e| e.to_string())?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -358,43 +64,32 @@ fn acquire_browser(cancelled: &impl Fn() -> bool) -> Result<std::fs::File, Strin
 }
 
 pub fn generate(
+    app: &tauri::AppHandle,
     task: &Task,
     dir: &Path,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<String>, String> {
     let _lock = acquire_browser(&cancelled)?;
     let dir = dir.join(&task.id);
-    if task.kind == crate::tasks::TaskKind::Video {
-        let input = video_input(
-            &task.provider_id,
-            &task.model,
-            &task.prompt,
-            &task.reference_paths,
-            &task.params,
-        )?;
-        return generate_video(input, dir, cancelled);
-    }
-    let n = task.params["n"].as_u64().unwrap_or(1);
-    if !(1..=4).contains(&n) {
-        return Err("Flow 单次可生成 1 至 4 张图片".into());
-    }
-    let ratio = ratio(task.params["size"].as_str().unwrap_or("1024x1024"))?;
-    let reply = run(
-        "generate",
-        json!({"prompt":task.prompt,"model":task.model,"ratio":ratio,
-        "count":n,"refs":task.reference_paths,"out":dir}),
-        cancelled,
-    )?;
-    let paths: Vec<String> =
-        serde_json::from_value(reply["paths"].clone()).map_err(|_| "Flow 未返回图片")?;
-    if paths.len() != n as usize
-        || paths
-            .iter()
-            .any(|p| !Path::new(p).is_file() || Path::new(p).parent() != Some(dir.as_path()))
-    {
-        return Err("Flow 下载不完整，请检查网页项目".into());
-    }
-    Ok(paths)
+    let settings = if task.kind == crate::tasks::TaskKind::Video {
+        let v = video_input(&task.provider_id, &task.model, &task.prompt, &task.reference_paths, &task.params)?;
+        json!({"model":v.model,"ratio":v.ratio,"resolution":v.resolution,"duration":v.duration,"mode":v.mode,"count":v.count,"video":true})
+    } else {
+        let size = ratio(task.params["size"].as_str().unwrap_or("1024x1024"))?;
+        let mut settings = json!({"model":task.model,"ratio":size,"count":task.params["n"].as_u64().unwrap_or(1),"video":false});
+        if task.model == "Nano Banana 3" {
+            let options = &task.params["flowImage"];
+            let resolution = options["resolution"].as_str().unwrap_or("2K");
+            let thinking = options["thinking"].as_str().unwrap_or("medium");
+            if !matches!(resolution, "1K" | "2K") || !matches!(thinking, "low" | "medium" | "high") {
+                return Err("请检查 Flow 分辨率和思考等级".into());
+            }
+            settings["resolution"] = json!(resolution);
+            settings["thinking"] = json!(thinking);
+        }
+        settings
+    };
+    crate::web_provider::flow::run(app, task, &dir, settings, cancelled)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -448,74 +143,9 @@ pub(crate) fn video_input(
     Ok(input)
 }
 
-fn generate_video(
-    input: VideoInput,
-    out: PathBuf,
-    cancelled: impl Fn() -> bool,
-) -> Result<Vec<String>, String> {
-    let mut payload = json!(input);
-    payload["out"] = json!(out);
-    payload["video"] = json!(true);
-    let reply = run("generate", payload, cancelled)?;
-    let paths: Vec<String> =
-        serde_json::from_value(reply["paths"].clone()).map_err(|_| "Flow 未返回视频")?;
-    if paths.len() != input.count as usize
-        || paths.iter().any(|file| {
-            let path = Path::new(file);
-            path.parent() != Some(out.as_path()) || !path.is_file() || !file.ends_with(".mp4")
-        })
-    {
-        return Err("视频下载不完整，请检查 Flow 项目".into());
-    }
-    Ok(paths)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    #[test]
-    fn windows_node_paths_use_normal_drive_letters() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap();
-        let cmd = browser_command(&root, &root, "status").unwrap();
-        let ordinary = Path::new(env!("CARGO_MANIFEST_DIR"));
-        assert_eq!(cmd.get_current_dir(), Some(ordinary));
-        assert_eq!(cmd.get_args().next().unwrap(), ordinary.join("flow.cjs"));
-        assert_eq!(
-            cmd.get_args().last().unwrap(),
-            ordinary.join("flow-profile")
-        );
-    }
-
-    #[test]
-    fn system_choice_follows_changes_and_never_guesses_another_browser() {
-        use FlowBrowser::*;
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let file = dir.join("flow-browser.json");
-        let default = preference(&file, None).unwrap();
-        assert_eq!(default, System);
-        assert_eq!(resolve(default, Some(Path::new("MsEdge.EXE"))), Some(Edge));
-        assert_eq!(
-            resolve(default, Some(Path::new("chrome.exe"))),
-            Some(Chrome)
-        );
-        assert_eq!(resolve(default, Some(Path::new("firefox.exe"))), None);
-        assert_eq!(resolve(default, None), None);
-        for manual in [Chrome, Edge, Isolated] {
-            preference(&file, Some(manual)).unwrap();
-            assert_eq!(
-                resolve(preference(&file, None).unwrap(), None),
-                Some(manual)
-            );
-        }
-        preference(&file, Some(System)).unwrap();
-        assert_eq!(preference(&file, None).unwrap(), System);
-        std::fs::remove_file(file).unwrap();
-        std::fs::remove_dir(dir).unwrap();
-    }
-
     #[test]
     fn flow_ratios() {
         assert_eq!(ratio("576x1024").unwrap(), "9:16");

@@ -110,7 +110,7 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
   const images = native ? generation.filter(item => isNanoBanana3ImageModel(item.model)) : generation
   const alternate = native && job?.status === 'failed' && !job.settings.analysis &&
     job.settings.image.providerId === settings.image.providerId &&
-    /503|超时|连接中断|检查网络后重试|接口返回 (504|524)/.test(job.error ?? '')
+    /503|超时|连接中断|检查网络后重试|接口返回 (504|524)|PNG|WebP|透明前景|支持透明|有效的?图层|多图层输出支持|画布尺寸不一致|原生多图层|无法读取/.test(job.error ?? '')
     ? images.find(item => item.providerId !== settings.image.providerId)
     : undefined
   const limit = native ? 6 : 12

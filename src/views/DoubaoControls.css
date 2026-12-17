@@ -1,0 +1,11 @@
+.doubao-options { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 2px 5px; overflow: auto; font-size: 12px; color: var(--desktop-fg); }
+.doubao-options > * { flex-shrink: 0; }
+.doubao-options select, .doubao-options button { min-width: 0; border: 1px solid var(--desktop-line); border-radius: 7px; background: var(--desktop-panel); color: inherit; padding: 5px 2px; font: inherit; cursor: pointer; }
+.doubao-options select { padding: 6px; font-size: 13px; }
+.doubao-options [role=group] { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+.doubao-options button[aria-pressed=true], .doubao-options button:hover { border-color: var(--desktop-accent); color: var(--desktop-accent); }
+.doubao-options label { display: flex; align-items: center; gap: 5px; }
+.doubao-options input { flex: 1; min-width: 0; accent-color: var(--desktop-accent); }
+.doubao-options button.doubao-open { color: white; background: var(--desktop-accent); padding: 7px; }
+.doubao-options button:disabled { opacity: .55; cursor: default; }
+.doubao-options small { color: var(--desktop-muted); line-height: 1.4; font-size: 11px; }

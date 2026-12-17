@@ -10,6 +10,7 @@ import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeError, NodeImage, NodeMedia, NodePorts,
   type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
+import { DoubaoControls } from './DoubaoControls'
 import { CanvasModelChoices, PaintPopover } from './CanvasPaintControls'
 import { CanvasPromptActions } from './CanvasPromptActions'
 import { CanvasPromptEditor } from './CanvasPromptEditor'
@@ -634,7 +635,8 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
         <PaintPopover kind="model" label="视频模型与平台" title="视频模型" className="composer-pill-select canvas-video-model-trigger"
           panelClassName="canvas-video-model-panel"
           disabled={running} button={<><IconImageTool tool="video" size={13} /><span title={model}>{active ? model : '视频模型'}</span></>}>
-          {active ? <CanvasModelChoices providers={providers} activeProvider={active} model={model}
+          <CanvasModelChoices doubao={<DoubaoControls kind="video" pending={data.pendingUpstreamNames?.join(' → ')}
+            prompt={[data.upstreamText, data.request].filter(Boolean).join('\n').trim()} />} providers={providers} activeProvider={active} model={model}
             modelsFor={provider => modelsByProvider.get(provider.id) ?? []} platformLabel="视频平台" modelLabel="视频模型"
             onSelect={(providerId, nextModel) => patch({
               imageModel: { providerId, model: nextModel },
@@ -642,7 +644,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
                 videoMode: 'auto', videoDuration: 8, videoResolution: '720P', flowCount: 1,
               }),
             })} />
-            : <p className="canvas-video-provider-hint">{VIDEO_PROVIDER_REQUIRED}</p>}
+
         </PaintPopover>
         <PaintPopover kind="count" label="生成模式" title="视频生成模式" className="composer-pill-select" disabled={running}
           panelClassName="canvas-video-mode-panel" button={<>

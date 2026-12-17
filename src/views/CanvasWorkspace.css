@@ -1,4 +1,4 @@
-﻿.canvas-workspace {
+.canvas-workspace {
   --work-bg: var(--c-soft-2);
   --work-side: color-mix(in srgb, var(--c-soft) 72%, var(--c-panel));
   --work-surface: var(--c-card);
@@ -178,6 +178,7 @@ html:is([data-theme='soft'], [data-theme='paper'], [data-theme='pink']) .canvas-
   padding: 12px;
 }
 .workspace-tile { position: relative; min-width: 0; }
+.workspace-grid:has(.workspace-selectable) { user-select: none; }
 .workspace-selectable { cursor: pointer; }
 .workspace-selectable input[type='checkbox'] {
   position: absolute;

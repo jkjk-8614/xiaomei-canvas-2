@@ -39,7 +39,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             artifact: Windows-x64
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             bundle: app
             artifact: macOS-arm64
@@ -75,7 +75,6 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run lint
-          node -e "require('node:fs').cpSync('node_modules/playwright-core', 'src-tauri/playwright-core', { recursive: true, force: false, errorOnExist: true })"
       - name: Check CPU-only ONNX features
         working-directory: release-source
         shell: bash

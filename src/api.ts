@@ -4,8 +4,6 @@ import type {
   AppPreferences,
   CliStatus,
   CliUpdate,
-  FlowBrowser,
-  FlowBrowserSelection,
   CliTransport,
   DiscoveredModel,
   ComfyInstall,
@@ -325,6 +323,13 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export type WebSite = 'flow' | 'doubao'
+export type DoubaoKind = 'image' | 'video'
+export interface DoubaoOptions {
+  models: { name: string; locked: boolean; cost: string | null }[]
+  ratios: string[]
+  quota: string | null
+  current: string | null
+}
 export interface WebPlatform {
   id: WebSite
   name: string
@@ -334,6 +339,9 @@ export interface WebPlatform {
 }
 
 export const api = {
+  doubaoOptions: (kind: DoubaoKind) => call<DoubaoOptions | null>('doubao_controls', { kind, selection: null }),
+  prepareDoubao: (kind: DoubaoKind, selection: {model: string; ratio: string; seconds: number}) =>
+    call<boolean>('doubao_controls', { kind, selection }),
   receiveWebDownloads: (site: WebSite) => call<[number, number]>('receive_web_downloads', { site }),
   openWebExtension: () => call<void>('open_web_extension'),
   webPlatforms: () => call<WebPlatform[]>('web_platforms'),
@@ -371,10 +379,6 @@ export const api = {
   discoverProviderModels: (id: string) =>
     call<DiscoveredModel[]>('discover_provider_models', { id }),
   enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
-  openFlowExtensionStore: () => call<void>('open_flow_extension_store'),
-  disconnectFlow: () => call<void>('disconnect_flow'),
-  flowBrowser: (choice?: FlowBrowser) =>
-    call<FlowBrowserSelection>('flow_browser', { choice: choice ?? null }),
   checkCliUpdate: (transport: Exclude<CliTransport, 'flow'>) => call<CliUpdate>('check_cli_update', { transport }),
   installCliUpdate: (transport: Exclude<CliTransport, 'flow'>, expected: CliUpdate) =>
     call<void>('install_cli_update', { transport, expected }),
