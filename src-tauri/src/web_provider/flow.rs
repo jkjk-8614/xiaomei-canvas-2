@@ -246,6 +246,11 @@ impl Session<'_> {
         Ok(())
     }
     #[cfg(not(windows))]
+    fn send_once(&self, _: f64, _: f64) -> Result<(), String> {
+        Err("网页自动生成需要 Windows WebView2".into())
+    }
+
+    #[cfg(not(windows))]
     fn step(&self, _: &str, _: &Value) -> Result<String, String> {
         Err("Flow 自动生成需要 Windows WebView2".into())
     }
