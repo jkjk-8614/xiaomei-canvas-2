@@ -49,7 +49,7 @@ jobs:
           gh run download 50418817805 --repo $env:GITHUB_REPOSITORY --name desktop-Windows-x64 --dir $newer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified v2.16 installer' }
           $env:GH_TOKEN = $null
-          $publicManifest = Invoke-RestMethod -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/update.json" -TimeoutSec 25
+          $publicManifest = Invoke-RestMethod -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/update.json" -TimeoutSec 60 -MaximumRetryCount 3 -RetryIntervalSec 4
           $checkAutomaticUpdate = $publicManifest.version -eq '2.0.16'
           $receipt = Get-Content -LiteralPath (Join-Path $newer 'Windows-x64.exe.json') -Raw | ConvertFrom-Json
           if ($receipt.commit -ne 'fbb792386c914eace06fb8a619c8eb493bed1228' -or $receipt.tag -ne 'v2.16' -or $receipt.version -ne '2.0.16' -or $receipt.buildRevision -ne 23 -or $receipt.fileName -ne $newName -or $receipt.size -ne (Get-Item -LiteralPath (Join-Path $newer $newName)).Length) {
