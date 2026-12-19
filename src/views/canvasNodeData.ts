@@ -19,13 +19,7 @@ export function areCanvasNodePropsEqual<T extends NodeProps>(prev: T, next: T): 
 }
 
 export interface FloatingNodeMetrics {
-  viewportX: number
-  viewportY: number
   zoom: number
-  stageWidth: number
-  stageHeight: number
-  positionAbsoluteX: number
-  positionAbsoluteY: number
   measuredWidth?: number
   measuredHeight?: number
 }
@@ -34,27 +28,14 @@ export function useFloatingNodeMetrics(id: string, dragging?: boolean): Floating
   return useStore(
     (state) => {
       const node = state.nodeLookup.get(id)
-      const [viewportX, viewportY, zoom] = state.transform
       return {
-        viewportX,
-        viewportY,
-        zoom,
-        stageWidth: state.width,
-        stageHeight: state.height,
-        positionAbsoluteX: node?.internals.positionAbsolute.x ?? 0,
-        positionAbsoluteY: node?.internals.positionAbsolute.y ?? 0,
+        zoom: state.transform[2],
         measuredWidth: node?.measured.width,
         measuredHeight: node?.measured.height,
       }
     },
     (prev, next) => Boolean(dragging) || (
-      prev.viewportX === next.viewportX
-      && prev.viewportY === next.viewportY
-      && prev.zoom === next.zoom
-      && prev.stageWidth === next.stageWidth
-      && prev.stageHeight === next.stageHeight
-      && prev.positionAbsoluteX === next.positionAbsoluteX
-      && prev.positionAbsoluteY === next.positionAbsoluteY
+      prev.zoom === next.zoom
       && prev.measuredWidth === next.measuredWidth
       && prev.measuredHeight === next.measuredHeight
     ),

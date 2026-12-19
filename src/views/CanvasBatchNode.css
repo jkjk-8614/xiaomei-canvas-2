@@ -349,7 +349,7 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen.canvas
 }
 
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port.is-prompt-port {
-  top: 40px;
+  top: 50%;
 }
 
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port.is-section-port {
@@ -508,7 +508,7 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen.canvas
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-row,
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-pair-row {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
@@ -584,7 +584,7 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen.canvas
 }
 
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-label,
-.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label:not(.canvas-batch-inline-label),
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label:not(.canvas-batch-inline-label):not(.canvas-batch-ref-toggle),
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper > label {
   display: grid;
   gap: 3px;
@@ -643,7 +643,16 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen.canvas
   resize: vertical;
 }
 
-.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-wrap.is-grow > textarea {
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-prompt-input {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 62px;
+  max-block-size: 200px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-prompt-input > textarea {
   flex: 1 1 auto;
 }
 
@@ -776,12 +785,172 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen.canvas
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
 }
 
-/* 规划组：文本模型 + 生成分屏提示词 */
+/* 规划组：文本模型 + 参考图分析提示 + 生成分屏提示词 */
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-plan-stack {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding-top: 3px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 82%, transparent);
+  background: color-mix(in srgb, var(--desktop-neutral) 76%, var(--desktop-panel));
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-force {
+  border-color: color-mix(in srgb, var(--desktop-accent) 36%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 7%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-head > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--desktop-muted);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-cached:not(.is-force) .canvas-batch-ref-plan-head > svg {
+  color: #15803d;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-force .canvas-batch-ref-plan-head > svg {
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-note {
+  display: block;
+  padding-left: 17px;
+  font-size: 0.64rem;
+  color: var(--desktop-muted);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, var(--desktop-line) 78%, transparent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 22px;
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.25;
+  cursor: pointer;
+  user-select: none;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] {
+  accent-color: var(--desktop-accent);
+  inline-size: 1.15em;
+  aspect-ratio: 1;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@supports not (accent-color: auto) {
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle {
+    position: relative;
+    padding-left: 1.45em;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] + span::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    inline-size: 1.15em;
+    aspect-ratio: 1;
+    border: 1.5px solid var(--desktop-line);
+    border-radius: 3px;
+    background: var(--desktop-panel);
+    box-sizing: border-box;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:checked + span::before {
+    border-color: var(--desktop-accent);
+    background: var(--desktop-accent);
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:checked + span::after {
+    content: '✓';
+    position: absolute;
+    left: 0.2em;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--desktop-panel);
+    font-size: 0.78em;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:focus-visible + span::before {
+    outline: 2px solid var(--desktop-accent);
+    outline-offset: 2px;
+  }
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-meta {
+  font-size: 0.64rem;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-plan-row {
@@ -1079,7 +1248,8 @@ html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
 
 /* 暗色皮肤语义状态对比度校正 */
 html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-status-pill.is-done,
-html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ready-badge {
+html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ready-badge,
+html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-cached:not(.is-force) .canvas-batch-ref-plan-head > svg {
   color: #4ade80;
 }
 
@@ -1110,10 +1280,10 @@ html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
 
 .canvas-batch-overview-wire {
   position: absolute;
-  left: -47px;
-  top: 110px;
-  width: 48px;
-  height: 220px;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
   pointer-events: none;
   overflow: visible;
 }
@@ -1127,6 +1297,9 @@ html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
 }
 
 .canvas-batch-overview-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   flex: none;
   display: flex;
   align-items: center;
@@ -1136,6 +1309,8 @@ html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
   padding: 10px 12px;
   border-bottom: 1px solid var(--desktop-line);
 }
+
+.canvas-batch-overview-head:active { cursor: grabbing; }
 
 .canvas-batch-overview-title {
   display: inline-flex;

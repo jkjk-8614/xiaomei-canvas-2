@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
-import { useReactFlow } from '@xyflow/react'
+import { getBezierPath, Position, useReactFlow, useStore, type XYPosition } from '@xyflow/react'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
 import { imageTaskFailureReason } from '../imageTaskFailure'
 import type { Task } from '../types'
 import { CanvasNodeImageEditor } from './CanvasImageCrop'
 import { NodeError, NodeImage } from './CanvasNodeTools'
+import { DetailReferenceFields } from './DetailReferenceFields'
+import { referenceLabel, type ReferenceStudy } from './detailReferences'
 import { layouts, type DetailScreen } from './detailPlanner'
 import { formatChatElapsed } from './canvasChatUtils'
 
@@ -26,12 +28,16 @@ type BatchOverviewProps = {
   nodeId: string
   nodeData: ComponentProps<typeof CanvasNodeImageEditor>['data']
   mode: 'screens' | 'sku'
+  studies?: ReferenceStudy[]
+  referencePaths?: string[]
   items: BatchScreenItem[]
   tasks: Task[]
   locked: boolean
   outputSize: string
   canDragImage?: boolean
   size: OverviewSize
+  offset?: XYPosition
+  onMove: (offset: XYPosition) => void
   onSizeChange: (size: OverviewSize) => void
   onAddItem: () => void
   onUpdateItem: (index: number, patch: Partial<BatchScreenItem>) => void
@@ -49,11 +55,15 @@ export function CanvasBatchOverview({
   nodeData,
   mode,
   items,
+  studies = [],
+  referencePaths = [],
   tasks,
   locked,
   outputSize,
   canDragImage,
   size,
+  offset = { x: 0, y: 0 },
+  onMove,
   onSizeChange,
   onAddItem,
   onUpdateItem,
@@ -67,6 +77,22 @@ export function CanvasBatchOverview({
 }: BatchOverviewProps) {
   const flow = useReactFlow()
   const panel = useRef<HTMLElement>(null)
+  const move = useRef<{ pointerId: number; start: XYPosition; next?: XYPosition } | null>(null)
+  const [dragOffset, setDragOffset] = useState<XYPosition>()
+  const { x, y } = dragOffset ?? offset
+  const nodeHeight = useStore(state => state.nodeLookup.get(nodeId)?.measured.height ?? 0)
+  const [wire] = getBezierPath({
+    sourceX: -47 - x, sourceY: nodeHeight / 2 - 2 - y, sourcePosition: Position.Right,
+    targetX: -1, targetY: 124, targetPosition: Position.Left,
+  })
+
+  function finishMove(pointerId: number, commit: boolean) {
+    const gesture = move.current
+    if (gesture?.pointerId !== pointerId) return
+    move.current = null
+    if (commit && gesture.next) onMove(gesture.next)
+    setDragOffset(undefined)
+  }
   const resize = useRef<{
     pointerId: number
     x: number
@@ -169,16 +195,37 @@ export function CanvasBatchOverview({
       aria-label="结果总览"
       style={{
         '--batch-overview-columns': Math.max(1, Math.min(totalCount, 4)),
+        translate: `${x}px ${y}px`,
         inlineSize: panelSize.width,
         minInlineSize: MIN_OVERVIEW_SIZE.width,
         blockSize: panelSize.height,
       } as CSSProperties}
     >
-      <svg className="canvas-batch-overview-wire" viewBox="0 0 48 220" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M 0 212 C 26 212, 20 14, 48 14" />
+      <svg className="canvas-batch-overview-wire" aria-hidden="true">
+        <path d={wire} />
       </svg>
 
-      <header className="canvas-batch-overview-head">
+      <header
+        className="canvas-batch-overview-head"
+        onPointerDown={event => {
+          if (event.button !== 0 || move.current || resize.current || (event.target as Element).closest('button')) return
+          event.preventDefault()
+          event.stopPropagation()
+          const start = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false })
+          move.current = { pointerId: event.pointerId, start }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={event => {
+          const gesture = move.current
+          if (gesture?.pointerId !== event.pointerId) return
+          const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false })
+          gesture.next = { x: offset.x + point.x - gesture.start.x, y: offset.y + point.y - gesture.start.y }
+          setDragOffset(gesture.next)
+        }}
+        onPointerUp={event => finishMove(event.pointerId, true)}
+        onPointerCancel={event => finishMove(event.pointerId, false)}
+        onLostPointerCapture={event => finishMove(event.pointerId, false)}
+      >
         <div className="canvas-batch-overview-title">
           <strong>结果总览</strong>
           <span className="canvas-batch-overview-dot" aria-hidden="true">·</span>
@@ -314,6 +361,7 @@ export function CanvasBatchOverview({
                     placeholder={isSku ? `SKU ${index + 1} 规格名称` : `第 ${index + 1} 屏标题`}
                     onChange={event => onUpdateItem(index, { headline: event.target.value })}
                   />
+                  {item.detail?.reference !== undefined && <small>{referenceLabel(item.detail, referencePaths)}</small>}
                   {item.prompt.trim() && (
                     <p className="canvas-batch-overview-prompt-snippet" title={item.prompt}>{item.prompt}</p>
                   )}
@@ -330,7 +378,7 @@ export function CanvasBatchOverview({
                     {onSpawnPaint && (
                       <button
                         type="button"
-                        disabled={locked}
+                        disabled={locked || (!!item.detail?.reference && !referencePaths.includes(item.detail.reference))}
                         onClick={() => onSpawnPaint(index, resultPath)}
                         title="在画布中拆出独立绘画节点精修此屏"
                       >
@@ -354,7 +402,7 @@ export function CanvasBatchOverview({
                         onChange={event => onUpdateItem(index, { headline: event.target.value })}
                       />
                     </label>
-                    {item.detail && <ScreenFields screen={item.detail} locked={locked}
+                    {item.detail && <ScreenFields studies={studies} paths={referencePaths} screen={item.detail} locked={locked}
                       onChange={detail => onUpdateItem(index, { detail })} />}
                     <label>
                       <span>{isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
@@ -403,7 +451,7 @@ export function CanvasBatchOverview({
           aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home"
           title="拖动或使用方向键调整大小，双击或按 Home 恢复自动尺寸"
           onPointerDown={event => {
-            if (event.button !== 0 || resize.current || !panel.current) return
+            if (event.button !== 0 || move.current || resize.current || !panel.current) return
             resize.current = {
               pointerId: event.pointerId,
               x: event.clientX,
@@ -453,7 +501,9 @@ export function CanvasBatchOverview({
   )
 }
 
-function ScreenFields({ screen, locked, onChange }: {
+function ScreenFields({ screen, locked, onChange, studies, paths }: {
+  studies: ReferenceStudy[]
+  paths: string[]
   screen: DetailScreen
   locked: boolean
   onChange: (screen: DetailScreen) => void
@@ -465,9 +515,11 @@ function ScreenFields({ screen, locked, onChange }: {
   )
   return (
     <>
+      <DetailReferenceFields screen={screen} studies={studies} paths={paths} disabled={locked}
+        change={patch => onChange({ ...screen, ...patch })} />
       <label>
-        <span>{screen.category} · 版式</span>
-        <select disabled={locked} value={screen.layout}
+        <span>{screen.category} · {screen.reference || screen.arrangement ? '备用版式' : '版式'}</span>
+        <select disabled={locked || !!screen.reference || !!screen.arrangement} value={screen.layout}
           onChange={e => onChange({ ...screen, layout: e.target.value as DetailScreen['layout'] })}>
           {(screen.visible ? Object.keys(layouts) : ['情境', '对页', '分区']).map(name => <option key={name}>{name}</option>)}
         </select>
@@ -476,7 +528,7 @@ function ScreenFields({ screen, locked, onChange }: {
         <span>商品出镜</span>
         <select disabled={locked} value={screen.visible ? 'show' : 'hide'}
           onChange={e => onChange(e.target.value === 'show'
-            ? { ...screen, visible: true } : { ...screen, visible: false, layout: '情境', subject: '使用环境的空镜' })}>
+            ? { ...screen, visible: true, arrangement: '', subject: '' } : { ...screen, visible: false, arrangement: '', layout: '情境', subject: '使用环境的空镜' })}>
           <option value="show">展示商品</option>
           <option value="hide">只拍环境（重置镜头）</option>
         </select>

@@ -3590,6 +3590,7 @@ html[data-theme='dark'] .canvas-chat-template-detail > header button.is-fav-btn 
 .canvas-stage-full .canvas-uploaded-image { min-width: 0; }
 .canvas-resized-node > .canvas-uploaded-image { width: 100%; height: 100%; }
 .canvas-uploaded-surface {
+  content-visibility: auto;
   position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
   width: 100%; height: 100%; overflow: hidden; container-type: inline-size;
   border-radius: 12px; background: var(--desktop-neutral);

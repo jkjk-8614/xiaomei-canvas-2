@@ -95,3 +95,9 @@ test('兼容代码围栏，拒绝截断和缺失字段', () => {
   assert.throws(() => read({ ...raw, art: '' }), /美术方向/)
   assert.throws(() => read({ ...raw, screens: Array(6).fill(null) }), /标题或镜头/)
 })
+test('连续两屏需求或细节改用对页', () => {
+  for (const topic of ['需求', '细节']) {
+    const screens = raw.screens.map(row => ({ ...row, topic, visible: true }))
+    assert.equal(read({ ...raw, screens })[2].detail.layout, '对页')
+  }
+})

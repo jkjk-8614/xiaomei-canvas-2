@@ -114,7 +114,7 @@ export function CanvasReversePromptNode({ id, data, selected }: {
     }
   }
 
-  const zoom = useStore(state => state.transform[2])
+  const zoom = useStore(state => selected && !settingsOpen ? state.transform[2] : 1)
   const safeZoom = Math.max(0.25, zoom)
 
   return (

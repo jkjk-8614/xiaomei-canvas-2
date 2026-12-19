@@ -1,5 +1,5 @@
-import { memo, useState, type CSSProperties, type RefObject } from 'react'
-import { MiniMap, useReactFlow, useStore, type Node } from '@xyflow/react'
+import { memo, useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
+import { MiniMap, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Node } from '@xyflow/react'
 import {
   IconAlignGuides,
   IconAutoAvoid,
@@ -17,8 +17,9 @@ export const CanvasAlignmentGuides = memo(function CanvasAlignmentGuides({
 }: {
   lines: AlignmentGuideLine[]
 }) {
-  const [tx, ty, zoom] = useStore((s) => s.transform)
-  if (lines.length === 0) return null
+  const transform = useStore(s => lines.length ? s.transform : null)
+  if (!transform) return null
+  const [tx, ty, zoom] = transform
 
   return (
     <svg className="canvas-align-guides-layer" aria-hidden="true">
@@ -58,12 +59,11 @@ const NavZoomSlider = memo(function NavZoomSlider({
   maxZoom: number
 }) {
   const reactFlow = useReactFlow()
-  const zoom = useStore((state) => state.transform[2])
+  const rawPercent = useStore(state => Math.round(state.transform[2] * 100))
   const [dragging, setDragging] = useState(false)
 
   const minPct = Math.max(10, Math.round(minZoom * 100))
   const maxPct = Math.min(200, Math.round(maxZoom * 100))
-  const rawPercent = Math.round(zoom * 100)
   const sliderPercent = Math.max(minPct, Math.min(maxPct, rawPercent))
   const fillRatio = maxPct > minPct ? ((sliderPercent - minPct) / (maxPct - minPct)) * 100 : 50
 
@@ -74,7 +74,7 @@ const NavZoomSlider = memo(function NavZoomSlider({
         className="canvas-nav-zoom-step"
         title="缩小画布"
         aria-label="缩小画布"
-        disabled={zoom <= minZoom + 0.005}
+        disabled={rawPercent <= Math.round(minZoom * 100)}
         onClick={() => void reactFlow.zoomOut({ duration: 150 })}
       >
         −
@@ -107,7 +107,7 @@ const NavZoomSlider = memo(function NavZoomSlider({
         className="canvas-nav-zoom-step"
         title="放大画布"
         aria-label="放大画布"
-        disabled={zoom >= maxZoom - 0.005}
+        disabled={rawPercent >= Math.round(maxZoom * 100)}
         onClick={() => void reactFlow.zoomIn({ duration: 150 })}
       >
         +
@@ -126,6 +126,46 @@ function miniMapNodeStroke(node: Node): string {
   if (node.selected) return 'var(--desktop-accent, #0e7490)'
   if (node.type === 'group') return 'rgba(100, 116, 139, 0.55)'
   return 'transparent'
+}
+
+// MiniMap subscribes directly to its provider. Sample the graph and viewport
+// together but keep the main panZoom controller for navigation gestures.
+const CanvasMiniMap = memo(function CanvasMiniMap() {
+  const source = useStoreApi()
+  return <ReactFlowProvider><MiniMapView source={source} /></ReactFlowProvider>
+})
+
+function MiniMapView({ source }: { source: ReturnType<typeof useStoreApi> }) {
+  const target = useStoreApi()
+  useLayoutEffect(() => {
+    let timer: number | undefined
+    function sync() {
+      timer = undefined
+      const { nodes, nodeLookup, transform, width, height, panZoom, translateExtent, rfId, ariaLabelConfig } = source.getState()
+      target.setState({ nodes, nodeLookup, transform, width, height, panZoom, translateExtent, rfId, ariaLabelConfig })
+    }
+    sync()
+    const unsubscribe = source.subscribe(() => {
+      if (timer === undefined) timer = window.setTimeout(sync, 66)
+    })
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+    }
+  }, [source, target])
+  return <MiniMap
+    className="canvas-inline-minimap"
+    zoomable
+    pannable
+    position="bottom-left"
+    nodeColor={miniMapNodeColor}
+    nodeStrokeColor={miniMapNodeStroke}
+    nodeStrokeWidth={2}
+    nodeBorderRadius={8}
+    maskColor="rgba(148, 163, 184, 0.12)"
+    maskStrokeColor="transparent"
+    maskStrokeWidth={0}
+  />
 }
 
 export function CanvasNavDock({
@@ -163,19 +203,7 @@ export function CanvasNavDock({
     >
       {prefs.showMap && (
         <div className="canvas-nav-minimap-box" aria-label="画布小地图">
-          <MiniMap
-            className="canvas-inline-minimap"
-            zoomable
-            pannable
-            position="bottom-left"
-            nodeColor={miniMapNodeColor}
-            nodeStrokeColor={miniMapNodeStroke}
-            nodeStrokeWidth={2}
-            nodeBorderRadius={8}
-            maskColor="rgba(148, 163, 184, 0.12)"
-            maskStrokeColor="transparent"
-            maskStrokeWidth={0}
-          />
+          <CanvasMiniMap />
           {selectedCount >= 2 && (
             <button
               type="button"

@@ -203,8 +203,7 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
   const previewDialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState<CanvasUploadItem>()
   const updateNodeInternals = useUpdateNodeInternals()
-  const zoom = useStore(state => state.transform[2])
-  const safeZoom = Math.max(0.25, zoom)
+  const safeZoom = useStore(state => data.uploadFolded && !data.cloneResult ? Math.max(0.25, state.transform[2]) : 1)
   const paths = items.map(item => item.path)
   const selection = (data.uploadSelection ?? [items[0].path]).filter(path => paths.includes(path))
   const folded = !!data.uploadFolded

@@ -17,6 +17,7 @@ import { CanvasGuardSettings } from './CanvasGuardSettings'
 import { CanvasExpertGraph } from './CanvasExpertGraph'
 import { CanvasFusionSettings } from './CanvasFusionSettings'
 import { CanvasBatchLoop } from './CanvasBatchLoop'
+import { detailPaths, planWithReferences, summarizeReferencePlan, type ReferenceStudy, type StudyCache } from './detailReferences'
 import { categories, parseDetailPlan, planningBrief, renderDetails, type DetailSettings } from './detailPlanner'
 import { CanvasBatchOverview, type BatchScreenItem } from './CanvasBatchOverview'
 import './CanvasBatchNode.css'
@@ -160,6 +161,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   skuTemplatePath?: string
   batchOverviewOpen?: boolean
   batchOverviewWidth?: number
+  batchOverviewOffset?: XYPosition
   batchOverviewHeight?: number
   batchRatio?: string
   batchCustomRatioW?: number
@@ -179,6 +181,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   productName?: string
   screenCount?: number
   detailCategory?: string
+  detailStudies?: ReferenceStudy[]
   market?: string
   generationType?: string
   visual?: string
@@ -1487,9 +1490,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const visualId = useId()
   const screenCountId = useId()
   const giftNoteId = useId()
+  const reanalyzeRefsId = useId()
   const [maskOpen, setMaskOpen] = useState(false)
   const [eraseMask, setEraseMask] = useState(false)
   const [runningBatch, setRunningBatch] = useState(false)
+  const [studyCache, setStudyCache] = useState<StudyCache>(() => new Map())
+  const [forceAnalysisKey, setForceAnalysisKey] = useState<string | null>(null)
   const [planning, setPlanning] = useState<{ startedAt: number; label: string }>()
   const [templateCandidate, setTemplateCandidate] = useState('')
   const stopBatch = useRef(false)
@@ -1508,6 +1514,16 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     () => batchSources(data.connected, data.slotPaths, data.skuTemplatePath),
     [data.connected, data.slotPaths, data.skuTemplatePath],
   )
+  const activeTextModelKey = chat.selection.providerId && chat.selection.model
+    ? `${chat.selection.providerId}\0${chat.selection.model}`
+    : ''
+  const forceAnalysis = Boolean(activeTextModelKey && forceAnalysisKey === activeTextModelKey)
+  const refPlan = summarizeReferencePlan({
+    references,
+    cache: studyCache,
+    model: chat.selection,
+    forceAnalysis,
+  })
   const linkedProducts = data.connected.image ?? []
   const localProducts = data.slotPaths?.image ?? []
   const linkedReferences = data.connected['image:reference'] ?? []
@@ -1543,7 +1559,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   function detailOptions(productCount: number, refCount: number): DetailSettings {
     return {
-      name: data.productName ?? '', category: data.detailCategory ?? '自动识别',
+      studies: data.detailStudies, name: data.productName ?? '', category: data.detailCategory ?? '自动识别',
       count: data.screenCount ?? 7, ratio: customBatchRes ? outputSize : ratioDisplay, language: data.textLanguage ?? '中文',
       copy: copyMode, font: data.typography ?? '自动判断',
       richness: data.styling ?? '中等', extra: data.visual ?? '',
@@ -1629,20 +1645,38 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     if (!request && !(isDetail && products.length)) throw new Error('请提供商品资料或连接提示词节点')
     const settings = detailOptions(products.length, references.length)
     const count = data.screenCount ?? 7
-    const reply = await api.runMultimodalChat({
-      ...selectedTextModel(providers, data.textModel),
-      systemPrompt: isDetail ? planningBrief(settings) : `你负责规划电商图片。返回恰好 ${count} 屏的 JSON 数组，每项有 headline 和 prompt 两个字符串。${modelOutputRule}`,
-      userPrompt: [request, market, generationType,
+    const model = selectedTextModel(providers, data.textModel)
+    const userPrompt = [request, market, generationType,
         `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}，字体：${data.typography ?? '自动判断（跟首屏）'}。`,
         `画面信息量：${data.styling ?? '中等'}。`,
-        data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
-        data.visual].filter(Boolean).join('\n'),
-      imagePaths: [...products, ...references],
+        data.modelStyle && `人物模特：${data.modelStyle}。`, (!isDetail || !references.length) && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
+        data.visual].filter(Boolean).join('\n')
+    if (isDetail && references.length) {
+      const shouldForce = forceAnalysis
+      const workingCache = new Map(studyCache)
+      setForceAnalysisKey(null)
+      try {
+        const { items, studies } = await planWithReferences({
+          products, references, settings, userPrompt, model, chat: api.runMultimodalChat, forceAnalysis: shouldForce,
+          cache: workingCache,
+          progress: label => setPlanning(current => current && { ...current, label }),
+        })
+        const rows = items.map(({ title, focus, detail, prompt }) => ({ headline: title, focus, detail, prompt }))
+        patch({ screens: composeScreens(rows, { ...settings, studies }), detailStudies: studies, batchOverviewOpen: true })
+        return
+      } finally {
+        setStudyCache(workingCache)
+      }
+    }
+    const reply = await api.runMultimodalChat({
+      ...model,
+      systemPrompt: isDetail ? planningBrief(settings) : `你负责规划电商图片。返回恰好 ${count} 屏的 JSON 数组，每项有 headline 和 prompt 两个字符串。${modelOutputRule}`,
+      userPrompt, imagePaths: [...products, ...references],
     }, { previewLargeImages: true })
     if (isDetail) {
-      const rows = parseDetailPlan(reply.reply, settings).map(({ title, focus, detail, prompt }) =>
+      const rows = parseDetailPlan(reply.reply, { ...settings, studies: [] }).map(({ title, focus, detail, prompt }) =>
         ({ headline: title, focus, detail, prompt }))
-      patch({ screens: composeScreens(rows, settings), batchOverviewOpen: true })
+      patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
       return
     }
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
@@ -1748,7 +1782,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         const context = screen.detail.manual ? '' : upstreamText
         const prompt = [context && '上游商品资料（仅供核对，不扩展图中文字）\n' + context,
           screen.prompt, useMask && '末图为保护标记，保持标记处的形状和边缘。'].filter(Boolean).join('\n')
-        return { paths: useMask ? paths : [...products, ...references], prompt }
+        const bound = detailPaths(screen.detail, products, references)
+        if (!bound.length) throw new Error('本屏未绑定参考图，请添加商品图或选择参考图')
+        return { paths: useMask && protection ? [...bound, protection] : bound, prompt }
       }
       const prompt = [screen.headline, screen.prompt, data.visual, upstreamText,
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
@@ -1854,8 +1890,13 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
       return
     }
     const nextIndex = screens.length + 1
+    const template = screens.find(row => row.detail?.reference !== undefined)?.detail
+    const detail = template && {
+      category: template.category, art: template.art, studio: template.studio, reference: null,
+      layout: '情境' as const, visible: true, subject: '', tags: '', specs: '', subtitle: '',
+    }
     patch({
-      screens: [...screens, { headline: `第 ${nextIndex} 屏`, prompt: '' }],
+      screens: [...screens, { detail, headline: `第 ${nextIndex} 屏`, prompt: '' }],
       batchOverviewOpen: true,
     })
   }
@@ -1915,11 +1956,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     if (!item || !data.onSpawnBatchPaint) return
     const refs = isSku
       ? [...new Set([...(item.skuImagePath ? [item.skuImagePath] : products.slice(0, 1)), ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])])]
-      : [...new Set([...products, ...references])]
+      : [...new Set(detailPaths(item.detail, products, references))]
     data.onSpawnBatchPaint(id, {
       title: item.headline || (isSku ? `SKU ${index + 1}` : `第 ${index + 1} 屏`),
       prompt: item.prompt,
-      referencePaths: resultPath ? [...new Set([resultPath, ...refs])] : refs,
+      referencePaths: resultPath ? [...new Set(item.detail?.reference !== undefined
+        ? [...refs, resultPath] : [resultPath, ...refs])] : refs,
       resultPath,
       size: outputSize,
       quality: qualityValue,
@@ -2164,25 +2206,27 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                 />
               </div>
               <div className="canvas-batch-field-wrap is-grow">
-                <Handle
-                  id="prompt"
-                  type="target"
-                  position={Position.Left}
-                  title="连接提示词或商品资料"
-                  className="xm-handle canvas-batch-inline-port is-prompt-port"
-                />
                 <div className="canvas-batch-field-head">
                   <label htmlFor={giftNoteId} className="canvas-batch-field-label">赠品说明</label>
                   <small>选填 · 各款共用</small>
                 </div>
-                <textarea
-                  id={giftNoteId}
-                  rows={2}
-                  value={data.giftNote ?? ''}
-                  disabled={locked}
-                  placeholder="填写各款共用的赠品资料，或连入上游文本"
-                  onChange={event => patch({ giftNote: event.target.value })}
-                />
+                <div className="canvas-batch-prompt-input">
+                  <Handle
+                    id="prompt"
+                    type="target"
+                    position={Position.Left}
+                    title="连接提示词或商品资料"
+                    className="xm-handle canvas-batch-inline-port is-prompt-port"
+                  />
+                  <textarea
+                    id={giftNoteId}
+                    rows={2}
+                    value={data.giftNote ?? ''}
+                    disabled={locked}
+                    placeholder="填写各款共用的赠品资料，或连入上游文本"
+                    onChange={event => patch({ giftNote: event.target.value })}
+                  />
+                </div>
               </div>
             </div>
 
@@ -2313,22 +2357,24 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                 />
               </div>
               <div className="canvas-batch-field-wrap is-grow">
-                <Handle
-                  id="prompt"
-                  type="target"
-                  position={Position.Left}
-                  title="连接提示词或文本节点"
-                  className="xm-handle canvas-batch-inline-port is-prompt-port"
-                />
                 <label htmlFor={promptId} className="canvas-batch-field-label">提示词 / 产品卖点</label>
-                <textarea
-                  id={promptId}
-                  rows={3}
-                  value={data.request ?? ''}
-                  disabled={locked}
-                  placeholder="输入产品卖点、画面要求，或连入已有分屏文案"
-                  onChange={event => patch({ request: event.target.value })}
-                />
+                <div className="canvas-batch-prompt-input">
+                  <Handle
+                    id="prompt"
+                    type="target"
+                    position={Position.Left}
+                    title="连接提示词或文本节点"
+                    className="xm-handle canvas-batch-inline-port is-prompt-port"
+                  />
+                  <textarea
+                    id={promptId}
+                    rows={3}
+                    value={data.request ?? ''}
+                    disabled={locked}
+                    placeholder="输入产品卖点、画面要求，或连入已有分屏文案"
+                    onChange={event => patch({ request: event.target.value })}
+                  />
+                </div>
               </div>
               <div className="canvas-batch-field-wrap">
                 <div className="canvas-batch-field-head">
@@ -2426,7 +2472,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                     modelStyle => patch({ modelStyle }),
                   )}
                   {options('丰富度', ['精简', '中等', '丰富'], stylingValue, styling => patch({ styling }))}
-                  {options(
+                  {isDetail && references.length ? <label>色彩节奏<select disabled><option>跟随参考图</option></select></label> : options(
                     '色彩节奏',
                     data.colorRhythm && !BATCH_COLOR_RHYTHMS.includes(data.colorRhythm) ? [...BATCH_COLOR_RHYTHMS, data.colorRhythm] : BATCH_COLOR_RHYTHMS,
                     colorRhythmValue,
@@ -2445,6 +2491,34 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                       onChange={textModel => patch({ textModel })}
                     />
                   </div>
+                  {isDetail && refPlan.totalRefs > 0 && (
+                    <div
+                      className={`canvas-batch-ref-plan${refPlan.hasCache ? ' is-cached' : ''}${refPlan.effectiveForce ? ' is-force' : ''}`}
+                      title={refPlan.detail}
+                    >
+                      <div className="canvas-batch-ref-plan-head">
+                        <IconImageTool tool="info" size={12} />
+                        <span>{refPlan.headline}</span>
+                      </div>
+                      {refPlan.hasCache ? (
+                        <div className="canvas-batch-ref-plan-foot">
+                          <label htmlFor={reanalyzeRefsId} className="canvas-batch-ref-toggle">
+                            <input
+                              id={reanalyzeRefsId}
+                              type="checkbox"
+                              disabled={locked}
+                              checked={refPlan.effectiveForce}
+                              onChange={e => setForceAnalysisKey(e.target.checked ? activeTextModelKey : null)}
+                            />
+                            <span>重新分析全部参考图</span>
+                          </label>
+                          {refPlan.reanalyzeNote && <small className="canvas-batch-ref-meta">{refPlan.reanalyzeNote}</small>}
+                        </div>
+                      ) : (
+                        <small className="canvas-batch-ref-note">{refPlan.detail}</small>
+                      )}
+                    </div>
+                  )}
                   <div className="canvas-batch-plan-row">
                     {planButton}
                     {screens.length > 0 && (
@@ -2521,11 +2595,15 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           nodeData={data}
           mode={isSku ? 'sku' : 'screens'}
           items={activeItems}
+          studies={data.detailStudies}
+          referencePaths={references}
           tasks={tasks}
           locked={locked}
           outputSize={outputSize}
           canDragImage={data.canDragImage}
           size={{ width: data.batchOverviewWidth, height: data.batchOverviewHeight }}
+          offset={data.batchOverviewOffset}
+          onMove={batchOverviewOffset => patch({ batchOverviewOffset })}
           onSizeChange={({ width, height }) => patch({ batchOverviewWidth: width, batchOverviewHeight: height })}
           onAddItem={addItem}
           onUpdateItem={updateItem}
@@ -2683,23 +2761,19 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   useEffect(() => {
     const el = cardRef.current
     if (!el || (!storyboard && (data.kind !== 'batch_gen' || batchAdvanced)) || typeof ResizeObserver === 'undefined') return
-    let lastSize = ''
     let raf = 0
-    const observer = new ResizeObserver(entries => {
-      const box = entries[0]?.contentRect
-      if (!box) return
-      const nextSize = `${Math.round(box.width)}x${Math.round(box.height)}`
-      if (nextSize === lastSize) return
-      lastSize = nextSize
+    const observer = new ResizeObserver(() => {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => updateNodeInternals(id))
     })
     observer.observe(el)
+    // Image rows can wrap and move the prompt port without resizing the card.
+    el.querySelectorAll('.canvas-batch-prompt-input, .canvas-batch-slot-row').forEach(row => observer.observe(row))
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
     }
-  }, [id, data.kind, batchAdvanced, storyboard, updateNodeInternals])
+  }, [id, data.kind, batchAdvanced, batchIsSku, storyboard, updateNodeInternals])
   if (data.kind === 'video') return <CanvasVideoNode id={id} data={data} selected={selected} dragging={dragging} />
   if (data.kind === 'reverse_prompt') {
     return <CanvasReversePromptNode id={id} data={data as unknown as ReversePromptNodeData} selected={selected} />

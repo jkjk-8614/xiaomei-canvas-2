@@ -1,5 +1,12 @@
 type Size = { width: number; height: number }
 
+export function canvasThumbnailSize(size: Size) {
+  const edge = Math.max(size.width, size.height)
+  if (edge <= 384 || Math.min(size.width, size.height) <= 0) return
+  const scale = 320 / edge
+  return { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) }
+}
+
 export function isDownscaledPreview(original: Partial<Size> | undefined, preview: Size) {
   return Boolean(original?.width && original.height && preview.width && preview.height &&
     (preview.width < original.width || preview.height < original.height))

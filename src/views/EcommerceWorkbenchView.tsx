@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api, type CanvasMaskStroke, type CanvasRegion } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
@@ -19,6 +19,8 @@ import {
   IconTrash,
   IconX,
 } from '../components/NavIcons'
+import { detailPaths, referenceLabel, planWithReferences, summarizeReferencePlan, type ReferenceStudy, type StudyCache } from './detailReferences'
+import { DetailReferenceFields } from './DetailReferenceFields'
 import { categories, layouts, parseDetailPlan, planningBrief, renderDetails, type DetailSettings, type DetailScreen } from './detailPlanner'
 import { pickDefaultImageModel } from './canvasPaintParams'
 import { canvasChatOptions, canvasImageOptions, imageModelsForProvider } from '../providerCapabilities'
@@ -156,9 +158,14 @@ export function EcommerceWorkbenchView() {
   const [detailSegmentCount, setDetailSegmentCount] = useState(11)
   const [detailName, setDetailName] = useState('')
   const [detailSellingPoints, setDetailSellingPoints] = useState('')
+  const [studyCache, setStudyCache] = useState<StudyCache>(() => new Map())
+  const [forceAnalysisKey, setForceAnalysisKey] = useState<string | null>(null)
+  const reanalyzeRefsId = useId()
+  const [studies, setStudies] = useState<ReferenceStudy[]>([])
+  const [planStage, setPlanStage] = useState('')
   const [detailRows, setDetailPlan] = useState<PlannedPromptItem[]>([])
   const detailSettings: DetailSettings = {
-    category: detailCategory, name: detailName, count: detailSegmentCount, language: detailLang.trim() || '中文',
+    studies, category: detailCategory, name: detailName, count: detailSegmentCount, language: detailLang.trim() || '中文',
     copy: detailCopyMode, font: detailFontStyle, richness: detailRichness,
     models: detailModelMode === '无模特' ? 0 : detailModelCount, pose: detailModelPose,
     contrast: detailReversalCount, ratio: aspectRatio, extra: detailExtra,
@@ -256,6 +263,14 @@ export function EcommerceWorkbenchView() {
   const chatModels = useMemo(() => activeChatProvider?.models ?? [], [activeChatProvider])
 
   const activeChatModel = canvasChatOptions(providers, { providerId: activeChatProvider?.id, model: chatModel }).selection.model
+  const activeChatModelKey = activeChatProvider?.id && activeChatModel ? `${activeChatProvider.id}\0${activeChatModel}` : ''
+  const forceAnalysis = Boolean(activeChatModelKey && forceAnalysisKey === activeChatModelKey)
+  const detailRefPlan = summarizeReferencePlan({
+    references: detailRefs,
+    cache: studyCache,
+    model: { providerId: activeChatProvider?.id, model: activeChatModel },
+    forceAnalysis,
+  })
 
   const activeSkill = useMemo(
     () => skills.find((s) => s.id === sharedSkillId) ?? null,
@@ -508,6 +523,25 @@ export function EcommerceWorkbenchView() {
               .filter(Boolean)
               .join('\n')
 
+      if (mode === 'detail_page' && refs.length) {
+        const shouldForce = forceAnalysis
+        const workingCache = new Map(studyCache)
+        setForceAnalysisKey(null)
+        try {
+          const result = await planWithReferences({
+            forceAnalysis: shouldForce, previewLimit: 6,
+            products, references: refs, settings: detailSettings, userPrompt, prefix: skillPrefix,
+            model: { providerId: activeChatProvider.id, model: activeChatModel },
+            chat: runMultimodalChat, cache: workingCache, progress: setPlanStage,
+          })
+          setStudies(result.studies)
+          setDetailPlan(result.items)
+          pushToast({ title: '参考图策划完成', body: `已分析 ${refs.length} 张参考图，生成 ${result.items.length} 屏，可逐屏换绑`, tone: 'success' })
+          return
+        } finally {
+          setStudyCache(workingCache)
+        }
+      }
       const res = await runMultimodalChat({
         providerId: activeChatProvider.id,
         model: activeChatModel,
@@ -521,9 +555,9 @@ export function EcommerceWorkbenchView() {
       }
       const parsed = mode === 'main_image'
         ? parsePlannedPrompts(res.reply, '主图')
-        : parseDetailPlan(res.reply, detailSettings)
+        : parseDetailPlan(res.reply, { ...detailSettings, studies: [] })
       if (mode === 'main_image') setMainPlan(parsed)
-      else setDetailPlan(parsed)
+      else { setStudies([]); setDetailPlan(parsed) }
       pushToast({
         title: mode === 'main_image' ? '主图提示词已生成' : '详情页分段提示词已生成',
         body: `共规划 ${parsed.length} 组，可逐条微调后提交生图`,
@@ -532,6 +566,7 @@ export function EcommerceWorkbenchView() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      setPlanStage('')
       setBusy(false)
     }
   }
@@ -562,7 +597,7 @@ export function EcommerceWorkbenchView() {
     setError('')
     setBusy(true)
     try {
-      const refs = mode === 'main_image' ? [...mainProducts, ...mainRefs] : [...detailProducts, ...detailRefs]
+      const refs = mode === 'main_image' ? [...mainProducts, ...mainRefs] : detailPaths(item.detail, detailProducts, detailRefs)
       const task = await enqueueImageTask(item.prompt, refs, 1)
       const updater = (list: PlannedPromptItem[]) =>
         list.map((entry) => (entry.id === item.id ? { ...entry, taskId: task.id } : entry))
@@ -582,14 +617,15 @@ export function EcommerceWorkbenchView() {
     setError('')
     setBusy(true)
     try {
-      const refs = mode === 'main_image' ? [...mainProducts, ...mainRefs] : [...detailProducts, ...detailRefs]
+      const paths = list.map(item => mode === 'main_image'
+        ? [...mainProducts, ...mainRefs] : detailPaths(item.detail, detailProducts, detailRefs))
       const next: PlannedPromptItem[] = []
-      for (const item of list) {
+      for (const [index, item] of list.entries()) {
         if (!item.prompt.trim()) {
           next.push(item)
           continue
         }
-        const task = await enqueueImageTask(item.prompt, refs, 1)
+        const task = await enqueueImageTask(item.prompt, paths[index], 1)
         next.push({ ...item, taskId: task.id })
       }
       if (mode === 'main_image') setMainPlan(next)
@@ -767,7 +803,7 @@ export function EcommerceWorkbenchView() {
       case 'main_image':
         return busy ? '正在策划主图提示词…' : '生成主图提示词'
       case 'detail_page':
-        return busy ? '正在策划分段提示词…' : '生成分段提示词'
+        return busy ? planStage || '正在策划分段提示词…' : '生成分段提示词'
       case 'custom_batch':
         return busy ? '提交中…' : `开始 ${validCustomLines.length} 个任务`
       case 'batch_copy':
@@ -779,7 +815,7 @@ export function EcommerceWorkbenchView() {
       case 'local_inpaint':
         return busy ? '局部重绘中…' : '开始局部重绘'
     }
-  }, [workflow, busy, validCustomLines.length, copyRefs.length, skuProducts.length])
+  }, [workflow, busy, planStage, validCustomLines.length, copyRefs.length, skuProducts.length])
 
   function renderGenerationParams(stepNumber: string, extraCountLabel?: string) {
     return (
@@ -1206,13 +1242,37 @@ export function EcommerceWorkbenchView() {
                     />
                     <EcommerceImageSlot
                       label="参考图"
-                      hint="设计风格、配色与版式参考"
+                      hint={detailRefPlan.totalRefs ? detailRefPlan.headline : '设计风格、配色与版式参考'}
                       paths={detailRefs}
                       onChange={setDetailRefs}
                       onPickLibrary={() =>
                         setPickerState({ current: detailRefs, onApply: setDetailRefs })
                       }
                     />
+                    {detailRefPlan.totalRefs > 0 && (
+                      <div
+                        className={`ec-ref-plan${detailRefPlan.hasCache ? ' is-cached' : ''}${detailRefPlan.effectiveForce ? ' is-force' : ''}`}
+                        title={detailRefPlan.detail}
+                      >
+                        {detailRefPlan.hasCache ? (
+                          <div className="ec-ref-plan-row">
+                            <label htmlFor={reanalyzeRefsId} className="ec-ref-toggle">
+                              <input
+                                id={reanalyzeRefsId}
+                                type="checkbox"
+                                disabled={busy}
+                                checked={detailRefPlan.effectiveForce}
+                                onChange={e => setForceAnalysisKey(e.target.checked ? activeChatModelKey : null)}
+                              />
+                              <span>重新分析全部参考图</span>
+                            </label>
+                            {detailRefPlan.reanalyzeNote && <small className="ec-ref-meta">{detailRefPlan.reanalyzeNote}</small>}
+                          </div>
+                        ) : (
+                          <small className="ec-ref-note">{detailRefPlan.detail}</small>
+                        )}
+                      </div>
+                    )}
                     <div className="ec-preset-row">
                       <button
                         type="button"
@@ -1302,8 +1362,8 @@ export function EcommerceWorkbenchView() {
                         </select>
                       </label>
                       <label className="field">
-                        <span>深色转折屏</span>
-                        <select value={detailReversalCount} onChange={e => setDetailReversalCount(Number(e.target.value))}>
+                        <span>{detailRefs.length ? '明暗跟随参考图' : '深色转折屏'}</span>
+                        <select disabled={!!detailRefs.length} value={detailRefs.length ? -1 : detailReversalCount} onChange={e => setDetailReversalCount(Number(e.target.value))}>
                           <option value={-1}>自动安排</option>
                           {[0, 1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 屏</option>)}
                         </select>
@@ -1811,6 +1871,7 @@ export function EcommerceWorkbenchView() {
                         const template = detailRows.find(row => row.detail)?.detail
                         if (template) nextItem.detail = {
                           category: template.category, art: template.art, layout: '情境',
+                          ...(template.reference !== undefined ? { reference: null, studio: template.studio } : {}),
                           subject: '', subtitle: '', tags: '', specs: '', visible: true,
                         }
                         setDetailPlan(c => [...c, nextItem])
@@ -1930,7 +1991,7 @@ export function EcommerceWorkbenchView() {
                         </div>
 
                         {item.detail && (
-                          <DetailEditor item={item} screen={item.detail} busy={busy}
+                          <DetailEditor studies={studies} paths={detailRefs} item={item} screen={item.detail} busy={busy}
                             change={patch => editScreen(item.id, patch)}
                             changeFocus={focus => setDetailPlan(rows => rows.map(row =>
                               row.id === item.id ? { ...row, focus } : row))}
@@ -2307,7 +2368,9 @@ export function EcommerceWorkbenchView() {
   )
 }
 
-function DetailEditor({ item, screen, busy, change, changeFocus }: {
+function DetailEditor({ item, screen, busy, change, changeFocus, studies, paths }: {
+  studies: ReferenceStudy[]
+  paths: string[]
   item: PlannedPromptItem
   screen: DetailScreen
   busy: boolean
@@ -2318,18 +2381,20 @@ function DetailEditor({ item, screen, busy, change, changeFocus }: {
     <details className="ec-detail-editor">
       <summary>
         {screen.category} · {screen.layout} · {screen.visible ? '商品入镜' : '环境画面'}
+        {screen.reference !== undefined && ' · ' + referenceLabel(screen, paths)}
         {screen.manual ? ' · 手动提示词' : ' · 编辑文案与镜头'}
       </summary>
-      <p className="muted">{screen.art}</p>
+      {screen.reference === undefined && <p className="muted">{screen.art}</p>}
       {screen.manual ? (
         <button className="btn small" type="button" disabled={busy} onClick={() => change({ manual: false })}>
           放弃手动提示词，恢复自动组合
         </button>
       ) : (
         <fieldset disabled={busy} className="ec-param-grid">
+          <DetailReferenceFields screen={screen} studies={studies} paths={paths} change={change} disabled={busy} />
           <label className="field">
-            <span>版式</span>
-            <select value={screen.layout}
+            <span>{screen.reference || screen.arrangement ? '备用版式' : '版式'}</span>
+            <select disabled={!!screen.reference || !!screen.arrangement} value={screen.layout}
               onChange={e => change({ layout: e.target.value as DetailScreen['layout'] })}>
               {(screen.visible ? Object.keys(layouts) : ['情境', '对页', '分区']).map(name => <option key={name}>{name}</option>)}
             </select>
@@ -2338,7 +2403,7 @@ function DetailEditor({ item, screen, busy, change, changeFocus }: {
             <span>商品出镜</span>
             <select value={screen.visible ? 'show' : 'hide'}
               onChange={e => change(e.target.value === 'show'
-                ? { visible: true } : { visible: false, layout: '情境', subject: '使用环境的空镜' })}>
+                ? { visible: true, arrangement: '', subject: '' } : { visible: false, arrangement: '', layout: '情境', subject: '使用环境的空镜' })}>
               <option value="show">展示商品</option>
               <option value="hide">只拍环境（重置镜头）</option>
             </select>

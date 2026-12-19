@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readCanvasViewport, rememberCanvasViewport } from '../src/views/canvasViewport.ts'
+import { readCanvasViewport, rememberCanvasViewport, shouldCullCanvasNodes } from '../src/views/canvasViewport.ts'
+
+test('ordinary graphs keep node identity while very large graphs bound the mounted nodes', () => {
+  assert.equal(shouldCullCanvasNodes(81), false)
+  assert.equal(shouldCullCanvasNodes(150), false)
+  assert.equal(shouldCullCanvasNodes(151), true)
+})
 
 test('each canvas restores its own pan and zoom, even without graph edits', () => {
   const values = new Map()

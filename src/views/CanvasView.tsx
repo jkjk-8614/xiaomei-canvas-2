@@ -41,7 +41,7 @@ import { useWorkbench } from '../store'
 import type { CanvasChatStreamEvent, CanvasProject, Provider, Skill, Task, TaskInput, TaskParams, TaskStatus } from '../types'
 import { CanvasWorkspace } from './CanvasWorkspace'
 import { recordCanvasUse } from './canvasRecents'
-import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, readCanvasViewport, rememberCanvasViewport } from './canvasViewport'
+import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, readCanvasViewport, rememberCanvasViewport, shouldCullCanvasNodes } from './canvasViewport'
 import { CanvasWorkflowPanel } from './CanvasWorkflowPanel'
 import { CanvasLogs, CanvasShortcuts, type CanvasShortcutId } from './CanvasToolbarPanels'
 import { CanvasAgentDrawer, CanvasNetworkPopover, CanvasPromptQuickPanel, type ProviderProbeResult } from './CanvasExtraPanels'
@@ -523,7 +523,7 @@ const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodePr
   const grid = typeof data.gridResult === 'string' ? data.gridResult : undefined
   const action = useNodeAction()
   const updateNodeInternals = useUpdateNodeInternals()
-  const zoom = useStore(state => state.transform[2])
+  const zoom = useStore(state => selected ? state.transform[2] : 1)
   const safeZoom = Math.max(0.25, zoom)
   const groupToolbarStyle: CSSProperties = {
     left: '50%',
@@ -685,7 +685,24 @@ function useConnectionCandidates() {
     const hit = document.elementFromPoint(clientX, clientY)
     if (!hit || !domNode?.contains(hit)) return []
     const direct = hit.closest<HTMLElement>('.react-flow__node')?.dataset.id
-    if (direct) return [direct]
+    function candidate(id: string) {
+      const exact = hit?.closest<HTMLElement>('.react-flow__handle.target')?.dataset.handleid
+      if (exact || nodeLookup.get(id)?.data.kind !== 'batch_gen') return { id, preferred: exact }
+      // The image rows can wrap. Use their rendered bounds, including at low zoom.
+      const card = domNode?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+      let preferred: string | undefined
+      let distance = 12
+      for (const row of card?.querySelectorAll('.canvas-batch-slot-row') ?? []) {
+        const rect = row.getBoundingClientRect()
+        if (!rect.height || clientX > rect.right + 12) continue
+        const gap = Math.max(0, rect.top - clientY, clientY - rect.bottom)
+        if (gap >= distance) continue
+        preferred = row.querySelector<HTMLElement>('.react-flow__handle.target')?.dataset.handleid
+        distance = gap
+      }
+      return { id, preferred }
+    }
+    if (direct) return [candidate(direct)]
     if (!hit.closest('.react-flow__pane, .react-flow__edge')) return []
     const rect = domNode.getBoundingClientRect()
     const x = (clientX - rect.left - tx) / zoom
@@ -700,7 +717,7 @@ function useConnectionCandidates() {
       const distance = dx * dx + dy * dy
       if (distance <= (CARD_SNAP_PX / zoom) ** 2) nearby.push({ id: node.id, distance })
     }
-    return nearby.sort((a, b) => a.distance - b.distance).map(node => node.id)
+    return nearby.sort((a, b) => a.distance - b.distance).map(node => candidate(node.id))
   }, [store])
 }
 
@@ -960,9 +977,8 @@ function CanvasSelectionOverlay({
     clientY: number,
     sources: PickerConnection[],
   ): MultiConnectTargetMatch | null {
-    const preferredHandle = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('.react-flow__handle.target')?.dataset.handleid
-    for (const id of connectionCandidates(clientX, clientY)) {
-      const match = onResolveMultiConnect(sources, id, preferredHandle)
+    for (const { id, preferred } of connectionCandidates(clientX, clientY)) {
+      const match = onResolveMultiConnect(sources, id, preferred)
       if (match) return match
     }
     return null
@@ -7271,9 +7287,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const connectionDragged = useRef(false)
   const dragPort = useRef<PickerConnection | null>(null)
   const connectionCandidates = useConnectionCandidates()
-  const resolveCardConnection = useCallback((from: PickerConnection, nodeId: string) => {
+  const resolveCardConnection = useCallback((from: PickerConnection, nodeId: string, preferred?: string) => {
     if (from.nodeId === nodeId || !from.handleId) return
-    if (from.type === 'source') return resolveMultiConnectTarget([from], nodeId)?.edges[0]
+    if (from.type === 'source') return resolveMultiConnectTarget([from], nodeId, preferred)?.edges[0]
 
     const { nodes, edges } = graphRef.current
     const upstream = nodes.find(node => node.id === nodeId && !node.hidden)
@@ -7285,8 +7301,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [resolveMultiConnectTarget])
 
   const findCardConnection = useCallback((from: PickerConnection, x: number, y: number) => {
-    for (const id of connectionCandidates(x, y)) {
-      const connection = resolveCardConnection(from, id)
+    for (const { id, preferred } of connectionCandidates(x, y)) {
+      const connection = resolveCardConnection(from, id, preferred)
       if (connection) return { id, connection }
     }
   }, [connectionCandidates, resolveCardConnection])
@@ -9295,6 +9311,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       >
         <CardTargetContext value={multiConnectTargetId !== null}>
         <ReactFlow
+          onlyRenderVisibleElements={shouldCullCanvasNodes(nodes.length)}
           nodes={decoratedNodes}
           edges={decoratedEdges}
           onNodesChange={measureNewNodes}
