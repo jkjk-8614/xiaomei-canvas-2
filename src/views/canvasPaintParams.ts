@@ -1,4 +1,4 @@
-import { FLOW_IMAGE_RATIOS, imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
+import { dreaminaOptions, FLOW_IMAGE_RATIOS, imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
 import type { Provider, TaskParams } from '../types'
 
 type PaintResolutionTier = '1K' | '2K' | '4K' | '8K'
@@ -31,6 +31,8 @@ export interface PaintParamFields {
   quality?: TaskParams['quality']
   outputFormat?: TaskParams['outputFormat']
   paintResolution?: PaintResolution
+  doubaoDispatchModel?: string
+  dreaminaCanvasResolution?: string
   paintRatio?: PaintRatioKey
   paintCustomWidth?: number
   paintCustomHeight?: number
@@ -42,6 +44,7 @@ const PAINT_DEFAULTS_KEY = 'xiaomei.canvas.paint-defaults'
 const PAINT_RESOLUTIONS: readonly PaintResolution[] = ['auto', '1K', '2K', '4K', '8K', 'custom']
 
 export interface ResolvedPaintParams {
+  canvasResolution?: string
   resolution: PaintResolution
   ratio: PaintRatioKey
   quality: NonNullable<TaskParams['quality']>
@@ -126,17 +129,18 @@ const NANO_BANANA_8K_SIZES = [
 
 export function paintCapabilities(provider?: Provider, modelName = '', allow8K = true, smartEdit = false) {
   const isFlow = provider?.transport === 'flow'
-  const isDreamina = provider?.transport === 'dreamina'
+  const isDreaminaCanvas = provider?.transport === 'dreamina_canvas'
   const lower = modelName.trim().toLowerCase()
   const isGptImage = /gpt-image|dall-e/i.test(lower)
   const isAutoModel = lower === 'auto' || lower === ''
-  const supportsAutoResolution = (isGptImage || smartEdit) && !isDreamina
+  const supportsAutoResolution = (isGptImage || smartEdit) && !isDreaminaCanvas
   const supports8K = allow8K && (!provider || provider.transport === 'http')
     && isNanoBanana3ImageModel(modelName)
   // 仅 GPT Image / DALL-E / auto 模型显示生成质量分段（nano-banana / gemini / seedream / 即梦均不显示质量行）
-  const supportsQuality = !isDreamina && (isGptImage || isAutoModel)
-  const ratios = isFlow ? FLOW_RATIO_OPTIONS : isDreamina ? DREAMINA_RATIO_OPTIONS : STANDARD_RATIO_OPTIONS
-  return { isFlow, isDreamina, supportsAutoResolution, supports8K, supportsQuality, ratios }
+  const supportsQuality = !isDreaminaCanvas && (isGptImage || isAutoModel)
+  const canvasModel = isDreaminaCanvas ? dreaminaOptions(modelName, smartEdit) : undefined
+  const ratios = canvasModel?.ratios ? DREAMINA_RATIO_OPTIONS.filter(item => canvasModel.ratios?.includes(item.key) || item.key === 'match_input') : isFlow ? FLOW_RATIO_OPTIONS : isDreaminaCanvas ? DREAMINA_RATIO_OPTIONS : STANDARD_RATIO_OPTIONS
+  return { canvasModel, isFlow, isDreaminaCanvas, supportsAutoResolution, supports8K, supportsQuality, ratios }
 }
 
 export function parsePaintSize(size?: string): [number, number] {
@@ -317,6 +321,9 @@ export function resolvePaintParams(
   const inferred = inferFromLegacySize(fields.size)
 
   let resolution: PaintResolution = fields.paintResolution ?? (fields.smartEdit && fields.size === 'auto' ? 'auto' : inferred.resolution)
+  const canvasResolution = fields.dreaminaCanvasResolution && caps.canvasModel?.resolutions.includes(fields.dreaminaCanvasResolution)
+    ? fields.dreaminaCanvasResolution : caps.canvasModel?.defaultResolution
+  if (caps.isDreaminaCanvas) resolution = canvasResolution === '1K' || canvasResolution === '4K' ? canvasResolution : '2K'
   if (caps.isFlow) resolution = modelName === 'Nano Banana 3' ? fields.flowImage?.resolution ?? '2K' : '1K'
   if (resolution === 'auto' && !caps.supportsAutoResolution) {
     resolution = '1K'
@@ -365,6 +372,7 @@ export function resolvePaintParams(
     width: dims.width,
     height: dims.height,
     size: dims.size,
+    ...(canvasResolution ? { canvasResolution } : {}),
   }
 }
 

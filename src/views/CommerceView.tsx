@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { supportsChat } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import type { CanvasProject, CanvasWorkflow } from '../types'
 import { useWorkbench } from '../store'
 import { AssetsView } from './AssetsView'
@@ -182,7 +183,7 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
           <span>分析平台</span>
           <select value={activeProvider?.id ?? ''} onChange={(event) => setProviderId(event.target.value)}>
             {!activeProvider && <option value="">请配置对话平台</option>}
-            {chatProviders.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            <ProviderSelectOptions providers={chatProviders} />
           </select>
         </label>
         <label className="row">

@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { CanvasMaskStroke, CanvasRegion } from '../api'
 import { IconCheck, IconImageTool, IconX } from '../components/NavIcons'
-import { canvasImageEditProviders } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
+import { canvasImageEditProviders, dreaminaOptions, modelDisplayName } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { CanvasMaskOverlay } from './CanvasGuardMask'
 import { NodeError } from './CanvasNodeTools'
@@ -16,6 +17,7 @@ type SelectionDraft = { regions: EditRegion[]; strokes: CanvasMaskStroke[] }
 const resolutions: Record<SmartEditResolution, string> = { auto: '自动', '1K': '1K', '2K': '2K', '4K': '4K', source: '原图尺寸' }
 
 export type SmartEdit = {
+  dreaminaCanvasResolution?: string
   providerId: string; model: string; prompt: string; size: string; sourceSize: PaintInputSize; resolution: SmartEditResolution
   mask?: CanvasRegion[]; strokes?: CanvasMaskStroke[]
 }
@@ -80,8 +82,10 @@ export function CanvasSmartEdit({ path, sourceUrl, documentFill = false, preferr
   const models = selectedProvider?.models ?? []
   const savedModel = choice?.model ?? (selectedProvider === preferredProvider ? preferred?.model : undefined)
   const selectedModel = selectedProvider ? pickDefaultImageModel(selectedProvider, savedModel) : ''
-  const cliEdit = selectedProvider?.transport === 'dreamina'
-  const outputResolution = documentFill ? 'source' : cliEdit && resolution === 'auto' ? '2K' : resolution
+  const [canvasTier, setCanvasTier] = useState('')
+  const canvasModel = selectedProvider?.transport === 'dreamina_canvas' ? dreaminaOptions(selectedModel, true) : undefined
+  const canvasResolution = canvasModel?.resolutions.includes(canvasTier) ? canvasTier : canvasModel?.defaultResolution
+  const outputResolution = canvasModel ? '2K' : documentFill ? 'source' : resolution
 
   useLayoutEffect(() => {
     const dialog = modal.current
@@ -193,6 +197,7 @@ export function CanvasSmartEdit({ path, sourceUrl, documentFill = false, preferr
         globalPrompt.trim() && `${localOnly ? '补充选区要求' : '整图要求'}：${globalPrompt.trim()}`,
         '保留其余内容和构图，输出完整图片。'].filter(Boolean).join('\n')
       await onSubmit({ providerId: selectedProvider.id, model: selectedModel, prompt,
+        dreaminaCanvasResolution: canvasResolution,
         resolution: outputResolution, size: smartEditDimensions(outputResolution, dimensions).size, sourceSize: dimensions,
         mask: localOnly && regions.length ? regions.map(region => region.box) : undefined,
         strokes: localOnly && strokes.length ? strokes : undefined })
@@ -320,7 +325,7 @@ export function CanvasSmartEdit({ path, sourceUrl, documentFill = false, preferr
             required disabled={!editProviders.length || action.busy}
             onChange={event => setChoice({ providerId: event.target.value })}>
             {!selectedProvider && <option value="" disabled>{editProviders.length ? '请选择 API 平台' : '请先配置图片编辑 API'}</option>}
-            {editProviders.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            <ProviderSelectOptions providers={editProviders} />
           </select>
         </label>
         <label>模型
@@ -328,12 +333,16 @@ export function CanvasSmartEdit({ path, sourceUrl, documentFill = false, preferr
             required disabled={!selectedProvider || action.busy}
             onChange={event => setChoice({ providerId: selectedProvider?.id ?? '', model: event.target.value })}>
             {!selectedProvider && <option value="">请先选择 API 平台</option>}
-            {models.map(model => <option key={model} value={model}>{model}</option>)}
+            {models.map(model => <option key={model} value={model}>{modelDisplayName(selectedProvider?.transport, model)}</option>)}
           </select>
         </label>
-        {documentFill ? <span>原图尺寸</span> : <label>分辨率<select name="resolution" aria-label="智能改图分辨率" value={outputResolution} disabled={action.busy}
+        {canvasModel ? <label>分辨率<select aria-label="智能改图分辨率" value={canvasResolution ?? ''} disabled={action.busy}
+          onChange={event => setCanvasTier(event.target.value)}>
+          {!canvasModel.resolutions.length && <option value="">模型默认</option>}
+          {canvasModel.resolutions.map(value => <option key={value} value={value}>{value}{canvasModel.vip.includes(value) ? '（会员）' : ''}</option>)}
+        </select></label> : documentFill ? <span>原图尺寸</span> : <label>分辨率<select name="resolution" aria-label="智能改图分辨率" value={outputResolution} disabled={action.busy}
           onChange={event => setResolution(event.target.value as SmartEditResolution)}>
-          {Object.entries(resolutions).filter(([value]) => value !== 'auto' || !cliEdit)
+          {Object.entries(resolutions)
             .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>}
         <span>{documentFill ? '输出 1 层' : '输出 1 张'}</span>

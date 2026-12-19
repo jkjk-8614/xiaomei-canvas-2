@@ -124,7 +124,7 @@ impl Site {
 }
 #[tauri::command]
 pub fn web_platforms(app: AppHandle) -> Vec<Platform> {
-    [Site::Flow, Site::Doubao]
+    [Site::Flow]
         .into_iter()
         .map(|site| Platform {
             id: site,

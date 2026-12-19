@@ -117,6 +117,7 @@ export function resolveImageSize(ratio: string, resolution: ImageResolution): st
 }
 
 export interface PlannedPromptItem {
+  detail?: import('./detailPlanner').DetailScreen
   id: string
   title: string
   focus: string

@@ -24,6 +24,7 @@ use crate::tasks::{self, Task, TaskInput, TaskStatus};
 use crate::video_workbench::{self, CreateVideoJobInput, SubmitError, VideoWorkbenchJob};
 
 pub struct SharedState {
+    pub dreamina_approvals: crate::dreamina_approval::Approvals,
     pub db: Mutex<Connection>,
     pub wake: Condvar,
     pub output_dir: Mutex<PathBuf>,
@@ -81,6 +82,7 @@ impl AppState {
             std::path::absolute(saved_dir)?
         };
         Ok(Self(Arc::new(SharedState {
+            dreamina_approvals: Default::default(),
             db: Mutex::new(conn),
             wake: Condvar::new(),
             output_dir: Mutex::new(output_dir),
@@ -229,8 +231,22 @@ fn spawn_image_worker(
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
-            (Ok(provider), None) if provider.transport == Transport::Dreamina => local_cli::dreamina(
+            (Ok(provider), None) if matches!(provider.transport, Transport::Codex | Transport::Antigravity) =>
+                local_cli::agent_image::generate(provider.transport, &task, &out_dir,
+                    || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
+                        .map_or(true, |current| current.status != TaskStatus::Running)),
+            (Ok(provider), None) if provider.transport == Transport::DoubaoCli => local_cli::doubao::generate(
                 &task, &out_dir,
+                || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
+                    .map_or(true, |current| current.status != TaskStatus::Running),
+            ),
+            (Ok(provider), None) if provider.transport == Transport::DreaminaCanvas => local_cli::dreamina_canvas::generate(
+                &task, &out_dir,
+                |credits, resolution, team| state.0.dreamina_approvals.request(
+                    &task.id, credits, resolution, team,
+                    || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
+                        .map_or(true, |current| current.status != TaskStatus::Running),
+                ),
                 |remote_id| {
                     let conn = lock(&state).map_err(|err| err.to_string())?;
                     tasks::set_remote_id(&conn, &task.id, remote_id).map_err(|err| err.to_string())
@@ -256,7 +272,14 @@ fn spawn_image_worker(
         let Ok(guard) = state.0.db.lock() else {
             return;
         };
-        let finished = tasks::finish(&guard, &task.id, outcome);
+        let finished = if task.provider_id == "dreamina_canvas" && outcome.as_ref().is_err_and(|e| e == local_cli::CANCELLED_ERR) {
+            tasks::get(&guard, &task.id).and_then(|current| {
+                if current.status == TaskStatus::Running { tasks::cancel(&guard, &task.id) }
+                else { Ok(current) }
+            })
+        } else {
+            tasks::finish(&guard, &task.id, outcome)
+        };
         let Ok(mut in_flight) = in_flight.lock() else {
             return;
         };
@@ -545,10 +568,14 @@ pub async fn discover_provider_models(
             providers::get(&conn, &id)?
         };
         if provider.transport != Transport::Http {
+            if provider.transport == Transport::DreaminaCanvas {
+                return local_cli::dreamina_canvas::models().map_err(AppError::Invalid);
+            }
             let models = local_cli::models(provider.transport).map_err(AppError::Invalid)?;
             return Ok(models
                 .into_iter()
                 .map(|id| DiscoveredModel {
+                    specs: None,
                     kind: providers::default_model_kind(provider.transport, &id),
                     id,
                 })
@@ -578,6 +605,13 @@ pub fn enable_cli_provider(state: State<'_, AppState>, transport: Transport) -> 
     let conn = lock(&state)?;
     let (name, models) = local_cli::profile(transport);
     providers::enable_cli(&conn, transport, name, models)
+}
+
+#[tauri::command]
+pub async fn doubao_dispatch_models() -> AppResult<Vec<local_cli::doubao::DispatchModel>> {
+    tauri::async_runtime::spawn_blocking(local_cli::doubao::dispatch_models)
+        .await.map_err(|err| AppError::State(err.to_string()))?
+        .map_err(AppError::Invalid)
 }
 
 #[tauri::command]

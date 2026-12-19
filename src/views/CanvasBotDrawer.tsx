@@ -5,7 +5,14 @@ import {
   IconSparkle,
   IconX,
 } from '../components/NavIcons'
-import { canvasChatOptions, canvasImageOptions } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
+import {
+  canvasChatOptions,
+  canvasImageOptions,
+  groupProvidersByChannel,
+  modelDisplayName,
+  providerDisplayName,
+} from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import './CanvasBotDrawer.css'
 
@@ -725,24 +732,36 @@ export function CanvasBotDrawer({
                 </button>
               </header>
               <div className="cca-model-split">
-                <div className="cca-model-col">
-                  <small>API 平台</small>
-                  {imageProviders.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={selectedClassicProvider?.id === p.id ? 'active' : ''}
-                      onClick={() => {
-                        setClassicModelProviderId(p.id)
-                        setClassicModelName('auto')
-                      }}
-                    >
-                      {p.name}
-                    </button>
-                  ))}
+                <div className="cca-model-col cca-model-platforms">
+                  {(() => {
+                    const groups = groupProvidersByChannel(imageProviders)
+                    const multi = groups.length >= 2
+                    return groups.map((group) => (
+                      <div key={group.channel} className={`cca-model-group${multi ? ' is-titled' : ''}`}>
+                        <small>{multi ? group.label : '生图平台'}</small>
+                        {group.providers.map((p) => {
+                          const display = providerDisplayName(p)
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              title={display}
+                              className={selectedClassicProvider?.id === p.id ? 'active' : ''}
+                              onClick={() => {
+                                setClassicModelProviderId(p.id)
+                                setClassicModelName('auto')
+                              }}
+                            >
+                              {display}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ))
+                  })()}
                 </div>
                 <div className="cca-model-col">
-                  <small>生图模型</small>
+                  <small>{selectedClassicProvider ? providerDisplayName(selectedClassicProvider) : '生图模型'}</small>
                   <button
                     type="button"
                     className={classicModelName === 'auto' ? 'active' : ''}
@@ -750,16 +769,20 @@ export function CanvasBotDrawer({
                   >
                     auto
                   </button>
-                  {(selectedClassicProvider?.models ?? []).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={classicModelName === m ? 'active' : ''}
-                      onClick={() => { setClassicModelName(m); setClassicPopover('none') }}
-                    >
-                      {m}
-                    </button>
-                  ))}
+                  {(selectedClassicProvider?.models ?? []).map((m) => {
+                    const display = modelDisplayName(selectedClassicProvider?.transport, m)
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        title={display === m ? m : `${display} (${m})`}
+                        className={classicModelName === m ? 'active' : ''}
+                        onClick={() => { setClassicModelName(m); setClassicPopover('none') }}
+                      >
+                        {display}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             </div>
@@ -1012,7 +1035,7 @@ export function CanvasBotDrawer({
                         onChange={(e) => setDraftBot({ ...draftBot, chatProviderId: e.target.value, chatModel: '' })}
                       >
                         <option value="">自动选择动态模型</option>
-                        {chatProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        <ProviderSelectOptions providers={chatProviders} />
                       </select>
                     </label>
                     <label className="cb-field">
@@ -1036,7 +1059,7 @@ export function CanvasBotDrawer({
                         onChange={(e) => setDraftBot({ ...draftBot, imageProviderId: e.target.value, imageModel: '' })}
                       >
                         <option value="">自动选择动态模型</option>
-                        {imageProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        <ProviderSelectOptions providers={imageProviders} />
                       </select>
                     </label>
                     <label className="cb-field">

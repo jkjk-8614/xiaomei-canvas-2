@@ -1,4 +1,106 @@
-import type { Provider } from './types'
+import type { CliTransport, DiscoveredModel, Provider, ProviderTransport } from './types'
+
+export type ProviderChannel = 'cli' | 'api' | 'web'
+
+export interface ProviderChannelMeta {
+  key: ProviderChannel
+  label: string
+  shortLabel: string
+}
+
+export const PROVIDER_CHANNEL_META: Record<ProviderChannel, ProviderChannelMeta> = {
+  cli: { key: 'cli', label: '本机 CLI', shortLabel: 'CLI' },
+  api: { key: 'api', label: 'API 平台', shortLabel: 'API' },
+  web: { key: 'web', label: '网页平台', shortLabel: '网页' },
+}
+
+export const PROVIDER_CHANNEL_ORDER: readonly ProviderChannel[] = ['cli', 'api', 'web']
+
+const LOCAL_CLI_SORT_ORDER: readonly Exclude<CliTransport, 'flow'>[] = [
+  'dreamina_canvas',
+  'doubao_cli',
+  'codex',
+  'antigravity',
+]
+
+export function providerChannel(transport: ProviderTransport | undefined): ProviderChannel {
+  if (!transport || transport === 'http') return 'api'
+  if (transport === 'flow') return 'web'
+  return 'cli'
+}
+
+export function providerDisplayName(provider: Pick<Provider, 'name' | 'transport'>): string {
+  return provider.transport === 'flow' ? 'Flow' : provider.name
+}
+
+export interface ProviderChannelGroup {
+  channel: ProviderChannel
+  label: string
+  shortLabel: string
+  providers: Provider[]
+}
+
+export function groupProvidersByChannel(providers: readonly Provider[]): ProviderChannelGroup[] {
+  const buckets: Record<ProviderChannel, Provider[]> = {
+    cli: [],
+    api: [],
+    web: [],
+  }
+  for (const provider of providers) {
+    buckets[providerChannel(provider.transport)].push(provider)
+  }
+  buckets.cli.sort((a, b) => {
+    const aIdx = LOCAL_CLI_SORT_ORDER.indexOf(a.transport as Exclude<CliTransport, 'flow'>)
+    const bIdx = LOCAL_CLI_SORT_ORDER.indexOf(b.transport as Exclude<CliTransport, 'flow'>)
+    const safeA = aIdx === -1 ? LOCAL_CLI_SORT_ORDER.length : aIdx
+    const safeB = bIdx === -1 ? LOCAL_CLI_SORT_ORDER.length : bIdx
+    return safeA - safeB
+  })
+  return PROVIDER_CHANNEL_ORDER
+    .filter(channel => buckets[channel].length > 0)
+    .map(channel => ({
+      channel,
+      label: PROVIDER_CHANNEL_META[channel].label,
+      shortLabel: PROVIDER_CHANNEL_META[channel].shortLabel,
+      providers: buckets[channel],
+    }))
+}
+
+const catalogKey = 'xiaomei.dreaminaCanvas.images'
+let catalog: Map<string, DiscoveredModel['specs']> | undefined
+
+export function rememberDreaminaCatalog(rows: DiscoveredModel[]) {
+  catalog = new Map(rows.map(row => [row.id, row.specs]))
+  try { localStorage.setItem(catalogKey, JSON.stringify([...catalog])) } catch { /* Keep in memory. */ }
+}
+
+function dreaminaSpecs(id: string) {
+  if (!catalog) {
+    try { catalog = new Map(JSON.parse(localStorage.getItem(catalogKey) || '[]')) }
+    catch { catalog = new Map() }
+  }
+  return catalog.get(id)
+}
+
+export function dreaminaOptions(id: string, editing = false) {
+  const modes = dreaminaSpecs(id)?.modes
+  const mode = modes?.find(m => m.name === (editing ? 'i2i' : 't2i')) ?? modes?.[0]
+  const resolution = mode?.flags?.find(f => f.flag === '--resolution')
+  return {
+    ratios: mode?.flags?.find(f => f.flag === '--ratio')?.values,
+    resolutions: resolution?.values ?? [],
+    defaultResolution: resolution?.defaultValue,
+    vip: mode?.vipResolutions ?? [],
+  }
+}
+
+export function modelDisplayName(transport: Provider['transport'] | undefined, id: string) {
+  if (transport === 'dreamina_canvas' && dreaminaSpecs(id)?.displayName) return dreaminaSpecs(id)?.displayName ?? id
+  if (transport === 'dreamina_canvas' && id.startsWith('seedream_')) {
+    return 'Seedream ' + id.slice(9).replaceAll('_', ' ').replace(/pro|lite|flash/gi, word => word[0].toUpperCase() + word.slice(1))
+  }
+  return id
+}
 
 export function isRunwayProvider(provider: Provider) {
   return provider.transport === 'http' && /^https:\/\/api\.dev\.runwayml\.com(?:\/v1)?\/?$/.test(provider.baseUrl)
@@ -92,7 +194,14 @@ function isLikelyNonImageModelName(id: string): boolean {
 
 const FLOW_VIDEO_MODELS = ['Omni 1.2 Flash']
 
+// Match local_cli/agent_image.rs. Tool choices are distinct from the chat model IDs.
+const toolSuffix = ' · 内置生图'
+function usesImageTool(provider: Provider) {
+  return provider.transport === 'codex' || provider.transport === 'antigravity'
+}
+
 export function isNonImageModelForProvider(provider: Provider, model: string): boolean {
+  if (usesImageTool(provider)) return !imageModelsForProvider(provider).includes(model)
   if (provider.transport === 'flow' && FLOW_VIDEO_MODELS.includes(model)) return true
   const kind = provider.modelKinds?.[model]
   if (kind === 'image') return false
@@ -104,6 +213,12 @@ export function imageModelsForProvider(provider: Provider): string[] {
   const cleaned = stripPlaceholderModels(provider.models)
     .filter(model => provider.transport !== 'flow' || !FLOW_VIDEO_MODELS.includes(model))
   if (!cleaned.length) return []
+  if (usesImageTool(provider)) {
+    return cleaned.filter(id => {
+      const kind = provider.modelKinds?.[id]
+      return kind !== 'video' && kind !== 'other'
+    }).map(id => id.endsWith(toolSuffix) ? id : id + toolSuffix)
+  }
   const explicitImages = cleaned.filter(model => {
     const kind = provider.modelKinds?.[model]
     if (kind === 'image') return true
@@ -118,6 +233,7 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
   const available = providers.filter(supportsImageTasks).flatMap(provider => {
     const cleaned = stripPlaceholderModels(provider.models)
     const models = imageModelsForProvider(provider)
+    if (provider.transport === 'dreamina_canvas' && !models.length) return []
     const savedModel = saved.providerId === provider.id ? saved.model?.trim() : undefined
     const hasRealModel = models.some(m => m !== PLACEHOLDER_MODEL)
     if (
@@ -129,7 +245,7 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
     ) {
       models.push(savedModel)
     }
-    if (cleaned.length && !models.length) return []
+    if ((cleaned.length || usesImageTool(provider)) && !models.length) return []
     return [{ ...provider, models }]
   })
   const provider = available.find(item => item.id === saved.providerId)
@@ -141,7 +257,10 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
   const model = models.includes(chosen)
     ? chosen
     : models[0] ?? (chosen && provider && !isNonImageModelForProvider(provider, chosen) ? chosen : '')
-  return { providers: available, selection: { providerId: provider?.id, model } }
+  // An unconfigured platform can be set up from the picker, but cannot run a task.
+  const pending = providers.find(item => item.transport === 'dreamina_canvas' && !item.models.length)
+  const pickerProviders = pending ? [...available, pending] : available
+  return { providers: available, pickerProviders, selection: { providerId: provider?.id, model } }
 }
 
 export const FLOW_IMAGE_RATIOS = [
@@ -150,14 +269,10 @@ export const FLOW_IMAGE_RATIOS = [
 ] as const
 
 export function videoModelsForProvider(provider: Provider): string[] {
+  if (usesImageTool(provider) || provider.transport === 'dreamina_canvas') return []
   if (provider.transport === 'flow') return [...FLOW_VIDEO_MODELS]
   if (isRunwayProvider(provider)) {
     if (!provider.models.length) return ['gen4.5', 'seedance2_5']
-  }
-  if (provider.transport === 'dreamina') {
-    const tagged = provider.models.filter(model =>
-      provider.modelKinds?.[model] === 'video' || /seedance|video/i.test(model))
-    return tagged.length ? tagged : ['seedance2.0_vip', 'seedance2.0', 'seedance2.0fast', 'seedance2.0mini']
   }
   return provider.models.filter(model =>
     provider.modelKinds?.[model] === 'video' || (!provider.modelKinds?.[model] && isLikelyVideoModelName(model)))
@@ -170,13 +285,13 @@ export function canvasVideoProviders(providers: Provider[]) {
 }
 
 export function supportsImageTasks(provider: Provider) {
-  return (provider.transport === 'http' && !isRunwayProvider(provider)) || provider.transport === 'dreamina' || provider.transport === 'flow'
+  return usesImageTool(provider) || (provider.transport === 'http' && !isRunwayProvider(provider)) || provider.transport === 'dreamina_canvas' || provider.transport === 'flow' || provider.transport === 'doubao_cli'
 }
 
 export function canvasImageEditProviders(providers: Provider[], { includeDreamina = false } = {}) {
   return providers
     .filter(provider => supportsImageTasks(provider) && (
-      provider.transport === 'http' ? provider.hasKey : includeDreamina && provider.transport === 'dreamina'
+      provider.transport === 'http' ? provider.hasKey : includeDreamina && provider.transport === 'dreamina_canvas'
     ))
     .map(provider => ({ ...provider, models: imageModelsForProvider(provider) }))
     .filter(provider => provider.models.length > 0)
@@ -192,7 +307,7 @@ export function stripPlaceholderModels(models: string[]): string[] {
 }
 
 export function supportsChat(provider: Provider) {
-  return provider.transport !== 'dreamina' && provider.transport !== 'flow' && !isRunwayProvider(provider)
+  return provider.transport !== 'dreamina_canvas' && provider.transport !== 'flow' && !isRunwayProvider(provider)
 }
 
 export function canvasChatOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {
@@ -200,6 +315,7 @@ export function canvasChatOptions(providers: Provider[], saved: { providerId?: s
     const cleaned = stripPlaceholderModels(provider.models)
     const kind = (model: string) => provider.modelKinds?.[model]
     const compatible = (model: string) => {
+      if (usesImageTool(provider) && model.endsWith(toolSuffix)) return false
       const explicit = kind(model)
       return explicit === 'chat' || (explicit !== 'image' && explicit !== 'video'
         && !isLikelyImageModelName(model) && !isLikelyVideoModelName(model)

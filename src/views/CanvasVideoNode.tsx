@@ -10,7 +10,6 @@ import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
 import { NodeError, NodeImage, NodeMedia, NodePorts,
   type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
-import { DoubaoControls } from './DoubaoControls'
 import { CanvasModelChoices, PaintPopover } from './CanvasPaintControls'
 import { CanvasPromptActions } from './CanvasPromptActions'
 import { CanvasPromptEditor } from './CanvasPromptEditor'
@@ -223,13 +222,18 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
 
   const active = providers.find(provider => provider.id === data.imageModel?.providerId) ?? providers[0]
   const activeRunway = active ? isRunwayProvider(active) : false
+  const doubao = active?.transport === 'doubao_cli'
   const flow = active?.transport === 'flow'
   const count = Math.min(4, Math.max(1, Math.round(data.flowCount ?? 1)))
   const providerModels = active ? (modelsByProvider.get(active.id) ?? []) : []
   const savedModel = data.imageModel?.model?.trim()
   const model = active?.id === data.imageModel?.providerId && savedModel && providerModels.includes(savedModel)
     ? savedModel : providerModels[0] ?? 'seedance2_5'
-  const caps = videoModelCapabilities(model, activeRunway, flow)
+  const caps = doubao ? {
+    aspects: ['16:9', '9:16', '1:1'], resolutions: ['720P'],
+    minDuration: 4, maxDuration: 15, ticks: [4, 6, 9, 12, 15],
+    modes: ['text', 'image'] as readonly VideoModeKey[], showOptions: false,
+  } : videoModelCapabilities(model, activeRunway, flow)
   const modeLabel = (key: VideoModeKey) => flow ? (key === 'keyframes' ? '帧' : '素材') : VIDEO_MODES[key][0]
 
   const selectedMode: VideoModeKey = caps.modes.includes(normalizedSavedMode)
@@ -382,7 +386,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
     if (running) return
     void action.run(async () => {
       if (!active) throw new Error(VIDEO_PROVIDER_REQUIRED)
-      if (!flow && !isRunwayProvider(active)) {
+      if (!flow && !doubao && !isRunwayProvider(active)) {
         throw new Error(`当前平台「${active.name}」暂不支持在画布直接提交视频生成，请在 API 设置中选择 Runway 平台或前往左侧「视频工作台」提交。`)
       }
       const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
@@ -430,11 +434,11 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       setSubmitting(videoRun)
       setQueryError(undefined)
       try {
-        if (flow) {
+        if (flow || doubao) {
           const task = await api.createTask({
             kind: 'video', providerId: active.id, prompt: text, model,
-            params: { video: { ratio: aspect, resolution, duration, count, mode: keyframeMode ? 'frames' : 'ingredients' } },
-            referencePaths: keyframeMode ? effectiveKeyframes : effectiveReferences,
+            params: { video: { ratio: aspect, resolution, duration, count: doubao ? 1 : count, mode: keyframeMode ? 'frames' : 'ingredients' } },
+            referencePaths: doubao ? (effectiveReference ? [effectiveReference] : []) : keyframeMode ? effectiveKeyframes : effectiveReferences,
           })
           void useWorkbench.getState().refreshTasks()
           patch({ videoTask: { providerId: active.id, id: task.id, queued: true }, videoRun,
@@ -635,8 +639,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
         <PaintPopover kind="model" label="视频模型与平台" title="视频模型" className="composer-pill-select canvas-video-model-trigger"
           panelClassName="canvas-video-model-panel"
           disabled={running} button={<><IconImageTool tool="video" size={13} /><span title={model}>{active ? model : '视频模型'}</span></>}>
-          <CanvasModelChoices doubao={<DoubaoControls kind="video" pending={data.pendingUpstreamNames?.join(' → ')}
-            prompt={[data.upstreamText, data.request].filter(Boolean).join('\n').trim()} />} providers={providers} activeProvider={active} model={model}
+          <CanvasModelChoices providers={providers} activeProvider={active} model={model}
             modelsFor={provider => modelsByProvider.get(provider.id) ?? []} platformLabel="视频平台" modelLabel="视频模型"
             onSelect={(providerId, nextModel) => patch({
               imageModel: { providerId, model: nextModel },
@@ -725,8 +728,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
               </div>
               <small>生成将使用账号点数，实际费用以 Flow 页面为准。</small>
             </div> : <div className="canvas-video-sound-row">
-              <span>声音</span>
-              <small>当前平台不支持切换</small>
+              {doubao ? <small>生成 1 条视频，仅请求使用免费额度。</small> : <><span>声音</span><small>当前平台不支持切换</small></>}
             </div>}
           </div>
         </PaintPopover>

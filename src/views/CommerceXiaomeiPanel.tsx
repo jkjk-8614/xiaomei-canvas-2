@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { api, type CommerceProductSnapshot } from '../api'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import {
   IconCheck,
   IconChevronDown,
@@ -905,9 +906,7 @@ export function CommerceXiaomeiPanel({
                 onChange={(e) => setChatSelection({ providerId: e.target.value, model: '' })}
               >
                 {!chatProvider && <option value="">暂无聊天平台</option>}
-                {chatProviders.map((provider) => (
-                  <option key={provider.id} value={provider.id}>{provider.name}</option>
-                ))}
+                <ProviderSelectOptions providers={chatProviders} />
               </select>
 
               <label htmlFor="cxm-chat-model" className="cxm-sr-only">聊天模型</label>

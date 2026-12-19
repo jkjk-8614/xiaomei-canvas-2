@@ -350,6 +350,14 @@ export interface WebPlatform {
   queueKinds: Task['kind'][]
 }
 
+export interface DreaminaQuote {
+  id: string
+  taskId: string
+  credits: number
+  resolution: string | null
+  team: string | null
+}
+
 export const api = {
   doubaoOptions: (kind: DoubaoKind) => call<DoubaoOptions | null>('doubao_controls', { kind, selection: null }),
   prepareDoubao: (kind: DoubaoKind, selection: {model: string; ratio: string; seconds: number}) =>
@@ -394,6 +402,7 @@ export const api = {
   checkCliUpdate: (transport: Exclude<CliTransport, 'flow'>) => call<CliUpdate>('check_cli_update', { transport }),
   installCliUpdate: (transport: Exclude<CliTransport, 'flow'>, expected: CliUpdate) =>
     call<void>('install_cli_update', { transport, expected }),
+  doubaoDispatchModels: () => call<{ id: string; name: string }[]>('doubao_dispatch_models'),
   detectCli: (transport: CliTransport) => call<CliStatus>('detect_cli', { transport }),
   openCliLogin: (transport: CliTransport) => call<void>('open_cli_login', { transport }),
   webSearchKeyStatus: () => call<boolean>('web_search_key_status'),
@@ -404,6 +413,9 @@ export const api = {
   listTasks: (status?: TaskStatus) =>
     call<Task[]>('list_tasks', status ? { status } : {}),
   createTask: (input: TaskInput) => call<Task>('create_task', { input }),
+  dreaminaPendingQuote: () => call<DreaminaQuote | null>('dreamina_pending_quote'),
+  answerDreaminaQuote: (id: string, approved: boolean) =>
+    call<void>('answer_dreamina_quote', { id, approved }),
   cancelTask: (id: string) => call<Task>('cancel_task', { id }),
   retryTask: (id: string) => call<Task>('retry_task', { id }),
   deleteTask: (id: string) => call<void>('delete_task', { id }),

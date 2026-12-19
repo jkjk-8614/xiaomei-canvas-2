@@ -58,6 +58,7 @@ export interface DraftTask {
   prompt: string
   size: string
   n: number
+  doubaoDispatchModel?: string
   outputFormat?: ImageOutputFormat
   referencePaths: string[]
 }
@@ -277,6 +278,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
         prompt: task.prompt,
         size: task.params.size ?? '1024x1024',
         n: task.params.n ?? 1,
+        doubaoDispatchModel: task.params.doubaoDispatchModel,
         outputFormat: task.params.outputFormat,
         referencePaths: [...task.referencePaths],
       },
@@ -542,7 +544,11 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
       providerId: draft.providerId,
       model: draft.model,
       prompt: draft.prompt,
-      params: { size: draft.size, n: draft.n, ...(outputFormat ? { outputFormat } : {}) },
+      params: {
+        size: draft.size, n: draft.n, ...(outputFormat ? { outputFormat } : {}),
+        ...(provider?.transport === 'doubao_cli' && draft.doubaoDispatchModel
+          ? { doubaoDispatchModel: draft.doubaoDispatchModel } : {}),
+      },
       referencePaths: draft.kind === 'image2image' ? draft.referencePaths : [],
     }
     try {

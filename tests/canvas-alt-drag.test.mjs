@@ -11,7 +11,60 @@ registerHooks({
   },
 })
 
-const { prepareAltDragNodes, readCanvasGraph, serializeCanvasCopy, serializeCanvasGraph } = await import('../src/views/canvasGraph.ts')
+const { bindCanvasCopy, prepareAltDragNodes, readCanvasGraph, serializeCanvasCopy, serializeCanvasGraph } = await import('../src/views/canvasGraph.ts')
+
+test('restore only the connected loop output that still points at the last job', () => {
+  const position = { x: 0, y: 0 }
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const nodes = [
+    { id: 'batch', type: 'specialistNode', position, data: { kind: 'batch_gen', batchLoop: { active: true }, batchLoopTasks: ids.map(taskId => ({ taskId })) } },
+    { id: 'paint', type: 'paintNode', position, data: { lastTaskId: 'e', taskIds: ['old', ...ids] } },
+    { id: 'other', type: 'paintNode', position, data: { lastTaskId: 'manual' } },
+  ]
+  const edges = ['paint', 'other'].map(target => ({ id: target, source: 'batch', sourceHandle: 'image', target }))
+  const restored = readCanvasGraph(serializeCanvasGraph(nodes, edges))
+  assert.deepEqual(restored.nodes[1].data.activeTaskIds, ids)
+  assert.equal(restored.nodes[2].data.activeTaskIds, undefined)
+  assert.deepEqual(readCanvasGraph(serializeCanvasGraph(restored.nodes, [])).nodes[1].data.activeTaskIds, ids)
+})
+
+test('each layer paste and Alt drag polls its own history, even before the original receives a job ID', () => {
+  const layerSource = { canvasId: 'canvas', sourceNodeId: 'photo', sourcePath: 'photo.png' }
+  const layerSettings = { resolution: '2K', layerCount: 5 }
+  for (const state of [{}, { layerJobId: 'busy', layerPaths: ['one.png'], layerUids: ['one'],
+    resultPath: 'old.png', resultReplacements: { 'old.png': 'edited.png' } }]) {
+    const node = { id: 'layers', type: 'layerOutputNode', position: { x: 1, y: 2 }, data: { layerSource, layerSettings, ...state } }
+    const before = structuredClone(node)
+    const clipboard = readCanvasGraph(serializeCanvasCopy([node], [])).nodes[0]
+    const drag = prepareAltDragNodes([node], new Set([node.id]))[0]
+    for (const [index, source] of [clipboard, clipboard, drag].entries()) {
+      const id = 'copy-' + index
+      const copy = bindCanvasCopy(source, id, 'destination')
+      assert.deepEqual(copy.data, { layerSettings, layerSource: { ...layerSource, canvasId: 'destination', sourceNodeId: id } })
+      assert.deepEqual(readCanvasGraph(serializeCanvasGraph([copy], [])).nodes[0], copy)
+    }
+    assert.deepEqual(node, before)
+    assert.deepEqual(clipboard.data.layerSource, layerSource)
+  }
+})
+
+test('specialist and storyboard copies detach running tasks without changing inputs or saved history', () => {
+  for (const [type, inputs, run] of [
+    ['specialistNode', { kind: 'ai_render', request: 'render' }, { renderResultTaskId: 'task' }],
+    ['specialistNode', { kind: 'product_retouch', retouchInputs: ['photo.png'] }, { retouchRunId: 'run' }],
+    ['specialistNode', { kind: 'comfy_flow', workflowId: 'flow' }, { comfyRun: { deadline: 1234 }, resultPaths: ['old.png'] }],
+    ['specialistNode', { kind: 'batch_gen', screens: [{ prompt: 'a' }], skuItems: [{ prompt: 'b' }] },
+      { screens: [{ prompt: 'a', taskId: 'a' }], skuItems: [{ prompt: 'b', taskId: 'b' }], batchLoopTasks: [{ taskId: 'c' }], resultPath: 'old.png' }],
+    ['storyboardNode', { screens: [{ prompt: 'a' }] }, { screens: [{ prompt: 'a', taskId: 'a' }] }],
+  ]) {
+    const data = { ...inputs, ...run, lastTaskId: 'task', activeTaskIds: ['task'], taskIds: ['task'] }
+    const node = { id: 'node', type, position: { x: 0, y: 0 }, data }
+    const before = structuredClone(data)
+    assert.deepEqual(readCanvasGraph(serializeCanvasCopy([node], [])).nodes[0].data, inputs)
+    assert.deepEqual(prepareAltDragNodes([node], new Set([node.id]))[0].data, inputs)
+    assert.deepEqual(readCanvasGraph(serializeCanvasGraph([node], [])).nodes[0].data, before)
+  }
+})
 const paint = {
   id: 'paint', type: 'paintNode', position: { x: 20, y: 30 }, measured: { width: 199, height: 354 },
   data: { lastTaskId: 'task', extraPrompt: 'paint', model: 'model', referencePaths: ['input.png'], resultPath: 'first.png' },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import {
   IconDownload,
   IconFilm,
@@ -743,11 +744,7 @@ export function VideoWorkbenchView() {
                     }}
                   >
                     {videoProviders.length === 0 && <option value="">请先配置视频 API 平台</option>}
-                    {videoProviders.map(({ provider: p }) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
+                    <ProviderSelectOptions providers={videoProviders.map(({ provider }) => provider)} />
                   </select>
                 </label>
                 <label className="field">

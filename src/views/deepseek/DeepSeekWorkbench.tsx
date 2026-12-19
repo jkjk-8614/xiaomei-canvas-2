@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 import { api } from '../../api'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
-import { supportsChat } from '../../providerCapabilities'
+import { groupProvidersByChannel, providerDisplayName, supportsChat } from '../../providerCapabilities'
 import { useWorkbench } from '../../store'
 import type {
   ChatMessage,
@@ -262,17 +262,27 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
   } = useWorkbench()
 
   const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
-  const modelOptions = useMemo(
+  const chatProviderGroups = useMemo(
     () =>
-      chatProviders.flatMap((provider) =>
-        provider.models.map((model) => ({
-          key: `${provider.id}::${model}`,
-          providerId: provider.id,
-          providerName: provider.name,
-          model,
-        })),
+      groupProvidersByChannel(chatProviders).flatMap((group) =>
+        group.providers
+          .filter((provider) => provider.models.length > 0)
+          .map((provider) => ({
+            key: provider.id,
+            label: `${group.shortLabel} · ${providerDisplayName(provider)}`,
+            options: provider.models.map((model) => ({
+              key: `${provider.id}::${model}`,
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+            })),
+          })),
       ),
     [chatProviders],
+  )
+  const modelOptions = useMemo(
+    () => chatProviderGroups.flatMap((group) => group.options),
+    [chatProviderGroups],
   )
 
   const [sessions, setSessions] = useState<ChatSession[]>([])
@@ -1515,11 +1525,21 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
                       onChange={(event) => void handleModelChange(event.target.value)}
                     >
                       {modelOptions.length === 0 && <option value="">请先在 API 设置配置模型</option>}
-                      {modelOptions.map((option) => (
-                        <option key={option.key} value={option.key}>
-                          {option.model}
-                        </option>
-                      ))}
+                      {chatProviderGroups.length <= 1
+                        ? modelOptions.map((option) => (
+                          <option key={option.key} value={option.key}>
+                            {option.model}
+                          </option>
+                        ))
+                        : chatProviderGroups.map((group) => (
+                          <optgroup key={group.key} label={group.label}>
+                            {group.options.map((option) => (
+                              <option key={option.key} value={option.key}>
+                                {option.model}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
                     </select>
 
                     {streaming ? (

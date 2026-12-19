@@ -14,6 +14,19 @@ export type BatchLoopSettings = {
 }
 
 export type BatchLoopTask = { title: string; taskId: string }
+
+export function batchPaintPaths(ids: string[], tasks: ReadonlyMap<string, Task>, replacements?: Record<string, string>) {
+  const paths = ids.flatMap(id => tasks.get(id)?.resultPaths ?? [])
+  return [...new Set(paths)].map(path => replacements?.[path] ?? path)
+}
+
+export function batchPaintPending(ids: string[] | undefined, tasks: ReadonlyMap<string, Task>) {
+  return ids?.some(id => {
+    const status = tasks.get(id)?.status
+    return status === 'queued' || status === 'running'
+  }) ?? false
+}
+
 export type BatchLoopJob = { prompt: string; paths: string[] }
 export type SubmitBatchLoopTask = (job: BatchLoopJob, concurrentBatch: boolean) => Promise<Task>
 export type RunBatchLoop = (run: (

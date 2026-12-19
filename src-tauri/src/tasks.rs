@@ -212,19 +212,16 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
         return Err(AppError::Invalid("局部修改需要一张原图和支持遮罩编辑的 HTTP 模型".into()));
     }
     if matches!(provider.transport, providers::Transport::Codex | providers::Transport::Antigravity) {
-        return Err(AppError::Invalid("请选择支持生图的平台".into()));
+        return crate::local_cli::agent_image::validate(&provider, input).map_err(AppError::Invalid);
     }
-    if provider.transport == providers::Transport::Dreamina
-        && input.kind == TaskKind::Image2Image
-        && matches!(input.model.as_str(), "3.0" | "3.1")
+    if provider.transport == providers::Transport::DreaminaCanvas
+        && (!provider.models.contains(&input.model) || provider.model_kinds.get(&input.model) != Some(&crate::image_client::ModelKind::Image))
     {
-        return Err(AppError::Invalid(format!(
-            "即梦 {} 仅支持文生图，请移除参考图或切换到 4.0 及以上模型。",
-            input.model
-        )));
+        return Err(AppError::Invalid("请先在即梦画布 CLI 拉取并启用图片模型".into()));
     }
-    if provider.transport == providers::Transport::Dreamina && input.reference_paths.len() > 10 {
-        return Err(AppError::Invalid("即梦每次最多接收 10 张参考图".into()));
+    if provider.transport == providers::Transport::DoubaoCli {
+        crate::local_cli::doubao::validate(input).map_err(AppError::Invalid)?;
+        if input.kind == TaskKind::Video { return Ok(()); }
     }
     if input.kind == TaskKind::Video {
         if provider.transport != providers::Transport::Flow {
@@ -356,9 +353,14 @@ pub fn cancel(conn: &Connection, id: &str) -> AppResult<Task> {
 pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
     let tx = conn.unchecked_transaction()?;
     let task = get(&tx, id)?;
-    // Older versions preserved the ID even after 即梦 reported a terminal failure.
-    if task.remote_id.as_deref().zip(task.error.as_deref())
-        .is_some_and(|(remote, error)| error.starts_with(&format!("即梦任务 {remote} 失败：")))
+    if task.provider_id == "dreamina" {
+        return Err(AppError::Invalid("旧版即梦 CLI 已移除，请选择即梦画布 CLI 的图片模型后新建任务".into()));
+    }
+    // Older clients reserved a submit ID before the CLI rejected the credit limit.
+    // Only reset a definite preflight refusal, never an ambiguous timeout.
+    if task.provider_id == "dreamina_canvas" && task.status == TaskStatus::Failed
+        && task.params.get("dreaminaCanvasCreditCeiling").is_some()
+        && task.error.as_deref() == Some("即梦画布 CLI：This operation does not have the required approval.")
     {
         set_remote_id(&tx, id, None)?;
     }
@@ -371,7 +373,8 @@ pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
     conn.execute(
         "UPDATE tasks
          SET status = CASE WHEN NULLIF(TRIM(remote_id), '') IS NULL THEN 'failed' ELSE 'queued' END,
-             error = CASE WHEN provider_id='doubao' THEN '豆包任务中断，请先检查网页，避免重复生成。'
+             error = CASE WHEN provider_id='doubao_cli' THEN '豆包 CLI 任务中断，请先确认生成记录，避免重复提交。'
+                          WHEN provider_id='doubao' THEN '豆包任务中断，请先检查网页，避免重复生成。'
                           WHEN provider_id IN (SELECT id FROM providers WHERE transport='flow')
                           THEN 'Flow 任务中断，请先到网页确认是否生成，避免重复扣费。'
                           WHEN NULLIF(TRIM(remote_id), '') IS NULL
@@ -534,18 +537,35 @@ mod tests {
     }
 
     #[test]
-    fn dreamina_legacy_versions_only_accept_text() {
+    fn retry_requotes_only_old_dreamina_approval_refusals() {
         let conn = setup();
-        providers::enable_cli(&conn, providers::Transport::Dreamina, "即梦", &["3.0", "3.1", "5.0"]).unwrap();
-        for model in ["3.0", "3.1", "5.0"] {
+        providers::enable_cli(&conn, providers::Transport::DreaminaCanvas, "即梦画布", &["seedream_5.5"]).unwrap();
+        for (id, message, expected) in [
+            ("refused", "即梦画布 CLI：This operation does not have the required approval.", None),
+            ("unknown", "CLI 执行超时", Some("project:submit")),
+        ] {
             let mut input = text_input("test");
-            input.provider_id = "dreamina".into();
-            input.model = model.into();
-            validate(&conn, &input).unwrap();
-            input.kind = TaskKind::Image2Image;
-            input.reference_paths.push("reference.png".into());
-            assert_eq!(validate(&conn, &input).is_ok(), model == "5.0");
+            input.provider_id = "dreamina_canvas".into();
+            input.model = "seedream_5.5".into();
+            input.params = serde_json::json!({"dreaminaCanvasCreditCeiling": 0});
+            create(&conn, id, input).unwrap();
+            transition(&conn, id, TaskStatus::Running, None).unwrap();
+            set_remote_id(&conn, id, Some("project:submit")).unwrap();
+            finish(&conn, id, Err(message.into())).unwrap();
+            assert_eq!(retry(&conn, id).unwrap().remote_id.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn canvas_cli_requires_enabled_image_models() {
+        let conn = setup();
+        providers::enable_cli(&conn, providers::Transport::DreaminaCanvas, "即梦画布", &["seedream_5.5"]).unwrap();
+        let mut input = text_input("test");
+        input.provider_id = "dreamina_canvas".into();
+        input.model = "5.0".into();
+        assert!(validate(&conn, &input).is_err());
+        input.model = "seedream_5.5".into();
+        validate(&conn, &input).unwrap();
     }
 
     #[test]
@@ -569,6 +589,30 @@ mod tests {
         assert!(!Succeeded.can_transition_to(Queued));
         assert!(!Queued.can_transition_to(Succeeded));
         assert!(!Cancelled.can_transition_to(Running));
+    }
+
+    #[test]
+    fn doubao_cli_queues_media_without_crossing_model_kinds() {
+        use crate::local_cli::{DOUBAO_IMAGE, DOUBAO_VIDEO};
+        let conn = setup();
+        providers::ensure_default_providers(&conn).unwrap();
+        let (name, models) = crate::local_cli::profile(providers::Transport::DoubaoCli);
+        providers::enable_cli(&conn, providers::Transport::DoubaoCli, name, models).unwrap();
+        let mut input = text_input("test");
+        input.provider_id = "doubao_cli".into();
+        input.model = "Auto".into();
+        assert!(create(&conn, "chat", input).is_err());
+        let mut input = text_input("test");
+        input.provider_id = "doubao_cli".into();
+        input.model = DOUBAO_IMAGE.into();
+        create(&conn, "image", input).unwrap();
+        let video = |model: &str| TaskInput {
+            kind: TaskKind::Video, provider_id: "doubao_cli".into(), model: model.into(),
+            params: serde_json::json!({"video":{"ratio":"16:9","duration":4,"resolution":"720P","count":1}}),
+            ..text_input("test")
+        };
+        assert!(create(&conn, "bad", video(DOUBAO_IMAGE)).is_err());
+        create(&conn, "video", video(DOUBAO_VIDEO)).unwrap();
     }
 
     #[test]
@@ -836,18 +880,16 @@ mod tests {
     }
 
     #[test]
-    fn retry_replaces_a_legacy_failed_remote_id_and_preserves_a_timed_out_one() {
+    fn retired_cli_history_remains_readable_but_cannot_be_requeued() {
         let conn = setup();
-        for (id, error, expected) in [
-            ("failed", "即梦任务 previous-42 失败：生成失败", None),
-            ("timed-out", "等待即梦任务 previous-42 超时。", Some("previous-42")),
-        ] {
-            create(&conn, id, text_input(id)).unwrap();
-            transition(&conn, id, TaskStatus::Running, None).unwrap();
-            set_remote_id(&conn, id, Some("previous-42")).unwrap();
-            finish(&conn, id, Err(error.into())).unwrap();
-            assert_eq!(retry(&conn, id).unwrap().remote_id.as_deref(), expected);
-        }
+        conn.execute("INSERT INTO providers (id,name,base_url,transport,created_at,updated_at)
+            VALUES ('dreamina','old','','dreamina',1,1)", []).unwrap();
+        create(&conn, "legacy", text_input("old prompt")).unwrap();
+        conn.execute("UPDATE tasks SET provider_id='dreamina',status='failed' WHERE id='legacy'", []).unwrap();
+        providers::ensure_default_providers(&conn).unwrap();
+        assert_eq!(get(&conn, "legacy").unwrap().prompt, "old prompt");
+        assert!(retry(&conn,"legacy").is_err());
+        assert_eq!(get(&conn, "legacy").unwrap().status, TaskStatus::Failed);
     }
 
     #[test]

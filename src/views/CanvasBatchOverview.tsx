@@ -6,9 +6,12 @@ import { imageTaskFailureReason } from '../imageTaskFailure'
 import type { Task } from '../types'
 import { CanvasNodeImageEditor } from './CanvasImageCrop'
 import { NodeError, NodeImage } from './CanvasNodeTools'
+import { layouts, type DetailScreen } from './detailPlanner'
 import { formatChatElapsed } from './canvasChatUtils'
 
 export type BatchScreenItem = {
+  detail?: DetailScreen
+  focus?: string
   headline: string
   prompt: string
   taskId?: string
@@ -306,7 +309,7 @@ export function CanvasBatchOverview({
                   <input
                     className="canvas-batch-overview-headline"
                     value={item.headline}
-                    disabled={locked}
+                    disabled={locked || item.detail?.manual}
                     aria-label={`${label}名称`}
                     placeholder={isSku ? `SKU ${index + 1} 规格名称` : `第 ${index + 1} 屏标题`}
                     onChange={event => onUpdateItem(index, { headline: event.target.value })}
@@ -347,10 +350,12 @@ export function CanvasBatchOverview({
                       <span>{isSku ? 'SKU 名称 / 卖点标签' : '分屏标题'}</span>
                       <input
                         value={item.headline}
-                        disabled={locked}
+                        disabled={locked || item.detail?.manual}
                         onChange={event => onUpdateItem(index, { headline: event.target.value })}
                       />
                     </label>
+                    {item.detail && <ScreenFields screen={item.detail} locked={locked}
+                      onChange={detail => onUpdateItem(index, { detail })} />}
                     <label>
                       <span>{isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
                       <textarea
@@ -445,5 +450,44 @@ export function CanvasBatchOverview({
           galleryPreview={{ paths: completedPaths, onSelect: setPreviewPath, onClose: () => setPreviewPath(undefined) }} />
       )}
     </aside>
+  )
+}
+
+function ScreenFields({ screen, locked, onChange }: {
+  screen: DetailScreen
+  locked: boolean
+  onChange: (screen: DetailScreen) => void
+}) {
+  if (screen.manual) return (
+    <button type="button" disabled={locked} onClick={() => onChange({ ...screen, manual: false })}>
+      放弃手动提示词，恢复自动组合
+    </button>
+  )
+  return (
+    <>
+      <label>
+        <span>{screen.category} · 版式</span>
+        <select disabled={locked} value={screen.layout}
+          onChange={e => onChange({ ...screen, layout: e.target.value as DetailScreen['layout'] })}>
+          {(screen.visible ? Object.keys(layouts) : ['情境', '对页', '分区']).map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <label>
+        <span>商品出镜</span>
+        <select disabled={locked} value={screen.visible ? 'show' : 'hide'}
+          onChange={e => onChange(e.target.value === 'show'
+            ? { ...screen, visible: true } : { ...screen, visible: false, layout: '情境', subject: '使用环境的空镜' })}>
+          <option value="show">展示商品</option>
+          <option value="hide">只拍环境（重置镜头）</option>
+        </select>
+      </label>
+      {([['subtitle', '副标题'], ['tags', '短语（顿号分隔）'], ['specs', '仅标参数模式（顿号分隔）'], ['subject', '主体与视角']] as const).map(([key, label]) => (
+        <label key={key}>
+          <span>{label}</span>
+          <input disabled={locked} value={screen[key]} onChange={e => onChange({ ...screen, [key]: e.target.value })} />
+        </label>
+      ))}
+      <small>可见文字取决于“图中文字”。直接编辑提示词会暂停自动组合。</small>
+    </>
   )
 }

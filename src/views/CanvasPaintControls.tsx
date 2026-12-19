@@ -1,7 +1,21 @@
+import { DoubaoDispatchPicker } from './DoubaoDispatchPicker'
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { IconImage, IconImageTool } from '../components/NavIcons'
+import { IconCheck, IconGlobe, IconImage, IconImageTool, IconSearch, IconX } from '../components/NavIcons'
 import { closeDialogOrPopover, dismissOnMouseLeave, useDialogLightDismiss } from '../components/dialogLightDismiss'
-import { imageModelsForProvider, isNonImageModelForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
+import { api } from '../api'
+import { useWorkbench } from '../store'
+import {
+  PROVIDER_CHANNEL_META,
+  groupProvidersByChannel,
+  imageModelsForProvider,
+  isNonImageModelForProvider,
+  modelDisplayName,
+  providerChannel,
+  providerDisplayName,
+  rememberDreaminaCatalog,
+  supportsNanoBanana3Output,
+  type ProviderChannel,
+} from '../providerCapabilities'
 import type { ImageOutputFormat, Provider } from '../types'
 import { DoubaoControls, type DoubaoImage } from './DoubaoControls'
 import {
@@ -58,13 +72,14 @@ export function PaintPopover({
     const { clientWidth, clientHeight } = document.documentElement
     const above = Math.max(0, rect.top - 16)
     const below = Math.max(0, clientHeight - rect.bottom - 16)
-    const estimated = kind === 'model' ? 320 : panel.scrollHeight
+    const estimated = kind === 'model' ? 436 : panel.scrollHeight
     const preferAbove = above >= estimated || above >= below
     panel.style.maxHeight = `${Math.max(above, below)}px`
+    panel.dataset.placement = preferAbove ? 'top' : 'bottom'
 
     let idealLeft = rect.left
     if (kind === 'model') {
-      idealLeft = rect.left - 84
+      idealLeft = rect.left - 48
     } else if (kind === 'parameters' || kind === 'count') {
       idealLeft = rect.left + rect.width / 2 - panelW / 2
     }
@@ -156,6 +171,89 @@ export function PaintPopover({
   )
 }
 
+function DreaminaImageSetup({ provider }: { provider: Provider }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function enableImages() {
+    setBusy(true)
+    setError('')
+    try {
+      const images = (await api.discoverProviderModels(provider.id)).filter(row => row.kind === 'image')
+      if (!images.length) throw new Error('没有可用的图片模型，请检查即梦画布 CLI 登录状态。')
+      const state = useWorkbench.getState()
+      const current = state.providers.find(item => item.id === provider.id)
+      if (!current || current.transport !== 'dreamina_canvas' || current.models.length) return
+      rememberDreaminaCatalog(images)
+      const saved = await state.updateProvider(current.id, {
+        name: current.name, baseUrl: current.baseUrl,
+        models: images.map(row => row.id),
+        modelKinds: Object.fromEntries(images.map(row => [row.id, row.kind])),
+      })
+      if (!saved) setError('保存失败，请重试。')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="paint-model-setup">
+      <small role={error ? 'alert' : undefined}>{error || '尚未启用模型。也可以在 API 设置中单独勾选。'}</small>
+      <button type="button" className="paint-model-setup-btn" disabled={busy} onClick={() => void enableImages()}>
+        <span>{busy ? '正在拉取…' : '拉取并启用全部图片模型'}</span>
+      </button>
+    </div>
+  )
+}
+
+type ChannelFilter = 'all' | ProviderChannel
+
+interface ChannelSection {
+  channel: ProviderChannel
+  label: string
+  shortLabel: string
+  providers: Provider[]
+  includeDoubao: boolean
+  count: number
+}
+
+function ProviderChannelIcon({ channel, size = 13 }: { channel: ProviderChannel; size?: number }) {
+  if (channel === 'cli') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4.5" width="18" height="15" rx="3" />
+        <path d="m8 9.5 3 2.5-3 2.5" />
+        <path d="M13 14.5h3.5" />
+      </svg>
+    )
+  }
+  if (channel === 'web') {
+    return <IconGlobe size={size} />
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.5 19h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.7 9.6 3.75 3.75 0 0 0 6.5 19Z" />
+    </svg>
+  )
+}
+
+function scrollSelectedIntoView(container: HTMLDivElement | null, selector: string) {
+  if (!container) return
+  const target = container.querySelector<HTMLElement>(selector)
+  if (!target) return
+  const containerRect = container.getBoundingClientRect()
+  const targetRect = target.getBoundingClientRect()
+  const relativeTop = targetRect.top - containerRect.top + container.scrollTop
+  const relativeBottom = relativeTop + targetRect.height
+  if (relativeTop < container.scrollTop) {
+    container.scrollTop = Math.max(0, relativeTop - 6)
+  } else if (relativeBottom > container.scrollTop + container.clientHeight) {
+    container.scrollTop = Math.max(0, relativeBottom - container.clientHeight + 6)
+  }
+}
+
 export function CanvasModelChoices({
   doubaoActive,
   doubao,
@@ -164,7 +262,7 @@ export function CanvasModelChoices({
   model,
   onSelect,
   modelsFor,
-  platformLabel = 'API 平台',
+  platformLabel = '生图平台',
   modelLabel = '生图模型',
 }: {
   providers: Provider[]
@@ -177,10 +275,54 @@ export function CanvasModelChoices({
   doubao?: ReactNode
   doubaoActive?: boolean
 }) {
+  const baseId = useId()
   const [browseId, setBrowseId] = useState<string | null | undefined>(doubaoActive ? null : activeProvider?.id)
-  const browsingDoubao = !!doubao && (browseId === null || !providers.length)
-  const provider = providers.find((item) => item.id === browseId) ?? activeProvider
-  const active = provider?.id === activeProvider?.id
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all')
+  const [query, setQuery] = useState('')
+
+  const baseGroups = groupProvidersByChannel(providers)
+  const sections: ChannelSection[] = baseGroups.map((group) => ({
+    ...group,
+    includeDoubao: Boolean(doubao && group.channel === 'web'),
+    count: group.providers.length + (doubao && group.channel === 'web' ? 1 : 0),
+  }))
+  if (doubao && !sections.some((section) => section.channel === 'web')) {
+    sections.push({
+      channel: 'web',
+      label: PROVIDER_CHANNEL_META.web.label,
+      shortLabel: PROVIDER_CHANNEL_META.web.shortLabel,
+      providers: [],
+      includeDoubao: true,
+      count: 1,
+    })
+  }
+
+  const orderedProviders = sections.flatMap((section) => section.providers)
+  const hasMultipleChannels = sections.length >= 2
+  const effectiveFilter: ChannelFilter =
+    channelFilter === 'all' || sections.some((section) => section.channel === channelFilter)
+      ? channelFilter
+      : 'all'
+  const visibleSections =
+    effectiveFilter === 'all'
+      ? sections
+      : sections.filter((section) => section.channel === effectiveFilter)
+  const totalPlatforms = sections.reduce((sum, section) => sum + section.count, 0)
+  const activeChannel: ProviderChannel | undefined = doubaoActive
+    ? 'web'
+    : activeProvider
+      ? providerChannel(activeProvider.transport)
+      : undefined
+
+  const browsingDoubao = Boolean(doubao && (browseId === null || !orderedProviders.length))
+  const provider =
+    orderedProviders.find((item) => item.id === browseId) ?? activeProvider ?? orderedProviders[0]
+  const active = Boolean(!browsingDoubao && provider?.id && provider.id === activeProvider?.id)
+  const currentChannel: ProviderChannel | undefined = browsingDoubao
+    ? 'web'
+    : provider
+      ? providerChannel(provider.transport)
+      : undefined
 
   const baseModels = provider
     ? (modelsFor ? modelsFor(provider) : imageModelsForProvider(provider))
@@ -189,79 +331,270 @@ export function CanvasModelChoices({
     active && model && (modelsFor || (provider && !isNonImageModelForProvider(provider, model))),
   )
   const models = [...new Set([...baseModels, ...(keepCurrent ? [model] : [])])]
+  const showSearch = !browsingDoubao && models.length >= 8
+  const normalizedQuery = showSearch ? query.trim().toLowerCase() : ''
+  const filteredModels = normalizedQuery && provider
+    ? models.filter((name) => {
+      const display = modelDisplayName(provider.transport, name).toLowerCase()
+      return display.includes(normalizedQuery) || name.toLowerCase().includes(normalizedQuery)
+    })
+    : models
 
-  const list = useRef<HTMLDivElement>(null)
+  const platformList = useRef<HTMLDivElement>(null)
+  const modelList = useRef<HTMLDivElement>(null)
+
   useLayoutEffect(() => {
-    const container = list.current
-    const selected = container?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-    if (container && selected) {
-      container.scrollTop = Math.max(0, selected.offsetTop + selected.offsetHeight - container.clientHeight)
-    }
+    scrollSelectedIntoView(platformList.current, '[aria-pressed="true"]')
+  }, [effectiveFilter])
+
+  useLayoutEffect(() => {
+    scrollSelectedIntoView(modelList.current, '[aria-pressed="true"]')
   }, [provider?.id])
 
+  function handleSelectFilter(nextFilter: ChannelFilter) {
+    setChannelFilter(nextFilter)
+    if (nextFilter === 'all') return
+    const targetSection = sections.find((section) => section.channel === nextFilter)
+    if (!targetSection) return
+    const currentMatches = browsingDoubao
+      ? targetSection.includeDoubao
+      : Boolean(provider && targetSection.providers.some((item) => item.id === provider.id))
+    if (!currentMatches) {
+      setQuery('')
+      if (targetSection.providers.length > 0) {
+        setBrowseId(targetSection.providers[0].id)
+      } else if (targetSection.includeDoubao) {
+        setBrowseId(null)
+      }
+    }
+  }
+
+  function handleBrowseProvider(nextId: string | null) {
+    if (nextId !== browseId) setQuery('')
+    setBrowseId(nextId)
+  }
+
+  const showGroupHeadings = hasMultipleChannels && effectiveFilter === 'all'
+  const leftHeading =
+    effectiveFilter === 'all'
+      ? platformLabel
+      : PROVIDER_CHANNEL_META[effectiveFilter].label
+  const rightHeading = provider ? providerDisplayName(provider) : modelLabel
+  const rightCountText = normalizedQuery
+    ? `${filteredModels.length}/${models.length}`
+    : models.length > 0
+      ? String(models.length)
+      : ''
+
   return (
-    <div className="paint-model-columns">
-      <div className="paint-model-column">
-        <span className="paint-model-label">{platformLabel}</span>
-        <div className="paint-model-list" role="group" aria-label={platformLabel}>
-          {providers.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              title={item.transport === 'flow' ? 'Flow' : item.name}
-              aria-pressed={!browsingDoubao && provider?.id === item.id}
-              onClick={() => setBrowseId(item.id)}
-            >
-              <span>{item.transport === 'flow' ? 'Flow' : item.name}</span>
-            </button>
-          ))}
-          {doubao && <button type="button" aria-pressed={browsingDoubao}
-            onClick={() => setBrowseId(null)}><span>豆包</span></button>}
-        </div>
-      </div>
-      {browsingDoubao ? doubao : <div className="paint-model-column">
-        <span className="paint-model-label">
-          {modelLabel}{models.length > 0 && <span>{models.length}</span>}
-        </span>
-        <div className="paint-model-list" ref={list} key={provider?.id} role="group" aria-label={modelLabel}>
-          {provider &&
-            models.map((name) => (
+    <div className="paint-model-picker">
+      {hasMultipleChannels && (
+        <div className="paint-channel-bar" role="group" aria-label="按平台类型筛选">
+          <button
+            type="button"
+            className="paint-channel-tab"
+            aria-pressed={effectiveFilter === 'all'}
+            onClick={() => handleSelectFilter('all')}
+          >
+            <span>全部</span>
+            <small>{totalPlatforms}</small>
+          </button>
+          {sections.map((section) => {
+            const hasCurrent = activeChannel === section.channel
+            return (
               <button
-                key={name}
+                key={section.channel}
                 type="button"
-                title={name}
-                aria-pressed={active && name === model}
-                onClick={(event) => {
-                  onSelect(provider.id, name)
-                  closeDialogOrPopover(event.currentTarget)
-                }}
+                className="paint-channel-tab"
+                data-channel={section.channel}
+                aria-pressed={effectiveFilter === section.channel}
+                onClick={() => handleSelectFilter(section.channel)}
               >
-                <span>{name}</span>
+                <ProviderChannelIcon channel={section.channel} size={12} />
+                <span>{section.shortLabel}</span>
+                <small>{section.count}</small>
+                {hasCurrent && effectiveFilter !== 'all' && effectiveFilter !== section.channel && (
+                  <i className="paint-channel-current-dot" aria-hidden="true" title="当前使用中的平台在此分类" />
+                )}
               </button>
-            ))}
-          {provider && !modelsFor && !provider.models.length && (
-            <form
-              className="paint-custom-model"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const name = new FormData(event.currentTarget).get('model')?.toString().trim()
-                if (!name) return
-                onSelect(provider.id, name)
-                closeDialogOrPopover(event.currentTarget)
-              }}
-            >
-              <input
-                name="model"
-                aria-label="自定义生图模型"
-                placeholder="输入模型名"
-                defaultValue={active ? model : ''}
-                required
-              />
-              <button type="submit">使用</button>
-            </form>
-          )}
+            )
+          })}
         </div>
-      </div>}
+      )}
+      <div className="paint-model-columns">
+        <div className="paint-model-column paint-platform-column">
+          {!showGroupHeadings && (
+            <span className="paint-model-label">
+              <span>{leftHeading}</span>
+              {effectiveFilter !== 'all' && (
+                <span className="paint-model-count">
+                  {visibleSections.reduce((sum, s) => sum + s.count, 0)}
+                </span>
+              )}
+            </span>
+          )}
+          <div className="paint-model-list paint-platform-list" ref={platformList} role="group" aria-label={platformLabel}>
+            {visibleSections.map((section) => {
+              const headingId = `${baseId}-group-${section.channel}`
+              return (
+                <section
+                  key={section.channel}
+                  className={`paint-model-group${showGroupHeadings ? ' is-titled' : ''}`}
+                  data-channel={section.channel}
+                  aria-labelledby={showGroupHeadings ? headingId : undefined}
+                >
+                  {showGroupHeadings && (
+                    <div id={headingId} className="paint-model-group-head">
+                      <ProviderChannelIcon channel={section.channel} size={11} />
+                      <span>{section.label}</span>
+                      <small>{section.count}</small>
+                    </div>
+                  )}
+                  {section.providers.map((item) => {
+                    const display = providerDisplayName(item)
+                    const isBrowsing = !browsingDoubao && provider?.id === item.id
+                    const isCurrent = !doubaoActive && activeProvider?.id === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="paint-platform-item"
+                        title={isCurrent ? `${display}（当前使用中）` : display}
+                        aria-pressed={isBrowsing}
+                        data-current={isCurrent ? 'true' : undefined}
+                        onClick={() => handleBrowseProvider(item.id)}
+                      >
+                        <span className="paint-platform-icon" data-channel={section.channel}>
+                          <ProviderChannelIcon channel={section.channel} size={13} />
+                        </span>
+                        <span className="paint-platform-name">{display}</span>
+                        {isCurrent && <i className="paint-current-dot" aria-hidden="true" />}
+                      </button>
+                    )
+                  })}
+                  {section.includeDoubao && (
+                    <button
+                      type="button"
+                      className="paint-platform-item"
+                      title={doubaoActive ? '豆包（当前使用中）' : '豆包'}
+                      aria-pressed={browsingDoubao}
+                      data-current={doubaoActive ? 'true' : undefined}
+                      onClick={() => handleBrowseProvider(null)}
+                    >
+                      <span className="paint-platform-icon" data-channel="web">
+                        <ProviderChannelIcon channel="web" size={13} />
+                      </span>
+                      <span className="paint-platform-name">豆包</span>
+                      {doubaoActive && <i className="paint-current-dot" aria-hidden="true" />}
+                    </button>
+                  )}
+                </section>
+              )
+            })}
+          </div>
+        </div>
+        {browsingDoubao ? doubao : (
+          <div className="paint-model-column paint-choices-column">
+            <span className="paint-model-label paint-choices-header">
+              <span className="paint-choices-title">
+                <span className="paint-choices-provider" title={rightHeading}>{rightHeading}</span>
+                {currentChannel && (
+                  <span className="paint-channel-badge" data-channel={currentChannel}>
+                    {PROVIDER_CHANNEL_META[currentChannel].shortLabel}
+                  </span>
+                )}
+              </span>
+              {rightCountText && <span className="paint-model-count">{rightCountText}</span>}
+            </span>
+            {showSearch && (
+              <div className="paint-model-search">
+                <IconSearch size={13} />
+                <input
+                  type="search"
+                  value={query}
+                  aria-label={`筛选${rightHeading}模型`}
+                  placeholder="搜索模型…"
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && query) {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setQuery('')
+                    }
+                  }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="paint-model-search-clear"
+                    aria-label="清空搜索"
+                    onClick={() => setQuery('')}
+                  >
+                    <IconX size={11} />
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="paint-model-list paint-choices-list" ref={modelList} key={provider?.id} role="group" aria-label={modelLabel}>
+              {provider &&
+                filteredModels.map((name) => {
+                  const isSelected = active && name === model
+                  const display = modelDisplayName(provider.transport, name)
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className="paint-model-item"
+                      title={display === name ? name : `${display} (${name})`}
+                      aria-pressed={isSelected}
+                      onClick={(event) => {
+                        onSelect(provider.id, name)
+                        closeDialogOrPopover(event.currentTarget)
+                      }}
+                    >
+                      <span className="paint-model-item-name">{display}</span>
+                      {isSelected && (
+                        <span className="paint-model-check" aria-hidden="true">
+                          <IconCheck size={13} />
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              {normalizedQuery && filteredModels.length === 0 && (
+                <div className="paint-model-empty" role="status">
+                  <span>未找到匹配“{query.trim()}”的模型</span>
+                  <button type="button" onClick={() => setQuery('')}>清空筛选</button>
+                </div>
+              )}
+              {provider?.transport === 'dreamina_canvas' && !modelsFor && !provider.models.length && (
+                <DreaminaImageSetup provider={provider} />
+              )}
+              {provider && provider.transport !== 'dreamina_canvas' && !modelsFor && !provider.models.length && (
+                <form
+                  className="paint-custom-model"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const name = new FormData(event.currentTarget).get('model')?.toString().trim()
+                    if (!name) return
+                    onSelect(provider.id, name)
+                    closeDialogOrPopover(event.currentTarget)
+                  }}
+                >
+                  <input
+                    name="model"
+                    aria-label="自定义生图模型"
+                    placeholder="输入模型名"
+                    defaultValue={active ? model : ''}
+                    required
+                  />
+                  <button type="submit">使用</button>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -283,7 +616,7 @@ export function CanvasPaintModel({
   buttonLabel?: string
   doubao?: { prompt: string; pending?: string; value?: DoubaoImage; onSelect?: (choice: DoubaoImage)=>void }
 }) {
-  const label = doubao?.value?.model || model || activeProvider?.name || (doubao ? '选择生图平台' : '未设置生图平台')
+  const label = doubao?.value?.model || modelDisplayName(activeProvider?.transport, model) || activeProvider?.name || (doubao ? '选择生图平台' : '未设置生图平台')
   return (
     <PaintPopover
       label={buttonLabel}
@@ -405,7 +738,7 @@ export function CanvasPaintParameters({
   const nanoFlow = caps.isFlow && modelName === 'Nano Banana 3'
   const thinking = fields.flowImage?.thinking ?? 'medium'
   const levels = { low: '低', medium: '中', high: '高' }
-  const summary = nanoFlow ? `${resolved.ratio} · ${resolved.resolution} · 思考${levels[thinking]}`
+  const summary = caps.isDreaminaCanvas ? [resolved.ratio, resolved.canvasResolution].filter(Boolean).join(' · ') : nanoFlow ? `${resolved.ratio} · ${resolved.resolution} · 思考${levels[thinking]}`
     : caps.isFlow ? resolved.ratio : outputLabel ? `${sizeSummary} · ${outputLabel}` : sizeSummary
 
   const tiers = caps.supports8K ? ['1K', '2K', '4K', '8K'] as const : ['1K', '2K', '4K'] as const
@@ -439,6 +772,23 @@ export function CanvasPaintParameters({
       }
     >
       <div className="paint-params-body">
+        {activeProvider?.transport === 'doubao_cli' && (
+          <DoubaoDispatchPicker value={fields.doubaoDispatchModel} onChange={doubaoDispatchModel => onPatch({ doubaoDispatchModel })} />
+        )}
+        {caps.canvasModel && caps.canvasModel.resolutions.length > 0 && (
+          <div className="paint-params-section">
+            <div className="paint-params-heading">分辨率</div>
+            <div className="paint-segment-track" role="group" aria-label="即梦画布分辨率">
+              {caps.canvasModel.resolutions.map(value => (
+                <button type="button" key={value} className="paint-segment-btn"
+                  aria-pressed={value === resolved.canvasResolution}
+                  onClick={() => onPatch({dreaminaCanvasResolution: value})}>
+                  {value}{caps.canvasModel?.vip.includes(value) && <small>会员</small>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {nanoFlow && <>
           <div className="paint-params-section">
             <div className="paint-params-heading">分辨率</div>
@@ -461,7 +811,7 @@ export function CanvasPaintParameters({
         {supportsOutput && (
           <ImageOutputFormatPicker value={outputFormat} onChange={format => onPatch({ outputFormat: format })} />
         )}
-        {!caps.isFlow && <div className="paint-params-section">
+        {!caps.isFlow && !caps.isDreaminaCanvas && <div className="paint-params-section">
           <div className="paint-params-heading">
             <span>分辨率</span>
           </div>

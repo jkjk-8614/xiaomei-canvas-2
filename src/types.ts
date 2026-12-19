@@ -2,7 +2,7 @@ export type TaskKind = 'text2image' | 'image2image' | 'video'
 
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
-export type CliTransport = 'flow' | 'dreamina' | 'codex' | 'antigravity'
+export type CliTransport = 'doubao_cli' | 'flow' | 'dreamina_canvas' | 'codex' | 'antigravity'
 export type ProviderTransport = 'http' | CliTransport
 
 export interface CliUpdate {
@@ -53,6 +53,10 @@ export interface ProviderInput {
 }
 
 export interface DiscoveredModel {
+  specs?: {
+    displayName?: string
+    modes?: { name: string; vipResolutions?: string[]; flags?: { flag: string; values?: string[]; defaultValue?: string }[] }[]
+  }
   id: string
   kind: 'image' | 'chat' | 'video' | 'other'
 }
@@ -63,6 +67,8 @@ export type CanvasRegion = { x: number; y: number; width: number; height: number
 export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
 
 export interface TaskParams {
+  doubaoDispatchModel?: string
+  dreaminaCanvasResolution?: string
   flowImage?: { resolution: '1K' | '2K'; thinking: 'low' | 'medium' | 'high' }
   video?: { mode: 'frames' | 'ingredients'; ratio: string; duration: number; resolution: string; count: number }
   size?: string

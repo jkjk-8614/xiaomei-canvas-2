@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useRef, useState, type CSSProperties, type Reac
 import { Handle, Position } from '@xyflow/react'
 import { api, type CanvasRegion } from '../api'
 import { IconCheck, IconCube, IconImage, IconImageTool, IconPalette } from '../components/NavIcons'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { useWorkbench } from '../store'
 import type { PromptTemplate, Provider } from '../types'
 import { canvasFileKind, fileName, portType } from './canvasNodePorts'
@@ -68,7 +69,7 @@ export function ModelFields({ label, providers, value, onChange, modelsFor, layo
       if (provider) onChange({ providerId: provider.id, model: (modelsFor?.(provider) ?? provider.models)[0] ?? '' })
     }}>
       {!active && <option value="">在 API 设置中添加</option>}
-      {providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+      <ProviderSelectOptions providers={providers} />
     </select></label>
     <label><span>{modelLabel}</span>{models.length || modelsFor ? <select aria-label={modelLabel} value={models.includes(picked ?? '') ? picked : models[0] ?? ''}
       disabled={!active} onChange={event => onChange({ providerId: active?.id, model: event.target.value })}>

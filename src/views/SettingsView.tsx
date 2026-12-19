@@ -1,8 +1,9 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
-import { api } from '../api'
+import { api, type WebPlatform, type WebSite } from '../api'
 import { IconTrash } from '../components/NavIcons'
 import { WebProviders } from './WebProviders'
 import { useWorkbench } from '../store'
+import { modelDisplayName, rememberDreaminaCatalog } from '../providerCapabilities'
 import type { CliUpdate, CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
@@ -27,24 +28,25 @@ const cliMeta = {
     login: '',
     docs: 'https://support.google.com/flow/',
   },
-  dreamina: {
-    name: '即梦 CLI',
-    shortName: '即梦 CLI',
-    type: '文生图与图生图',
-    login: 'dreamina login',
-    docs: 'https://dreamina.capcut.com/ai-tool/install',
+  doubao_cli: {
+    name: '豆包 CLI', shortName: '豆包 CLI', type: '图片、视频与对话',
+    login: 'doubao login', docs: 'https://www.npmjs.com/package/@bytedance/doubao-cli',
+  },
+  dreamina_canvas: {
+    name: '即梦画布 CLI', shortName: '即梦画布 CLI', type: '文生图与图生图',
+    login: 'dreamina-canvas auth login', docs: 'https://jimeng.jianying.com/tutorials/canvas-cli',
   },
   codex: {
     name: 'GPT CLI (Codex)',
     shortName: 'GPT CLI',
-    type: '文本对话与参考图分析',
+    type: '对话、识图与内置生图',
     login: 'codex login',
     docs: 'https://developers.openai.com/codex/cli/',
   },
   antigravity: {
     name: 'Antigravity CLI',
     shortName: 'Antigravity CLI',
-    type: '视觉与文本对话',
+    type: '对话、识图与内置生图',
     login: 'agy login',
     docs: 'https://antigravity.google/docs/getting-started?tab=cli',
   },
@@ -59,48 +61,117 @@ const cliMeta = {
   }
 >
 
-function BrandIcon({ presetKey, isCli }: { presetKey?: PresetKey; isCli?: boolean }) {
-  if (isCli) {
+type LocalCliTransport = Exclude<CliTransport, 'flow'>
+
+const LOCAL_CLI_ORDER: readonly LocalCliTransport[] = [
+  'dreamina_canvas',
+  'doubao_cli',
+  'codex',
+  'antigravity',
+]
+
+const DEFAULT_WEB_PLATFORMS: WebPlatform[] = [
+  {
+    id: 'flow',
+    name: 'Google Flow',
+    home: 'https://flow.google.com/',
+    open: false,
+    queueKinds: ['text2image', 'image2image', 'video'],
+  },
+]
+
+function BrandIcon({
+  presetKey,
+  variant = 'http',
+}: {
+  presetKey?: PresetKey
+  variant?: 'http' | 'cli' | 'web'
+}) {
+  if (variant === 'cli') {
     return (
       <span className="api-platform-icon is-cli" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-          <rect x="2" y="3" width="20" height="18" rx="4" fill="#3b3e45" />
-          <path d="M7 9l3.5 3L7 15" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M12.5 15h4.5" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="3.5" />
+          <path d="m8 9.5 3 2.5-3 2.5" />
+          <path d="M13 14.5h3.5" />
         </svg>
       </span>
     )
   }
 
-  if (presetKey === '6789api') {
+  if (variant === 'web') {
     return (
-      <span className="api-platform-icon" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-          <defs>
-            <linearGradient id="g6789" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#ff4db8" />
-              <stop offset="0.5" stopColor="#7c4dff" />
-              <stop offset="1" stopColor="#00d2ff" />
-            </linearGradient>
-          </defs>
-          <circle cx="12" cy="12" r="7.5" stroke="url(#g6789)" strokeWidth="3.2" />
-          <circle cx="15" cy="9" r="2" fill="#ff4db8" />
+      <span className="api-platform-icon is-web" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3.6 9h16.8M3.6 15h16.8" />
+          <path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z" />
         </svg>
       </span>
     )
   }
-  return <span className="api-platform-icon" aria-hidden="true">↗</span>
+
+  switch (presetKey) {
+    case '6789api':
+      return (
+        <span className="api-platform-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <defs>
+              <linearGradient id="g6789" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#ff4db8" />
+                <stop offset="0.5" stopColor="#7c4dff" />
+                <stop offset="1" stopColor="#00d2ff" />
+              </linearGradient>
+            </defs>
+            <circle cx="12" cy="12" r="7.5" stroke="url(#g6789)" strokeWidth="3.2" />
+            <circle cx="15" cy="9" r="2" fill="#ff4db8" />
+          </svg>
+        </span>
+      )
+    default:
+      return (
+        <span className="api-platform-icon is-custom" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 4.9" />
+            <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.2-1.2" />
+          </svg>
+        </span>
+      )
+  }
 }
 
+type SidebarCategory = 'all' | 'api' | 'cli' | 'web'
 
 type Panel =
-  | { kind: 'web' }
   | { kind: 'recommend' }
   | { kind: 'provider'; id: string }
   | { kind: 'new'; preset?: PresetItem }
-  | { kind: 'cli'; transport: CliTransport }
+  | { kind: 'cli'; transport: LocalCliTransport }
+  | { kind: 'web'; site: WebSite; view: 'workspace' | 'config' }
 
 type Filter = 'all' | 'pending' | 'configured'
+
+function panelCategory(target: Panel): Exclude<SidebarCategory, 'all'> {
+  if (target.kind === 'cli') return 'cli'
+  if (target.kind === 'web') return 'web'
+  return 'api'
+}
+
+function isSamePanel(a: Panel, b: Panel): boolean {
+  if (a.kind !== b.kind) return false
+  switch (a.kind) {
+    case 'recommend':
+      return true
+    case 'provider':
+      return b.kind === 'provider' && a.id === b.id
+    case 'new':
+      return b.kind === 'new' && a.preset === b.preset
+    case 'cli':
+      return b.kind === 'cli' && a.transport === b.transport
+    case 'web':
+      return b.kind === 'web' && a.site === b.site && a.view === b.view
+  }
+}
 
 function normalizedAddress(address: string) {
   return address.trim().toLowerCase().replace(/\/+$/, '').replace(/\/v1$/, '')
@@ -110,7 +181,11 @@ type ModelKind = DiscoveredModel['kind']
 type ModelRow = DiscoveredModel & { key: number }
 type ProviderFormHandle = { hasUnsavedChanges: boolean }
 
-function SettingsIcon({ name }: { name: 'download' | 'refresh' | 'list' | 'plus' | 'terminal' | 'search' | 'close' }) {
+function SettingsIcon({
+  name,
+}: {
+  name: 'download' | 'refresh' | 'list' | 'plus' | 'terminal' | 'search' | 'close' | 'globe' | 'chevron' | 'arrowRight'
+}) {
   const paths = {
     download: 'M7 17a4 4 0 1 1 .7-7.94 5 5 0 0 1 9.55-1.38A4.5 4.5 0 0 1 18 17m-6-5v9m-3-3 3 3 3-3',
     refresh: 'M20 11a8 8 0 0 0-14.5-4.6M4 4v4h4M4 13a8 8 0 0 0 14.5 4.6M20 20v-4h-4',
@@ -119,6 +194,9 @@ function SettingsIcon({ name }: { name: 'download' | 'refresh' | 'list' | 'plus'
     terminal: 'm4 6 6 6-6 6m9 0h7',
     search: 'M16.5 16.5 21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
     close: 'M18 6 6 18M6 6l12 12',
+    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z',
+    chevron: 'm6 9 6 6 6-6',
+    arrowRight: 'm9 6 6 6-6 6',
   }
   return (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -129,13 +207,16 @@ function SettingsIcon({ name }: { name: 'download' | 'refresh' | 'list' | 'plus'
 
 export function SettingsView() {
   const { providers, createProvider, refreshProviders } = useWorkbench()
-  // 在首个 CLI 的位置集中展示本机平台，保留各自原有顺序。
-  const firstCli = providers.findIndex((item) => item.transport !== 'http')
-  const sidebarProviders = firstCli < 0 ? providers : [
-    ...providers.slice(0, firstCli),
-    ...providers.filter((item) => item.transport !== 'http'),
-    ...providers.slice(firstCli).filter((item) => item.transport === 'http'),
-  ]
+  const httpProviders = providers.filter((item) => item.transport === 'http')
+  const flowProvider = providers.find((item) => item.transport === 'flow')
+  const [webPlatforms, setWebPlatforms] = useState<WebPlatform[]>(DEFAULT_WEB_PLATFORMS)
+  const [webMediaCounts, setWebMediaCounts] = useState<Partial<Record<WebSite, number>>>({})
+  const [sidebarCategory, setSidebarCategory] = useState<SidebarCategory>('all')
+  const [collapsed, setCollapsed] = useState<Record<'api' | 'cli' | 'web', boolean>>({
+    api: false,
+    cli: false,
+    web: false,
+  })
   const [panel, setPanel] = useState<Panel>({ kind: 'recommend' })
   const [filter, setFilter] = useState<Filter>('all')
   const [enabling, setEnabling] = useState(false)
@@ -143,26 +224,38 @@ export function SettingsView() {
   const detailRef = useRef<HTMLElement>(null)
   const formRef = useRef<ProviderFormHandle>(null)
 
+  useEffect(() => {
+    let live = true
+    const loadWebPlatforms = () => {
+      void api.webPlatforms().then(
+        (list) => {
+          if (live && list.length > 0) setWebPlatforms(list)
+        },
+        () => undefined,
+      )
+    }
+    loadWebPlatforms()
+    window.addEventListener('focus', loadWebPlatforms)
+    return () => {
+      live = false
+      window.removeEventListener('focus', loadWebPlatforms)
+    }
+  }, [])
+
   const active =
     panel.kind === 'provider'
       ? providers.find((item) => item.id === panel.id)
       : panel.kind === 'cli'
         ? providers.find((item) => item.transport === panel.transport)
-        : undefined
+        : panel.kind === 'web' && panel.site === 'flow'
+          ? flowProvider
+          : undefined
 
   const updates = useCliUpdates()
-  const cliKind =
-    panel.kind === 'cli'
-      ? panel.transport
-      : active?.transport === 'http'
-        ? undefined
-        : active?.transport
 
   const catalog = presets.map((preset) => {
-    const provider = providers.find(
-      (item) =>
-        item.transport === 'http' &&
-        normalizedAddress(item.baseUrl) === normalizedAddress(preset.address),
+    const provider = httpProviders.find(
+      (item) => normalizedAddress(item.baseUrl) === normalizedAddress(preset.address),
     )
     return { preset, provider, configured: provider?.hasKey === true }
   })
@@ -174,13 +267,36 @@ export function SettingsView() {
       (filter === 'configured' ? item.configured : !item.configured),
   )
 
+  const cliEntries = LOCAL_CLI_ORDER.map((transport) => ({
+    transport,
+    meta: cliMeta[transport],
+    provider: providers.find((item) => item.transport === transport),
+  }))
+  const enabledCliCount = cliEntries.filter((entry) => Boolean(entry.provider)).length
+
+  const showApiGroup = sidebarCategory === 'all' || sidebarCategory === 'api'
+  const showCliGroup = sidebarCategory === 'all' || sidebarCategory === 'cli'
+  const showWebGroup = sidebarCategory === 'all' || sidebarCategory === 'web'
+  const apiExpanded = sidebarCategory === 'api' || !collapsed.api
+  const cliExpanded = sidebarCategory === 'cli' || !collapsed.cli
+  const webExpanded = sidebarCategory === 'web' || !collapsed.web
+
+  function toggleGroup(group: 'api' | 'cli' | 'web') {
+    if (sidebarCategory !== 'all') return
+    setCollapsed((current) => ({ ...current, [group]: !current[group] }))
+  }
+
   function select(next: Panel, providerDeleted = false) {
-    if ((next.kind === 'provider' && panel.kind === 'provider' && next.id === panel.id) ||
-      (next.kind === 'new' && panel.kind === 'new' && next.preset === panel.preset)) return
+    if (isSamePanel(panel, next)) return
     if (!providerDeleted && formRef.current?.hasUnsavedChanges &&
       !window.confirm('有未保存的更改。放弃更改并离开当前配置？')) return
     setEnableError('')
     setPanel(next)
+    const nextCat = panelCategory(next)
+    if (sidebarCategory !== 'all' && sidebarCategory !== nextCat) {
+      setSidebarCategory(nextCat)
+    }
+    setCollapsed((current) => (current[nextCat] ? { ...current, [nextCat]: false } : current))
     const detail = detailRef.current
     const scroller = detail?.closest('main')
     if (detail && scroller) {
@@ -203,6 +319,17 @@ export function SettingsView() {
     }
   }
 
+  const useCardStackPanel =
+    panel.kind === 'provider' ||
+    panel.kind === 'new' ||
+    panel.kind === 'cli' ||
+    panel.kind === 'web'
+
+  const activeWebPlatform =
+    panel.kind === 'web'
+      ? webPlatforms.find((item) => item.id === panel.site) ?? DEFAULT_WEB_PLATFORMS[0]
+      : undefined
+
   return (
     <div className="api-settings">
       <header className="api-settings-heading">
@@ -210,83 +337,255 @@ export function SettingsView() {
       </header>
 
       <div className="api-settings-grid">
-        <nav className="api-settings-sidebar" aria-label="API 和 CLI 设置">
-          <header className="api-sidebar-heading">
-            <h2>平台 <small>{providers.length}</small></h2>
-            <button type="button" className="api-button api-add" disabled={enabling}
-              aria-current={panel.kind === 'new' ? 'true' : undefined}
-              onClick={() => select({ kind: 'new' })}>
-              <SettingsIcon name="plus" /> 新增平台
-            </button>
-          </header>
-
-          <div className="api-provider-list">
-            {!providers.length && <p>暂无平台</p>}
-            {sidebarProviders.map((item) => {
-              const preset = catalog.find(
-                (entry) => entry.provider?.id === item.id,
-              )?.preset
-              const isHttp = item.transport === 'http'
-              const cliInfo =
-                item.transport !== 'http' ? cliMeta[item.transport] : undefined
-              const isSelected = active?.id === item.id
-              const name = isHttp ? item.name : cliInfo?.shortName ?? item.name
-              const detail = isHttp ? item.baseUrl.replace(/^https?:\/\//, '') : item.transport === 'flow' ? '内置窗口' : '本机 CLI'
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="api-provider-nav"
-                  aria-current={isSelected ? 'true' : undefined}
-                  disabled={enabling}
-                  onClick={() => select({ kind: 'provider', id: item.id })}
-                >
-                  <BrandIcon presetKey={preset?.key} isCli={!isHttp} />
-                  <span className="api-provider-name">
-                    <strong title={name}>{name}</strong>
-                    <small title={detail}>{detail}</small>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="api-sidebar-links">
-            <button
-              type="button"
-              className="api-side-action"
-              aria-current={panel.kind === 'recommend' ? 'true' : undefined}
-              disabled={enabling}
-              onClick={() => select({ kind: 'recommend' })}
-            >
-              <span className="api-side-left"><SettingsIcon name="list" /> 推荐 API</span>
-            </button>
-
-            <button type="button" className="api-side-action"
-              aria-current={panel.kind === 'web' ? 'true' : undefined}
-              disabled={enabling} onClick={() => select({kind:'web'})}>
-              <span className="api-side-left"><SettingsIcon name="terminal" /> 网页模型</span>
-              <span aria-hidden="true">›</span>
-            </button>
-            <h2 className="api-cli-label">本机平台</h2>
-            {(['dreamina', 'flow', 'codex', 'antigravity'] as CliTransport[]).map((transport) => (
+        <nav className="api-settings-sidebar" aria-label="模型与平台分类">
+          <div className="api-sidebar-tabs" role="group" aria-label="按平台类型筛选">
+            {(
+              [
+                ['all', '全部'],
+                ['api', 'API'],
+                ['cli', 'CLI'],
+                ['web', '网页'],
+              ] as const
+            ).map(([key, label]) => (
               <button
-                key={transport}
-                className="api-side-action"
+                key={key}
                 type="button"
-                aria-current={panel.kind === 'cli' && cliKind === transport ? 'true' : undefined}
-                disabled={enabling}
-                onClick={() => select({ kind: 'cli', transport })}
+                aria-pressed={sidebarCategory === key}
+                onClick={() => setSidebarCategory(key)}
               >
-                <span className="api-side-left"><SettingsIcon name="terminal" /> {cliMeta[transport].name}</span>
+                {label}
               </button>
             ))}
           </div>
+
+          <div className="api-sidebar-scroll">
+            {showApiGroup && (
+              <section className="api-nav-group" aria-labelledby="api-group-http">
+                <div className="api-nav-group-head">
+                  <h2 id="api-group-http">
+                    <button
+                      type="button"
+                      className="api-group-trigger"
+                      aria-expanded={apiExpanded}
+                      disabled={sidebarCategory === 'api'}
+                      onClick={() => toggleGroup('api')}
+                    >
+                      <span className={`api-group-chevron${apiExpanded ? ' is-open' : ''}`} aria-hidden="true">
+                        <SettingsIcon name="chevron" />
+                      </span>
+                      <span>API 平台</span>
+                      <small>{httpProviders.length}</small>
+                    </button>
+                  </h2>
+                  <button
+                    type="button"
+                    className="api-button api-add"
+                    disabled={enabling}
+                    aria-current={panel.kind === 'new' ? 'true' : undefined}
+                    onClick={() => select({ kind: 'new' })}
+                  >
+                    <SettingsIcon name="plus" /> 新增
+                  </button>
+                </div>
+
+                {apiExpanded && (
+                  <ul className="api-nav-list">
+                    <li>
+                      <button
+                        type="button"
+                        className="api-provider-nav api-recommend-nav"
+                        aria-current={panel.kind === 'recommend' ? 'true' : undefined}
+                        disabled={enabling}
+                        onClick={() => select({ kind: 'recommend' })}
+                      >
+                        <span className="api-platform-icon is-recommend" aria-hidden="true">
+                          <SettingsIcon name="list" />
+                        </span>
+                        <span className="api-provider-name">
+                          <strong>推荐 API</strong>
+                          <small>已配置 {configuredCount} / {catalog.length}</small>
+                        </span>
+                        <span className="api-nav-chevron" aria-hidden="true">
+                          <SettingsIcon name="arrowRight" />
+                        </span>
+                      </button>
+                    </li>
+
+                    {httpProviders.length === 0 ? (
+                      <li className="api-nav-empty">暂无已添加的 API 平台，可从推荐目录添加或点右上角新增。</li>
+                    ) : (
+                      httpProviders.map((item) => {
+                        const preset = catalog.find((entry) => entry.provider?.id === item.id)?.preset
+                        const isSelected = panel.kind === 'provider' && panel.id === item.id
+                        const detail = item.baseUrl.replace(/^https?:\/\//, '')
+
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              className="api-provider-nav"
+                              aria-current={isSelected ? 'true' : undefined}
+                              disabled={enabling}
+                              onClick={() => select({ kind: 'provider', id: item.id })}
+                            >
+                              <BrandIcon presetKey={preset?.key} variant="http" />
+                              <span className="api-provider-name">
+                                <strong title={item.name}>{item.name}</strong>
+                                <small title={detail}>{detail}</small>
+                              </span>
+                              {!item.hasKey && (
+                                <span
+                                  className="api-nav-dot is-warn"
+                                  title="尚未配置 API Key"
+                                  aria-label="尚未配置 API Key"
+                                />
+                              )}
+                            </button>
+                          </li>
+                        )
+                      })
+                    )}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {showCliGroup && (
+              <section className="api-nav-group" aria-labelledby="api-group-cli">
+                <div className="api-nav-group-head">
+                  <h2 id="api-group-cli">
+                    <button
+                      type="button"
+                      className="api-group-trigger"
+                      aria-expanded={cliExpanded}
+                      disabled={sidebarCategory === 'cli'}
+                      onClick={() => toggleGroup('cli')}
+                    >
+                      <span className={`api-group-chevron${cliExpanded ? ' is-open' : ''}`} aria-hidden="true">
+                        <SettingsIcon name="chevron" />
+                      </span>
+                      <span>本机 CLI</span>
+                      <small>{enabledCliCount}/{cliEntries.length}</small>
+                    </button>
+                  </h2>
+                </div>
+
+                {cliExpanded && (
+                  <ul className="api-nav-list">
+                    {cliEntries.map(({ transport, meta, provider }) => {
+                      const isSelected = panel.kind === 'cli' && panel.transport === transport
+                      const displayName = provider?.name || meta.shortName
+                      const enabled = Boolean(provider)
+
+                      return (
+                        <li key={transport}>
+                          <button
+                            type="button"
+                            className={`api-provider-nav${enabled ? '' : ' is-inactive'}`}
+                            aria-current={isSelected ? 'true' : undefined}
+                            disabled={enabling}
+                            onClick={() => select({ kind: 'cli', transport })}
+                          >
+                            <BrandIcon variant="cli" />
+                            <span className="api-provider-name">
+                              <strong title={displayName}>{displayName}</strong>
+                              <small title={enabled ? meta.type : `未添加 · ${meta.type}`}>
+                                {enabled ? meta.type : `未添加 · ${meta.type}`}
+                              </small>
+                            </span>
+                            <span
+                              className={`api-nav-dot${enabled ? ' is-enabled' : ' is-off'}`}
+                              title={enabled ? '已添加到平台列表' : '未添加到平台列表'}
+                              aria-label={enabled ? '已启用' : '未添加'}
+                            />
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {showWebGroup && (
+              <section className="api-nav-group" aria-labelledby="api-group-web">
+                <div className="api-nav-group-head">
+                  <h2 id="api-group-web">
+                    <button
+                      type="button"
+                      className="api-group-trigger"
+                      aria-expanded={webExpanded}
+                      disabled={sidebarCategory === 'web'}
+                      onClick={() => toggleGroup('web')}
+                    >
+                      <span className={`api-group-chevron${webExpanded ? ' is-open' : ''}`} aria-hidden="true">
+                        <SettingsIcon name="chevron" />
+                      </span>
+                      <span>网页模型</span>
+                      <small>{webPlatforms.length}</small>
+                    </button>
+                  </h2>
+                </div>
+
+                {webExpanded && (
+                  <ul className="api-nav-list">
+                    {webPlatforms.map((platform) => {
+                      const isFlow = platform.id === 'flow'
+                      const linkedProvider = isFlow ? flowProvider : undefined
+                      const isSelected = panel.kind === 'web' && panel.site === platform.id
+                      const displayName = linkedProvider?.name || platform.name
+                      const detail = platform.open
+                        ? '内置窗口运行中'
+                        : isFlow
+                          ? linkedProvider
+                            ? '内置窗口 · 图片与视频'
+                            : '未添加 · 内置窗口'
+                          : '内置窗口'
+
+                      return (
+                        <li key={platform.id}>
+                          <button
+                            type="button"
+                            className={`api-provider-nav${isFlow && !linkedProvider ? ' is-inactive' : ''}`}
+                            aria-current={isSelected ? 'true' : undefined}
+                            disabled={enabling}
+                            onClick={() =>
+                              select(
+                                panel.kind === 'web' && panel.site === platform.id
+                                  ? panel
+                                  : { kind: 'web', site: platform.id, view: 'workspace' },
+                              )
+                            }
+                          >
+                            <BrandIcon variant="web" />
+                            <span className="api-provider-name">
+                              <strong title={displayName}>{displayName}</strong>
+                              <small title={detail}>{detail}</small>
+                            </span>
+                            {platform.open ? (
+                              <span className="api-nav-dot is-live" title="内置窗口运行中" aria-label="运行中" />
+                            ) : isFlow ? (
+                              <span
+                                className={`api-nav-dot${linkedProvider ? ' is-enabled' : ' is-off'}`}
+                                title={linkedProvider ? '已添加到平台列表' : '未添加到平台列表'}
+                                aria-label={linkedProvider ? '已启用' : '未添加'}
+                              />
+                            ) : null}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
         </nav>
 
-        <section ref={detailRef} className={`api-settings-panel${active?.transport === 'http' || panel.kind === 'new' ? ' api-settings-panel-http' : ''}`}>
-          {panel.kind === 'web' && <WebProviders onFlow={() => select({ kind: 'cli', transport: 'flow' })} />}
+        <section
+          ref={detailRef}
+          className={`api-settings-panel${useCardStackPanel ? ' api-settings-panel-http' : ''}`}
+        >
           {panel.kind === 'recommend' && (
             <>
               <header className="api-panel-heading">
@@ -294,7 +593,7 @@ export function SettingsView() {
                   <h2>推荐 API</h2>
                   <p>选择平台获取 Key，或管理已有配置。</p>
                 </div>
-                <div className="api-filters" aria-label="配置状态">
+                <div className="api-filters" role="group" aria-label="配置状态">
                   {(
                     [
                       ['all', '全部', catalog.length],
@@ -315,11 +614,12 @@ export function SettingsView() {
               </header>
 
               <table className="api-catalog">
+                <caption className="visually-hidden">推荐 API 平台目录</caption>
                 <thead>
                   <tr>
-                    <th>API 平台</th>
-                    <th>模型类型</th>
-                    <th>配置状态与操作</th>
+                    <th scope="col">API 平台</th>
+                    <th scope="col">模型类型</th>
+                    <th scope="col">配置状态与操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -327,7 +627,7 @@ export function SettingsView() {
                     <tr key={preset.name}>
                       <td>
                         <div className="api-catalog-platform">
-                          <BrandIcon presetKey={preset.key} />
+                          <BrandIcon presetKey={preset.key} variant="http" />
                           <div>
                             <strong>{preset.name}</strong>{' '}
                             <span className="api-catalog-protocol">OPENAI</span>
@@ -358,7 +658,8 @@ export function SettingsView() {
                               )
                             }
                           >
-                            {provider ? '管理配置' : '添加平台'}　›
+                            <span>{provider ? '管理配置' : '添加平台'}</span>
+                            <SettingsIcon name="arrowRight" />
                           </button>
                         </div>
                       </td>
@@ -390,21 +691,7 @@ export function SettingsView() {
             />
           )}
 
-          {cliKind && (
-            <>
-              <CliSettings
-                key={cliKind + (cliKind === 'flow' ? 0 : updates.revisions[cliKind] ?? 0)}
-                updates={updates}
-                kind={cliKind}
-                active={Boolean(active)}
-                enabling={enabling}
-                onEnable={() => void enable(cliKind)}
-              />
-              {enableError && <p className="api-cli-error" role="alert">{enableError}</p>}
-            </>
-          )}
-
-          {active && (
+          {panel.kind === 'provider' && active && (
             <ProviderForm
               ref={formRef}
               key={active.id}
@@ -412,6 +699,148 @@ export function SettingsView() {
               onCancel={() => select({ kind: 'recommend' }, true)}
               onSave={(input) => useWorkbench.getState().updateProvider(active.id, input)}
             />
+          )}
+
+          {panel.kind === 'cli' && (
+            <div className="api-detail-stack">
+              <header className="api-panel-heading api-stack-header">
+                <div className="api-stack-title">
+                  <BrandIcon variant="cli" />
+                  <div>
+                    <h2>{cliMeta[panel.transport].name}</h2>
+                    <p>{cliMeta[panel.transport].type} · 使用本机 CLI 登录</p>
+                  </div>
+                </div>
+                <div className="row">
+                  {active ? (
+                    <span className="api-status-pill is-enabled">已添加到平台列表</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="api-button api-button-primary"
+                      disabled={enabling}
+                      onClick={() => void enable(panel.transport)}
+                    >
+                      {enabling ? '添加中…' : '添加到平台列表'}
+                    </button>
+                  )}
+                </div>
+              </header>
+
+              {enableError && <p className="api-cli-error api-stack-error" role="alert">{enableError}</p>}
+
+              <CliSettings
+                key={panel.transport + (panel.transport === 'doubao_cli' || panel.transport === 'dreamina_canvas' ? 0 : updates.revisions[panel.transport] ?? 0)}
+                updates={updates}
+                kind={panel.transport}
+                embedded
+              />
+
+              {active && (
+                <ProviderForm
+                  ref={formRef}
+                  key={active.id}
+                  provider={active}
+                  embedded
+                  onCancel={() => undefined}
+                  onSave={(input) => useWorkbench.getState().updateProvider(active.id, input)}
+                />
+              )}
+            </div>
+          )}
+
+          {panel.kind === 'web' && activeWebPlatform && (
+            <div className="api-detail-stack">
+              <header className="api-panel-heading api-stack-header">
+                <div className="api-stack-title">
+                  <BrandIcon variant="web" />
+                  <div>
+                    <h2>{activeWebPlatform.name}</h2>
+                    <p>
+                      {panel.site === 'flow'
+                        ? '内置窗口生成图片与视频，支持画布直连与下载导入'
+                        : '在内置网页窗口生成图片或视频，下载后可发送到画布'}
+                    </p>
+                  </div>
+                </div>
+
+                {panel.site === 'flow' && (
+                  <div className="api-model-mode-switch" role="group" aria-label="Google Flow 功能视图">
+                    <button
+                      type="button"
+                      aria-pressed={panel.view === 'workspace'}
+                      disabled={enabling}
+                      onClick={() => select({ kind: 'web', site: 'flow', view: 'workspace' })}
+                    >
+                      内置窗口与下载
+                      {typeof webMediaCounts.flow === 'number' && <span>{webMediaCounts.flow}</span>}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={panel.view === 'config'}
+                      disabled={enabling}
+                      onClick={() => select({ kind: 'web', site: 'flow', view: 'config' })}
+                    >
+                      画布生成设置
+                      {!flowProvider && <span>未添加</span>}
+                    </button>
+                  </div>
+                )}
+              </header>
+
+              {panel.site === 'flow' && panel.view === 'config' ? (
+                <>
+                  {!flowProvider && (
+                    <section className="api-stack-card api-flow-enable-banner">
+                      <div>
+                        <strong>尚未添加到画布平台列表</strong>
+                        <p>添加后可在画布生图与视频节点中直接选择 Google Flow 并按所选参数自动回传结果。</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="api-button api-button-primary"
+                        disabled={enabling}
+                        onClick={() => void enable('flow')}
+                      >
+                        {enabling ? '添加中…' : '添加到平台列表'}
+                      </button>
+                    </section>
+                  )}
+                  {enableError && <p className="api-cli-error api-stack-error" role="alert">{enableError}</p>}
+                  <CliSettings
+                    key="flow"
+                    updates={updates}
+                    kind="flow"
+                    embedded
+                  />
+                  {flowProvider && (
+                    <ProviderForm
+                      ref={formRef}
+                      key={flowProvider.id}
+                      provider={flowProvider}
+                      embedded
+                      onCancel={() => undefined}
+                      onSave={(input) => useWorkbench.getState().updateProvider(flowProvider.id, input)}
+                    />
+                  )}
+                </>
+              ) : (
+                <WebProviders
+                  key={panel.site}
+                  site={panel.site}
+                  embedded
+                  onFlow={panel.site === 'flow' ? () => select({ kind: 'web', site: 'flow', view: 'config' }) : undefined}
+                  onPlatformsChange={(list) => {
+                    if (list.length > 0) setWebPlatforms(list)
+                  }}
+                  onMediaCountChange={(targetSite, count) => {
+                    setWebMediaCounts((current) =>
+                      current[targetSite] === count ? current : { ...current, [targetSite]: count },
+                    )
+                  }}
+                />
+              )}
+            </div>
           )}
         </section>
       </div>
@@ -424,12 +853,14 @@ function ProviderForm({
   ref,
   provider,
   preset,
+  embedded = false,
   onSave,
   onCancel,
 }: {
   ref: Ref<ProviderFormHandle>
   provider?: Provider
   preset?: PresetItem
+  embedded?: boolean
   onSave: (input: ProviderInput) => Promise<Provider | null>
   onCancel: () => void
 }) {
@@ -452,6 +883,7 @@ function ProviderForm({
   const [modelKind, setModelKind] = useState<ModelKind>(() =>
     modelGroups.find(([kind]) => modelRows.some((row) => row.kind === kind))?.[0] ?? 'image',
   )
+  const [editingModelKey, setEditingModelKey] = useState<number | null>(null)
   const nextModelKey = useRef(modelRows.length)
   const focusModelKey = useRef<number | null>(null)
   const formId = useId()
@@ -583,6 +1015,7 @@ function ProviderForm({
           return
         }
         const hadCandidates = candidates.length > 0
+        if (provider?.transport === 'dreamina_canvas' && result.length) rememberDreaminaCatalog(result)
         setCandidates(result)
         setCandidateKindOverrides({})
         if (!result.length) {
@@ -704,11 +1137,20 @@ function ProviderForm({
   const catalogCountForCurrentKind = effectiveCandidates.filter((entry) => entry.kind === modelKind).length
 
   return (
-    <form onSubmit={save} className={`api-provider-form${isHttp ? ' api-provider-form-http' : ''}`}>
-      <header className="api-panel-heading">
+    <form
+      onSubmit={save}
+      className={`api-provider-form${isHttp || embedded ? ' api-provider-form-http' : ''}${embedded ? ' is-embedded' : ''}`}
+    >
+      <header className={`api-panel-heading${embedded ? ' api-embedded-form-heading' : ''}`}>
         <div className="api-provider-title">
-          <h2>{provider?.name ?? (preset ? '添加推荐 API' : '新增平台')}</h2>
-          {isHttp && <small>{provider ? 'OpenAI 兼容' : 'OpenAI 兼容平台'}</small>}
+          {embedded ? (
+            <h3>平台与模型配置</h3>
+          ) : (
+            <>
+              <h2>{provider?.name ?? (preset ? '添加推荐 API' : '新增平台')}</h2>
+              {isHttp && <small>{provider ? 'OpenAI 兼容' : 'OpenAI 兼容平台'}</small>}
+            </>
+          )}
         </div>
         <div className="api-save-actions row">
           <small className="api-save-status" data-state={saveStatus} role="status">
@@ -915,11 +1357,15 @@ function ProviderForm({
               </div>
             )}
           </header>
+          {(provider?.transport === 'codex' || provider?.transport === 'antigravity') && (
+            <small>保存后，勾选的聊天模型也可在画布生图节点调用 CLI 内置生图工具。可用性取决于账号和模型，暂不支持视频生成。</small>
+          )}
           {modelError && <small className="api-model-error" role="alert">{modelError}</small>}
           {feedback && <small className="api-model-feedback" role="status">{feedback}</small>}
 
           {showCatalog ? (
             <DiscoveredModelCatalog
+              transport={provider?.transport}
               candidates={effectiveCandidates}
               enabledIds={enabledModelIds}
               query={pickerQuery}
@@ -1013,7 +1459,10 @@ function ProviderForm({
                       autoCorrect="off"
                       autoCapitalize="none"
                       spellCheck={false}
-                      value={row.id}
+                      value={editingModelKey === row.key ? row.id : modelDisplayName(provider?.transport, row.id)}
+                      title={row.id}
+                      onFocus={() => setEditingModelKey(row.key)}
+                      onBlur={() => setEditingModelKey(null)}
                       ref={(input) => {
                         if (input && focusModelKey.current === row.key) {
                           focusModelKey.current = null
@@ -1071,6 +1520,7 @@ function HighlightedModelId({ id, keyword }: { id: string; keyword: string }) {
 }
 
 function DiscoveredModelCatalog({
+  transport,
   candidates,
   enabledIds,
   query,
@@ -1090,6 +1540,7 @@ function DiscoveredModelCatalog({
   onSaveAndDone,
   onViewEnabled,
 }: {
+  transport: Provider['transport'] | undefined
   candidates: DiscoveredModel[]
   enabledIds: Set<string>
   query: string
@@ -1112,7 +1563,8 @@ function DiscoveredModelCatalog({
   const keyword = query.trim().toLowerCase()
 
   const searchMatched = keyword
-    ? candidates.filter((model) => model.id.toLowerCase().includes(keyword))
+    ? candidates.filter(({ id }) => id.toLowerCase().includes(keyword)
+      || modelDisplayName(transport, id).toLowerCase().includes(keyword))
     : candidates
 
   const filtered = searchMatched.filter((model) => {
@@ -1278,7 +1730,7 @@ function DiscoveredModelCatalog({
                                 onChange={(event) => onToggle(model, event.target.checked)}
                               />
                               <span className="api-catalog-id" title={model.id}>
-                                <HighlightedModelId id={model.id} keyword={keyword} />
+                                <HighlightedModelId id={modelDisplayName(transport, model.id)} keyword={keyword} />
                               </span>
                             </label>
                             <select
@@ -1335,7 +1787,7 @@ function DiscoveredModelCatalog({
   )
 }
 
-const updateKinds = ['dreamina', 'codex', 'antigravity'] as const
+const updateKinds = ['codex', 'antigravity'] as const
 type UpdateKind = typeof updateKinds[number]
 type UpdateRow = { info?: CliUpdate; error?: string; busy?: 'checking' | 'installing'; installed?: boolean }
 
@@ -1413,15 +1865,17 @@ function CliUpdates({ kind, updates }: { kind: UpdateKind; updates: ReturnType<t
 function CliSettings({
   updates,
   kind,
-  active,
-  enabling,
+  active = false,
+  enabling = false,
+  embedded = false,
   onEnable,
 }: {
   updates: ReturnType<typeof useCliUpdates>
   kind: CliTransport
-  active: boolean
-  enabling: boolean
-  onEnable: () => void
+  active?: boolean
+  enabling?: boolean
+  embedded?: boolean
+  onEnable?: () => void
 }) {
   const flow = kind === 'flow'
   const profile = cliMeta[kind]
@@ -1463,24 +1917,38 @@ function CliSettings({
       : profile.login
 
   return (
-    <div className="api-cli-panel">
-      <header className="api-panel-heading">
-        <div>
-          <h2>{profile.name}</h2>
-          <p>{profile.type} · {flow ? '使用小美画布内置窗口' : '使用本机 CLI 登录'}</p>
+    <div className={`api-cli-panel${embedded ? ' is-embedded' : ''}`}>
+      {!embedded && (
+        <header className="api-panel-heading">
+          <div>
+            <h2>{profile.name}</h2>
+            <p>{profile.type} · {flow ? '使用小美画布内置窗口' : '使用本机 CLI 登录'}</p>
+          </div>
+          {!active && onEnable && (
+            <button
+              type="button"
+              className="api-button api-button-primary"
+              disabled={enabling}
+              onClick={onEnable}
+            >
+              {enabling ? '添加中…' : '添加到平台列表'}
+            </button>
+          )}
+        </header>
+      )}
+      {kind === 'dreamina_canvas' && (
+        <div className="api-cli-note">
+          <p>单独登录后点击「拉取模型」或「刷新目录」，勾选账号可用的图片模型并保存。每个任务会在即梦新建云端画布，上传提示词和参考图。分辨率默认跟随模型。</p>
+          <p>生成前会自动查询本次任务的积分上限，确认后才会生成。取消不会提交生成，已上传的草稿和参考图仍保留在即梦画布。</p>
         </div>
-        {!active && (
-          <button
-            type="button"
-            className="api-button api-button-primary"
-            disabled={enabling}
-            onClick={onEnable}
-          >
-            {enabling ? '添加中…' : '添加到平台列表'}
-          </button>
-        )}
-      </header>
-      {kind !== 'flow' && <CliUpdates kind={kind} updates={updates} />}
+      )}
+      {kind === 'doubao_cli' && (
+        <div className="api-cli-note">
+          <p>
+            安装命令 <code>npm install -g @bytedance/doubao-cli</code>。用手机豆包扫码登录后重新检测。生成会使用账号额度，视频仅请求免费额度。CLI 可执行本机命令，请只提交可信内容。
+          </p>
+        </div>
+      )}
       <section className="api-cli-status">
         <div className="row between">
           <strong>
@@ -1492,7 +1960,7 @@ function CliSettings({
             disabled={checking || (!flow && updates.busy)}
             onClick={() => {
               setCheck(check + 1)
-              if (kind !== 'flow' && updates.rows[kind]) void updates.check(kind)
+              if (kind !== 'flow' && kind !== 'doubao_cli' && kind !== 'dreamina_canvas' && updates.rows[kind]) void updates.check(kind)
             }}
           >
             重新检测
@@ -1500,7 +1968,7 @@ function CliSettings({
         </div>
         {status && (
           <p>
-            {(kind === 'flow' || !updates.rows[kind]?.info) && <>{!flow && '当前版本 '}{status.version} · {status.environment} · </>}
+            {(kind === 'flow' || kind === 'doubao_cli' || kind === 'dreamina_canvas' || !updates.rows[kind]?.info) && <>{!flow && '当前版本 '}{status.version} · {status.environment} · </>}
             {flow ? '登录状态请在 Flow 窗口查看' : status.loggedIn === true
               ? '已登录'
               : status.loggedIn === false
@@ -1528,6 +1996,7 @@ function CliSettings({
         </div>
         {flow ? <p>画布生成会在内置 Flow 新建项目，上传提示词和参考图，按所选参数生成并回传结果。提交会使用当前账号额度，遇到登录或验证请在内置窗口完成。</p> : <p>终端登录命令 <code>{login}</code></p>}
       </section>
+      {kind !== 'flow' && kind !== 'doubao_cli' && kind !== 'dreamina_canvas' && <CliUpdates kind={kind} updates={updates} />}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type
 import { api } from '../api'
 import { IconImage, IconKeyboard, IconTrash, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
+import { previewAnchor, zoomPreview } from './canvasImagePreview'
 import type { Provider, Task, TaskStatus } from '../types'
 
 export type CanvasShortcutId =
@@ -142,13 +143,28 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
   const refreshAssets = useWorkbench((state) => state.refreshAssets)
   const previewRef = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState<{ paths: string[]; index: number; loading: boolean } | null>(null)
-  const [zoom, setZoom] = useState(1)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const pictureRef = useRef<HTMLImageElement>(null)
+  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
   const [sizes, setSizes] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const providerNames = useMemo(() => new Map(providers.map(({ id, name }) => [id, name])), [providers])
   const activePreviewPath = preview ? preview.paths[preview.index] : undefined
   const previewUrl = activePreviewPath ? (imageCache[activePreviewPath] ?? canvasPreviewCache[activePreviewPath]?.url) : undefined
+
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    function wheel(event: WheelEvent) {
+      if (!event.deltaY || !pictureRef.current) return
+      event.preventDefault()
+      const anchor = previewAnchor(pictureRef.current, event.clientX, event.clientY, true)
+      setView(current => zoomPreview(current, event.deltaY < 0 ? 1.12 : 1 / 1.12, 4, anchor))
+    }
+    viewport.addEventListener('wheel', wheel, { passive: false })
+    return () => viewport.removeEventListener('wheel', wheel)
+  }, [activePreviewPath])
 
   useEffect(() => {
     for (const task of tasks) {
@@ -159,7 +175,7 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
   function showImage(paths: string[], index: number) {
     const path = paths[index]
     const result = { paths, index, loading: !imageCache[path] }
-    setZoom(1)
+    setView({ zoom: 1, x: 0, y: 0 })
     setPreview(result)
     if (!previewRef.current?.open) previewRef.current?.showModal()
     if (result.loading) void ensureImageUrl(path).then(() => {
@@ -271,10 +287,18 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
       </CanvasToolDialog>
       <CanvasToolDialog dialogRef={previewRef} title="生成图片" icon={<IconImage />} className="canvas-log-preview">
         {preview && <>
-          <div className="canvas-image-viewport" onWheel={(event) => {
-            setZoom((value) => Math.min(4, Math.max(1, value * (event.deltaY < 0 ? 1.12 : 1 / 1.12))))
-          }}>
-            {previewUrl ? <img src={previewUrl} alt={`生成图片 ${preview.index + 1}`} style={{ scale: zoom, transformOrigin: 'top left' }} />
+          <div className="canvas-image-viewport" ref={viewportRef}
+            onDoubleClick={() => setView({ zoom: 1, x: 0, y: 0 })}
+            onPointerDown={event => {
+              if (event.button === 0 && pictureRef.current) event.currentTarget.setPointerCapture(event.pointerId)
+            }}
+            onPointerMove={event => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+              const { movementX, movementY } = event
+              setView(current => ({ ...current, x: current.x + movementX, y: current.y + movementY }))
+            }}>
+            {previewUrl ? <img ref={pictureRef} src={previewUrl} alt={`生成图片 ${preview.index + 1}`} draggable={false}
+              style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} />
               : <p className="canvas-panel-empty">{preview.loading ? '正在读取生成图片…' : '无法读取这张生成图片。'}</p>}
           </div>
           {preview.paths.length > 1 && <div className="canvas-preview-nav">

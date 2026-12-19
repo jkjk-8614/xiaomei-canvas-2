@@ -259,6 +259,7 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
 export type CanvasLayerOutputData = {
   layerSource: CanvasLayerSource
   layerJobId?: string
+  layerSettings?: CanvasLayerSettings
   layerOrigin: { x: number; y: number }
   layerUids?: string[]
   layerPaths?: (string | null)[]
@@ -305,7 +306,7 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
 
   const savedSettings =
     historyDraft && historyDraft.jobId === selected?.id ? historyDraft.settings : selected?.settings
-  const settings = resolveSettings(pending?.settings ?? savedSettings ?? form, vision, generation, defaultImage)
+  const settings = resolveSettings(pending?.settings ?? savedSettings ?? form ?? data.layerSettings, vision, generation, defaultImage)
   const frozen = !!pending || action.busy || running
   const modelReady = !!settings.image.model && (!settings.analysis || !!settings.analysis.model)
 

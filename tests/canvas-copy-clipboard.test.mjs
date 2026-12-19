@@ -4,7 +4,7 @@ import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
-test('Ctrl+C writes the latest node snapshot to the clipboard before Ctrl+V', { timeout: 30000 }, async t => {
+async function openCanvas(t, layers = false) {
   const server = await createServer({
     plugins: [{
       name: 'canvas-copy-fixture',
@@ -29,7 +29,7 @@ test('Ctrl+C writes the latest node snapshot to the clipboard before Ctrl+V', { 
   page.setDefaultTimeout(8000)
   await page.route('**/fixture.html', route => route.fulfill({ contentType: 'text/html', body: '<main style="width:100vw;height:100vh"></main>' }))
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  await page.evaluate(async () => {
+  await page.evaluate(async layers => {
     const { react, dom } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
     const { useWorkbench } = await import('/src/store.ts')
@@ -45,6 +45,16 @@ test('Ctrl+C writes the latest node snapshot to the clipboard before Ctrl+V', { 
         },
       }],
       edges: [],
+    }
+    if (layers) {
+      const layerSource = { canvasId: 'canvas-1', sourceNodeId: 'photo', sourcePath: 'photo.png' }
+      const position = { x: 100, y: 110 }
+      graph.nodes = [{ id: 'src-node', type: 'layerOutputNode', position, width: 940, height: 620,
+        data: { layerSource, layerOrigin: position, layerJobId: 'original' } }]
+      const settings = { analysis: null, image: { providerId: 'preset-6789api', model: 'gpt-image-2' },
+        layerCount: 5, resolution: '2K', concurrency: 1, maxRetries: 0 }
+      api.getCanvasLayerJobs = async source => source.sourceNodeId === 'photo'
+        ? [{ id: 'original', settings, status: 'generating', layers: [], updatedAt: 1 }] : []
     }
     const canvas = {
       id: 'canvas-1', title: 'Test', folderId: 'folder-1', deletedAt: null,
@@ -74,8 +84,36 @@ test('Ctrl+C writes the latest node snapshot to the clipboard before Ctrl+V', { 
     })
     localStorage.setItem('xiaomei-open-canvas', 'canvas-1')
     dom.createRoot(document.querySelector('main')).render(react.createElement(CanvasView))
-  })
+  }, layers)
   await page.waitForSelector('.react-flow__node[data-id="src-node"]')
+  return page
+}
+
+test('Alt drag of a running layer node leaves only the original cancellable after polling', { timeout: 30000 }, async t => {
+  const page = await openCanvas(t, true)
+  const cancel = page.getByRole('button', { name: '取消分层' })
+  await cancel.waitFor()
+  const header = await page.locator('.canvas-layer-node-heading').boundingBox()
+  await page.mouse.move(header.x + 10, header.y + 10)
+  await page.keyboard.down('Alt')
+  await page.mouse.down()
+  await page.mouse.move(header.x + 120, header.y + 140, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  const start = page.getByRole('button', { name: '开始图层分解' })
+  await start.waitFor()
+  await page.waitForTimeout(1250)
+  assert.equal(await cancel.count(), 1)
+  assert.equal(await start.isEnabled(), true)
+  const saved = await page.evaluate(() => window.savedGraphs.at(-1))
+  const copy = saved.nodes.find(node => node.id !== 'src-node')
+  assert.equal(copy.data.layerSource.sourceNodeId, copy.id)
+  assert.equal(copy.data.layerSettings.layerCount, 5)
+  assert.equal(copy.data.layerJobId, undefined)
+})
+
+test('Ctrl+C writes the latest node snapshot to the clipboard before Ctrl+V', { timeout: 30000 }, async t => {
+  const page = await openCanvas(t)
   await page.locator('.react-flow__node[data-id="src-node"]').click({ position: { x: 60, y: 40 } })
   await page.waitForTimeout(150)
   // Seed the system clipboard with a stale graph snapshot from an earlier copy.

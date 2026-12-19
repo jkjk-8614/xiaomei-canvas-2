@@ -14,17 +14,20 @@ use crate::providers::Transport;
 use crate::tasks::{Task, TaskKind};
 
 pub mod updates;
+pub mod dreamina_canvas;
+pub mod doubao;
+pub mod agent_image;
+pub const DOUBAO_IMAGE: &str = "豆包图片生成";
+pub const DOUBAO_VIDEO: &str = "Seedance 2.0 Fast";
 
 pub const PLACEHOLDER_MODEL: &str = "默认模型";
 
 pub fn profile(transport: Transport) -> (&'static str, &'static [&'static str]) {
     match transport {
+        Transport::DoubaoCli => ("豆包 CLI", &[DOUBAO_IMAGE, DOUBAO_VIDEO, "Auto"]),
         Transport::Doubao => ("豆包", &["Seedream 5.5", "Seedream 5.0 Pro", "Seedream 5.0 Flash", "Seedream 4.5", "Seedream 4.0"]),
         Transport::Flow => ("Google Flow", &["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite", "Nano Banana Pro"]),
-        Transport::Dreamina => (
-            "即梦 CLI",
-            &["5.0", "5.0Pro", "4.7", "4.6", "4.5", "4.1", "4.0"],
-        ),
+        Transport::DreaminaCanvas => ("即梦画布 CLI", &[]),
         Transport::Codex => ("GPT CLI", &[PLACEHOLDER_MODEL]),
         Transport::Antigravity => ("Antigravity CLI", &[PLACEHOLDER_MODEL]),
         Transport::Http => ("HTTP", &[]),
@@ -39,7 +42,24 @@ enum Backend {
 }
 
 fn command(transport: Transport, backend: Backend) -> Command {
+    if transport == Transport::DoubaoCli {
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+            return Command::new(PathBuf::from(root).join("doubao_cli/app/current/doubao.exe"));
+        }
+        return Command::new("doubao");
+    }
     let program = match transport {
+        Transport::DreaminaCanvas => {
+            #[cfg(windows)]
+            if matches!(backend, Backend::Native) {
+                if let Some(home) = std::env::var_os("USERPROFILE") {
+                    let exe = PathBuf::from(home).join("bin/dreamina-canvas.exe");
+                    if exe.is_file() { return Command::new(exe); }
+                }
+            }
+            "dreamina-canvas"
+        }
         Transport::Codex => {
             if cfg!(windows) {
                 "codex.exe"
@@ -54,13 +74,7 @@ fn command(transport: Transport, backend: Backend) -> Command {
                 "agy"
             }
         }
-        _ => {
-            if cfg!(windows) {
-                "dreamina.exe"
-            } else {
-                "dreamina"
-            }
-        }
+        _ => unreachable!("not a local CLI"),
     };
     match backend {
         Backend::Native => Command::new(program),
@@ -84,11 +98,15 @@ fn command(transport: Transport, backend: Backend) -> Command {
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
 fn execute_cancellable(
-    mut command: Command,
+    command: Command,
     seconds: u64,
     cancel: Option<&AtomicBool>,
     stdout_limit: u64,
 ) -> Result<Output, String> {
+    execute_until(command, seconds, || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)), stdout_limit)
+}
+
+fn execute_until(mut command: Command, seconds: u64, cancelled: impl Fn() -> bool, stdout_limit: u64) -> Result<Output, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -115,7 +133,7 @@ fn execute_cancellable(
     let stderr = std::thread::spawn(move || drain(stderr, OUTPUT_LIMIT));
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(CANCELLED_ERR.into());
@@ -179,6 +197,9 @@ fn checked(command: Command, seconds: u64) -> Result<String, String> {
 
 fn version(kind: Transport, backend: Backend) -> Result<String, String> {
     let mut cmd = command(kind, backend);
+    if kind == Transport::DreaminaCanvas {
+        return dreamina_canvas::version(backend);
+    }
     cmd.arg("--version");
     let raw = checked(cmd, 10)?;
     Ok(serde_json::from_str::<Value>(&raw)
@@ -188,11 +209,14 @@ fn version(kind: Transport, backend: Backend) -> Result<String, String> {
 }
 
 fn detect(kind: Transport) -> Result<(Backend, String), String> {
+    if matches!(kind, Transport::Http | Transport::Flow | Transport::Doubao) {
+        return Err("请选择本机 CLI 平台".into());
+    }
     if let Ok(version) = version(kind, Backend::Native) {
         return Ok((Backend::Native, version));
     }
     #[cfg(windows)]
-    if matches!(kind, Transport::Dreamina | Transport::Codex | Transport::Antigravity) {
+    if matches!(kind, Transport::DreaminaCanvas | Transport::Codex | Transport::Antigravity) {
         return version(kind, Backend::Wsl).map(|version| (Backend::Wsl, version));
     }
     Err(format!(
@@ -218,31 +242,17 @@ pub fn status(kind: Transport) -> Result<CliStatus, String> {
         });
     }
     let (backend, version) = detect(kind)?;
-    let version = updates::display_version(kind, backend, version);
+    let version = updates::display_version(kind, version);
     let mut cmd = command(kind, backend);
     let logged_in = match kind {
+        Transport::DreaminaCanvas => dreamina_canvas::logged_in(backend),
+        Transport::DoubaoCli => {
+            cmd.args(["auth", "status"]);
+            execute(cmd, 12).ok().map(|out| out.status.success())
+        }
         Transport::Codex => {
             cmd.args(["login", "status"]);
             execute(cmd, 10).ok().map(|output| output.status.success())
-        }
-        Transport::Dreamina => {
-            cmd.arg("user_credit");
-            execute(cmd, 12).ok().and_then(|output| {
-                if output.status.success() {
-                    return Some(true);
-                }
-                let text = format!(
-                    "{} {}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let lower = text.to_lowercase();
-                (lower.contains("not logged")
-                    || lower.contains("login required")
-                    || lower.contains("please login")
-                    || text.contains("未登录"))
-                .then_some(false)
-            })
         }
         Transport::Antigravity => {
             cmd.args(["login", "--status"]);
@@ -262,14 +272,14 @@ pub fn status(kind: Transport) -> Result<CliStatus, String> {
 }
 
 pub fn models(kind: Transport) -> Result<Vec<String>, String> {
-    if kind == Transport::Dreamina {
-        let (backend, _) = detect(kind)?;
-        let help = |mode: &str| {
-            let mut cmd = command(kind, backend);
-            cmd.args([mode, "--help"]);
-            checked(cmd, 10)
-        };
-        return dreamina_image_models(&help("text2image")?, &help("image2image")?);
+    if kind == Transport::DoubaoCli {
+        let mut models: Vec<String> = profile(kind).1.iter().map(|id| id.to_string()).collect();
+        for item in doubao::dispatch_models()? {
+            if !item.name.trim().is_empty() && !models.contains(&item.name) {
+                models.push(item.name);
+            }
+        }
+        return Ok(models);
     }
     if kind == Transport::Codex {
         let (backend, _) = detect(kind)?;
@@ -291,31 +301,6 @@ pub fn models(kind: Transport) -> Result<Vec<String>, String> {
     let mut cmd = command(kind, backend);
     cmd.arg("models");
     Ok(parse_agy_models(&checked(cmd, 20)?))
-}
-
-fn dreamina_image_models(text: &str, image: &str) -> Result<Vec<String>, String> {
-    let mut models = Vec::new();
-    for (mode, help) in [("文生图", text), ("图生图", image)] {
-        let values = help.lines().find_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("- model_version:")
-                .or_else(|| line.strip_prefix("- model_version values:"))
-                .or_else(|| line.strip_prefix("--model_version")?.split_once("supported values:").map(|(_, v)| v))
-        });
-        let list = values.unwrap_or_default().split(';').next().unwrap_or_default();
-        for id in list.split(',').map(str::trim) {
-            if id.is_empty() || id.contains(char::is_whitespace) {
-                return Err(format!("无法解析即梦 CLI 的{mode}模型列表，请检查 CLI 版本。"));
-            }
-            if !models.contains(&id) {
-                models.push(id);
-            }
-        }
-    }
-    // Keep familiar versions in the same order as the initial selection.
-    let defaults = profile(Transport::Dreamina).1;
-    models.sort_by_key(|id| defaults.iter().position(|m| m == id).unwrap_or(defaults.len()));
-    Ok(models.into_iter().map(str::to_owned).collect())
 }
 
 fn parse_codex_models(output: &str) -> Result<Vec<String>, String> {
@@ -361,12 +346,16 @@ pub fn open_login(kind: Transport) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         let login = match (kind, backend) {
-            (Transport::Dreamina, Backend::Wsl) => {
-                "wsl.exe -d Ubuntu --exec sh -c \"PATH=$HOME/.local/bin:$HOME/bin:$PATH exec dreamina login\""
+            (Transport::DoubaoCli, _) => "doubao.cmd login",
+            (Transport::DreaminaCanvas, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec dreamina-canvas auth login""#,
+            (Transport::DreaminaCanvas, Backend::Native) => {
+                Command::new(command(kind, backend).get_program())
+                    .args(["auth", "login"]).creation_flags(0x00000010)
+                    .spawn().map_err(|err| format!("无法打开登录窗口：{err}"))?;
+                return Ok(());
             }
             (Transport::Codex, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec codex login""#,
             (Transport::Antigravity, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec agy login""#,
-            (Transport::Dreamina, _) => "dreamina.exe login",
             (Transport::Codex, _) => "codex.exe login",
             (Transport::Antigravity, _) => "agy.exe login",
             _ => unreachable!(),
@@ -814,6 +803,14 @@ pub fn chat_stream_with_cancel(
     let model = input.model.trim();
     let use_default = model.is_empty() || model == PLACEHOLDER_MODEL;
     let (raw_response, extra_reasoning, was_cancelled) = match kind {
+        Transport::DoubaoCli => {
+            let refs = stage_agy_images(&dir.0, &input.image_paths)?;
+            let prompt = build_agy_prompt(&prompt, &refs);
+            if !use_default { cmd.args(["--model", model]); }
+            cmd.args(["-p", &format!("只回复文本，不执行命令或生成文件。{prompt}"), "--json"]);
+            let result = doubao::result(&checked_cancellable(cmd, 300, cancel)?)?;
+            (doubao::content(&result).to_owned(), String::new(), false)
+        }
         Transport::Codex => {
             let reply = dir.0.join("reply.txt");
             cmd.args([
@@ -937,127 +934,6 @@ fn process_path(backend: Backend, path: &Path) -> Result<String, String> {
     }
 }
 
-fn result_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value[key].as_str().or_else(|| value["data"][key].as_str())
-}
-
-pub fn dreamina(
-    task: &Task,
-    output_dir: &Path,
-    set_remote_id: impl Fn(Option<&str>) -> Result<(), String>,
-    cancelled: impl Fn() -> bool,
-) -> Result<Vec<String>, String> {
-    let (backend, _) = detect(Transport::Dreamina)?;
-    let output_dir = output_dir.join(&task.id);
-    std::fs::create_dir_all(&output_dir).map_err(|err| format!("无法创建即梦输出目录：{err}"))?;
-    let target = process_path(backend, &output_dir)?;
-    if cancelled() {
-        return Err("任务已取消".into());
-    }
-    let submit_id = if let Some(id) = &task.remote_id {
-        id.clone()
-    } else {
-        let mut cmd = command(Transport::Dreamina, backend);
-        cmd.arg(if task.kind == TaskKind::Text2Image {
-            "text2image"
-        } else {
-            "image2image"
-        });
-        cmd.arg(format!("--prompt={}", task.prompt))
-            .arg(format!("--model_version={}", task.model))
-            .args(["--resolution_type=2k", "--poll=0"])
-            .arg(format!(
-                "--generate_num={}",
-                task.params["n"].as_u64().unwrap_or(1).clamp(1, 10)
-            ));
-        let (width, height) = task.params["size"]
-            .as_str()
-            .and_then(|size| size.split_once('x'))
-            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
-            .unwrap_or((1024, 1024));
-        cmd.arg(format!("--width={width}"))
-            .arg(format!("--height={height}"));
-        let dir = RunDirectory::create()?;
-        for (index, path) in task.reference_paths.iter().enumerate() {
-            let source = Path::new(path);
-            let extension = source
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("png");
-            let staged = dir.0.join(format!("reference-{index}.{extension}"));
-            std::fs::copy(source, &staged).map_err(|err| format!("无法读取参考图：{err}"))?;
-            let staged = process_path(backend, &staged)?;
-            if staged.contains(',') {
-                return Err("即梦参考图路径不能包含逗号".into());
-            }
-            cmd.arg(format!("--images={staged}"));
-        }
-        let output = checked(cmd, 60)?;
-        let value: Value = serde_json::from_str(&output)
-            .map_err(|_| "无法读取即梦任务编号，请在即梦任务列表确认提交结果")?;
-        let id = result_field(&value, "submit_id")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| {
-                format!(
-                    "即梦未返回任务编号：{}",
-                    output.chars().take(300).collect::<String>()
-                )
-            })?;
-        set_remote_id(Some(id))?;
-        id.into()
-    };
-    let deadline = Instant::now() + Duration::from_secs(300);
-    loop {
-        if cancelled() {
-            return Err("已停止等待即梦结果".into());
-        }
-        let mut cmd = command(Transport::Dreamina, backend);
-        cmd.arg("query_result")
-            .arg(format!("--submit_id={submit_id}"))
-            .arg(format!("--download_dir={target}"));
-        let output = checked(cmd, 30)?;
-        let result: Value = serde_json::from_str(&output).map_err(|_| "无法读取即梦任务状态")?;
-        let state = result_field(&result, "gen_status")
-            .or_else(|| result_field(&result, "status"))
-            .unwrap_or("").to_ascii_lowercase();
-        if matches!(state.as_str(), "failed" | "fail" | "cancelled" | "canceled" | "error") {
-            set_remote_id(None)?;
-            return Err(format!(
-                "即梦任务 {submit_id} 失败：{}",
-                output.chars().take(350).collect::<String>()
-            ));
-        }
-        let mut paths: Vec<_> = std::fs::read_dir(&output_dir)
-            .map_err(|err| err.to_string())?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| {
-                            matches!(
-                                ext.to_ascii_lowercase().as_str(),
-                                "png" | "jpg" | "jpeg" | "webp"
-                            )
-                        })
-            })
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
-        if !paths.is_empty() {
-            paths.sort();
-            return Ok(paths);
-        }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "等待即梦任务 {submit_id} 超时。重试会继续查询同一任务。"
-            ));
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1124,26 +1000,6 @@ mod tests {
         assert!(parse_codex_models(r#"{"models":[]}"#).unwrap().is_empty());
         assert!(parse_codex_models("{}").is_err());
         assert!(parse_codex_models("invalid").is_err());
-    }
-
-    #[test]
-    fn merges_dreamina_image_versions_from_both_commands() {
-        let text = "- model_version: 3.0, 3.1, 5.0, 5.0Pro, 6.0\n- default model_version: 5.0";
-        let image = "  --model_version string  supported values: 4.7, 5.0, 5.0Pro; default: 5.0";
-        assert_eq!(
-            dreamina_image_models(text, image).unwrap(),
-            ["5.0", "5.0Pro", "4.7", "3.0", "3.1", "6.0"]
-        );
-        assert!(dreamina_image_models(text, "unknown").is_err());
-        assert!(dreamina_image_models("- model_version: ", image).is_err());
-    }
-
-    #[test]
-    #[ignore = "requires an installed Dreamina CLI"]
-    fn discovers_local_dreamina_models() {
-        let catalog = models(Transport::Dreamina).unwrap();
-        println!("{catalog:?}");
-        assert!(!catalog.is_empty());
     }
 
     #[test]
@@ -1229,8 +1085,12 @@ mod tests {
     }
 
     #[test]
-    fn finds_dreamina_submit_id() {
-        let response = serde_json::json!({"data":{"submit_id":"task-1"}});
-        assert_eq!(result_field(&response, "submit_id"), Some("task-1"));
+    #[ignore = "requires a logged-in Doubao CLI"]
+    fn discovers_local_doubao_models() {
+        assert_eq!(status(Transport::DoubaoCli).unwrap().logged_in, Some(true));
+        let models = models(Transport::DoubaoCli).unwrap();
+        assert!(models.len() > 3 && models.iter().any(|s| s == DOUBAO_VIDEO));
     }
+
+
 }

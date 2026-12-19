@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react'
 import type { Task } from '../types'
 import { resolveOrderedReferenceImages } from './canvasReferenceImages'
 import { chatReplyText } from './canvasChatUtils'
+import { batchPaintPending } from './batchLoopPlan'
 
 export function isResultLinkEdge(source: Node, target: Node | undefined): boolean {
   if (!target) return false
@@ -167,6 +168,9 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
     return experts.length > 0
   }
   if ((node.type === 'paintNode' || node.type === 'generatorNode') && !node.data.comfyOutcome && !node.data.renderResult) {
+    if (Array.isArray(node.data.activeTaskIds) && node.data.activeTaskIds.length) {
+      return Boolean(node.data.running) || batchPaintPending(node.data.activeTaskIds, ctx.taskById)
+    }
     const refs = Array.isArray(node.data.referencePaths) ? node.data.referencePaths : []
     const hasPrompt = Boolean(String(node.data.extraPrompt ?? '').trim() || ctx.promptParts.length)
     return hasPrompt || ctx.imagePaths.length > 0 || refs.length > 0

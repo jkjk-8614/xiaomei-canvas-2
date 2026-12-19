@@ -17,6 +17,7 @@ import { CanvasGuardSettings } from './CanvasGuardSettings'
 import { CanvasExpertGraph } from './CanvasExpertGraph'
 import { CanvasFusionSettings } from './CanvasFusionSettings'
 import { CanvasBatchLoop } from './CanvasBatchLoop'
+import { categories, parseDetailPlan, planningBrief, renderDetails, type DetailSettings } from './detailPlanner'
 import { CanvasBatchOverview, type BatchScreenItem } from './CanvasBatchOverview'
 import './CanvasBatchNode.css'
 import { CanvasCloneSlots, type CloneExcluded, type CloneProductRoles } from './CanvasCloneSlots'
@@ -25,6 +26,7 @@ import { CloneRunBadge, CloneRunDetails } from './CanvasCloneRun'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasReversePromptNode, type ReversePromptNodeData } from './CanvasReversePromptNode'
 import { CanvasStoryboard } from './CanvasStoryboard'
+import { getModeTotalDuration, getOrderedOutputImages, normalizeStoryboardState, STORYBOARD_MODE_MAP } from './canvasStoryboardModel'
 import { CanvasVideoNode } from './CanvasVideoNode'
 import { formatChatElapsed } from './canvasChatUtils'
 import { canvasNodeMinimumSize } from './canvasGraph'
@@ -176,6 +178,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   onEnsureLoopPaint?: (id: string) => void
   productName?: string
   screenCount?: number
+  detailCategory?: string
   market?: string
   generationType?: string
   visual?: string
@@ -1497,6 +1500,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const rawGenerationType = data.generationType ?? '详情页'
   const generationType = rawGenerationType === 'SKU' ? '批量 SKU' : rawGenerationType
   const isSku = generationType === '批量 SKU'
+  const isDetail = generationType === '详情页'
+  const market = data.market ?? (isDetail ? '通用' : '亚马逊 · 主图组')
+  const copyMode = data.copyMode ?? (isDetail ? '每屏需要文案' : '每屏可加短标题')
 
   const { products, references, gifts, activeSkuTemplate } = useMemo(
     () => batchSources(data.connected, data.slotPaths, data.skuTemplatePath),
@@ -1520,14 +1526,14 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   const customBatchRatio = data.batchRatio === '自定义比例'
   const customBatchRes = data.batchResolution === '自定义尺寸'
-  const batchRatioValue = data.batchRatio ?? '1:1'
+  const batchRatioValue = data.batchRatio ?? (isDetail && !data.size ? '9:16' : '1:1')
   const batchResolutionValue = data.batchResolution ?? '1K'
   const [ratioWidth, ratioHeight] = customBatchRatio
     ? [Math.max(1, data.batchCustomRatioW ?? 1), Math.max(1, data.batchCustomRatioH ?? 1)]
     : batchRatioValue.split(':').map(Number)
   const outputSize = customBatchRes
     ? `${Math.max(256, data.batchCustomWidth ?? 1024)}x${Math.max(256, data.batchCustomHeight ?? 1024)}`
-    : data.batchRatio || data.batchResolution
+    : data.batchRatio || data.batchResolution || (isDetail && !data.size)
       ? sizedRatio((ratioWidth || 1) / (ratioHeight || 1), RESOLUTIONS.includes(batchResolutionValue) ? batchResolutionValue : '1K')
       : data.size ?? '1024x1024'
 
@@ -1535,7 +1541,26 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const resDisplay = customBatchRes ? outputSize.replace('x', '×') : batchResolutionValue
   const qualityValue = data.quality ?? 'auto'
 
-  const screens = useMemo(() => data.screens ?? [], [data.screens])
+  function detailOptions(productCount: number, refCount: number): DetailSettings {
+    return {
+      name: data.productName ?? '', category: data.detailCategory ?? '自动识别',
+      count: data.screenCount ?? 7, ratio: customBatchRes ? outputSize : ratioDisplay, language: data.textLanguage ?? '中文',
+      copy: copyMode, font: data.typography ?? '自动判断',
+      richness: data.styling ?? '中等', extra: data.visual ?? '',
+      products: productCount, refs: refCount, pose: '',
+      models: data.modelStyle === '无模特' ? 0 : data.modelStyle === '允许使用模特' ? 2 : -1,
+      contrast: data.colorRhythm === '统一' ? 0 : -1, alternate: data.colorRhythm === '明暗交替',
+    }
+  }
+
+  function composeScreens(rows: Screen[], settings: DetailSettings): Screen[] {
+    if (!rows.some(row => row.detail)) return rows
+    const rendered = renderDetails(rows.map((row, i) => ({
+      ...row, id: String(i), title: row.headline, focus: row.focus ?? '',
+    })), settings)
+    return rows.map((row, i) => ({ ...row, prompt: rendered[i].prompt }))
+  }
+  const screens = composeScreens(data.screens ?? [], detailOptions(products.length, references.length))
   const savedSkuItems = useMemo(() => data.skuItems ?? [], [data.skuItems])
   const skuItems = useMemo(() => isSku && !action.busy ? addNewSkuProducts(savedSkuItems, products, data.skuExcludedPaths, data.productName) : savedSkuItems,
     [isSku, action.busy, savedSkuItems, products, data.skuExcludedPaths, data.productName])
@@ -1601,18 +1626,25 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   async function planScreens() {
     const { products, references, upstreamText } = await refreshInputs()
     const request = [data.productName, data.request, upstreamText].filter(Boolean).join('\n').trim()
-    if (!request) throw new Error('请填写商品卖点或连接提示词节点')
+    if (!request && !(isDetail && products.length)) throw new Error('请提供商品资料或连接提示词节点')
+    const settings = detailOptions(products.length, references.length)
     const count = data.screenCount ?? 7
     const reply = await api.runMultimodalChat({
       ...selectedTextModel(providers, data.textModel),
-      systemPrompt: `你负责规划电商图片。返回恰好 ${count} 屏的 JSON 数组，每项有 headline 和 prompt 两个字符串。${modelOutputRule}`,
-      userPrompt: [request, data.market ?? '亚马逊 · 主图组', generationType,
-        `图中文字：${data.copyMode ?? '每屏可加短标题'}，语种：${data.textLanguage ?? '中文'}，字体：${data.typography ?? '自动判断（跟首屏）'}。`,
+      systemPrompt: isDetail ? planningBrief(settings) : `你负责规划电商图片。返回恰好 ${count} 屏的 JSON 数组，每项有 headline 和 prompt 两个字符串。${modelOutputRule}`,
+      userPrompt: [request, market, generationType,
+        `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}，字体：${data.typography ?? '自动判断（跟首屏）'}。`,
         `画面信息量：${data.styling ?? '中等'}。`,
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         data.visual].filter(Boolean).join('\n'),
       imagePaths: [...products, ...references],
     }, { previewLargeImages: true })
+    if (isDetail) {
+      const rows = parseDetailPlan(reply.reply, settings).map(({ title, focus, detail, prompt }) =>
+        ({ headline: title, focus, detail, prompt }))
+      patch({ screens: composeScreens(rows, settings), batchOverviewOpen: true })
+      return
+    }
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     const arrayMatch = raw.match(/\[[\s\S]*\]/)
     const json = arrayMatch ? arrayMatch[0] : raw
@@ -1708,9 +1740,16 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
     const protection = await productProtection(products[0])
     const paths = [...products, ...references, ...(protection ? [protection] : [])]
-    const updated = [...screens]
+    const updated = composeScreens(screens, detailOptions(products.length, references.length))
     await submitBatch(indexes.map(index => {
-      const screen = screens[index]
+      const screen = updated[index]
+      if (screen.detail) {
+        const useMask = protection && screen.detail.visible
+        const context = screen.detail.manual ? '' : upstreamText
+        const prompt = [context && '上游商品资料（仅供核对，不扩展图中文字）\n' + context,
+          screen.prompt, useMask && '末图为保护标记，保持标记处的形状和边缘。'].filter(Boolean).join('\n')
+        return { paths: useMask ? paths : [...products, ...references], prompt }
+      }
       const prompt = [screen.headline, screen.prompt, data.visual, upstreamText,
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         products.length && `前 ${products.length} 张图是商品外观依据，保持结构和标识。`,
@@ -1825,7 +1864,14 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     if (isSku) {
       patch({ skuItems: skuItems.map((item, i) => i === index ? { ...item, ...change } : item) })
     } else {
-      patch({ screens: screens.map((item, i) => i === index ? { ...item, ...change } : item) })
+      const rows = screens.map((item, i) => {
+        if (i !== index) return item
+        if (item.detail && change.prompt !== undefined) {
+          return { ...item, ...change, detail: { ...item.detail, manual: true } }
+        }
+        return { ...item, ...change }
+      })
+      patch({ screens: composeScreens(rows, detailOptions(products.length, references.length)) })
     }
   }
 
@@ -2311,7 +2357,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                   {options(
                     '电商平台',
                     data.market && !BATCH_MARKETS.includes(data.market) ? [...BATCH_MARKETS, data.market] : BATCH_MARKETS,
-                    data.market ?? '亚马逊 · 主图组',
+                    market,
                     market => patch({ market }),
                   )}
                   <div className="canvas-batch-stepper">
@@ -2348,11 +2394,15 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                     </div>
                   </div>
                 </div>
+                {generationType === '详情页' && options(
+                  '商品品类', ['自动识别', ...Object.keys(categories)], data.detailCategory ?? '自动识别',
+                  detailCategory => patch({ detailCategory }),
+                )}
                 <div className="canvas-batch-grid-copy">
                   {options(
                     '图中文字',
                     data.copyMode && !BATCH_COPY_MODES.includes(data.copyMode) ? [...BATCH_COPY_MODES, data.copyMode] : BATCH_COPY_MODES,
-                    data.copyMode ?? '每屏可加短标题',
+                    copyMode,
                     copyMode => patch({ copyMode }),
                   )}
                   {options(
@@ -2604,12 +2654,35 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const cardRef = useRef<HTMLDivElement>(null)
   const batchAdvanced = data.kind === 'batch_gen' && Boolean(data.batchLoop?.active)
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
+  const storyboard = data.kind === 'smart_storyboard'
+  const storySummary = useMemo(() => {
+    if (!storyboard) return ''
+    const state = normalizeStoryboardState(data.story)
+    const meta = STORYBOARD_MODE_MAP[state.mode]
+    const draft = state.modes[state.mode]
+    const done = getOrderedOutputImages(draft).length
+    const hasPlan = Boolean(draft.lastPlannedAt) || draft.items.some(item => item.prompt.trim() || item.imageHistory.length > 0)
+    if (hasPlan) {
+      const duration = state.mode === 'film' ? ` · ${getModeTotalDuration(state.modes.film)}s` : ''
+      return `${meta.label} · ${done}/${draft.items.length} ${meta.unit}${duration}`
+    }
+    const targetCount = state.mode === 'comic'
+      ? `${state.modes.comic.settings.pageCount} 页`
+      : state.mode === 'film'
+        ? `${state.modes.film.settings.shotCount} 镜`
+        : state.mode === 'picture_book'
+          ? `${state.modes.picture_book.settings.pageCount} 页`
+          : state.mode === 'ecommerce'
+            ? `${state.modes.ecommerce.settings.itemCount} 屏`
+            : '9 帧'
+    return `${meta.label} · ${targetCount} · ${state.ratio}`
+  }, [storyboard, data.story])
   useEffect(() => {
-    if (data.kind === 'batch_gen') updateNodeInternals(id)
-  }, [id, data.kind, batchAdvanced, batchIsSku, updateNodeInternals])
+    if (data.kind === 'batch_gen' || storyboard) updateNodeInternals(id)
+  }, [id, data.kind, batchAdvanced, batchIsSku, storyboard, updateNodeInternals])
   useEffect(() => {
     const el = cardRef.current
-    if (!el || data.kind !== 'batch_gen' || batchAdvanced || typeof ResizeObserver === 'undefined') return
+    if (!el || (!storyboard && (data.kind !== 'batch_gen' || batchAdvanced)) || typeof ResizeObserver === 'undefined') return
     let lastSize = ''
     let raf = 0
     const observer = new ResizeObserver(entries => {
@@ -2626,7 +2699,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       cancelAnimationFrame(raf)
       observer.disconnect()
     }
-  }, [id, data.kind, batchAdvanced, updateNodeInternals])
+  }, [id, data.kind, batchAdvanced, storyboard, updateNodeInternals])
   if (data.kind === 'video') return <CanvasVideoNode id={id} data={data} selected={selected} dragging={dragging} />
   if (data.kind === 'reverse_prompt') {
     return <CanvasReversePromptNode id={id} data={data as unknown as ReversePromptNodeData} selected={selected} />
@@ -2645,7 +2718,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
-    && (render || clone || color || camera || expert || batch || data.kind === 'smart_storyboard' || fusion || data.kind === 'product_guard' || retouch)
+    && (render || clone || color || camera || expert || batch || storyboard || fusion || data.kind === 'product_guard' || retouch)
   const batchSlotKeys = batchIsSku ? ['image', 'image:gift', 'image:style'] : ['image', 'image:reference']
   const batchSourceCount = batch ? new Set([
     ...batchSlotKeys.flatMap(slot => connected[slot]?.length ? connected[slot] : data.slotPaths?.[slot] ?? []),
@@ -2675,8 +2748,8 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       .filter(port => !ports.inputs.includes(port))
       .map(port => <Handle key={port} type="target" id={port} position={Position.Left}
         isConnectable={false} style={{ visibility: 'hidden' }} />)}
-    <NodePorts inputs={batch && !batchAdvanced ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
-      outputs={ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
+    <NodePorts inputs={storyboard || (batch && !batchAdvanced) ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
+      outputs={storyboard ? [] : ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       imageOutputTop={clone ? 178 : retouch ? 148 : undefined}
       separateOutputShortcut={retouch ? 'image' : undefined} />
@@ -2703,6 +2776,8 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         </div> : batch ? <div className="canvas-batch-heading"><span><IconImageTool tool="copy" size={14} /></span>
           <div><strong>{data.title === '批量生成' ? '批量生图' : data.title}</strong>
             <small>{batchIsSku ? `${data.skuItems?.length ?? 0} 款 SKU` : `${data.screens?.length ?? 0} 屏`} · {batchSourceCount} 张素材</small></div>
+        </div> : storyboard ? <div className="canvas-storyboard-heading"><span><IconImageTool tool="grid" size={15} /></span>
+          <div><strong>{data.title}</strong><small>{storySummary}</small></div>
         </div> : <span>{repairMode ? '细节修复' : data.title}</span>}
       {batch && !batchAdvanced ? (
         <>
@@ -2731,13 +2806,14 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         </div>
         </>
       ) : !batchAdvanced && <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`} className="node-close nodrag"
-        onClick={() => data.onDelete?.(id)}>{clone || render || color || data.kind === 'multi_table' || data.kind === 'video_timeline'
+        onClick={() => data.onDelete?.(id)}>{clone || render || color || storyboard || data.kind === 'multi_table' || data.kind === 'video_timeline'
           || data.kind === 'product_retouch' || data.kind === 'product_guard' || expert || fusion
           ? <IconTrash size={12} /> : '×'}</button>}</div>}
     <div className={`canvas-node-tools nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
       {data.kind === 'multi_table' ? <CanvasTable table={data.table} upstreamText={data.upstreamText ?? ''} files={connected.file ?? []} patch={patch} />
         : data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
-        : data.kind === 'smart_storyboard' ? <CanvasStoryboard id={id} data={data} patch={patch} />
+        : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch}
+          onAddOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
         : data.kind === 'batch_gen' ? <BatchTool id={id} data={data} patch={patch} />
         : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
         : color ? <ColorTool data={data} patch={patch} />

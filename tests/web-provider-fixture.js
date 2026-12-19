@@ -7,4 +7,7 @@ import '../src/App.css'
 import '../src/index.css'
 import {DoubaoControls} from '../src/views/DoubaoControls.tsx'
 import {CanvasPaintModel,CanvasPaintParameters} from '../src/views/CanvasPaintControls.tsx'
-window.fixture={api,react,dom,SettingsView,CanvasPaintModel,CanvasPaintParameters,DoubaoControls}
+import {useWorkbench} from '../src/store.ts'
+import {canvasImageOptions} from '../src/providerCapabilities.ts'
+import {DreaminaQuoteDialog} from '../src/views/DreaminaQuoteDialog.tsx'
+window.fixture={DreaminaQuoteDialog,api,react,dom,useWorkbench,canvasImageOptions,SettingsView,CanvasPaintModel,CanvasPaintParameters,DoubaoControls}

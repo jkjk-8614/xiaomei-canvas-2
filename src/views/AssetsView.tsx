@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import {
   IconBookmark,
   IconCheck,
@@ -1911,7 +1912,7 @@ export function AssetsView() {
                   {chatProviders.length === 0 ? (
                     <option value="">未配置平台</option>
                   ) : (
-                    chatProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)
+                    <ProviderSelectOptions providers={chatProviders} />
                   )}
                 </select>
                 <select

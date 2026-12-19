@@ -29,6 +29,7 @@ mod image_client;
 #[cfg(windows)]
 mod image_notifications;
 mod local_cli;
+mod dreamina_approval;
 mod google_flow;
 mod media_storage;
 mod network;
@@ -124,6 +125,8 @@ pub fn run() {
       commands::clear_provider_key,
       commands::list_tasks,
       commands::create_task,
+      dreamina_approval::dreamina_pending_quote,
+      dreamina_approval::answer_dreamina_quote,
       commands::cancel_task,
       commands::retry_task,
       commands::delete_task,
@@ -141,6 +144,7 @@ pub fn run() {
       web_provider::send_web_media,
       commands::get_task,
       commands::detect_cli,
+      commands::doubao_dispatch_models,
       local_cli::updates::check_cli_update,
       local_cli::updates::install_cli_update,
       commands::open_cli_login,

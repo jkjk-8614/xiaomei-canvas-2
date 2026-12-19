@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useStore } from '@xyflow/react'
 import { api } from '../api'
 import { IconImageTool, IconX } from '../components/NavIcons'
-import { canvasChatOptions, canvasImageEditProviders, imageModelsForProvider } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
+import { canvasChatOptions, canvasImageEditProviders, modelDisplayName } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { NodeError } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
@@ -39,15 +40,9 @@ export function CanvasImageOcr({ id, path, preferred, onGenerate, onClose }: {
   const recognitionProviders = canvasChatOptions(providers.filter(p => p.transport !== 'http' || p.hasKey)).providers
     .filter(p => p.models.length > 0)
   const availableModels = recognitionProviders.find(p => p.id === providerId)?.models ?? []
-  const editProviders = [
-    ...canvasImageEditProviders(providers),
-    ...providers
-      .filter(p => p.transport === 'dreamina')
-      .map(p => ({ ...p, models: imageModelsForProvider(p) }))
-      .filter(p => p.models.length > 0),
-  ]
+  const editProviders = canvasImageEditProviders(providers, { includeDreamina: true })
   const editModels = editProviders.flatMap(provider => provider.models.map(name => ({
-    key: JSON.stringify([provider.id, name]), providerId: provider.id, model: name, label: `${provider.name} · ${name}`,
+    key: JSON.stringify([provider.id, name]), providerId: provider.id, model: name, label: `${provider.name} · ${modelDisplayName(provider.transport, name)}`,
   })))
   const edit = editModels.find(option => option.key === editModel)
     ?? editModels.find(option => option.providerId === preferred?.providerId && option.model === preferred?.model)
@@ -129,7 +124,7 @@ export function CanvasImageOcr({ id, path, preferred, onGenerate, onClose }: {
             setModel('')
           }}>
             <option value="">请选择 API 平台</option>
-            {recognitionProviders.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            <ProviderSelectOptions providers={recognitionProviders} />
           </select></span></label>
           <label>识字模型<span className="canvas-ocr-select"><IconImageTool tool="scanText" size={15} /><select name="recognition-model" disabled={!providerId || busy} value={model} onChange={event => setModel(event.target.value)}>
             <option value="">{providerId ? '请选择识字模型' : '请先选择 API 平台'}</option>

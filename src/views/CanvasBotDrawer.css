@@ -727,10 +727,35 @@ html[data-theme='dark'] .cb-team-card.active {
 .cca-ratio-grid button.active { border-color: #111827; background: var(--desktop-panel); }
 .cca-pref-foot { margin: 0; font-size: 0.6875rem; color: var(--desktop-muted); }
 
-.cca-model-pop { right: 12px; width: 340px; padding: 10px; display: grid; gap: 8px; }
-.cca-model-split { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 8px; max-height: 240px; }
-.cca-model-col { overflow-y: auto; display: grid; align-content: start; gap: 3px; }
-.cca-model-col small { color: var(--desktop-muted); font-size: 0.6875rem; padding: 0 6px 2px; }
+.cca-model-pop { right: 12px; width: min(392px, calc(100vw - 24px)); padding: 10px; display: grid; gap: 8px; }
+.cca-model-split { display: grid; grid-template-columns: 154px minmax(0, 1fr); gap: 8px; max-height: 280px; }
+.cca-model-col {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  --scrollbar-thumb: color-mix(in srgb, var(--desktop-muted) 72%, transparent);
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+@supports not (scrollbar-color: auto) {
+  .cca-model-col { scrollbar-width: auto; }
+  .cca-model-col::-webkit-scrollbar { width: 6px; }
+  .cca-model-col::-webkit-scrollbar-thumb { border-radius: 6px; background: var(--scrollbar-thumb); }
+}
+.cca-model-platforms {
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--desktop-line);
+}
+.cca-model-group { display: flex; flex-direction: column; gap: 2px; }
+.cca-model-group.is-titled + .cca-model-group.is-titled {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 78%, transparent);
+}
+.cca-model-col small { color: var(--desktop-muted); font-size: 0.6875rem; font-weight: 600; padding: 0 6px 3px; }
 .cca-model-col button {
   padding: 6px 8px;
   border: 1px solid transparent;
@@ -744,9 +769,15 @@ html[data-theme='dark'] .cb-team-card.active {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
 }
 .cca-model-col button:hover { background: var(--desktop-neutral); }
-.cca-model-col button.active { border-color: #0e7490; background: #e6f4f6; color: #0e7490; font-weight: var(--c-weight-medium); }
+.cca-model-col button.active {
+  border-color: color-mix(in srgb, var(--desktop-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  color: var(--desktop-fg);
+  font-weight: var(--c-weight-medium);
+}
 
 html[data-theme='pink'] .canvas-bot-workspace {
   border: 1px solid rgb(240 218 231 / 92%);

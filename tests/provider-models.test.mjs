@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { extname } from 'node:path'
 import test from 'node:test'
+import { modelDisplayName } from '../src/providerCapabilities.ts'
+
+test('Dreamina Canvas labels only apply to its own model IDs', () => {
+  assert.equal(modelDisplayName('dreamina_canvas', 'seedream_5.0_pro'), 'Seedream 5.0 Pro')
+  assert.equal(modelDisplayName('http', '5.0'), '5.0')
+})
 import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions, canvasVideoProviders } from '../src/providerCapabilities.ts'
 
 registerHooks({
@@ -45,7 +51,7 @@ test('a saved provider model is available for retouch immediately', async (t) =>
 
 test('retouch excludes models without a configured provider and corrects a saved chat model', () => {
   const noKey = { ...provider, id: 'missing-key', hasKey: false, models: [banana], modelKinds: { [banana]: 'image' } }
-  const dreamina = { ...provider, id: 'dreamina', transport: 'dreamina', models: ['jimeng-3.0'], modelKinds: { 'jimeng-3.0': 'image' } }
+  const dreamina = { ...provider, id: 'dreamina_canvas', transport: 'dreamina_canvas', models: ['seedream_5.5'], modelKinds: { 'seedream_5.5': 'image' } }
   const editing = canvasImageEditProviders([noKey, provider, dreamina], { includeDreamina: true })
   assert.deepEqual(editing.map(({ id }) => id), [provider.id, dreamina.id])
   const { selection } = canvasImageOptions(editing, { providerId: provider.id, model: 'gemini-4-neon' })
@@ -81,4 +87,25 @@ test('Flow separates image and video models and excludes chat and mask editing',
   assert.deepEqual(canvasVideoProviders([flow]).map(item => item.models), [['Omni 1.2 Flash']])
   assert.deepEqual(canvasImageOptions([flow], { providerId: flow.id, model: 'Omni 1.2 Flash' }).providers[0].models, flow.models)
   assert.deepEqual(canvasImageEditProviders([flow], { includeDreamina: true }), [])
+})
+
+test('Dreamina Canvas uses the refreshed image catalog and never supplies chat or video', async () => {
+  const { rememberDreaminaCatalog, dreaminaOptions } = await import('../src/providerCapabilities.ts')
+  const id = 'seedream_5.5'
+  const empty = { ...provider, transport: 'dreamina_canvas', id: 'dreamina_canvas', models: [], modelKinds: {} }
+  const enabled = { ...empty, models: [id], modelKinds: { [id]: 'image' } }
+  rememberDreaminaCatalog([{ id, specs: { displayName: 'Seedream 5.5', modes: [{ name: 't2i', vipResolutions: ['2K', '3K'],
+    flags: [{ flag: '--resolution', values: ['1.5K', '2K', '3K'], defaultValue: '1.5K' }] }] } }])
+  assert.equal(modelDisplayName(enabled.transport, id), 'Seedream 5.5')
+  assert.equal(dreaminaOptions(id).defaultResolution, '1.5K')
+  assert.deepEqual(dreaminaOptions(id).vip, ['2K', '3K'])
+  assert.equal(canvasImageOptions([empty], { providerId: empty.id, model: id }).providers.length, 0)
+  const options = canvasImageOptions([empty, provider], { providerId: empty.id, model: id })
+  assert.equal(options.selection.providerId, provider.id)
+  assert.deepEqual(options.pickerProviders.map(item => item.id), [provider.id, empty.id])
+  assert.deepEqual(canvasImageOptions([enabled]).pickerProviders.map(item => item.id), [enabled.id])
+  assert.equal(canvasImageOptions([enabled]).selection.model, id)
+  assert.equal(canvasChatOptions([enabled]).providers.length, 0)
+  assert.equal(canvasVideoProviders([enabled]).length, 0)
+  assert.equal(canvasImageEditProviders([enabled], { includeDreamina: true }).length, 1)
 })

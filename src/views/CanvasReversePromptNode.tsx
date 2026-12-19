@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '@xyflow/react'
 import { api } from '../api'
 import { IconGear, IconImage, IconImageTool, IconRefresh, IconTrash } from '../components/NavIcons'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { canvasChatOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
@@ -226,9 +227,7 @@ export function CanvasReversePromptNode({ id, data, selected }: {
           }}
         >
           {!chatOptions.providers.length && <option value="">添加平台…</option>}
-          {chatOptions.providers.map(provider => (
-            <option key={provider.id} value={provider.id}>{provider.name}</option>
-          ))}
+          <ProviderSelectOptions providers={chatOptions.providers} />
         </select>
 
         {models.length > 0 ? (

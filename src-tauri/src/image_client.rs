@@ -284,6 +284,8 @@ pub enum ModelKind {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct DiscoveredModel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub specs: Option<serde_json::Value>,
     pub id: String,
     pub kind: ModelKind,
 }
@@ -412,7 +414,7 @@ fn parse_models(text: &str) -> Result<Vec<DiscoveredModel>, String> {
                 .and_then(|architecture| architecture.output_modalities.as_deref())
                 .unwrap_or_default();
             let endpoints = model.supported_endpoint_types.as_deref().unwrap_or_default();
-            out.push(DiscoveredModel { id: id.into(), kind: model_kind_with_endpoints(id, outputs, endpoints) });
+            out.push(DiscoveredModel { specs: None, id: id.into(), kind: model_kind_with_endpoints(id, outputs, endpoints) });
         }
     }
     Ok(out)
@@ -2186,7 +2188,7 @@ mod tests {
         let request = server.join().unwrap().to_ascii_lowercase();
         assert!(request.starts_with("get /v1/models http/1.1\r\n"));
         assert!(request.contains("authorization: bearer test-key\r\n"));
-        assert_eq!(result, vec![DiscoveredModel { id: "gpt-image-1".into(), kind: ModelKind::Image }]);
+        assert_eq!(result, vec![DiscoveredModel { specs: None, id: "gpt-image-1".into(), kind: ModelKind::Image }]);
     }
 
     #[test]

@@ -95,9 +95,10 @@ function LoopPromptEditor({ ref, index, value, locked, onChange, onFocus }: {
 
   useImperativeHandle(ref, () => ({ insertNumber: () => insert(imageNumberChip()) }))
 
-  return <div ref={editor} className="canvas-loop-prompt-editor" contentEditable={!locked} role="textbox"
+  return <div ref={editor} className="canvas-loop-prompt-editor nowheel" contentEditable={!locked} role="textbox"
     aria-label={`第 ${index + 1} 条提示词`} aria-placeholder={placeholder} aria-multiline="true" aria-readonly={locked} data-placeholder={placeholder}
     onFocus={onFocus} onMouseUp={rememberSelection} onKeyUp={rememberSelection}
+    onBlur={event => { event.currentTarget.scrollTop = 0 }}
     onInput={event => {
       const area = event.currentTarget
       const text = promptText(area)
@@ -110,6 +111,10 @@ function LoopPromptEditor({ ref, index, value, locked, onChange, onFocus }: {
       rememberSelection()
     }}
     onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.stopPropagation()
+        event.currentTarget.blur()
+      }
       if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
         event.preventDefault()
         rememberSelection()
@@ -269,6 +274,11 @@ export function CanvasBatchLoop({
   const effectiveCount = Math.min(range, settings.imageCount ?? 1)
   const first = jobs[0]?.first
   const last = jobs.at(-1)?.last
+  const failures = runs.flatMap(({ title, taskId }) => {
+    const task = tasks.find(item => item.id === taskId)
+    return task?.status === 'failed' ? [`${title}：${task.error ? imageTaskFailureReason(task.error) : '生成失败'}`] : []
+  })
+  const failure = failures.length > 1 ? `${failures.length} 项生成失败，详情见历史记录` : failures[0]
   const edit = (index: number, value: string) => onChange({ prompts: prompts.map((prompt, position) => position === index ? value : prompt) })
   return <div className="canvas-node-tools canvas-batch-loop">
     <div className="canvas-node-tools canvas-loop-order">
@@ -369,17 +379,6 @@ export function CanvasBatchLoop({
       </button>
       {running && <button type="button" onClick={onStop}>取消剩余任务</button>}
     </div>
-    <NodeError error={error} />
-    {!!runs.length && <div className="canvas-loop-results nowheel" aria-label="循环生成结果">
-      {runs.map(({ title, taskId }) => {
-        const task = tasks.find(item => item.id === taskId)
-        return <div className="canvas-node-tools canvas-loop-panel" key={taskId}>
-          <strong>{title} · {task?.status === 'succeeded' ? '已生成' : task?.status === 'failed' ? '生成失败'
-            : task?.status === 'cancelled' ? '已取消' : task?.status === 'running' ? '生成中' : '排队中'}</strong>
-          <NodeError error={task?.error ? imageTaskFailureReason(task.error) : undefined} />
-          {task?.resultPaths.map((path, index) => <NodeImage key={path} path={path} label={`${title}的结果 ${index + 1}`} />)}
-        </div>
-      })}
-    </div>}
+    <NodeError error={error || failure} />
   </div>
 }

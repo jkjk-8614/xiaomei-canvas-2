@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (['./canvasReferenceImages', './canvasChatUtils'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
+    if (['./canvasReferenceImages', './canvasChatUtils', './batchLoopPlan'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)
@@ -22,6 +22,23 @@ const context = {
 }
 const signature = data => chatNodeInputSignature(data, context.promptParts, [], [])
 const needsRun = (data, inputs = context) => shouldRunUpstreamNode({ id: 'chat', type: 'chatNode', data }, inputs)
+
+test('a loop waits for earlier tasks and never replays the last job over the collection', async () => {
+  const { batchPaintPaths } = await import('../src/views/batchLoopPlan.ts')
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const node = { id: 'paint', type: 'paintNode', data: { activeTaskIds: ids, lastTaskId: 'e' } }
+  const tasks = new Map([...ids, 'old'].reverse().map(id => [id, { status: 'succeeded', resultPaths: [id] }]))
+  const inputs = { ...context, taskById: tasks, pathsByNode: new Map([['paint', ids]]), paintNeedsRefresh: () => true }
+  tasks.set('a', { status: 'running', resultPaths: [] })
+  assert.equal(shouldRunUpstreamNode(node, inputs), true)
+  tasks.set('a', { status: 'succeeded', resultPaths: ['a'] })
+  assert.equal(shouldRunUpstreamNode(node, inputs), false)
+  assert.deepEqual(batchPaintPaths(ids, tasks), ids)
+  tasks.set('e', { status: 'failed', resultPaths: [] })
+  tasks.delete('c')
+  assert.deepEqual(batchPaintPaths(ids, tasks, { b: 'edited' }), ['a', 'edited', 'd'])
+  assert.deepEqual(batchPaintPaths(['e'], tasks), [])
+})
 
 const { chatReplyText, splitStreamingThinkContent, buildChatHistoryPayload } = await import('../src/views/canvasChatUtils.ts')
 

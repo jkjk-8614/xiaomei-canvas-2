@@ -1,5 +1,6 @@
 import { normalizeStoryboardState, formatStoryboardScriptMarkdown, getOrderedOutputImages, stripStoryboardTransientForCopy } from './canvasStoryboardModel.ts'
 import type { Connection, Edge, Node, XYPosition } from '@xyflow/react'
+import type { CanvasLayerSource } from '../api'
 import { canvasFileKind, canvasPortMatches, canvasPorts, canvasUploadItems, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
 
@@ -747,10 +748,23 @@ export function canvasSelectionIds(nodes: Node[], selectedIds: string[]) {
 const chatRunFields = ['chatRun', 'chatStartedAt', 'activeRunId', 'thinkingActive', 'reasoningText']
 const videoRunFields = ['videoTask', 'videoRun', 'videoStatus', 'videoError', 'resultPath', 'flowVideos']
 const paintRunFields = [
-  'lastTaskId', 'taskIds', 'paintSubmissionError', 'resultPath', 'resultReplacements', 'resultDisplayWidth',
+  'lastTaskId', 'taskIds', 'activeTaskIds', 'paintSubmissionError', 'expansionSubmissionError', 'resultPath', 'resultReplacements', 'resultDisplayWidth',
   'resultSplitTaskId', 'resultSplitNodeIds', 'resultTaskIndex', 'resultSplitFrom',
   'importedMedia', 'gridSlices', 'gridSlicesFolded', 'gridSliceGap',
 ]
+
+// 分层按画布、来源 ID 和路径轮询历史。同一份剪贴板每次落到画布上都需要独立的来源 ID。
+export function bindCanvasCopy(node: Node, id: string, canvasId: string): Node {
+  if (node.type !== 'layerOutputNode') return { ...node, id }
+  const data = { ...node.data }
+  for (const field of layerRunFields) delete data[field]
+  data.layerSource = { ...(data.layerSource as CanvasLayerSource), canvasId, sourceNodeId: id }
+  return { ...node, id, data }
+}
+
+const layerRunFields = ['layerJobId', 'layerPaths', 'layerUids', 'resultPath', 'resultReplacements']
+const specialistRunFields = ['lastTaskId', 'taskIds', 'activeTaskIds', 'renderResultTaskId', 'retouchRunId',
+  'retouchRun', 'cloneRun', 'batchLoopTasks', 'comfyRun', 'latestComfyResult']
 
 // 复制可编辑的流程时保留输入和对话正文，生成任务和结果只属于原节点。
 export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
@@ -763,10 +777,21 @@ export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
     }
     if (editablePaint) fields = paintRunFields
     else if (node.type === 'chatNode') fields = chatRunFields
-    else if (node.type === 'specialistNode' && node.data.kind === 'video') fields = videoRunFields
+    else if (node.type === 'layerOutputNode') fields = layerRunFields
+    else if (node.type === 'specialistNode' || node.type === 'storyboardNode') {
+      fields = specialistRunFields
+      if (node.data.kind === 'video') fields = [...fields, ...videoRunFields]
+      if (node.data.kind === 'comfy_flow') fields = [...fields, 'resultPaths']
+      if (node.data.kind === 'batch_gen') fields = [...fields, 'resultPath']
+    }
     else return node
     const data = { ...node.data }
     for (const field of fields) delete data[field]
+    if (data.kind === 'batch_gen' || node.type === 'storyboardNode') {
+      for (const key of ['screens', 'skuItems']) {
+        if (Array.isArray(data[key])) data[key] = data[key].map(({ taskId: _taskId, ...entry }) => entry)
+      }
+    }
     return { ...node, data }
   })
   return serializeCanvasGraph(copies, edges)
@@ -880,6 +905,18 @@ export function readCanvasGraph(json: string): CanvasGraph {
     }
     return next
   })
+  // Older loop outputs only stored the final task on the paint node.
+  if (batchLoopNodes.size) {
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    for (const edge of edges) {
+      if (!batchLoopNodes.has(edge.source) || edge.sourceHandle !== 'image' || !paintNodes.has(edge.target)) continue
+      const runs = byId.get(edge.source)?.data.batchLoopTasks
+      const paint = byId.get(edge.target)?.data
+      if (!paint || paint.activeTaskIds || paint.renderResult || !Array.isArray(runs) || runs.length < 2) continue
+      const ids = runs.map(run => run?.taskId)
+      if (ids.every(id => typeof id === 'string') && ids.at(-1) === paint.lastTaskId) paint.activeTaskIds = ids
+    }
+  }
   return { ...graph, edges: normalizeGroupedImageEdges(nodes, edges), nodes }
 }
 

@@ -4,7 +4,7 @@ import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
-async function setup(t, graph, tasks) {
+async function setup(t, graph, tasks, viewport) {
   const server = await createServer({
     plugins: [{
       name: 'canvas-result-split-fixture',
@@ -31,7 +31,7 @@ async function setup(t, graph, tasks) {
     contentType: 'text/html', body: '<main style="width:100vw;height:100vh"></main>',
   }))
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  await page.evaluate(async ({ graph, tasks }) => {
+  await page.evaluate(async ({ graph, tasks, viewport }) => {
     const { react, dom } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
     const { useWorkbench } = await import('/src/store.ts')
@@ -73,8 +73,9 @@ async function setup(t, graph, tasks) {
       tasks, prompts: [],
     })
     localStorage.setItem('xiaomei-open-canvas', 'canvas-1')
+    if (viewport) localStorage.setItem('xiaomei-canvas-viewport:canvas-1', JSON.stringify(viewport))
     dom.createRoot(document.querySelector('main')).render(react.createElement(CanvasView))
-  }, { graph, tasks })
+  }, { graph, tasks, viewport })
   return page
 }
 
@@ -90,6 +91,165 @@ const paintGraph = (patch = {}) => ({
     },
   }],
   edges: [],
+})
+
+test('five sequential jobs produce one editable upload gallery and rerun in place', async t => {
+  const graph = paintGraph({ n: 1 })
+  graph.nodes[0].selected = false
+  const uploadImages = [1, 2, 3, 4, 5].map(i => ({ path: i + '.png', label: String(i) }))
+  graph.nodes.push(
+    { id: 'photos', type: 'uploadNode', position: { x: -900, y: 100 }, data: { uploadImages } },
+    { id: 'batch', type: 'specialistNode', position: { x: -400, y: 100 }, data: {
+      kind: 'batch_gen', title: '批量生成', batchOrder: '按顺序生成',
+      batchLoop: { active: true, swapImages: true, imageCount: 5, prompts: ['test'] },
+    } },
+  )
+  graph.edges = [['photos', 'batch'], ['batch', 'paint-1']].map(([source, target]) => ({
+    id: source, source, target, sourceHandle: 'image', targetHandle: 'paint-input',
+  }))
+  const page = await setup(t, graph, [], { x: 720, y: 30, zoom: 0.65 })
+  await page.evaluate(async () => {
+    await import('/src/App.css')
+    await import('/src/index.css')
+    const { api } = await import('/src/api.ts')
+    api.createTask = async input => {
+      const id = String(window.currentTasks.length + 1)
+      const task = { ...input, id, status: 'succeeded', resultPaths: ['out-' + id + '.png'] }
+      window.currentTasks = [task, ...window.currentTasks]
+      return task
+    }
+  })
+  await page.locator('[data-id="batch"] button.primary').click()
+  const output = page.locator('.react-flow__node-uploadNode[data-id="paint-1"]')
+  const gallery = output.locator('[data-upload-tile-path]')
+  await gallery.nth(4).waitFor()
+  const batch = page.locator('.react-flow__node[data-id="batch"]')
+  assert.equal(await batch.locator('.canvas-loop-results').count(), 0)
+  assert.doesNotMatch(await batch.innerText(), /已生成/)
+  assert.deepEqual(await gallery.evaluateAll(items => items.map(el => el.dataset.uploadTilePath)),
+    uploadImages.map(item => 'out-' + item.path))
+  assert.equal(await page.locator('.react-flow__node-paintNode').count(), 0)
+  await gallery.first().locator('[data-canvas-image]').click()
+  const toolbar = output.locator('[aria-label="多图操作"]')
+  await toolbar.waitFor()
+  for (const label of ['整理', '折叠', '产品精修', '批量去背景', '下载']) {
+    assert.ok((await toolbar.innerText()).includes(label))
+  }
+  await page.locator('[data-id="batch"] button.primary').click()
+  await output.locator('[data-upload-tile-path="out-10.png"]').waitFor()
+  assert.equal(await gallery.count(), 5)
+})
+
+test('reopened batch converts successful results once and keeps manual removals', async t => {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const graph = paintGraph({ activeTaskIds: ids, lastTaskId: 'e', taskIds: ids })
+  const tasks = ids.map(id => ({
+    id, kind: 'image2image', status: id === 'e' ? 'failed' : 'succeeded',
+    referencePaths: [], resultPaths: id === 'e' ? [] : [id + '.png'], params: { n: 1 },
+  }))
+  const page = await setup(t, graph, tasks)
+  const output = page.locator('.react-flow__node-uploadNode[data-id="paint-1"]')
+  await output.getByRole('button', { name: '删除 b.png', exact: true }).click()
+  await page.evaluate(async () => {
+    const { useWorkbench } = await import('/src/store.ts')
+    useWorkbench.setState({ tasks: [...window.currentTasks] })
+  })
+  const tiles = output.locator('[data-upload-tile-path]')
+  assert.deepEqual(await tiles.evaluateAll(items => items.map(el => el.dataset.uploadTilePath)), ['a.png', 'c.png', 'd.png'])
+})
+
+test('zoomed out image wire follows the pointer and connects on the paint header or footer', async t => {
+  const graph = paintGraph()
+  graph.nodes[0].selected = false
+  graph.nodes.push({ id: 'photo', type: 'uploadNode', position: { x: -800, y: 100 },
+    data: { path: 'photo.png', label: 'photo' } })
+  const page = await setup(t, graph, [], { x: 760, y: 290, zoom: 0.42 })
+  await page.evaluate(async () => { await import('/src/App.css'); await import('/src/index.css') })
+  const source = page.locator('[data-id="photo"] .canvas-image-output')
+  const target = page.locator('.react-flow__node[data-id="paint-1"]')
+  const edge = page.locator('.canvas-stage-full .react-flow__edge-path')
+  await source.waitFor()
+  for (const fraction of [0.05, 0.95]) {
+    const a = await source.boundingBox()
+    const b = await target.boundingBox()
+    const x = b.x + b.width * 0.35
+    const y = b.y + b.height * fraction
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x, y, { steps: 18 })
+    const preview = page.locator('.canvas-connection-preview .is-snapped')
+    const tip = await preview.evaluate(path => {
+      const point = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM())
+      return { x: point.x, y: point.y }
+    })
+    assert.ok(Math.hypot(tip.x - x, tip.y - y) < 3)
+    await page.mouse.up()
+    await edge.waitFor()
+    await page.keyboard.press('Control+z')
+    await edge.waitFor({ state: 'detached' })
+  }
+})
+
+test('connect selected sources to a card, disconnect a curve and undo', async t => {
+  const graph = paintGraph()
+  const paint = graph.nodes[0]
+  paint.selected = false
+  paint.position = { x: 480, y: 180 }
+  for (const [id, y] of [['a', 0], ['b', 340]]) {
+    graph.nodes.push({ id, type: 'promptNode', position: { x: 0, y }, selected: true, data: { text: id } })
+  }
+  const page = await setup(t, graph, [])
+  await page.evaluate(async () => { await import('/src/App.css'); await import('/src/index.css') })
+  const edges = page.locator('.canvas-stage-full .react-flow__edge-path')
+  const drag = async (selector, target, gap = 0) => {
+    const start = page.locator(selector).first()
+    await start.waitFor()
+    await page.waitForTimeout(400)
+    const a = await start.boundingBox()
+    const b = await page.locator(target).boundingBox()
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width / 2, gap ? b.y - gap : b.y + b.height / 2, { steps: 15 })
+    if (gap) {
+      await page.locator(target + '.is-multi-connect-target').waitFor()
+      await page.locator('.canvas-multi-connect-path.is-snapped, .canvas-connection-preview .is-snapped').first().waitFor()
+    }
+    await page.mouse.up()
+  }
+  const card = '.react-flow__node[data-id="paint-1"]'
+  await drag('.canvas-selection-add', card, 55)
+  await edges.nth(1).waitFor()
+  const clickLine = async () => {
+    const p = await edges.first().evaluate(path => {
+      const point = path.getPointAtLength(path.getTotalLength() * 0.3).matrixTransform(path.getScreenCTM())
+      return { x: point.x, y: point.y }
+    })
+    await page.mouse.click(p.x, p.y)
+  }
+  await clickLine()
+  await edges.nth(1).waitFor({ state: 'detached' })
+  assert.equal(await edges.count(), 1)
+  await page.keyboard.press('Control+z')
+  await edges.nth(1).waitFor()
+  await page.keyboard.press('Control+z')
+  await edges.first().waitFor({ state: 'detached' })
+  await page.mouse.click(100, 700)
+  await drag('.react-flow__node[data-id="a"] .react-flow__handle.source', card, 55)
+  await edges.first().waitFor()
+  await drag(card + ' .react-flow__handle.target', '.react-flow__node[data-id="a"]')
+  assert.equal(await edges.count(), 1)
+  // Both prompts are within reach. Only the closer one should receive the line.
+  await drag(card + ' .react-flow__handle.target', '.react-flow__node[data-id="b"]', 46)
+  await edges.nth(1).waitFor()
+  assert.equal(await edges.count(), 2)
+  const start = await page.locator('.react-flow__node[data-id="a"] .react-flow__handle.source').first().boundingBox()
+  const end = await page.locator(card).boundingBox()
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(end.x + end.width / 2, end.y - 90, { steps: 15 })
+  await page.mouse.up()
+  await page.locator('.canvas-picker-layer').waitFor()
+  assert.equal(await edges.count(), 2)
 })
 
 test('an existing two-result paint task splits into two canvas cards', { timeout: 30000 }, async t => {

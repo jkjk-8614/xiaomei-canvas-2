@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supportsChat } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { useWorkbench } from '../store'
 import { DeepSeekWorkbench } from './deepseek/DeepSeekWorkbench'
 
@@ -100,11 +101,7 @@ function StandardChatPanel({ onWorkbench }: { onWorkbench: () => void }) {
                   setModel(p?.models[0] ?? '')
                 }}
               >
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                <ProviderSelectOptions providers={providers} />
               </select>
             </label>
 

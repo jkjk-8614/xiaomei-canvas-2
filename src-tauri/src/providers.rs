@@ -13,9 +13,10 @@ use crate::secrets;
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
     Http,
-    Dreamina,
+    DreaminaCanvas,
     Flow,
     Doubao,
+    DoubaoCli,
     Codex,
     Antigravity,
 }
@@ -25,8 +26,9 @@ impl Transport {
         match self {
             Self::Http => "http",
             Self::Flow => "flow",
+            Self::DoubaoCli => "doubao_cli",
             Self::Doubao => "doubao",
-            Self::Dreamina => "dreamina",
+            Self::DreaminaCanvas => "dreamina_canvas",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
         }
@@ -78,8 +80,9 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
     let transport = match row.get::<_, String>("transport")?.as_str() {
         "flow" => Transport::Flow,
+        "doubao_cli" => Transport::DoubaoCli,
         "doubao" => Transport::Doubao,
-        "dreamina" => Transport::Dreamina,
+        "dreamina_canvas" => Transport::DreaminaCanvas,
         "codex" => Transport::Codex,
         "antigravity" => Transport::Antigravity,
         _ => Transport::Http,
@@ -104,7 +107,12 @@ fn row_to_provider(row: &Row) -> rusqlite::Result<Provider> {
 
 pub fn default_model_kind(transport: Transport, id: &str) -> ModelKind {
     match transport {
-        Transport::Dreamina | Transport::Flow | Transport::Doubao => ModelKind::Image,
+        Transport::DoubaoCli => match id {
+            local_cli::DOUBAO_IMAGE => ModelKind::Image,
+            local_cli::DOUBAO_VIDEO => ModelKind::Video,
+            _ => ModelKind::Chat,
+        },
+        Transport::DreaminaCanvas | Transport::Flow | Transport::Doubao => ModelKind::Image,
         Transport::Codex | Transport::Antigravity => ModelKind::Chat,
         Transport::Http => model_kind(id, &[]),
     }
@@ -143,7 +151,7 @@ fn normalized_models(models: &[String]) -> Vec<String> {
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<Provider>> {
-    let mut stmt = conn.prepare("SELECT * FROM providers WHERE transport != 'doubao' ORDER BY created_at, rowid")?;
+    let mut stmt = conn.prepare("SELECT * FROM providers WHERE transport NOT IN ('doubao','dreamina') ORDER BY created_at, rowid")?;
     let rows = stmt.query_map([], row_to_provider)?;
     let mut providers = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     for provider in &mut providers {
@@ -166,7 +174,6 @@ fn align_legacy_cli_models(conn: &Connection) -> AppResult<()> {
     for (transport, seeded) in [
         (Transport::Antigravity, r#"["gemini-3.8-flash-high","gemini-2.5-pro"]"#),
         (Transport::Codex, r#"["gpt-5-codex","o4-mini"]"#),
-        (Transport::Dreamina, r#"["jimeng-3.0"]"#),
     ] {
         let models = serde_json::to_string(local_cli::profile(transport).1)
             .map_err(|e| AppError::Invalid(e.to_string()))?;
@@ -212,7 +219,7 @@ pub fn ensure_default_providers(conn: &Connection) -> AppResult<()> {
 
 pub fn get(conn: &Connection, id: &str) -> AppResult<Provider> {
     let mut provider = conn
-        .query_row("SELECT * FROM providers WHERE id = ?1", params![id], row_to_provider)
+        .query_row("SELECT * FROM providers WHERE id = ?1 AND transport != 'dreamina'", params![id], row_to_provider)
         .optional()?
         .ok_or_else(|| AppError::NotFound(format!("平台 {id}")))?;
     provider.keys = list_keys(conn, id)?;
@@ -534,22 +541,32 @@ mod tests {
 
     #[test]
     fn classifies_cli_models_by_capability() {
-        assert_eq!(default_model_kind(Transport::Dreamina, "5.0"), ModelKind::Image);
+        assert_eq!(default_model_kind(Transport::DreaminaCanvas, "seedream_5.5"), ModelKind::Image);
         assert_eq!(default_model_kind(Transport::Antigravity, "gpt-oss-120b-medium"), ModelKind::Chat);
         assert_eq!(default_model_kind(Transport::Http, "opaque-id"), ModelKind::Other);
     }
 
     #[test]
-    fn flow_is_opt_in_and_preserves_existing_models() {
+    fn canvas_cli_replaces_the_old_entry_without_overwriting_selected_models() {
         let conn = open_in_memory().unwrap();
+        conn.execute("INSERT INTO providers (id,name,base_url,transport,models,created_at,updated_at)
+            VALUES ('dreamina','old','','dreamina','[]',1,1)", []).unwrap();
+        enable_cli(&conn, Transport::DreaminaCanvas, "新版", &["seedream_5.5"]).unwrap();
         ensure_default_providers(&conn).unwrap();
-        assert!(get(&conn, "flow").is_err());
+        assert!(get(&conn, "dreamina").is_err());
+        assert!(list(&conn).unwrap().iter().all(|p| p.id != "dreamina"));
+        assert_eq!(get(&conn,"dreamina_canvas").unwrap().models, vec!["seedream_5.5"]);
+        delete(&conn, "dreamina_canvas").unwrap();
+        ensure_default_providers(&conn).unwrap();
+        assert!(get(&conn,"dreamina_canvas").is_err());
+    }
+
+    #[test]
+    fn flow_seed_preserves_an_existing_model_selection() {
+        let conn = open_in_memory().unwrap();
         enable_cli(&conn, Transport::Flow, "Google Flow", &["Nano Banana 2 Lite"]).unwrap();
         ensure_default_providers(&conn).unwrap();
         assert_eq!(get(&conn, "flow").unwrap().models, vec!["Nano Banana 2 Lite"]);
-        delete(&conn, "flow").unwrap();
-        ensure_default_providers(&conn).unwrap();
-        assert!(get(&conn, "flow").is_err());
     }
 
     #[test]

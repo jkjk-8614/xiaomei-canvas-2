@@ -1,6 +1,8 @@
+import { DoubaoDispatchPicker } from './DoubaoDispatchPicker'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { FLOW_IMAGE_RATIOS, canvasImageOptions, imageModelsForProvider, supportsNanoBanana3Output } from '../providerCapabilities'
+import { modelDisplayName, FLOW_IMAGE_RATIOS, canvasImageOptions, imageModelsForProvider, providerDisplayName, supportsNanoBanana3Output } from '../providerCapabilities'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { useWorkbench } from '../store'
 import type { TaskStatus } from '../types'
 import { ImageOutputFormatPicker } from './CanvasPaintControls'
@@ -139,11 +141,10 @@ export function GenerateView() {
                   value={activeProvider?.id ?? ''}
                   onChange={(e) => handleProviderChange(e.target.value)}
                 >
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} {p.hasKey ? '' : '（未设密钥）'}
-                    </option>
-                  ))}
+                  <ProviderSelectOptions
+                    providers={providers}
+                    renderLabel={(p) => `${providerDisplayName(p)}${p.transport !== 'http' || p.hasKey ? '' : '（未设密钥）'}`}
+                  />
                 </select>
               </label>
 
@@ -156,7 +157,7 @@ export function GenerateView() {
                   >
                     {availableModels.map((m) => (
                       <option key={m} value={m}>
-                        {m}
+                        {modelDisplayName(activeProvider?.transport, m)}
                       </option>
                     ))}
                   </select>
@@ -170,6 +171,10 @@ export function GenerateView() {
                 )}
               </label>
             </div>
+
+            {activeProvider?.transport === 'doubao_cli' && (
+              <DoubaoDispatchPicker value={draft.doubaoDispatchModel} onChange={doubaoDispatchModel => patchDraft({ doubaoDispatchModel })} />
+            )}
 
             {supportsNanoBanana3Output(activeProvider, selectedModel) && (
               <ImageOutputFormatPicker value={draft.outputFormat} onChange={outputFormat => patchDraft({ outputFormat })} />

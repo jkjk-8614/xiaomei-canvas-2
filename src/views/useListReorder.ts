@@ -237,6 +237,8 @@ export function useVerticalListReorder({
     const fromIndex = keysRef.current.indexOf(key)
     if (fromIndex < 0) return
 
+    // 浏览器会把 click 派发给捕获指针的元素，保留内层主按钮的点击目标。
+    const captureEl = targetEl?.closest<HTMLElement>('[data-reorder-focus]') ?? event.currentTarget
     dragRef.current = {
       key,
       fromIndex,
@@ -246,10 +248,10 @@ export function useVerticalListReorder({
       lastClientX: event.clientX,
       lastClientY: event.clientY,
       active: false,
-      captureEl: event.currentTarget,
+      captureEl,
     }
     try {
-      event.currentTarget.setPointerCapture(event.pointerId)
+      captureEl.setPointerCapture(event.pointerId)
     } catch {
       // 忽略不支持指针捕获的虚拟事件
     }

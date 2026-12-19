@@ -40,6 +40,7 @@ import {
   ComfySettingsView,
 } from './views/MoreSettingsViews'
 import { AppearanceSettingsDialog } from './views/AppearanceSettingsDialog'
+import { DreaminaQuoteDialog } from './views/DreaminaQuoteDialog'
 import { AssetSettingsDialog } from './views/AssetSettingsDialog'
 import { PromptsView } from './views/PromptsView'
 import { SettingsView } from './views/SettingsView'
@@ -348,6 +349,8 @@ export function App() {
         {tab === 'comfy_settings' && <ComfySettingsView />}
       </main>
 
+      {tasks.some(task => task.providerId === 'dreamina_canvas' && task.status === 'running') &&
+        <DreaminaQuoteDialog tasks={tasks} />}
       <AppearanceSettingsDialog dialogRef={appearanceDialog} />
       <AssetSettingsDialog dialogRef={assetSettingsDialog} />
 

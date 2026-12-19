@@ -762,10 +762,7 @@ export function getImageProviderLimits(provider?: Provider, model = ''): {
   if (!provider) return { maxReferences: 10, concurrency: 2, label: '未选择生图平台' }
   const lower = model.trim().toLowerCase()
   const label = `${provider.name}${model ? ` / ${model}` : ''}`
-  if (provider.transport === 'dreamina') {
-    if (model === '3.0' || model === '3.1') {
-      return { maxReferences: 0, concurrency: 2, label }
-    }
+  if (provider.transport === 'dreamina_canvas') {
     return { maxReferences: 10, concurrency: 2, label }
   }
   if (provider.transport === 'flow') {

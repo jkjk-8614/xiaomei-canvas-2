@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type CanvasMaskStroke, type CanvasRegion } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import {
   IconBag,
   IconCanvas,
@@ -18,7 +19,9 @@ import {
   IconTrash,
   IconX,
 } from '../components/NavIcons'
-import { canvasChatOptions, canvasImageOptions } from '../providerCapabilities'
+import { categories, layouts, parseDetailPlan, planningBrief, renderDetails, type DetailSettings, type DetailScreen } from './detailPlanner'
+import { pickDefaultImageModel } from './canvasPaintParams'
+import { canvasChatOptions, canvasImageOptions, imageModelsForProvider } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { CanvasProject, EcommercePreset, Task, TaskStatus } from '../types'
 import {
@@ -106,7 +109,10 @@ export function EcommerceWorkbenchView() {
   const [imageModel, setImageModel] = useState('')
   const [chatProviderId, setChatProviderId] = useState('')
   const [chatModel, setChatModel] = useState('')
-  const [aspectRatio, setAspectRatio] = useState<string>('1:1')
+  const [commonRatio, setCommonRatio] = useState<string>('1:1')
+  const [detailRatio, setDetailRatio] = useState('9:16')
+  const [aspectRatio, setAspectRatio] = workflow === 'detail_page'
+    ? [detailRatio, setDetailRatio] as const : [commonRatio, setCommonRatio] as const
   const [resolution, setResolution] = useState<ImageResolution>('2K')
   const [quality, setQuality] = useState<'auto' | 'low' | 'medium' | 'high'>('auto')
   const [batchPerItem, setBatchPerItem] = useState<number>(1)
@@ -144,12 +150,25 @@ export function EcommerceWorkbenchView() {
   const [detailModelMode, setDetailModelMode] = useState<'无模特' | '允许使用模特'>('无模特')
   const [detailModelPose, setDetailModelPose] = useState('')
   const [detailModelCount, setDetailModelCount] = useState(2)
-  const [detailReversalCount, setDetailReversalCount] = useState(0)
+  const [detailCategory, setDetailCategory] = useState('自动识别')
+  const [detailReversalCount, setDetailReversalCount] = useState(-1)
   const [detailExtra, setDetailExtra] = useState('')
   const [detailSegmentCount, setDetailSegmentCount] = useState(11)
   const [detailName, setDetailName] = useState('')
   const [detailSellingPoints, setDetailSellingPoints] = useState('')
-  const [detailPlan, setDetailPlan] = useState<PlannedPromptItem[]>([])
+  const [detailRows, setDetailPlan] = useState<PlannedPromptItem[]>([])
+  const detailSettings: DetailSettings = {
+    category: detailCategory, name: detailName, count: detailSegmentCount, language: detailLang.trim() || '中文',
+    copy: detailCopyMode, font: detailFontStyle, richness: detailRichness,
+    models: detailModelMode === '无模特' ? 0 : detailModelCount, pose: detailModelPose,
+    contrast: detailReversalCount, ratio: aspectRatio, extra: detailExtra,
+    products: detailProducts.length, refs: detailRefs.length,
+  }
+  const detailPlan = renderDetails(detailRows, detailSettings)
+  function editScreen(id: string, patch: Partial<DetailScreen>) {
+    setDetailPlan(rows => rows.map(row => row.id === id && row.detail
+      ? { ...row, detail: { ...row.detail, ...patch } } : row))
+  }
 
   // 3. 自定分批
   const [customRefs, setCustomRefs] = useState<string[]>([])
@@ -225,9 +244,9 @@ export function EcommerceWorkbenchView() {
     return picked ?? imageProviders.find((p) => p.hasKey || p.transport !== 'http') ?? imageProviders[0]
   }, [imageProviders, imageProviderId])
 
-  const imageModels = useMemo(() => activeImageProvider?.models ?? [], [activeImageProvider])
+  const imageModels = useMemo(() => activeImageProvider ? imageModelsForProvider(activeImageProvider) : [], [activeImageProvider])
 
-  const activeImageModel = imageModels.includes(imageModel) ? imageModel : (imageModels[0] ?? '')
+  const activeImageModel = pickDefaultImageModel(activeImageProvider, imageModel)
 
   const activeChatProvider = useMemo(() => {
     const picked = chatProviders.find((p) => p.id === chatProviderId)
@@ -236,7 +255,7 @@ export function EcommerceWorkbenchView() {
 
   const chatModels = useMemo(() => activeChatProvider?.models ?? [], [activeChatProvider])
 
-  const activeChatModel = chatModels.includes(chatModel) ? chatModel : (chatModels[0] ?? '')
+  const activeChatModel = canvasChatOptions(providers, { providerId: activeChatProvider?.id, model: chatModel }).selection.model
 
   const activeSkill = useMemo(
     () => skills.find((s) => s.id === sharedSkillId) ?? null,
@@ -332,6 +351,7 @@ export function EcommerceWorkbenchView() {
       })
     }
     return JSON.stringify({
+      detailCategory,
       detailLang,
       detailCopyMode,
       detailRichness,
@@ -374,6 +394,7 @@ export function EcommerceWorkbenchView() {
         if (typeof data.mainRequirement === 'string') setMainRequirement(data.mainRequirement)
         if (typeof data.mainSellingPoints === 'string') setMainSellingPoints(data.mainSellingPoints)
       } else if (workflow === 'detail_page') {
+        setDetailCategory(typeof data.detailCategory === 'string' && Object.hasOwn(categories, data.detailCategory) ? data.detailCategory : '自动识别')
         if (typeof data.detailLang === 'string') setDetailLang(data.detailLang)
         if (typeof data.detailCopyMode === 'string') setDetailCopyMode(data.detailCopyMode)
         if (typeof data.detailRichness === 'string') setDetailRichness(data.detailRichness)
@@ -388,7 +409,7 @@ export function EcommerceWorkbenchView() {
         }
         if (typeof data.detailExtra === 'string') setDetailExtra(data.detailExtra)
         if (typeof data.detailSegmentCount === 'number') {
-          setDetailSegmentCount(data.detailSegmentCount)
+          setDetailSegmentCount(Math.max(1, Math.min(20, Math.trunc(data.detailSegmentCount))))
         }
         if (typeof data.detailName === 'string') setDetailName(data.detailName)
         if (typeof data.detailSellingPoints === 'string') {
@@ -458,7 +479,10 @@ export function EcommerceWorkbenchView() {
       const systemPrompt =
         mode === 'main_image'
           ? `${skillPrefix}你是资深电商视觉策划师。请围绕商品外观和核心卖点，输出 ${count} 组可直接用于商业 AI 生图的主图提示词方案。请严格输出 JSON 数组，每个元素包含 title（屏标题）、focus（核心卖点/构图重点）、prompt（完整可直接生图的精细视觉提示词，语言使用${mainLang}）。`
-          : `${skillPrefix}你是资深电商详情页策划与平面视觉总监。请围绕商品特征规划 ${count} 段连贯的高转化详情页分段提示词方案。请严格输出 JSON 数组，每个元素包含 title（段落主题）、focus（卖点文案与版式说明）、prompt（可直接用于生图的完整画面描述，语言使用${detailLang}）。`
+          : skillPrefix + planningBrief({
+              ...detailSettings, products: Math.min(6, detailProducts.length),
+              refs: Math.min(detailRefs.length, Math.max(0, 6 - detailProducts.length)),
+            })
 
       const userPrompt =
         mode === 'main_image'
@@ -474,12 +498,11 @@ export function EcommerceWorkbenchView() {
               .join('\n')
           : [
               `产品名称：${detailName || '请结合商品图识别'}`,
-              `核心卖点与规格：${detailSellingPoints || '请根据商品图梳理结构、材质与使用场景'}`,
+              `核心卖点与规格：${detailSellingPoints || '只描述图中可见特征与有依据的用途'}`,
               `文案设置：${detailCopyMode}`,
               `画面丰富度：${detailRichness}`,
               `字体风格：${detailFontStyle}`,
               `模特策略：${detailModelMode}${detailModelMode === '允许使用模特' ? `（使用约 ${detailModelCount} 屏${detailModelPose ? `，姿态要求：${detailModelPose}` : ''}）` : ''}`,
-              detailReversalCount > 0 ? `插入反转/对比冲击屏：${detailReversalCount} 屏` : '',
               detailExtra.trim() && `补充要求：${detailExtra.trim()}`,
             ]
               .filter(Boolean)
@@ -496,7 +519,9 @@ export function EcommerceWorkbenchView() {
         setError('模型未返回有效策划方案，请检查平台配置后重试')
         return
       }
-      const parsed = parsePlannedPrompts(res.reply, mode === 'main_image' ? '主图' : '第')
+      const parsed = mode === 'main_image'
+        ? parsePlannedPrompts(res.reply, '主图')
+        : parseDetailPlan(res.reply, detailSettings)
       if (mode === 'main_image') setMainPlan(parsed)
       else setDetailPlan(parsed)
       pushToast({
@@ -783,11 +808,7 @@ export function EcommerceWorkbenchView() {
                 }}
               >
                 {imageProviders.length === 0 && <option value="">请配置生图平台</option>}
-                {imageProviders.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                <ProviderSelectOptions providers={imageProviders} />
               </select>
             </label>
             <label className="field">
@@ -854,7 +875,7 @@ export function EcommerceWorkbenchView() {
                   onChange={(e) => {
                     const num = Math.max(1, Number(e.target.value) || 1)
                     if (workflow === 'main_image') setMainPromptCount(Math.min(10, num))
-                    else if (workflow === 'detail_page') setDetailSegmentCount(Math.min(20, num))
+                    else if (workflow === 'detail_page') setDetailSegmentCount(Math.min(20, Math.floor(num)))
                     else setBatchPerItem(Math.min(4, num))
                   }}
                 />
@@ -873,11 +894,7 @@ export function EcommerceWorkbenchView() {
                   }}
                 >
                   {chatProviders.length === 0 && <option value="">请配置对话平台</option>}
-                  {chatProviders.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
+                  <ProviderSelectOptions providers={chatProviders} />
                 </select>
               </label>
               <label className="field">
@@ -1285,18 +1302,17 @@ export function EcommerceWorkbenchView() {
                         </select>
                       </label>
                       <label className="field">
-                        <span>插入反转屏 (0-4)</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={4}
-                          value={detailReversalCount}
-                          onChange={(e) =>
-                            setDetailReversalCount(
-                              Math.max(0, Math.min(4, Number(e.target.value) || 0)),
-                            )
-                          }
-                        />
+                        <span>深色转折屏</span>
+                        <select value={detailReversalCount} onChange={e => setDetailReversalCount(Number(e.target.value))}>
+                          <option value={-1}>自动安排</option>
+                          {[0, 1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 屏</option>)}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>商品品类</span>
+                        <select value={detailCategory} onChange={e => setDetailCategory(e.target.value)}>
+                          {['自动识别', ...Object.keys(categories)].map(name => <option key={name}>{name}</option>)}
+                        </select>
                       </label>
                     </div>
                     {detailModelMode === '允许使用模特' && (
@@ -1779,6 +1795,7 @@ export function EcommerceWorkbenchView() {
                   <button
                     type="button"
                     className="btn small"
+                    disabled={busy}
                     onClick={() => {
                       const nextItem: PlannedPromptItem = {
                         id: `${Date.now()}`,
@@ -1790,7 +1807,14 @@ export function EcommerceWorkbenchView() {
                         prompt: '',
                       }
                       if (workflow === 'main_image') setMainPlan((c) => [...c, nextItem])
-                      else setDetailPlan((c) => [...c, nextItem])
+                      else {
+                        const template = detailRows.find(row => row.detail)?.detail
+                        if (template) nextItem.detail = {
+                          category: template.category, art: template.art, layout: '情境',
+                          subject: '', subtitle: '', tags: '', specs: '', visible: true,
+                        }
+                        setDetailPlan(c => [...c, nextItem])
+                      }
                     }}
                   >
                     <IconPlus size={14} /> 新增
@@ -1824,7 +1848,7 @@ export function EcommerceWorkbenchView() {
                   <button
                     type="button"
                     className="btn small"
-                    disabled={activePlan.length === 0}
+                    disabled={busy || activePlan.length === 0}
                     onClick={() => {
                       if (workflow === 'main_image') setMainPlan([])
                       else setDetailPlan([])
@@ -1872,6 +1896,7 @@ export function EcommerceWorkbenchView() {
                           <input
                             value={item.title}
                             aria-label="分屏标题"
+                            disabled={busy || item.detail?.manual}
                             onChange={(e) => {
                               const val = e.target.value
                               const update = (list: PlannedPromptItem[]) =>
@@ -1891,6 +1916,7 @@ export function EcommerceWorkbenchView() {
                           <button
                             type="button"
                             className="btn small"
+                            disabled={busy}
                             aria-label="删除此条"
                             onClick={() => {
                               const remove = (list: PlannedPromptItem[]) =>
@@ -1903,16 +1929,25 @@ export function EcommerceWorkbenchView() {
                           </button>
                         </div>
 
-                        {item.focus && <div className="muted">策划重点：{item.focus}</div>}
+                        {item.detail && (
+                          <DetailEditor item={item} screen={item.detail} busy={busy}
+                            change={patch => editScreen(item.id, patch)}
+                            changeFocus={focus => setDetailPlan(rows => rows.map(row =>
+                              row.id === item.id ? { ...row, focus } : row))}
+                          />
+                        )}
+                        {!item.detail && item.focus && <div className="muted">策划重点：{item.focus}</div>}
 
                         <textarea
                           rows={4}
                           value={item.prompt}
+                          disabled={busy}
+                          aria-label="完整生图提示词"
                           placeholder="输入或编辑生图提示词…"
                           onChange={(e) => {
                             const val = e.target.value
                             const update = (list: PlannedPromptItem[]) =>
-                              list.map((x) => (x.id === item.id ? { ...x, prompt: val } : x))
+                              list.map((x) => (x.id === item.id ? { ...x, prompt: val, detail: x.detail && { ...x.detail, manual: true } } : x))
                             if (workflow === 'main_image') setMainPlan(update)
                             else setDetailPlan(update)
                           }}
@@ -2269,5 +2304,64 @@ export function EcommerceWorkbenchView() {
         </div>
       )}
     </div>
+  )
+}
+
+function DetailEditor({ item, screen, busy, change, changeFocus }: {
+  item: PlannedPromptItem
+  screen: DetailScreen
+  busy: boolean
+  change: (patch: Partial<DetailScreen>) => void
+  changeFocus: (focus: string) => void
+}) {
+  return (
+    <details className="ec-detail-editor">
+      <summary>
+        {screen.category} · {screen.layout} · {screen.visible ? '商品入镜' : '环境画面'}
+        {screen.manual ? ' · 手动提示词' : ' · 编辑文案与镜头'}
+      </summary>
+      <p className="muted">{screen.art}</p>
+      {screen.manual ? (
+        <button className="btn small" type="button" disabled={busy} onClick={() => change({ manual: false })}>
+          放弃手动提示词，恢复自动组合
+        </button>
+      ) : (
+        <fieldset disabled={busy} className="ec-param-grid">
+          <label className="field">
+            <span>版式</span>
+            <select value={screen.layout}
+              onChange={e => change({ layout: e.target.value as DetailScreen['layout'] })}>
+              {(screen.visible ? Object.keys(layouts) : ['情境', '对页', '分区']).map(name => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>商品出镜</span>
+            <select value={screen.visible ? 'show' : 'hide'}
+              onChange={e => change(e.target.value === 'show'
+                ? { visible: true } : { visible: false, layout: '情境', subject: '使用环境的空镜' })}>
+              <option value="show">展示商品</option>
+              <option value="hide">只拍环境（重置镜头）</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>副标题</span>
+            <input value={screen.subtitle} onChange={e => change({ subtitle: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>卖点（顿号分隔）</span>
+            <input value={screen.tags} onChange={e => change({ tags: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>主体与视角</span>
+            <input value={screen.subject} onChange={e => change({ subject: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>策划重点（不上图）</span>
+            <input value={item.focus} onChange={e => changeFocus(e.target.value)} />
+          </label>
+        </fieldset>
+      )}
+      <small className="muted">标题用 | 换行。直接修改完整提示词会暂停本屏自动组合。请核实规格、成分和功效。</small>
+    </details>
   )
 }

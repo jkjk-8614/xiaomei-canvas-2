@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {build} from 'vite'
 import {chromium} from 'playwright-core'
 
-test('Image preview keeps the native image context menu on the picture', { timeout:30000 }, async t => {
+async function previewPage(t) {
   const bundle=await build({configFile:false,define:{'process.env.NODE_ENV':'"production"'},logLevel:'error',build:{
     write:false,lib:{entry:'tests/canvas-preview-fixture.js',name:'fixtureApp',formats:['iife']}
   }})
@@ -25,6 +25,50 @@ test('Image preview keeps the native image context menu on the picture', { timeo
     context.fillStyle='#b33';context.fillRect(0,0,320,480)
     return canvas.toDataURL('image/png')
   })
+  return {page,dataUrl,errors}
+}
+
+test('Log preview keeps the image point under the cursor and resets on navigation', {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t)
+  await page.evaluate(url=>{
+    const {react,dom,useWorkbench,CanvasLogs}=window.fixture
+    useWorkbench.setState({imageCache:{a:url,b:url},ensureCanvasPreview:async()=>{}})
+    dom.createRoot(document.getElementById('root')).render(react.createElement(CanvasLogs,{
+      dialogRef:{current:null},providers:[],statusLabels:{},
+      tasks:[{id:'log',status:'succeeded',createdAt:1,resultPaths:['a','b']}],
+    }))
+  },dataUrl)
+  await page.locator('.canvas-log-dialog').evaluate(dialog=>dialog.showModal())
+  await page.locator('.canvas-log-result').click()
+  const image=page.locator('.canvas-image-viewport img')
+  await image.waitFor({state:'visible'})
+  const initial=await image.boundingBox()
+  for(const [u,v,delta] of [[.8,.2,-100],[.8,.2,-100],[.3,.6,100],[.3,.6,100]]){
+    const before=await image.boundingBox()
+    const x=Math.round(before.x+before.width*u), y=Math.round(before.y+before.height*v)
+    await page.mouse.move(x,y)
+    await page.mouse.wheel(0,delta)
+    await page.waitForFunction(width=>document.querySelector('.canvas-image-viewport img').getBoundingClientRect().width!==width,before.width)
+    const after=await image.boundingBox()
+    assert.ok(Math.abs(after.x+(x-before.x)*after.width/before.width-x)<.1)
+    assert.ok(Math.abs(after.y+(y-before.y)*after.height/before.height-y)<.1)
+  }
+  await page.getByRole('button',{name:'下一张'}).click()
+  assert.deepEqual(await image.boundingBox(),initial)
+  await page.mouse.move(initial.x+100,initial.y+100)
+  await page.mouse.down()
+  await page.mouse.move(initial.x+130,initial.y+120,{steps:3})
+  await page.mouse.up()
+  const moved=await image.boundingBox()
+  assert.equal(moved.x-initial.x,30)
+  assert.equal(moved.y-initial.y,20)
+  await image.dblclick()
+  assert.deepEqual(await image.boundingBox(),initial)
+  assert.deepEqual(errors,[])
+})
+
+test('Image preview keeps the native image context menu on the picture', { timeout:30000 }, async t => {
+  const {page,dataUrl,errors}=await previewPage(t)
   const path='F:\\图片空间\\preview.png'
   await page.evaluate(({dataUrl,path})=>{
     const {react,dom,useWorkbench,api,CanvasImageCrop}=window.fixture
