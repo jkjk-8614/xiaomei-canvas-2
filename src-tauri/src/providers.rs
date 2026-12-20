@@ -431,16 +431,23 @@ pub fn delete_keys(conn: &Connection, provider_id: &str) -> AppResult<Vec<String
 }
 
 /// 当前生效的 Key；没有登记记录时回退到旧版单 Key 凭据。
-pub fn read_active_key(conn: &Connection, provider_id: &str) -> AppResult<Option<String>> {
-    let keys = list_keys(conn, provider_id)?;
-    if keys.is_empty() {
-        return Ok(secrets::read_key(provider_id).ok());
+impl Provider {
+    pub(crate) fn active_key_id(&self) -> Option<&str> {
+        self.keys.iter().find(|key| key.active).or_else(|| self.keys.last()).map(|key| key.id.as_str())
     }
-    let active = keys
-        .iter()
-        .find(|key| key.active)
-        .or_else(|| keys.last());
-    Ok(active.and_then(|key| secrets::read_key_for(provider_id, &key.id).ok()))
+
+    pub(crate) fn active_key(&self) -> Option<String> {
+        if let Some(id) = self.active_key_id() {
+            return secrets::read_key_for(&self.id, id).ok();
+        }
+        secrets::read_key(&self.id).ok().or_else(|| {
+            crate::yanzu::Channel::from_base(&self.base_url)?.env_key()
+        })
+    }
+}
+
+pub fn read_active_key(conn: &Connection, provider_id: &str) -> AppResult<Option<String>> {
+    Ok(get(conn, provider_id)?.active_key())
 }
 
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {

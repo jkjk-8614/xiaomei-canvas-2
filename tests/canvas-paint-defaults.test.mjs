@@ -11,11 +11,18 @@ registerHooks({
   },
 })
 
-const { buildPaintParamPatch, newCanvasPaintDefaults, resolvePaintParams, saveCanvasPaintDefaults, smartEditDimensions } =
+const { buildPaintParamPatch, newCanvasPaintDefaults, paintCapabilities, resolvePaintParams, saveCanvasPaintDefaults, smartEditDimensions } =
   await import('../src/views/canvasPaintParams.ts')
 
 const seedream = { id: 'test', transport: 'http', models: ['seedream-5.5'] }
 const banana = { ...seedream, models: ['gemini-nano-banana-3'] }
+
+test('彦祖 nano-banana-3 支持 8K，保留上游型号名', () => {
+  const provider = { ...banana, baseUrl: 'https://api.yanzuai.xyz/v1', models: ['nano-banana-3'] }
+  assert.equal(paintCapabilities(provider, 'nano-banana-3').supports8K, true)
+  assert.equal(paintCapabilities(provider, 'nano-banana-2.1').supports8K, false)
+  assert.equal(paintCapabilities({ ...provider, baseUrl: 'https://example.test/v1' }, 'nano-banana-3').supports8K, false)
+})
 
 function useStorage(t) {
   const localStorage = new Map()

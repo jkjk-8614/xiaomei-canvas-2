@@ -1,5 +1,6 @@
 import { dreaminaOptions, FLOW_IMAGE_RATIOS, imageModelsForProvider, isNanoBanana3ImageModel, isNonImageModelForProvider } from '../providerCapabilities'
 import type { Provider, TaskParams } from '../types'
+import { yanzuChannel } from '../yanzu.ts'
 
 type PaintResolutionTier = '1K' | '2K' | '4K' | '8K'
 export type PaintResolution = 'auto' | PaintResolutionTier | 'custom' | 'source'
@@ -135,7 +136,7 @@ export function paintCapabilities(provider?: Provider, modelName = '', allow8K =
   const isAutoModel = lower === 'auto' || lower === ''
   const supportsAutoResolution = (isGptImage || smartEdit) && !isDreaminaCanvas
   const supports8K = allow8K && (!provider || provider.transport === 'http')
-    && isNanoBanana3ImageModel(modelName)
+    && (isNanoBanana3ImageModel(modelName) || (lower === 'nano-banana-3' && yanzuChannel(provider?.baseUrl) === 'standard'))
   // 仅 GPT Image / DALL-E / auto 模型显示生成质量分段（nano-banana / gemini / seedream / 即梦均不显示质量行）
   const supportsQuality = !isDreaminaCanvas && (isGptImage || isAutoModel)
   const canvasModel = isDreaminaCanvas ? dreaminaOptions(modelName, smartEdit) : undefined

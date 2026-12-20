@@ -1,4 +1,5 @@
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
+import { CANVAS_PREVIEW_PROTOCOL, resolveCanvasPreviewPayload, type CanvasPreviewPayload } from './canvasPreviewLoader.ts'
 import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfyTypes'
 import type {
   AppPreferences,
@@ -27,6 +28,8 @@ import type {
   ChatSendInput,
   ChatSession,
   ChatUsage,
+  LocalFont,
+  LocalTypography,
   PromptTemplate,
   PromptTemplateInput,
   Provider,
@@ -144,7 +147,18 @@ export interface CommerceExportResult {
   files: string[]
   count: number
 }
-type AssetPreview = { dataUrl: string; width: number; height: number; fileSizeBytes?: number }
+export type AssetPreview = { dataUrl: string; previewToken?: string; width: number; height: number; fileSizeBytes?: number }
+
+export function convertCanvasPreviewToken(token: string): string {
+  return convertFileSrc(token, CANVAS_PREVIEW_PROTOCOL)
+}
+
+export function resolveCanvasPreviewUrl(payload: CanvasPreviewPayload) {
+  return resolveCanvasPreviewPayload(
+    payload,
+    isTauri() ? convertCanvasPreviewToken : undefined,
+  )
+}
 export type CanvasDocumentPreview = { text: string; truncated: boolean }
 
 export type { CanvasMaskStroke, CanvasRegion } from './types'
@@ -413,6 +427,8 @@ export const api = {
   listTasks: (status?: TaskStatus) =>
     call<Task[]>('list_tasks', status ? { status } : {}),
   createTask: (input: TaskInput) => call<Task>('create_task', { input }),
+  listCanvasFonts: () => call<LocalFont[]>('list_canvas_fonts'),
+  checkCanvasFonts: (items: LocalTypography[]) => call<void>('check_canvas_fonts', { items }),
   dreaminaPendingQuote: () => call<DreaminaQuote | null>('dreamina_pending_quote'),
   answerDreaminaQuote: (id: string, approved: boolean) =>
     call<void>('answer_dreamina_quote', { id, approved }),

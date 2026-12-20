@@ -34,7 +34,7 @@ async function setup(t, graph, tasks, viewport) {
   await page.evaluate(async ({ graph, tasks, viewport }) => {
     const { react, dom } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
-    const { useWorkbench } = await import('/src/store.ts')
+    const { useWorkbench, tasksStatePatch } = await import('/src/store.ts')
     const { CanvasView } = await import('/src/views/CanvasView.tsx')
     const canvas = {
       id: 'canvas-1', title: 'Test', folderId: 'folder-1', deletedAt: null,
@@ -70,7 +70,7 @@ async function setup(t, graph, tasks, viewport) {
           models: ['Nano Banana 3'], modelKinds: {},
         },
       ],
-      tasks, prompts: [],
+      ...tasksStatePatch(tasks), prompts: [],
     })
     localStorage.setItem('xiaomei-open-canvas', 'canvas-1')
     if (viewport) localStorage.setItem('xiaomei-canvas-viewport:canvas-1', JSON.stringify(viewport))
@@ -271,6 +271,34 @@ test('an existing two-result paint task splits into two canvas cards', { timeout
   assert.equal(source.result, 'a.jpg')
   assert.equal(child.result, 'b.jpg')
   assert.equal(source.pager, 0)
+})
+
+test('reopened split results resize as one group without changing the selected outputs', async t => {
+  const task = { id: 'pair', kind: 'image2image', status: 'succeeded', params: { n: 2 },
+    referencePaths: [], resultPaths: ['a.jpg', 'b.jpg'] }
+  const group = { id: 'group', type: 'group', selected: true, position: { x: 200, y: 180 },
+    style: { width: 272, height: 168 }, data: { groupImageEdge: 120 } }
+  const results = task.resultPaths.map((_, index) => ({
+    id: index ? 'split-pair-1' : 'paint-1', type: 'paintNode', parentId: group.id,
+    position: { x: 12 + index * 128, y: 36 }, data: { lastTaskId: task.id, resultSplitTaskId: task.id,
+      ...(index && { resultSplitFrom: 'paint-1', resultTaskIndex: index, renderResult: true }) },
+  }))
+  const page = await setup(t, { nodes: [group, ...results], edges: [] }, [task], { x: 0, y: 0, zoom: 1 })
+  const grip = page.getByRole('button', { name: '调整分组大小' })
+  const tiles = page.locator('.paint-node-card.is-in-group')
+  const widths = () => tiles.evaluateAll(nodes => nodes.map(node => node.offsetWidth))
+  await grip.waitFor()
+  assert.deepEqual(await page.locator('.react-flow__node-group').evaluate(node => {
+    const { e, f } = new DOMMatrix(getComputedStyle(node).transform)
+    return { x: e, y: f }
+  }), group.position)
+  assert.deepEqual(await widths(), [120, 120])
+  await grip.press('ArrowDown')
+  assert.deepEqual(await widths(), [136, 136])
+  await grip.press('ArrowUp')
+  assert.deepEqual(await widths(), [120, 120])
+  assert.deepEqual(await page.locator('[data-paint-result]').evaluateAll(nodes => nodes.map(n => n.dataset.paintResult)),
+    task.resultPaths)
 })
 
 test('submitting count 2 creates a second waiting card immediately and fills each result', { timeout: 30000 }, async t => {

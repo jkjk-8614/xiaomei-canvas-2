@@ -582,7 +582,7 @@ fn is_public_ip(ip: IpAddr) -> bool {
     }
 }
 
-fn is_public_fetch_url(url: &Url, development_url: Option<&Url>) -> bool {
+pub(crate) fn is_public_fetch_url(url: &Url, development_url: Option<&Url>) -> bool {
     if !remote_page(url, development_url) {
         return false;
     }

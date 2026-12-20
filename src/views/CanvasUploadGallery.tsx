@@ -1,6 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Handle, Position, useStore, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Handle, Position, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
 import { api } from '../api'
+import { pickCanvasPreviewEdge, previewSatisfiesEdge } from '../canvasPreviewLoader'
+import { CanvasInitialViewportContext } from './canvasViewport'
 import { IconCanvas, IconFilm, IconImageTool, IconLayers, IconPlus, IconTrash, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import { CanvasDocumentIcon, CanvasDocumentText } from './CanvasDocumentCard'
@@ -30,13 +32,26 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
   const preview = useWorkbench(state => state.canvasPreviewCache[item.path])
   const fallback = useWorkbench(state => state.imageCache[item.path])
   const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
+  const storeApi = useStoreApi()
+  const initialViewportHint = useContext(CanvasInitialViewportContext)
   const url = preview?.url ?? fallback
   const tile = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [loadedDimensions, setLoadedDimensions] = useState<{ width: number; height: number }>()
   useEffect(() => {
-    if (kind === 'image') void ensureCanvasPreview(item.path)
-  }, [item.path, kind, ensureCanvasPreview])
+    if (kind !== 'image') return
+    const zoom = initialViewportHint && !initialViewportHint.readyRef.current
+      ? initialViewportHint.zoom
+      : storeApi.getState().transform[2]
+    const maxEdge = pickCanvasPreviewEdge({
+      displayWidth: MIXED_TILE_SIZE.width,
+      displayHeight: MIXED_TILE_SIZE.height,
+      zoom,
+      devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+    })
+    if (previewSatisfiesEdge(preview, maxEdge)) return
+    void ensureCanvasPreview(item.path, 'image', { maxEdge })
+  }, [item.path, kind, preview, ensureCanvasPreview, initialViewportHint, storeApi])
   useEffect(() => {
     const element = tile.current
     if (kind !== 'video' || url || !element) return

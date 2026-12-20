@@ -1,4 +1,15 @@
+import { createContext } from 'react'
 import type { Viewport } from '@xyflow/react'
+
+export interface CanvasInitialViewportHint {
+  zoom: number
+  transform?: readonly [number, number, number]
+  readyRef: { current: boolean }
+}
+
+// 首帧子节点挂载早于 React Flow 将 defaultViewport/fitView 同步到内部 store，
+// 通过该上下文提供初始视口提示，避免首帧误按 zoom=1 批量拉取高清预览图。
+export const CanvasInitialViewportContext = createContext<CanvasInitialViewportHint | null>(null)
 
 export const MIN_CANVAS_ZOOM = 0.01
 export const MAX_CANVAS_ZOOM = 4

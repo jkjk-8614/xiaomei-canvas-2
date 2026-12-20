@@ -1,9 +1,17 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
 import type { CanvasMaskStroke } from '../api'
+import { IconImageTool, IconTrash } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import { useCanvasMaskControls } from './canvasNodeData'
 
 type Point = CanvasMaskStroke['points'][number]
+type GuardProductTool = '涂抹商品' | '橡皮擦' | '框选商品'
+
+const GUARD_TOOLS: { value: GuardProductTool; short: string; icon: 'brush' | 'eraser' | 'rectangle' }[] = [
+  { value: '涂抹商品', short: '涂抹', icon: 'brush' },
+  { value: '橡皮擦', short: '橡皮擦', icon: 'eraser' },
+  { value: '框选商品', short: '框选', icon: 'rectangle' },
+]
 
 type Props = {
   path: string
@@ -18,50 +26,86 @@ export function CanvasGuardMask({ path, strokes, onChange, inline, erase }: Prop
   return <CanvasGuardSurface path={path} strokes={strokes} onChange={onChange} inline={inline} erase={erase} controls={controls} />
 }
 
-export function CanvasGuardSurface({ path, strokes, onChange, inline, erase, controls, productTool }: Props & {
+export function CanvasGuardSurface({ path, strokes, onChange, inline, erase, controls, productTool, onToolChange }: Props & {
   controls: ReturnType<typeof useCanvasMaskControls>
-  productTool?: '涂抹商品' | '橡皮擦' | '框选商品'
+  productTool?: GuardProductTool
+  onToolChange?: (tool: GuardProductTool) => void
 }) {
   const url = useWorkbench(state => state.imageCache[path])
   const ensure = useWorkbench(state => state.ensureImageUrl)
   const { size, setSize, redo, setRedo, cleared, setCleared } = controls
   const [zoom, setZoom] = useState(100)
   const [dimensions, setDimensions] = useState({ width: 1, height: 1, imageShortSide: 0 })
+  const brushSizeId = useId()
   const pointCount = strokes.reduce((sum, stroke) => sum + stroke.points.length + Number(!!stroke.region), 0)
   const boxMode = productTool === '框选商品'
+  const canUndo = Boolean(strokes.length || cleared?.after === strokes)
+  const canRedo = Boolean(redo?.after === strokes && redo.next.length)
+  const handleUndo = () => {
+    const after = cleared?.after === strokes ? cleared.before : strokes.slice(0, -1)
+    setRedo({ after, next: [strokes, ...(redo?.after === strokes ? redo.next : [])] })
+    onChange(after)
+  }
+  const handleRedo = () => {
+    if (redo?.after !== strokes || !redo.next.length) return
+    const [after, ...next] = redo.next
+    setRedo({ after, next })
+    onChange(after)
+  }
+  const handleClear = () => {
+    const after: CanvasMaskStroke[] = []
+    setRedo(undefined)
+    setCleared({ after, before: strokes })
+    onChange(after)
+  }
   useEffect(() => { void ensure(path) }, [ensure, path])
 
   const history = <>
-      <button type="button" disabled={!strokes.length && cleared?.after !== strokes} onClick={() => {
-        const after = cleared?.after === strokes ? cleared.before : strokes.slice(0, -1)
-        setRedo({ after, next: [strokes, ...(redo?.after === strokes ? redo.next : [])] })
-        onChange(after)
-      }}>撤销</button>
-      <button type="button" disabled={redo?.after !== strokes || !redo.next.length} onClick={() => {
-        if (redo?.after !== strokes || !redo.next.length) return
-        const [after, ...next] = redo.next
-        setRedo({ after, next })
-        onChange(after)
-      }}>重做</button>
-      <button type="button" className={productTool ? 'canvas-guard-clear' : undefined} disabled={!strokes.length} onClick={() => {
-        const after: CanvasMaskStroke[] = []
-        setRedo(undefined)
-        setCleared({ after, before: strokes })
-        onChange(after)
-      }}>清空保护区</button>
+      <button type="button" disabled={!canUndo} onClick={handleUndo}>撤销</button>
+      <button type="button" disabled={!canRedo} onClick={handleRedo}>重做</button>
+      <button type="button" className={productTool ? 'canvas-guard-clear' : undefined} disabled={!strokes.length} onClick={handleClear}>清空保护区</button>
   </>
   return <div className={`canvas-node-tools${productTool ? ' canvas-guard-surface' : ''}`}>
-    {productTool ? <>
-      <div className="canvas-tool-row canvas-guard-mask-actions">
-        {boxMode ? <strong>在图上拖出商品保护区</strong> : <label>画笔大小
-          <input type="range" min={1} max={20} value={size} onChange={event => setSize(event.target.valueAsNumber)} />
-          <output>{dimensions.imageShortSide ? `${Math.max(1, Math.round(dimensions.imageShortSide * size / 100))} px` : '—'}</output>
-        </label>}
-        {history}
+    {productTool ? (
+      <div className="canvas-guard-toolbar">
+        <div className="canvas-guard-toolbar-main">
+          {onToolChange && (
+            <div className="canvas-guard-tool-tabs" role="group" aria-label="标记方式">
+              {GUARD_TOOLS.map(item => (
+                <button key={item.value} type="button" aria-pressed={productTool === item.value} aria-label={item.value}
+                  onClick={() => onToolChange(item.value)}>
+                  <IconImageTool tool={item.icon} size={13} />
+                  <span>{item.short}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="canvas-guard-history" role="group" aria-label="画布历史操作">
+            <button type="button" className="canvas-guard-icon-btn" disabled={!canUndo} aria-label="撤销" title="撤销" onClick={handleUndo}>
+              <IconImageTool tool="undo" size={13} />
+            </button>
+            <button type="button" className="canvas-guard-icon-btn" disabled={!canRedo} aria-label="重做" title="重做" onClick={handleRedo}>
+              <IconImageTool tool="redo" size={13} />
+            </button>
+            <button type="button" className="canvas-guard-icon-btn canvas-guard-clear" disabled={!strokes.length}
+              aria-label="清空保护区" title="清空保护区" onClick={handleClear}>
+              <IconTrash size={12} />
+            </button>
+          </div>
+        </div>
+        <div className="canvas-guard-toolbar-sub">
+          {boxMode ? (
+            <span className="canvas-guard-sub-hint">在图上拖拽框选商品区域，可用橡皮擦修整</span>
+          ) : (
+            <div className="canvas-guard-brush-control">
+              <label htmlFor={brushSizeId}>{erase ? '橡皮' : '笔刷'}</label>
+              <input id={brushSizeId} type="range" min={1} max={20} value={size} onChange={event => setSize(event.target.valueAsNumber)} />
+              <output htmlFor={brushSizeId}>{dimensions.imageShortSide ? `${Math.max(1, Math.round(dimensions.imageShortSide * size / 100))} px` : '—'}</output>
+            </div>
+          )}
+        </div>
       </div>
-      <small className="canvas-guard-edit-note">{boxMode ? '框内背景也会被保留，可用橡皮擦修整。' : erase
-        ? '擦掉不小心涂出商品边缘的灰色区域。' : '涂成灰色的商品区域将被标记为保留区，背景留空。'}</small>
-    </> : <>
+    ) : <>
       <div className="canvas-tool-row">{history}</div>
       <div className="canvas-tool-fields">
         <label>笔刷大小 · {size}%<input type="range" min={1} max={20} value={size}
@@ -72,8 +116,8 @@ export function CanvasGuardSurface({ path, strokes, onChange, inline, erase, con
     </>}
     <div className="guard-mask-scroll">
       {url ? <div className="guard-mask-image" style={{ width: inline
-        ? `min(100%, ${(productTool ? 243 : 240) * dimensions.width / dimensions.height}px)`
-        : `min(${zoom}%, ${(productTool ? 61.2 : 0.62 * zoom) * dimensions.width / dimensions.height}vh)` }}>
+        ? `min(100%, ${(productTool ? 236 : 240) * dimensions.width / dimensions.height}px)`
+        : `min(${zoom}%, ${(productTool ? 64 : 0.62 * zoom) * dimensions.width / dimensions.height}vh)` }}>
         <img src={url} alt="待标记的商品原图" draggable={false} onLoad={event => {
           const { naturalWidth, naturalHeight } = event.currentTarget
           const scale = 768 / Math.max(naturalWidth, naturalHeight)
@@ -83,7 +127,12 @@ export function CanvasGuardSurface({ path, strokes, onChange, inline, erase, con
         <CanvasMaskOverlay width={dimensions.width} height={dimensions.height} label="拖动标记保护区域"
           brushDiameter={size / 100} erase={erase} rectangle={boxMode} color={productTool ? '#858585' : '#12b0f1'}
           strokes={strokes} onChange={next => { setRedo(undefined); onChange(next) }} />
-      </div> : <p>正在读取商品原图…</p>}
+      </div> : <p className="canvas-guard-loading">正在读取商品原图…</p>}
+      {productTool && url && strokes.length === 0 && (
+        <span className="canvas-guard-canvas-hint" aria-hidden="true">
+          {boxMode ? '拖出选区即可标记保留区域' : '涂成灰色的商品区域将被保留'}
+        </span>
+      )}
     </div>
     {pointCount >= 8192 && <p role="status">笔迹已达上限，请撤销部分笔迹或清空后重画。</p>}
   </div>

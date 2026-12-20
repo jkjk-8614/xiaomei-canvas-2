@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
-import { getBezierPath, Position, useReactFlow, useStore, type XYPosition } from '@xyflow/react'
+import { flushSync } from 'react-dom'
+import { getBezierPath, Position, useReactFlow, useStore, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
+import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
 import { imageTaskFailureReason } from '../imageTaskFailure'
@@ -9,9 +11,13 @@ import { NodeError, NodeImage } from './CanvasNodeTools'
 import { DetailReferenceFields } from './DetailReferenceFields'
 import { referenceLabel, type ReferenceStudy } from './detailReferences'
 import { layouts, type DetailScreen } from './detailPlanner'
+import { copyEnabled, textPosition, textPositions } from './batchTypography'
 import { formatChatElapsed } from './canvasChatUtils'
 
 export type BatchScreenItem = {
+  textPosition?: string
+  body?: string
+  specs?: string
   detail?: DetailScreen
   focus?: string
   headline: string
@@ -28,6 +34,7 @@ type BatchOverviewProps = {
   nodeId: string
   nodeData: ComponentProps<typeof CanvasNodeImageEditor>['data']
   mode: 'screens' | 'sku'
+  localCopyMode?: string
   studies?: ReferenceStudy[]
   referencePaths?: string[]
   items: BatchScreenItem[]
@@ -46,7 +53,7 @@ type BatchOverviewProps = {
   onGenerateItem: (index: number) => void
   onDuplicateGroup?: () => void
   onSpawnPaint?: (index: number, resultPath?: string) => void
-  onStitchLong?: (paths: string[]) => Promise<void>
+  onStitched?: (path: string, placement?: Rect) => void
   onSwitchToVerticalRatio?: () => void
 }
 
@@ -54,6 +61,7 @@ export function CanvasBatchOverview({
   nodeId,
   nodeData,
   mode,
+  localCopyMode,
   items,
   studies = [],
   referencePaths = [],
@@ -72,7 +80,7 @@ export function CanvasBatchOverview({
   onGenerateItem,
   onDuplicateGroup,
   onSpawnPaint,
-  onStitchLong,
+  onStitched,
   onSwitchToVerticalRatio,
 }: BatchOverviewProps) {
   const flow = useReactFlow()
@@ -80,6 +88,19 @@ export function CanvasBatchOverview({
   const move = useRef<{ pointerId: number; start: XYPosition; next?: XYPosition } | null>(null)
   const [dragOffset, setDragOffset] = useState<XYPosition>()
   const { x, y } = dragOffset ?? offset
+  const updateNodeInternals = useUpdateNodeInternals()
+  useEffect(() => {
+    const refresh = () => updateNodeInternals(nodeId)
+    const observer = new ResizeObserver(refresh)
+    if (panel.current) observer.observe(panel.current)
+    return () => {
+      observer.disconnect()
+      refresh()
+    }
+  }, [nodeId, updateNodeInternals])
+  useEffect(() => {
+    updateNodeInternals(nodeId)
+  }, [nodeId, updateNodeInternals, x, y])
   const nodeHeight = useStore(state => state.nodeLookup.get(nodeId)?.measured.height ?? 0)
   const [wire] = getBezierPath({
     sourceX: -47 - x, sourceY: nodeHeight / 2 - 2 - y, sourcePosition: Position.Right,
@@ -110,6 +131,7 @@ export function CanvasBatchOverview({
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
   const isSku = mode === 'sku'
+  const localText = !!localCopyMode && copyEnabled(localCopyMode)
   const itemUnit = isSku ? '款' : '屏'
 
   const entries = items.map((item, index) => {
@@ -138,7 +160,7 @@ export function CanvasBatchOverview({
     ? `${previewWidth} / ${previewHeight}`
     : '1 / 1'
   const canDownload = doneCount > 0 && !busyAction
-  const canStitch = Boolean(onStitchLong) && !isSku && totalCount >= 2 && unfinished.length === 0 && !locked && !busyAction
+  const canStitch = Boolean(onStitched) && !isSku && totalCount >= 2 && unfinished.length === 0 && !locked && !busyAction
   const stitchHint = totalCount < 2
     ? '至少需要两屏才能拼接长图'
     : unfinished.length ? `第 ${unfinished.join('、')} 屏尚未完成，请先生成或重试` : '可将全部分屏按顺序拼接为长图'
@@ -174,16 +196,29 @@ export function CanvasBatchOverview({
   }
 
   async function handleStitch() {
-    if (!onStitchLong || !canStitch) return
+    if (!onStitched || !canStitch) return
     setBusyAction('stitch')
     setActionError('')
     setActionNotice('')
     try {
-      await onStitchLong(completedPaths)
-      setActionNotice('已生成详情长图并投放到画布右侧')
+      const path = await api.editCanvasImage({ operation: 'stitch_vertical', sources: completedPaths })
+      const dimensions = await api.canvasImageSize(path).catch(() => null)
+      // 完成提示会撑高自动布局的总览，等面板恢复最终布局再量取右上角和高度。
+      flushSync(() => {
+        setBusyAction(null)
+        setActionNotice('已生成详情长图并投放到画布右侧')
+      })
+      const bounds = panel.current?.getBoundingClientRect()
+      if (!bounds?.height || !dimensions || dimensions[0] <= 0 || dimensions[1] <= 0) {
+        onStitched(path)
+        return
+      }
+      const anchor = flow.screenToFlowPosition({ x: bounds.right, y: bounds.top }, { snapToGrid: false })
+      const height = bounds.height / flow.getZoom()
+      onStitched(path, { ...anchor, height, width: height * dimensions[0] / dimensions[1] })
     } catch (error) {
+      setActionNotice('')
       setActionError(error instanceof Error ? error.message : String(error))
-    } finally {
       setBusyAction(null)
     }
   }
@@ -201,6 +236,7 @@ export function CanvasBatchOverview({
         blockSize: panelSize.height,
       } as CSSProperties}
     >
+      <ArchivedConnectionPorts data={{ hasArchivedOutput: true }} />
       <svg className="canvas-batch-overview-wire" aria-hidden="true">
         <path d={wire} />
       </svg>
@@ -321,7 +357,7 @@ export function CanvasBatchOverview({
                         event.stopPropagation()
                         setPreviewPath(resultPath)
                       }}>
-                      <NodeImage path={resultPath} label={`${label}成图`} canDrag={canDragImage} />
+                      <NodeImage path={resultPath} label={`${label}成图`} canDrag={canDragImage} thumbnail />
                     </button>
                   ) : isWorking ? (
                     <div className="canvas-batch-overview-placeholder is-working">
@@ -337,7 +373,7 @@ export function CanvasBatchOverview({
                     <div className="canvas-batch-overview-placeholder">
                       {item.skuImagePath ? (
                         <div className="canvas-batch-overview-sku-ref">
-                          <NodeImage path={item.skuImagePath} label={`${label}产品原图`} />
+                          <NodeImage path={item.skuImagePath} label={`${label}产品原图`} thumbnail />
                           <small>等待生成成图</small>
                         </div>
                       ) : (
@@ -356,7 +392,7 @@ export function CanvasBatchOverview({
                   <input
                     className="canvas-batch-overview-headline"
                     value={item.headline}
-                    disabled={locked || item.detail?.manual}
+                    disabled={locked || (!localText && item.detail?.manual)}
                     aria-label={`${label}名称`}
                     placeholder={isSku ? `SKU ${index + 1} 规格名称` : `第 ${index + 1} 屏标题`}
                     onChange={event => onUpdateItem(index, { headline: event.target.value })}
@@ -398,14 +434,28 @@ export function CanvasBatchOverview({
                       <span>{isSku ? 'SKU 名称 / 卖点标签' : '分屏标题'}</span>
                       <input
                         value={item.headline}
-                        disabled={locked || item.detail?.manual}
+                        disabled={locked || (!localText && item.detail?.manual)}
                         onChange={event => onUpdateItem(index, { headline: event.target.value })}
                       />
                     </label>
-                    {item.detail && <ScreenFields studies={studies} paths={referencePaths} screen={item.detail} locked={locked}
+                    {localText && <>
+                      <label>本地排版位置
+                        <select disabled={locked} value={textPosition(item.detail?.textPosition ?? item.textPosition)}
+                          onChange={event => {
+                            const textPosition = event.target.value
+                            onUpdateItem(index, item.detail ? { detail: { ...item.detail, textPosition } } : { textPosition })
+                          }}>
+                          {textPositions.map(name => <option key={name}>{name}</option>)}
+                        </select>
+                      </label>
+                      {!item.detail && localCopyMode !== '每屏可加短标题' && (localCopyMode === '每屏只标参数'
+                        ? <label>参数<input disabled={locked} value={item.specs ?? ''} onChange={e => onUpdateItem(index, { specs: e.target.value })} /></label>
+                        : <label>副标题与卖点<textarea rows={2} disabled={locked} value={item.body ?? ''} onChange={e => onUpdateItem(index, { body: e.target.value })} /></label>)}
+                    </>}
+                    {item.detail && <ScreenFields studies={studies} paths={referencePaths} screen={item.detail} locked={locked} localText={localText}
                       onChange={detail => onUpdateItem(index, { detail })} />}
                     <label>
-                      <span>{isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
+                      <span>{localCopyMode ? '底图提示词（不含文案）' : isSku ? 'SKU 生图提示词' : '分屏生图提示词'}</span>
                       <textarea
                         className="nowheel"
                         rows={4}
@@ -501,7 +551,8 @@ export function CanvasBatchOverview({
   )
 }
 
-function ScreenFields({ screen, locked, onChange, studies, paths }: {
+function ScreenFields({ screen, locked, onChange, studies, paths, localText }: {
+  localText: boolean
   studies: ReferenceStudy[]
   paths: string[]
   screen: DetailScreen
@@ -509,9 +560,16 @@ function ScreenFields({ screen, locked, onChange, studies, paths }: {
   onChange: (screen: DetailScreen) => void
 }) {
   if (screen.manual) return (
-    <button type="button" disabled={locked} onClick={() => onChange({ ...screen, manual: false })}>
-      放弃手动提示词，恢复自动组合
-    </button>
+    <>
+      {localText && ([['subtitle', '副标题'], ['tags', '短语（顿号分隔）'], ['specs', '参数']] as const).map(([field, label]) => (
+        <label key={field}>{label}
+          <input disabled={locked} value={screen[field] ?? ''} onChange={e => onChange({ ...screen, [field]: e.target.value })} />
+        </label>
+      ))}
+      <button type="button" disabled={locked} onClick={() => onChange({ ...screen, manual: false })}>
+        放弃手动提示词，恢复自动组合
+      </button>
+    </>
   )
   return (
     <>

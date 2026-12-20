@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { isCanvasPreviewProtocolUrl } from '../canvasPreviewLoader'
 import { IconGlobe, IconImageTool } from '../components/NavIcons'
 import { NodeError } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
@@ -95,6 +96,7 @@ export function CanvasImagePanorama({ url, dimensions, tools, onClose }: {
       }
     }
     image.onerror = () => { if (!cancelled) setProblem('无法读取全景图像') }
+    if (isCanvasPreviewProtocolUrl(url)) image.crossOrigin = 'anonymous'
     image.src = url
     return () => { cancelled = true; image.onload = null; image.onerror = null }
   }, [url])

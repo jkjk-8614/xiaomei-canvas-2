@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
+import { pickCanvasPreviewEdge } from '../canvasPreviewLoader'
 import { useWorkbench } from '../store'
 import { areCanvasNodePropsEqual } from './canvasNodeData'
 
@@ -29,7 +30,14 @@ export const CanvasImportedImage = memo(function CanvasImportedImage({ media, cl
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return
       observer.disconnect()
-      void ensureCanvasPreview(path)
+      const rect = entry.boundingClientRect
+      const maxEdge = pickCanvasPreviewEdge({
+        displayWidth: rect.width || 240,
+        displayHeight: rect.height || 240,
+        zoom: 1,
+        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+      })
+      void ensureCanvasPreview(path, 'image', { maxEdge })
     })
     observer.observe(container.current)
     return () => observer.disconnect()

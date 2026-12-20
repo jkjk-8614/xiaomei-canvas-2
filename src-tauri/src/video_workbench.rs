@@ -4,6 +4,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::yanzu::Channel;
+
+pub(crate) mod yanzu;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -318,9 +321,12 @@ pub fn update_job_state(
 pub fn retry_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
     let changed = conn.execute(
         "UPDATE video_workbench_jobs
-         SET status = 'queued', attempts = attempts + 1, remote_id = NULL, result_path = NULL, error = NULL, updated_at = ?2
+         SET status = 'queued', attempts = attempts + 1, remote_id = NULL, result_path = NULL, error = NULL, updated_at = ?2,
+             params_json = CASE WHEN json_type(params_json, '$.yanzuRequestId') = 'text'
+                 THEN json_set(json_remove(params_json, '$.yanzuBase', '$.yanzuKeyId'), '$.yanzuRequestId', ?3)
+                 ELSE params_json END
          WHERE id = ?1 AND status = 'failed'",
-        params![id, crate::db::now()],
+        params![id, crate::db::now(), uuid::Uuid::new_v4().to_string()],
     )?;
     if changed == 0 {
         return Err(AppError::State("只有失败的视频任务可以重试".into()));
@@ -338,6 +344,12 @@ pub fn cancel_job(conn: &Connection, id: &str) -> AppResult<VideoWorkbenchJob> {
 }
 
 pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "UPDATE video_workbench_jobs SET status = 'running', remote_id = 'yanzu:receipt', updated_at = ?1
+         WHERE status = 'queued' AND json_type(params_json, '$.yanzuRequestId') = 'text'
+           AND json_type(params_json, '$.yanzuBase') = 'text'",
+        [crate::db::now()],
+    )?;
     conn.execute(
         "UPDATE video_workbench_jobs SET status = 'failed', error = '应用关闭时视频提交尚未完成，请重试。', updated_at = ?1
          WHERE status = 'queued' OR (status = 'running' AND NULLIF(TRIM(remote_id), '') IS NULL)",
@@ -425,6 +437,10 @@ pub fn submit_remote_video_job(
     output_dir: &Path,
     uploader: Option<&crate::media_storage::MediaUploader>,
 ) -> Result<(Option<String>, Option<String>), SubmitError> {
+    if let Some(channel) = Channel::from_base(base_url) {
+        let id = yanzu::submit(channel, base_url, api_key, job, public_base_url, uploader)?;
+        return Ok((Some(id), None));
+    }
     let base = base_url.trim().trim_end_matches('/');
     let endpoint = if base.ends_with("/v1") {
         format!("{base}/videos/generations")
@@ -523,6 +539,9 @@ pub fn poll_remote_video_job(
     let Some(remote_id) = job.remote_id.as_deref() else {
         return Err("缺少远端任务编号，无法查询状态".into());
     };
+    if Channel::from_base(base_url).is_some() {
+        return yanzu::poll(base_url, api_key, remote_id, output_dir, job);
+    }
     let base = base_url.trim().trim_end_matches('/');
     let endpoint = if base.ends_with("/v1") {
         format!("{base}/videos/generations/{remote_id}")
@@ -579,7 +598,8 @@ fn remote_video_status(parsed: &serde_json::Value) -> String {
 
 fn remote_video_error(parsed: &serde_json::Value) -> String {
     parsed.get("error").or_else(|| parsed.get("data").and_then(|data| data.get("error")))
-        .and_then(|v| v.as_str().or_else(|| v.get("message").and_then(|m| m.as_str())))
+        .and_then(|v| v.as_str().or_else(|| v.get("message").and_then(|m| m.as_str()))
+            .or_else(|| v.get("code").and_then(|c| c.as_str())))
         .unwrap_or("上游视频生成失败")
         .to_string()
 }
@@ -611,12 +631,20 @@ fn download_video_file(
     output_dir: &Path,
     job: &VideoWorkbenchJob,
 ) -> Result<String, String> {
-    std::fs::create_dir_all(output_dir).map_err(|e| format!("创建视频输出目录失败：{e}"))?;
-    let mut resp = client
+    let resp = client
         .get(url)
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("下载成片失败：{e}"))?;
+    save_video_response(resp, output_dir, job)
+}
+
+fn save_video_response(
+    mut resp: reqwest::blocking::Response,
+    output_dir: &Path,
+    job: &VideoWorkbenchJob,
+) -> Result<String, String> {
+    std::fs::create_dir_all(output_dir).map_err(|e| format!("创建视频输出目录失败：{e}"))?;
     let path = output_dir.join(format!("video_{}_{}.mp4", job.id, job.attempts));
     let mut file = std::fs::File::create(&path).map_err(|e| format!("写入成片失败：{e}"))?;
     if let Err(err) = resp.copy_to(&mut file) {

@@ -125,3 +125,20 @@ test('第二批缺失分析即停止，重试可复用完整批次', async () =>
   await planWithReferences(args)
   assert.equal(calls.length, 4)
 })
+
+test('详情切主图复用读图结果，独立策划每张主图并绑定对应参考', async () => {
+  const { args, calls } = fixture()
+  await planWithReferences(args)
+  const main = { ...settings, mainImage: true, ratio: '1:1', copy: '每屏可加短标题' }
+  const { items, studies } = await planWithReferences({ ...args, settings: main })
+  assert.equal(calls.length, 5)
+  assert.match(calls.at(-1).systemPrompt, /独立展示的商品主图/)
+  assert.doesNotMatch(calls.at(-1).systemPrompt, /首尾分别使用|visible=false/)
+  assert.notEqual(items.at(-1).detail.layout, '收束')
+  for (const [i, item] of renderDetails(items, { ...main, studies }).entries()) {
+    assert.equal(item.detail.visible, true)
+    assert.match(item.prompt, /主图，1:1/)
+    assert.doesNotMatch(item.prompt, /详情图|副题「|短语「/)
+    assert.deepEqual(detailPaths(item.detail, products, references), i < 5 ? [...products, references[i]] : products)
+  }
+})

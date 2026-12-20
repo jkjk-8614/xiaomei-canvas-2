@@ -19,7 +19,7 @@ pub(crate) fn remote_page(url: &Url, development_url: Option<&Url>) -> bool {
         && url.password().is_none()
         && !matches!(
             url.domain(),
-            Some("tauri.localhost" | "asset.localhost" | "ipc.localhost")
+            Some("tauri.localhost" | "asset.localhost" | "ipc.localhost" | "xmpreview.localhost")
         )
         && development_url.is_none_or(|development| url.origin() != development.origin())
 }

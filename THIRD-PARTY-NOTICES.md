@@ -31,6 +31,7 @@
 | `uuid` | Apache-2.0 OR MIT | Copyright (c) Ashley Mannix, Dylan DPC, Hunar Roop Kahlon and contributors (https://github.com/uuid-rs/uuid) |
 | `base64` | Apache-2.0 OR MIT | Copyright (c) Alice Maz, Marshall Pierce (https://github.com/marshallpierce/rust-base64) |
 | `image` | Apache-2.0 OR MIT | The image-rs Developers (https://github.com/image-rs/image) |
+| `png` | MIT OR Apache-2.0 | The image-rs Developers (https://github.com/image-rs/image-png) |
 | `libwebp-sys` | MIT | XianYou, Kornel Lesiński and contributors (https://github.com/NoXF/libwebp-sys) |
 | libwebp（由 `libwebp-sys` 随附） | BSD-3-Clause | Copyright (c) 2010, Google Inc. (https://chromium.googlesource.com/webm/libwebp/) |
 | `vtracer` | MIT OR Apache-2.0 | Chris Tsang and contributors (https://github.com/visioncortex/vtracer) |

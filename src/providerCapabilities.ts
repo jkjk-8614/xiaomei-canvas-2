@@ -1,4 +1,5 @@
 import type { CliTransport, DiscoveredModel, Provider, ProviderTransport } from './types'
+import { yanzuChannel } from './yanzu.ts'
 
 export type ProviderChannel = 'cli' | 'api' | 'web'
 
@@ -109,12 +110,12 @@ export function isRunwayProvider(provider: Provider) {
 const VIDEO_MODEL_WORDS = new Set([
   'video', 'i2v', 't2v', 's2v', 'v2v', 'gen3', 'gen4', 'pika', 'luma',
   'vidu', 'sora', 'veo', 'kling', 'hailuo', 'pixverse', 'mochi', 'happyhorse',
-  'inkling', 'runway',
+  'inkling', 'runway', 'happywan',
 ])
 
 const VIDEO_MODEL_SUBSTRINGS = [
   'seedance', 'cogvideo', 'runway', 'gen-3', 'gen-4', 'gen4.', 'wan2.', 'wan-2', 'wan2_',
-  'wanx-video', 'hunyuan-video', 'jimeng-video', 'minimax-video', 'muse-video', 'ray-2',
+  'wanx-video', 'hunyuan-video', 'jimeng-video', 'minimax-video', 'minimax-h3', 'muse-video', 'ray-2',
 ]
 
 const IMAGE_MODEL_WORDS = new Set([
@@ -209,7 +210,9 @@ export function isNonImageModelForProvider(provider: Provider, model: string): b
   return isLikelyNonImageModelName(model)
 }
 
-export function imageModelsForProvider(provider: Provider): string[] {
+const imageModelsCache = new WeakMap<Provider, string[]>()
+
+function computeImageModelsForProvider(provider: Provider): string[] {
   const cleaned = stripPlaceholderModels(provider.models)
     .filter(model => provider.transport !== 'flow' || !FLOW_VIDEO_MODELS.includes(model))
   if (!cleaned.length) return []
@@ -229,22 +232,29 @@ export function imageModelsForProvider(provider: Provider): string[] {
   return cleaned.filter(model => !isNonImageModelForProvider(provider, model))
 }
 
-export function canvasImageOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {
+export function imageModelsForProvider(provider: Provider): string[] {
+  const cached = imageModelsCache.get(provider)
+  if (cached) return cached
+  const computed = computeImageModelsForProvider(provider)
+  imageModelsCache.set(provider, computed)
+  return computed
+}
+
+function computeCanvasImageOptions(providers: Provider[], saved: { providerId?: string; model?: string }) {
   const available = providers.filter(supportsImageTasks).flatMap(provider => {
     const cleaned = stripPlaceholderModels(provider.models)
-    const models = imageModelsForProvider(provider)
-    if (provider.transport === 'dreamina_canvas' && !models.length) return []
+    const baseModels = imageModelsForProvider(provider)
+    if (provider.transport === 'dreamina_canvas' && !baseModels.length) return []
     const savedModel = saved.providerId === provider.id ? saved.model?.trim() : undefined
-    const hasRealModel = models.some(m => m !== PLACEHOLDER_MODEL)
-    if (
+    const hasRealModel = baseModels.some(m => m !== PLACEHOLDER_MODEL)
+    const shouldAppendSaved = (
       cleaned.length === 0
-      && savedModel
+      && Boolean(savedModel)
       && !(hasRealModel && savedModel === PLACEHOLDER_MODEL)
-      && !isNonImageModelForProvider(provider, savedModel)
-      && !models.includes(savedModel)
-    ) {
-      models.push(savedModel)
-    }
+      && !isNonImageModelForProvider(provider, savedModel!)
+      && !baseModels.includes(savedModel!)
+    )
+    const models = shouldAppendSaved ? [...baseModels, savedModel!] : baseModels
     if ((cleaned.length || usesImageTool(provider)) && !models.length) return []
     return [{ ...provider, models }]
   })
@@ -261,6 +271,19 @@ export function canvasImageOptions(providers: Provider[], saved: { providerId?: 
   const pending = providers.find(item => item.transport === 'dreamina_canvas' && !item.models.length)
   const pickerProviders = pending ? [...available, pending] : available
   return { providers: available, pickerProviders, selection: { providerId: provider?.id, model } }
+}
+
+const defaultCanvasImageOptionsCache = new WeakMap<Provider[], ReturnType<typeof computeCanvasImageOptions>>()
+
+export function canvasImageOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {
+  if (!saved.providerId && !saved.model) {
+    const cached = defaultCanvasImageOptionsCache.get(providers)
+    if (cached) return cached
+    const computed = computeCanvasImageOptions(providers, saved)
+    defaultCanvasImageOptionsCache.set(providers, computed)
+    return computed
+  }
+  return computeCanvasImageOptions(providers, saved)
 }
 
 export const FLOW_IMAGE_RATIOS = [
@@ -285,16 +308,29 @@ export function canvasVideoProviders(providers: Provider[]) {
 }
 
 export function supportsImageTasks(provider: Provider) {
+  if (yanzuChannel(provider.baseUrl) === 'personal') return false
   return usesImageTool(provider) || (provider.transport === 'http' && !isRunwayProvider(provider)) || provider.transport === 'dreamina_canvas' || provider.transport === 'flow' || provider.transport === 'doubao_cli'
 }
 
+const canvasImageEditProvidersCache = new WeakMap<Provider[], { default?: Provider[]; withDreamina?: Provider[] }>()
+
 export function canvasImageEditProviders(providers: Provider[], { includeDreamina = false } = {}) {
-  return providers
+  let bucket = canvasImageEditProvidersCache.get(providers)
+  const cached = includeDreamina ? bucket?.withDreamina : bucket?.default
+  if (cached) return cached
+  const computed = providers
     .filter(provider => supportsImageTasks(provider) && (
       provider.transport === 'http' ? provider.hasKey : includeDreamina && provider.transport === 'dreamina_canvas'
     ))
     .map(provider => ({ ...provider, models: imageModelsForProvider(provider) }))
     .filter(provider => provider.models.length > 0)
+  if (!bucket) {
+    bucket = {}
+    canvasImageEditProvidersCache.set(providers, bucket)
+  }
+  if (includeDreamina) bucket.withDreamina = computed
+  else bucket.default = computed
+  return computed
 }
 
 export const PLACEHOLDER_MODEL = '默认模型'
@@ -307,10 +343,11 @@ export function stripPlaceholderModels(models: string[]): string[] {
 }
 
 export function supportsChat(provider: Provider) {
+  if (yanzuChannel(provider.baseUrl) === 'personal') return false
   return provider.transport !== 'dreamina_canvas' && provider.transport !== 'flow' && !isRunwayProvider(provider)
 }
 
-export function canvasChatOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {
+function computeCanvasChatOptions(providers: Provider[], saved: { providerId?: string; model?: string }) {
   const available = providers.filter(supportsChat).flatMap(provider => {
     const cleaned = stripPlaceholderModels(provider.models)
     const kind = (model: string) => provider.modelKinds?.[model]
@@ -338,4 +375,17 @@ export function canvasChatOptions(providers: Provider[], saved: { providerId?: s
   const chosen = provider?.id === saved.providerId ? saved.model?.trim() ?? '' : ''
   const model = models.includes(chosen) ? chosen : models[0] ?? ''
   return { providers: available, selection: { providerId: provider?.id, model } }
+}
+
+const defaultCanvasChatOptionsCache = new WeakMap<Provider[], ReturnType<typeof computeCanvasChatOptions>>()
+
+export function canvasChatOptions(providers: Provider[], saved: { providerId?: string; model?: string } = {}) {
+  if (!saved.providerId && !saved.model) {
+    const cached = defaultCanvasChatOptionsCache.get(providers)
+    if (cached) return cached
+    const computed = computeCanvasChatOptions(providers, saved)
+    defaultCanvasChatOptionsCache.set(providers, computed)
+    return computed
+  }
+  return computeCanvasChatOptions(providers, saved)
 }

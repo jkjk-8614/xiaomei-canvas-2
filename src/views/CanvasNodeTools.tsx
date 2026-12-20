@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import { api, type CanvasRegion } from '../api'
+import { CANVAS_PREVIEW_THUMB_EDGE } from '../canvasPreviewLoader'
 import { IconCheck, IconCube, IconImage, IconImageTool, IconPalette } from '../components/NavIcons'
 import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { useWorkbench } from '../store'
@@ -8,6 +9,7 @@ import type { PromptTemplate, Provider } from '../types'
 import { canvasFileKind, fileName, portType } from './canvasNodePorts'
 import { DEFAULT_CAMERA, useNodeAction, type Camera, type Table } from './canvasNodeData'
 import { CanvasMagneticAddButton } from './CanvasMagneticAddButton'
+import { CanvasZoomImage } from './CanvasZoomImage'
 import { asPickerPromptTemplates } from './promptLibraryData'
 import { sortPromptTemplates, usePromptLibraryPrefs } from './promptLibraryPrefs'
 
@@ -141,21 +143,44 @@ export function NumberField({ label, value, min, max, onChange, step = 1 }: {
     onBlur={() => setDraft(undefined)} /></label>
 }
 
-export const NodeImage = memo(function NodeImage({ path, label, canDrag, onLoad, style, decoding = 'async' }: {
+export const NodeImage = memo(function NodeImage({ path, label, canDrag, onLoad, style, decoding = 'async', thumbnail = false }: {
   path?: string; label: string; canDrag?: boolean; onLoad?: (width: number, height: number) => void
-  style?: CSSProperties; decoding?: 'sync' | 'async' | 'auto'
+  style?: CSSProperties; decoding?: 'sync' | 'async' | 'auto'; thumbnail?: boolean
 }) {
   const preview = useWorkbench(state => path ? state.canvasPreviewCache[path] : undefined)
   const fallback = useWorkbench(state => path ? state.imageCache[path] : undefined)
   const ensure = useWorkbench(state => state.ensureCanvasPreview)
+  const placeholder = useRef<HTMLSpanElement>(null)
   const url = preview?.url ?? fallback
-  useEffect(() => { if (path) void ensure(path) }, [path, ensure])
-  return url ? <img className="canvas-tool-image" src={url} alt={label} draggable={false} decoding={decoding} style={style}
-    onLoad={onLoad ? event => onLoad(
+  useEffect(() => {
+    if (!path) return
+    if (!thumbnail) {
+      void ensure(path)
+      return
+    }
+    if (preview) return
+    const tile = placeholder.current?.parentElement
+    const load = () => void ensure(path, 'image', { maxEdge: CANVAS_PREVIEW_THUMB_EDGE, priority: 'high' })
+    if (!tile) return load()
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      load()
+    }, { rootMargin: '220px' })
+    observer.observe(tile)
+    return () => observer.disconnect()
+  }, [path, ensure, thumbnail, preview])
+  if (!path) return null
+  if (!url) return <span ref={placeholder} title={path}>{fileName(path)}</span>
+  const props = {
+    className: 'canvas-tool-image', src: url, alt: label, draggable: false, decoding, style,
+    'data-original-image': path, 'data-canvas-image': canDrag ? path : undefined,
+    onLoad: onLoad ? (event: React.SyntheticEvent<HTMLImageElement>) => onLoad(
       preview?.width ?? event.currentTarget.naturalWidth,
       preview?.height ?? event.currentTarget.naturalHeight,
-    ) : undefined}
-    data-original-image={path} data-canvas-image={canDrag ? path : undefined} /> : path ? <span title={path}>{fileName(path)}</span> : null
+    ) : undefined,
+  }
+  return thumbnail ? <CanvasZoomImage key={path} path={path} preview={preview} {...props} /> : <img {...props} />
 })
 
 export function NodeMedia({ path, inline = false, play = false, videoSize }: {

@@ -22,6 +22,7 @@ use crate::secrets;
 use crate::skills::{self, Skill, SkillInput, SkillUpdate};
 use crate::tasks::{self, Task, TaskInput, TaskStatus};
 use crate::video_workbench::{self, CreateVideoJobInput, SubmitError, VideoWorkbenchJob};
+use crate::yanzu::Channel as YanzuChannel;
 
 pub struct SharedState {
     pub dreamina_approvals: crate::dreamina_approval::Approvals,
@@ -199,11 +200,8 @@ fn spawn_image_worker(
             match next {
                 Ok(Some(task)) => {
                     let provider = providers::get(&guard, &task.provider_id);
-                    let key = if provider.as_ref().is_ok_and(|p| p.transport == Transport::Http) {
-                        providers::read_active_key(&guard, &task.provider_id).ok().flatten()
-                    } else {
-                        None
-                    };
+                    let key = provider.as_ref().ok().filter(|p| p.transport == Transport::Http)
+                        .and_then(Provider::active_key);
                     Some((task, provider, key))
                 }
                 Ok(None) => {
@@ -224,24 +222,24 @@ fn spawn_image_worker(
 
         let out_dir = state.current_output_dir();
         let web_site = provider.as_ref().ok().and_then(|p| crate::web_provider::Site::for_transport(p.transport));
-        let outcome = match (provider, web_site) {
+        let outcome = crate::canvas_fonts::generate(&task, &out_dir, |task, out_dir| match (provider, web_site) {
             (Err(err), _) => Err(err.to_string()),
             (Ok(_), Some(site)) => site.execute(
-                &app, &task, &out_dir,
+                &app, task, out_dir,
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
             (Ok(provider), None) if matches!(provider.transport, Transport::Codex | Transport::Antigravity) =>
-                local_cli::agent_image::generate(provider.transport, &task, &out_dir,
+                local_cli::agent_image::generate(provider.transport, task, out_dir,
                     || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                         .map_or(true, |current| current.status != TaskStatus::Running)),
             (Ok(provider), None) if provider.transport == Transport::DoubaoCli => local_cli::doubao::generate(
-                &task, &out_dir,
+                task, out_dir,
                 || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
                     .map_or(true, |current| current.status != TaskStatus::Running),
             ),
             (Ok(provider), None) if provider.transport == Transport::DreaminaCanvas => local_cli::dreamina_canvas::generate(
-                &task, &out_dir,
+                task, out_dir,
                 |credits, resolution, team| state.0.dreamina_approvals.request(
                     &task.id, credits, resolution, team,
                     || lock(&state).and_then(|conn| tasks::get(&conn, &task.id))
@@ -256,18 +254,18 @@ fn spawn_image_worker(
             ),
             (Ok(provider), None) if provider.transport == Transport::Http => match key {
                 Some(key) if task.params.get("canvasExpansion").is_some() => {
-                    crate::canvas_nodes::run_expansion_task(&provider.base_url, &key, &task, &out_dir)
+                    crate::canvas_nodes::run_expansion_task(&provider.base_url, &key, task, out_dir)
                         .map_err(|error| error.to_string())
                 }
                 Some(key) if task.params.get("canvasSmartEdit").is_some() => {
-                    crate::canvas_nodes::run_smart_edit_task(&provider.base_url, &key, &task, &out_dir)
+                    crate::canvas_nodes::run_smart_edit_task(&provider.base_url, &key, task, out_dir)
                         .map_err(|error| error.to_string())
                 }
-                Some(key) => image_client::execute(&provider.base_url, &key, &task, &out_dir),
+                Some(key) => image_client::execute(&provider.base_url, &key, task, out_dir),
                 None => Err("未配置该平台的密钥".into()),
             },
             (Ok(_), None) => Err("此平台不支持生图".into()),
-        };
+        });
 
         let Ok(guard) = state.0.db.lock() else {
             return;
@@ -323,12 +321,7 @@ pub fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     for provider in &mut rows {
         if provider.transport == Transport::Http {
             provider.keys = providers::ensure_keys(&conn, &provider.id)?;
-            let has_key = provider
-                .keys
-                .iter()
-                .find(|key| key.active)
-                .is_some_and(|key| secrets::read_key_for(&provider.id, &key.id).is_ok());
-            provider.has_key = has_key;
+            provider.has_key = provider.active_key().is_some();
         }
     }
     Ok(rows)
@@ -339,12 +332,7 @@ fn provider_with_keys(conn: &Connection, id: &str) -> AppResult<Provider> {
     let mut provider = providers::get(conn, id)?;
     if provider.transport == Transport::Http {
         provider.keys = providers::ensure_keys(conn, id)?;
-        let has_key = provider
-            .keys
-            .iter()
-            .find(|key| key.active)
-            .is_some_and(|key| secrets::read_key_for(id, &key.id).is_ok());
-        provider.has_key = has_key;
+        provider.has_key = provider.active_key().is_some();
     }
     Ok(provider)
 }
@@ -581,16 +569,13 @@ pub async fn discover_provider_models(
                 })
                 .collect::<Vec<_>>());
         }
-        let (base_url, key) = {
-            let conn = lock(&state)?;
-            let key = providers::read_active_key(&conn, &id)?
-                .ok_or_else(|| AppError::Invalid("请先保存该平台的 API Key。".into()))?;
-            (provider.base_url, key)
-        };
+        let key = provider.active_key()
+            .ok_or_else(|| AppError::Invalid("请先保存该平台的 API Key。".into()))?;
+        let base_url = provider.base_url;
         let models = image_client::fetch_models(&base_url, &key).map_err(AppError::Invalid)?;
         let conn = lock(&state)?;
-        if providers::get(&conn, &id)?.base_url != base_url
-            || !providers::read_active_key(&conn, &id).is_ok_and(|current| current.as_deref() == Some(key.as_str()))
+        let current = providers::get(&conn, &id)?;
+        if current.base_url != base_url || current.active_key().as_deref() != Some(key.as_str())
         {
             return Err(AppError::State("平台配置已改变，请重新拉取模型。".into()));
         }
@@ -720,13 +705,20 @@ pub async fn read_image_data_url(path: String) -> AppResult<String> {
 #[tauri::command]
 pub async fn read_canvas_image_preview(
     state: State<'_, AppState>,
+    registry: State<'_, Arc<assets::PreviewRegistry>>,
     path: String,
     max_edge: Option<u32>,
 ) -> AppResult<assets::AssetPreview> {
     let cache_dir = state.0.data_dir.join("preview-cache");
+    let registry = registry.inner().clone();
     let max_edge = max_edge.unwrap_or(1200);
     tauri::async_runtime::spawn_blocking(move || {
-        assets::canvas_preview(std::path::Path::new(&path), &cache_dir, max_edge)
+        assets::canvas_preview_for_protocol(
+            std::path::Path::new(&path),
+            &cache_dir,
+            max_edge,
+            &registry,
+        )
     })
     .await
     .map_err(|err| AppError::State(err.to_string()))?
@@ -1152,17 +1144,13 @@ pub async fn run_canvas_chat_stream(
             }
         };
         let key = if provider.transport == Transport::Http {
-            match providers::read_active_key(&conn, &input.provider_id) {
-                Ok(Some(k)) => Some(k),
-                Ok(None) => {
+            match provider.active_key() {
+                Some(k) => Some(k),
+                None => {
                     state.release_chat_cancel(&cancel_key);
                     return Err(AppError::Invalid(
                         "未配置该平台的密钥，请先在 API 设置中保存".into(),
                     ));
-                }
-                Err(err) => {
-                    state.release_chat_cancel(&cancel_key);
-                    return Err(err);
                 }
             }
         } else {
@@ -1272,7 +1260,7 @@ pub(crate) fn request_chat(
         let provider = providers::get(&conn, &input.provider_id)?;
         let key = if provider.transport == Transport::Http {
             Some(
-                providers::read_active_key(&conn, &input.provider_id)?
+                provider.active_key()
                     .ok_or_else(|| AppError::Invalid("未配置该平台的密钥，请先在 API 设置中保存".into()))?,
             )
         } else {
@@ -2341,12 +2329,7 @@ async fn run_chat_turn(
                 Err(err) => Err(err.to_string()),
             }
         } else {
-            let key = state
-                .0
-                .db
-                .lock()
-                .ok()
-                .and_then(|conn| providers::read_active_key(&conn, &provider.id).ok().flatten());
+            let key = provider.active_key();
             match key {
                 Some(key) => match chat_stream::build_messages(&session.system_prompt, &history) {
                     Ok(messages) => {
@@ -2543,18 +2526,30 @@ fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Op
         let conn = lock(state)?;
         let provider = providers::get(&conn, &job.provider_id)?;
         validate_video_model(&provider, &job.model)?;
-        let key = providers::read_active_key(&conn, &provider.id)?
+        let key = provider.active_key()
             .ok_or_else(|| AppError::Invalid("请先在 API 设置为所选视频平台配置密钥".into()))?;
+        if YanzuChannel::from_base(&provider.base_url).is_some() {
+            video_workbench::yanzu::bind_key(&conn, &provider, job)?;
+        }
         let default_dir = state.current_output_dir();
         let prefs = read_app_preferences(&conn, &default_dir)?;
         let output_dir = video_output_dir(&prefs, &default_dir);
         Ok((provider.base_url, key, prefs.video_asset_public_base_url, prefs.video_reference_source, output_dir))
     })().map_err(|error| error.to_string())?;
     let (base_url, key, public_base_url, source, output_dir) = config;
-    let uploader = if job.image_paths.is_empty() {
+    let channel = YanzuChannel::from_base(&base_url);
+    let uploader = if job.image_paths.is_empty() || channel == Some(YanzuChannel::Personal) {
         None
     } else {
-        crate::media_storage::video_uploader(state, source, false, &public_base_url).map_err(|error| error.to_string())?
+        let mut source = source;
+        let mut requested = false;
+        if channel == Some(YanzuChannel::Standard) {
+            if let Some(value) = job.params.get("referenceSource") {
+                source = serde_json::from_value(value.clone()).map_err(|_| "视频参考素材来源无效".to_owned())?;
+            }
+            requested = job.params["uploadToMediaStorage"].as_bool().unwrap_or(false);
+        }
+        crate::media_storage::video_uploader(state, source, requested, &public_base_url).map_err(|error| error.to_string())?
     };
     video_workbench::submit_remote_video_job(
         &base_url, &key, job, &public_base_url, &output_dir, uploader.as_ref(),
@@ -2623,13 +2618,19 @@ fn record_video_outcome(
 #[tauri::command]
 pub async fn submit_video_workbench_job(
     state: State<'_, AppState>,
-    input: CreateVideoJobInput,
+    mut input: CreateVideoJobInput,
 ) -> AppResult<VideoWorkbenchJob> {
     let job = {
         let conn = lock(&state)?;
         let provider = providers::get(&conn, &input.provider_id)?;
         validate_video_model(&provider, input.model.trim())?;
-        video_workbench::create_job(&conn, &new_id(), input)?
+        let id = new_id();
+        if YanzuChannel::from_base(&provider.base_url).is_some() {
+            if !input.params.is_object() { input.params = serde_json::json!({}); }
+            input.params["yanzuRequestId"] = id.clone().into();
+            input.params["autoRetry"] = false.into();
+        }
+        video_workbench::create_job(&conn, &id, input)?
     };
     run_video_submission(&state, job).await
 }
@@ -2662,8 +2663,14 @@ pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) ->
             return Ok(job);
         }
         let provider = providers::get(&conn, &job.provider_id)?;
-        let key = providers::read_active_key(&conn, &provider.id)?
-            .ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?;
+        if YanzuChannel::from_base(&provider.base_url).is_some() && crate::db::now() - job.updated_at < 10 {
+            return Ok(job);
+        }
+        let key = if job.params["yanzuRequestId"].is_string() {
+            video_workbench::yanzu::poll_key(&provider, &job)?
+        } else {
+            provider.active_key().ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?
+        };
         let default_dir = state.current_output_dir();
         let prefs = read_app_preferences(&conn, &default_dir)?;
         (job, provider.base_url, key, video_output_dir(&prefs, &default_dir))
@@ -2678,16 +2685,23 @@ pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) ->
 
     let job_for_request = job.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(channel) = YanzuChannel::from_base(&base_url)
+            && job_for_request.remote_id.as_deref() == Some("yanzu:receipt")
+        {
+            let id = video_workbench::yanzu::receipt(channel, &base_url, &api_key, &job_for_request)?;
+            return Ok((("running".to_owned(), None, None), id));
+        }
         video_workbench::poll_remote_video_job(&base_url, &api_key, &job_for_request, &output_dir)
+            .map(|outcome| (outcome, None))
     }).await.unwrap_or_else(|error| Err(error.to_string()));
 
-    let (status, result_path, error) = match outcome {
+    let ((status, result_path, error), remote_id) = match outcome {
         Ok(outcome) => outcome,
         // Re-query the same job after a network or download error.
-        Err(error) => ("running".into(), None, Some(error)),
+        Err(error) => (("running".into(), None, Some(error)), None),
     };
     let (updated, should_submit) = record_video_outcome(
-        &state, &job, &status, None, result_path.as_deref(), error.as_deref(), status == "failed",
+        &state, &job, &status, remote_id.as_deref(), result_path.as_deref(), error.as_deref(), status == "failed",
     )?;
     if should_submit {
         return run_video_submission(&state, updated).await;

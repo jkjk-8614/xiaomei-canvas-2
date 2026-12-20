@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from '../src/views/canvasImageResolution.ts'
+import { canvasDetailEdge, canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from '../src/views/canvasImageResolution.ts'
 
 test('overview thumbnails preserve proportions and never upscale small or invalid previews', () => {
   assert.deepEqual(canvasThumbnailSize({ width: 1200, height: 600 }), { width: 320, height: 160 })
@@ -15,6 +15,16 @@ test('a long image switches to its original when zooming into a narrow section',
   assert.equal(isDownscaledPreview({ width: 800, height: 16000 }, thumbnail), true)
   const limit = previewZoomLimit(thumbnail, { width: 144, height: 2880 }, 1, 'contain')
   assert.ok(0.25 < limit && 2 > limit)
+})
+
+test('a tall detail page requests enough pixels for the entire fitted image at the display density', () => {
+  const preview = { width: 48, height: 1200 }
+  const box = { width: 112, height: 2447 }
+  const limit = previewZoomLimit(preview, box, 1, 'contain')
+  assert.equal(canvasDetailEdge(preview, 1, limit), 4096)
+  assert.equal(canvasDetailEdge(preview, 2, limit), 8192)
+  assert.equal(canvasDetailEdge(preview, 2, previewZoomLimit(preview, box, 2, 'contain')), 16384)
+  assert.equal(canvasDetailEdge(preview, 4, previewZoomLimit(preview, box, 4, 'contain')), 32768)
 })
 
 test('a small image, full-size fallback or unknown original needs no extra read', () => {

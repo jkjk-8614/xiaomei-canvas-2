@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Handle, Position, useUpdateNodeInternals, type XYPosition } from '@xyflow/react'
+import { Handle, Position, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
 import { api, type CanvasFusionAdjustment, type CanvasFusionBlend, type CanvasFusionOverlap, type CanvasMaskStroke, type CanvasRegion,
   type CanvasTimelineAudioSettings } from '../api'
-import { IconArrowRight, IconCheck, IconImageTool, IconPlus, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
+import { IconArrowRight, IconCheck, IconImage, IconImageTool, IconPlus, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
-import type { Provider, Task, TaskInput, TaskParams } from '../types'
+import type { LocalFont, Provider, Task, TaskInput, TaskParams } from '../types'
 import { canvasFileKind, canvasImageSlots, canvasPorts, fileName } from './canvasNodePorts'
 import { CameraTool, CanvasTable, ImageSlots, ModelFields, NodeChoices, NodeDialog, NodeError, NodeImage, NodeMedia, NodePorts, NumberField, RegionPicker,
   type ConnectedInputs, type ModelConfig, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
@@ -20,6 +20,8 @@ import { CanvasBatchLoop } from './CanvasBatchLoop'
 import { detailPaths, planWithReferences, summarizeReferencePlan, type ReferenceStudy, type StudyCache } from './detailReferences'
 import { categories, parseDetailPlan, planningBrief, renderDetails, type DetailSettings } from './detailPlanner'
 import { CanvasBatchOverview, type BatchScreenItem } from './CanvasBatchOverview'
+import { BatchFontPicker } from './BatchFontPicker'
+import { backgroundRule, localPlanFields, localText, simpleLocalPlanRule } from './batchTypography'
 import './CanvasBatchNode.css'
 import { CanvasCloneSlots, type CloneExcluded, type CloneProductRoles } from './CanvasCloneSlots'
 import { CanvasCloneCopy, type CloneCopyByTemplate } from './CanvasCloneCopy'
@@ -31,10 +33,10 @@ import { getModeTotalDuration, getOrderedOutputImages, normalizeStoryboardState,
 import { CanvasVideoNode } from './CanvasVideoNode'
 import { formatChatElapsed } from './canvasChatUtils'
 import { canvasNodeMinimumSize } from './canvasGraph'
-import { planBatchLoop, type BatchLoopJob, type BatchLoopSettings, type BatchLoopTask, type RunBatchLoop,
-  type SubmitBatchLoopTask } from './batchLoopPlan'
+import { planBatchLoop, type BatchLoopJob, type BatchLoopSettings, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
 
 type Screen = BatchScreenItem
+type ArtworkJob = BatchLoopJob & Pick<TaskParams, 'localTypography'>
 type ExpertResult = { id?: string; name: string; text: string; inputText?: string; model?: string }
 type ExpertRun = { id: string; completedAt: string; results: ExpertResult[] }
 type RetouchPreset = { name: string; material: string; request: string; preserve: string }
@@ -43,6 +45,7 @@ export type RenderResultPrompt = { base: string; request: string }
 export type RetouchSubmission = { lastTaskId: string } | { retouchSubmissionError: string }
 export type RetouchResultState = { status: Task['status'] | 'submitting'; paths: string[]; error?: string }
 export type BatchPaintDraft = {
+  localTypography?: TaskParams['localTypography']
   title: string
   prompt: string
   referencePaths: string[]
@@ -155,6 +158,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   referencePaths?: string[]
   downstreamMode?: 'text_only' | 'text_and_image'
   screens?: Screen[]
+  otherPlan?: { screens: Screen[]; studies: ReferenceStudy[]; open?: boolean }
   skuItems?: Screen[]
   skuExcludedPaths?: string[]
   giftNote?: string
@@ -176,7 +180,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   hasLoopTarget?: boolean
   onDuplicateGroup?: (id: string) => void
   onSpawnBatchPaint?: (id: string, payload: BatchPaintDraft) => void
-  onBatchStitched?: (id: string, resultPath: string, label?: string) => void
+  onBatchStitched?: (id: string, resultPath: string, label?: string, placement?: Rect) => void
   onEnsureLoopPaint?: (id: string) => void
   productName?: string
   screenCount?: number
@@ -187,6 +191,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   visual?: string
   textLanguage?: string
   typography?: string
+  localFont?: LocalFont
   copyMode?: string
   styling?: string
   modelStyle?: string
@@ -400,14 +405,14 @@ function retouchSourcePaths(data: AdvancedData) {
   return data.retouchInputs ?? (connected?.length ? connected : data.slotPaths?.image ?? [])
 }
 
-function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; patch: NodePatch }) {
+function ImageOperation({ id, data, patch, guardFull = false }: { id: string; data: AdvancedData; patch: NodePatch; guardFull?: boolean }) {
   const configuredProviders = useWorkbench(state => state.providers)
   const retouch = data.kind === 'product_retouch'
   const imageOptions = canvasImageOptions(
     retouch ? canvasImageEditProviders(configuredProviders, { includeDreamina: true }) : configuredProviders,
     data.imageModel,
   )
-  const tasks = useWorkbench(state => state.tasks)
+  const tasksById = useWorkbench(state => state.tasksById)
   const refresh = useWorkbench(state => state.refreshTasks)
   const action = useNodeAction()
   const cloneDetailsId = useId()
@@ -420,13 +425,15 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
     run.disposed = true
     void (run.stop ??= run.prepared.then(api.cancelCanvasFusion)).catch(() => {})
   }, [])
-  const [guardFull, setGuardFull] = useState(false)
   const [guardTool, setGuardTool] = useState<'涂抹商品' | '橡皮擦' | '框选商品'>('涂抹商品')
   const [guardExpanded, setGuardExpanded] = useState(false)
   const guardDialog = useRef<HTMLDialogElement>(null)
   const guardControls = useCanvasMaskControls(4)
   const [guardImageSize, setGuardImageSize] = useState<{ path: string; width: number; height: number }>()
-  const [guardAngleOpen, setGuardAngleOpen] = useState(false)
+  const guardAngleId = useId()
+  const guardFitId = useId()
+  const guardMarksId = useId()
+  const guardSizeToggleId = useId()
   const [customRetouch, setCustomRetouch] = useState(false)
   const [retouchIndex, setRetouchIndex] = useState(0)
   const paths = (slot: string) => data.connected[slot]?.length ? data.connected[slot] : data.slotPaths?.[slot] ?? []
@@ -491,7 +498,7 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
   const mask = useMemo(() => guardStrokes ?? (validRegion
     ? [{ erase: false, size: 0, points: [], region }] : []), [guardStrokes, region, validRegion])
   const currentIds = data.activeTaskIds?.length ? data.activeTaskIds : data.lastTaskId ? [data.lastTaskId] : []
-  const currentTasks = currentIds.flatMap(id => tasks.find(item => item.id === id) ?? [])
+  const currentTasks = currentIds.flatMap(id => tasksById[id] ?? [])
   const waiting = (data.retouchRun ?? currentTasks).filter(task => task.status === 'queued' || task.status === 'running' || task.status === 'submitting').length
   const cloneRun = data.cloneRun
   const pending = cloneRun?.pending ?? waiting > 0
@@ -796,107 +803,177 @@ function ImageOperation({ id, data, patch }: { id: string; data: AdvancedData; p
 
   if (guard) {
     const includeSize = data.guardIncludeSize ?? !!data.physicalSize
+    const guardMode = data.guardMode ?? '光影融合'
     const updateMask = (strokes: CanvasMaskStroke[]) => patch({
       guardMask: { source: main, strokes }, region: null, resultPath: null, resultSource: null,
     })
     const sourceSize = guardImageSize?.path === main ? guardImageSize : undefined
-    const guardWorkspace = (expanded = false) => <>
-          <strong>1. 选择商品原图</strong>
-          <div className="canvas-guard-source">
-            {main ? <div className="canvas-tool-row">
-              <NodeImage path={main} label="商品原图" onLoad={(width, height) => setGuardImageSize({ path: main, width, height })} />
-              <span title={main}><strong>{fileName(main)}</strong>
-                {sourceSize && <small>{sourceSize.width} × {sourceSize.height} · 原图</small>}
-              </span>
-            </div> : <div>
-              <select aria-label="选择商品原图" value="" onChange={event => {
-                if (event.target.value) patch({ slotPaths: { ...data.slotPaths, image: [event.target.value] } })
-              }}>
-                <option value="">请先连接产品图片</option>
-                {data.canvasImages?.map(({ path, label }) => <option key={path} value={path}>{label}</option>)}
-              </select>
-              <small className="muted">请先选择商品原图</small>
-            </div>}
-            {!expanded && !data.connected.image?.length && <button type="button" aria-label={main ? '更换商品原图' : '添加商品原图'}
-              title={main ? '更换商品原图' : '添加商品原图'} onClick={() => pickSingleImageSlot('image')}>＋</button>}
-          </div>
-          <div className="canvas-tool-row canvas-section-heading">
-            <strong>2. 标记保留区域</strong>
-            {expanded ? <button type="button" autoFocus onClick={() => guardDialog.current?.close()}>收起编辑</button>
-              : <button type="button" aria-haspopup="dialog" disabled={!main} onClick={() => {
-                guardDialog.current?.showModal()
-                setGuardExpanded(true)
-              }}>放大编辑</button>}
-          </div>
-          <div className="canvas-guard-editor">
-            <NodeChoices label="标记方式" values={['涂抹商品', '橡皮擦', '框选商品']}
-              value={guardTool} onChange={setGuardTool} />
-            {main ? <CanvasGuardSurface key={main} path={main} strokes={mask} onChange={updateMask} controls={guardControls}
-              inline={!expanded} erase={guardTool === '橡皮擦'} productTool={guardTool} /> : <>
-              <div className="canvas-tool-row canvas-guard-empty-actions">
-                <label>画笔大小<input type="range" min={1} max={20} value={guardControls.size} disabled /></label>
-                <button type="button" disabled>撤销</button><button type="button" disabled>重做</button>
-                <button type="button" className="canvas-guard-clear" disabled>清空保护区</button>
-              </div>
-              <small className="canvas-guard-edit-note">涂成灰色的商品区域将被标记为保留区，背景留空。</small>
-              <div className="canvas-guard-empty">将商品图片连接到此节点，随后在图上标出需要保护的区域</div>
-            </>}
-          </div>
-    </>
+    const guardModeDesc = guardMode === '仅换背景'
+      ? '锁定原图轮廓与光照，仅替换场景背景'
+      : guardMode === '换拍摄角度'
+        ? '按指定角度重绘商品视角，保留外观细节'
+        : '自动融合场景受光、色温与阴影'
+    const guardStatusText = action.busy
+      ? '正在生成保护参考图…'
+      : !main || result.length
+        ? '最终成图在下游「绘画」节点生成'
+        : missing
+          ? '请在左侧涂抹或框选要保留的区域'
+          : '保护区已标记 · 下游「绘画」节点生成成图'
+    const guardError = action.error || currentTasks.find(task => task.status === 'failed')?.error || undefined
     return <>
-      <div className="canvas-tool-row canvas-section-heading">
-        <strong>商品保护设置</strong>
-        <NodeChoices label="保护设置范围" values={['简单设置', '全部设置']} value={guardFull ? '全部设置' : '简单设置'}
-          onChange={value => setGuardFull(value === '全部设置')} />
-      </div>
       <div className="canvas-operation-split canvas-guard-layout" inert={action.busy}>
-        <div className="canvas-node-tools canvas-guard-workspace">{guardWorkspace()}</div>
+        <div className="canvas-guard-workspace">
+          {main ? <>
+            <div className="canvas-guard-source-bar">
+              <div className="canvas-guard-source-meta">
+                <NodeImage path={main} label="商品原图" onLoad={(width, height) => setGuardImageSize({ path: main, width, height })} />
+                <div className="canvas-guard-source-text">
+                  <strong title={main}>{fileName(main)}</strong>
+                  {sourceSize && <small>{sourceSize.width} × {sourceSize.height}</small>}
+                </div>
+              </div>
+              <div className="canvas-guard-source-actions">
+                {!data.connected.image?.length && (
+                  <button type="button" className="canvas-guard-ghost-btn" onClick={() => pickSingleImageSlot('image')}>
+                    <IconImageTool tool="replace" size={12} />更换
+                  </button>
+                )}
+                <button type="button" className="canvas-guard-icon-btn" aria-label="放大编辑" title="放大编辑"
+                  aria-haspopup="dialog" onClick={() => {
+                    guardDialog.current?.showModal()
+                    setGuardExpanded(true)
+                  }}>
+                  <IconImageTool tool="expand" size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="canvas-guard-editor">
+              <CanvasGuardSurface key={main} path={main} strokes={mask} onChange={updateMask} controls={guardControls}
+                inline erase={guardTool === '橡皮擦'} productTool={guardTool} onToolChange={setGuardTool} />
+            </div>
+          </> : (
+            <div className="canvas-guard-dropzone">
+              <span className="canvas-guard-drop-icon" aria-hidden="true"><IconImage size={20} /></span>
+              <strong>添加商品原图</strong>
+              <small>连接左侧图片节点，或直接选择商品图</small>
+              <div className="canvas-guard-drop-actions">
+                <button type="button" className="canvas-guard-pick-btn" onClick={() => pickSingleImageSlot('image')}>
+                  <IconPlus size={13} />选择图片
+                </button>
+                {!!data.canvasImages?.length && (
+                  <select className="canvas-guard-pick-select" aria-label="从画布选择商品原图" value="" onChange={event => {
+                    if (event.target.value) patch({ slotPaths: { ...data.slotPaths, image: [event.target.value] } })
+                  }}>
+                    <option value="">从画布选择…</option>
+                    {data.canvasImages.map(({ path, label }) => <option key={path} value={path}>{label}</option>)}
+                  </select>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
         {guardFull ? <CanvasGuardSettings settings={data.guardSettings} mode={data.guardMode} keepMarks={data.keepMarks}
           angle={data.guardAngle} includeSize={includeSize} physicalSize={data.physicalSize} patch={patch} pickImages={data.pickCanvasImages} />
-          : <div className="canvas-node-tools canvas-guard-options">
-          <strong>3. 选择出图方式</strong>
-          <NodeChoices label="出图方式" values={GUARD_MODES} value={data.guardMode ?? '光影融合'} onChange={guardMode => patch({ guardMode })} />
-          <p className="muted">{data.guardMode === '仅换背景' ? '保留标记区原图，保持原机位和商品原有光照。'
-            : data.guardMode === '换拍摄角度' ? '按目标角度重建商品视图，尽量保留商品细节。'
-              : 'AI 自由决定拍摄角度与构图，融合商品与场景的受光、色温和阴影。颜色和细节可能变化。'}</p>
-          {data.guardMode === '仅换背景' && (
-            <label className="canvas-guard-checkbox">
-              <span><strong>适配出图画幅</strong><small>产品等比缩放居中，画幅跟随下游设置</small></span>
-              <input type="checkbox" checked={data.guardSettings?.fitCanvasRatio ?? false}
-                onChange={event => patch({ guardSettings: { ...data.guardSettings, fitCanvasRatio: event.target.checked } })} />
-            </label>
-          )}
-          {data.guardMode !== '仅换背景' && <div className="canvas-guard-angle">
-            <span>拍摄角度<strong>{data.guardAngle || '自由发挥（未指定角度）'}</strong></span>
-            <button type="button" disabled={!main} aria-expanded={guardAngleOpen}
-              onClick={() => setGuardAngleOpen(value => !value)}>设置拍摄角度</button>
+          : <div className="canvas-guard-options">
+            <div className="canvas-guard-group">
+              <span className="canvas-guard-label">出图方式</span>
+              <NodeChoices label="出图方式" values={GUARD_MODES} value={guardMode} onChange={nextMode => patch({ guardMode: nextMode })} />
+              <p className="canvas-guard-mode-desc">{guardModeDesc}</p>
+            </div>
+            {guardMode === '仅换背景' ? (
+              <label className="canvas-guard-switch-row" htmlFor={guardFitId}>
+                <span>
+                  <strong>适配出图画幅</strong>
+                  <small>等比居中，跟随下游画幅</small>
+                </span>
+                <input id={guardFitId} type="checkbox" role="switch" {...({ switch: '' } as Record<string, string>)}
+                  checked={data.guardSettings?.fitCanvasRatio ?? false}
+                  onChange={event => patch({ guardSettings: { ...data.guardSettings, fitCanvasRatio: event.target.checked } })} />
+              </label>
+            ) : (
+              <div className="canvas-guard-field">
+                <div className="canvas-guard-field-head">
+                  <label htmlFor={guardAngleId} className="canvas-guard-label">拍摄角度</label>
+                  {guardMode === '光影融合' && <small className="canvas-guard-optional">可选</small>}
+                </div>
+                <div className="canvas-guard-input-wrap">
+                  <input id={guardAngleId} value={data.guardAngle ?? ''} placeholder="自由发挥，如 45° 侧前方"
+                    onChange={event => patch({ guardAngle: event.target.value })} />
+                  {!!data.guardAngle && (
+                    <button type="button" className="canvas-guard-input-clear" aria-label="清空拍摄角度"
+                      onClick={() => patch({ guardAngle: '' })}>
+                      <IconX size={11} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="canvas-guard-divider" role="separator" />
+            <div className="canvas-guard-switches">
+              <label className="canvas-guard-switch-row" htmlFor={guardMarksId}>
+                <span>
+                  <strong>保护文字和花纹</strong>
+                  <small>保留标识、文字与装饰细节</small>
+                </span>
+                <input id={guardMarksId} type="checkbox" role="switch" {...({ switch: '' } as Record<string, string>)}
+                  checked={data.keepMarks ?? true}
+                  onChange={event => patch({ keepMarks: event.target.checked })} />
+              </label>
+              <label className="canvas-guard-switch-row" htmlFor={guardSizeToggleId}>
+                <span>
+                  <strong>商品实物尺寸</strong>
+                  <small>为下游提供长宽高比例参考</small>
+                </span>
+                <input id={guardSizeToggleId} type="checkbox" role="switch" {...({ switch: '' } as Record<string, string>)}
+                  checked={includeSize}
+                  onChange={event => patch({ guardIncludeSize: event.target.checked })} />
+              </label>
+              {includeSize && (
+                <input className="canvas-guard-size-input" aria-label="商品实物尺寸" value={data.physicalSize ?? ''}
+                  placeholder="例如 12 × 8 × 4 cm"
+                  onChange={event => patch({ physicalSize: event.target.value })} />
+              )}
+            </div>
           </div>}
-          {(guardAngleOpen || data.guardMode === '换拍摄角度') &&
-            <label>拍摄角度<input value={data.guardAngle ?? ''} placeholder="例如 45° 侧前方"
-              onChange={event => patch({ guardAngle: event.target.value })} /></label>}
-          <label className="canvas-guard-checkbox"><span><strong>保护文字和花纹</strong><small>保留商品的标识、文字和装饰细节</small></span>
-            <input type="checkbox" checked={data.keepMarks ?? true} onChange={event => patch({ keepMarks: event.target.checked })} />
-          </label>
-          <label className="canvas-guard-checkbox"><span><strong>填写商品实物尺寸</strong><small>为下游出图提供长宽高参考</small></span>
-            <input type="checkbox" checked={includeSize} onChange={event => patch({ guardIncludeSize: event.target.checked })} />
-          </label>
-          {includeSize && <label>商品实物尺寸<input value={data.physicalSize ?? ''} placeholder="例如 12 × 8 × 4 cm"
-            onChange={event => patch({ physicalSize: event.target.value })} /></label>}
-        </div>}
       </div>
       <dialog ref={guardDialog} aria-label="标记产品保护区域" className="canvas-node-edit-dialog canvas-guard-dialog nodrag nopan nowheel"
+        onClick={event => { if (event.target === event.currentTarget) guardDialog.current?.close() }}
         onKeyDown={event => event.stopPropagation()} onClose={() => setGuardExpanded(false)}>
-        {guardExpanded && <div className="canvas-node-tools">{guardWorkspace(true)}</div>}
+        {guardExpanded && main && (
+          <div className="canvas-guard-dialog-body">
+            <header className="canvas-guard-dialog-head">
+              <div className="canvas-guard-dialog-title">
+                <strong>标记保护区域</strong>
+                <small>{fileName(main)}{sourceSize ? ` · ${sourceSize.width} × ${sourceSize.height}` : ''}</small>
+              </div>
+              <button type="button" autoFocus onClick={() => guardDialog.current?.close()}>完成</button>
+            </header>
+            <div className="canvas-guard-editor is-expanded">
+              <CanvasGuardSurface key={main} path={main} strokes={mask} onChange={updateMask} controls={guardControls}
+                inline={false} erase={guardTool === '橡皮擦'} productTool={guardTool} onToolChange={setGuardTool} />
+            </div>
+          </div>
+        )}
       </dialog>
-      <div className="canvas-operation-footer">
-        <div className="canvas-guard-status">
-          {action.busy ? '正在处理商品保护区域…' : !main ? '将商品图片连接到此节点，随后在图上标出需要保护的区域'
-            : result.length ? '保护参考图已生成' : missing || '保护设置已更新，可生成参考图'}
-          <small className="muted">最终图片在下游「绘画」节点生成</small>
+      {guardError && <div className="canvas-guard-feedback"><NodeError error={guardError} /></div>}
+      {result.length > 0 && (
+        <div className="canvas-guard-result-bar">
+          <NodeImage path={result[0]} label="保护参考图" canDrag={data.canDragImage} />
+          <div className="canvas-guard-result-meta">
+            <strong>保护参考图已生成</strong>
+            <small>可拖至画布或直接连至下游节点</small>
+          </div>
+          <button type="button" className="canvas-guard-ghost-btn" disabled={action.busy}
+            onClick={() => void action.run(async () => { await api.saveCanvasFiles(result) })}>
+            <IconImageTool tool="download" size={12} />下载
+          </button>
         </div>
+      )}
+      <div className="canvas-operation-footer">
+        <span className="canvas-guard-status">{guardStatusText}</span>
         {submit}
       </div>
-      {outcome}
     </>
   }
 
@@ -1414,7 +1491,7 @@ function BatchImageSlotRow({
       <div className="canvas-batch-slot-items">
         {paths.map((path, index) => (
           <div className="canvas-batch-slot-thumb" key={`${path}-${index}`} title={fileName(path)}>
-            <NodeImage path={path} label={`${label} ${index + 1}`} canDrag={canDragImage} />
+            <NodeImage path={path} label={`${label} ${index + 1}`} canDrag={canDragImage} thumbnail />
             {!isLinked && !locked && (
               <button
                 type="button"
@@ -1478,13 +1555,13 @@ function addNewSkuProducts(items: Screen[], products: string[], excluded: string
   return additions.length ? [...items, ...additions] : items
 }
 
-function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch: NodePatch }) {
+function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData; patch: NodePatch; action: ReturnType<typeof useNodeAction> }) {
   const providers = useWorkbench(state => state.providers)
   const tasks = useWorkbench(state => state.tasks)
+  const tasksById = useWorkbench(state => state.tasksById)
   const refreshTasks = useWorkbench(state => state.refreshTasks)
   const cancelTask = useWorkbench(state => state.cancelTask)
   const chat = canvasChatOptions(providers, data.textModel)
-  const action = useNodeAction()
   const productNameId = useId()
   const promptId = useId()
   const visualId = useId()
@@ -1509,6 +1586,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const isDetail = generationType === '详情页'
   const market = data.market ?? (isDetail ? '通用' : '亚马逊 · 主图组')
   const copyMode = data.copyMode ?? (isDetail ? '每屏需要文案' : '每屏可加短标题')
+  const localFont = data.localFont
+  const lettering = (item: Screen) => localText(item, localFont, isSku ? '每屏需要文案' : copyMode, data.styling ?? '中等')
 
   const { products, references, gifts, activeSkuTemplate } = useMemo(
     () => batchSources(data.connected, data.slotPaths, data.skuTemplatePath),
@@ -1559,9 +1638,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   function detailOptions(productCount: number, refCount: number): DetailSettings {
     return {
-      studies: data.detailStudies, name: data.productName ?? '', category: data.detailCategory ?? '自动识别',
+      mainImage: generationType === '主图', studies: data.detailStudies, name: data.productName ?? '', category: data.detailCategory ?? '自动识别',
       count: data.screenCount ?? 7, ratio: customBatchRes ? outputSize : ratioDisplay, language: data.textLanguage ?? '中文',
-      copy: copyMode, font: data.typography ?? '自动判断',
+      copy: copyMode, font: data.typography ?? '自动判断', localType: !!localFont,
       richness: data.styling ?? '中等', extra: data.visual ?? '',
       products: productCount, refs: refCount, pose: '',
       models: data.modelStyle === '无模特' ? 0 : data.modelStyle === '允许使用模特' ? 2 : -1,
@@ -1599,7 +1678,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const loopImages = [...new Set([...products, ...references, ...gifts])]
   const loopJobs = loop.active ? planBatchLoop(loop, loopImages, [data.request, data.upstreamText].filter(Boolean).join('\n').trim()) : []
   const working = [...screens, ...skuItems, ...loopTasks].flatMap(entry => {
-    const task = tasks.find(item => item.id === entry.taskId)
+    const task = entry.taskId ? tasksById[entry.taskId] : undefined
     return task && ['queued', 'running'].includes(task.status) ? [task.id] : []
   })
   const locked = action.busy || !!working.length
@@ -1642,16 +1721,15 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   async function planScreens() {
     const { products, references, upstreamText } = await refreshInputs()
     const request = [data.productName, data.request, upstreamText].filter(Boolean).join('\n').trim()
-    if (!request && !(isDetail && products.length)) throw new Error('请提供商品资料或连接提示词节点')
+    if (!request && !products.length) throw new Error('请提供商品资料或连接提示词节点')
     const settings = detailOptions(products.length, references.length)
-    const count = data.screenCount ?? 7
     const model = selectedTextModel(providers, data.textModel)
     const userPrompt = [request, market, generationType,
-        `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}，字体：${data.typography ?? '自动判断（跟首屏）'}。`,
+        `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}${localFont ? '' : '，字体：' + (data.typography ?? '自动判断（跟首屏）')}。`,
         `画面信息量：${data.styling ?? '中等'}。`,
-        data.modelStyle && `人物模特：${data.modelStyle}。`, (!isDetail || !references.length) && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
+        data.modelStyle && `人物模特：${data.modelStyle}。`, !references.length && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         data.visual].filter(Boolean).join('\n')
-    if (isDetail && references.length) {
+    if (references.length) {
       const shouldForce = forceAnalysis
       const workingCache = new Map(studyCache)
       setForceAnalysisKey(null)
@@ -1670,30 +1748,12 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     }
     const reply = await api.runMultimodalChat({
       ...model,
-      systemPrompt: isDetail ? planningBrief(settings) : `你负责规划电商图片。返回恰好 ${count} 屏的 JSON 数组，每项有 headline 和 prompt 两个字符串。${modelOutputRule}`,
-      userPrompt, imagePaths: [...products, ...references],
+      systemPrompt: planningBrief(settings),
+      userPrompt, imagePaths: products,
     }, { previewLargeImages: true })
-    if (isDetail) {
-      const rows = parseDetailPlan(reply.reply, { ...settings, studies: [] }).map(({ title, focus, detail, prompt }) =>
-        ({ headline: title, focus, detail, prompt }))
-      patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
-      return
-    }
-    const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
-    const arrayMatch = raw.match(/\[[\s\S]*\]/)
-    const json = arrayMatch ? arrayMatch[0] : raw
-    let parsed: unknown
-    try { parsed = JSON.parse(json) } catch { throw new Error('文本模型未返回可读的分屏，请重试或从右侧总览手动添加') }
-    if (!Array.isArray(parsed) || parsed.length !== count || parsed.some(item => typeof item?.prompt !== 'string' || !item.prompt.trim())) {
-      throw new Error(`文本模型需要返回 ${count} 屏，请重新生成或手动添加`)
-    }
-    patch({
-      screens: parsed.map((item, index) => ({
-        headline: String(item.headline || `第 ${index + 1} 屏`),
-        prompt: String(item.prompt),
-      })),
-      batchOverviewOpen: true,
-    })
+    const rows = parseDetailPlan(reply.reply, { ...settings, studies: [] }).map(({ title, focus, detail, prompt }) =>
+      ({ headline: title, focus, detail, prompt }))
+    patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
   }
 
   async function planSkuCopy() {
@@ -1701,7 +1761,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     if (!targetList.length) throw new Error('请先添加产品图或新建 SKU')
     const reply = await api.runMultimodalChat({
       ...selectedTextModel(providers, data.textModel),
-      systemPrompt: `你是资深电商视觉策划，负责为批量 SKU 图生成每款规格的标题与生图提示词。返回恰好 ${targetList.length} 项的 JSON 数组，每项包含 headline 和 prompt 两个字符串。${modelOutputRule}`,
+      systemPrompt: `你是资深电商视觉策划，负责为批量 SKU 图生成每款规格的标题与生图提示词。返回恰好 ${targetList.length} 项的 JSON 数组，每项包含 headline 和 prompt 两个字符串。${localFont ? simpleLocalPlanRule : ''}${modelOutputRule}`,
       userPrompt: [
         data.productName && `产品名称：${data.productName}`,
         data.giftNote && `共用赠品说明：${data.giftNote}`,
@@ -1722,9 +1782,10 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     try { parsed = JSON.parse(json) } catch { throw new Error('分析模型未返回可读的 SKU 方案，请重试或手动编辑') }
     if (!Array.isArray(parsed) || !parsed.length) throw new Error('分析结果为空，请重试')
     const updated = targetList.map((item, index) => {
-      const candidate = parsed[index] as { headline?: unknown; prompt?: unknown } | undefined
+      const candidate = parsed[index] as Partial<Screen> | undefined
       return {
         ...item,
+        ...(localFont && candidate ? localPlanFields(candidate) : {}),
         headline: typeof candidate?.headline === 'string' && candidate.headline.trim() ? candidate.headline.trim() : item.headline,
         prompt: typeof candidate?.prompt === 'string' && candidate.prompt.trim() ? candidate.prompt.trim() : item.prompt,
       }
@@ -1732,7 +1793,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     patch({ skuItems: updated, batchOverviewOpen: true })
   }
 
-  async function submitBatch(jobs: BatchLoopJob[], submit: SubmitBatchLoopTask, record: (position: number, taskId: string) => Record<string, unknown>) {
+  async function submitBatch(jobs: ArtworkJob[], submit: (job: ArtworkJob, concurrent: boolean) => Promise<Task>, record: (position: number, taskId: string) => Record<string, unknown>) {
+    const copy = jobs.flatMap(job => job.localTypography ? [job.localTypography] : [])
+    if (copy.length) await api.checkCanvasFonts(copy)
     const ids = [...(data.taskIds ?? [])]
     submittedBatchIds.current = []
     stopBatch.current = false
@@ -1752,7 +1815,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           let status = task.status
           while (!stopBatch.current && (status === 'queued' || status === 'running')) {
             await refreshTasks()
-            const current = useWorkbench.getState().tasks.find(item => item.id === task.id)
+            const current = useWorkbench.getState().tasksById[task.id]
             if (!current) throw new Error('无法读取当前任务状态，请在历史记录中查看结果。')
             status = current.status
             if (status === 'queued' || status === 'running') await new Promise(resolve => window.setTimeout(resolve, 700))
@@ -1767,6 +1830,38 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     }
   }
 
+  function localArtworkJob(item: Screen, goods: string[], extras: string[], upstreamText?: string, protection?: string): ArtworkJob {
+    const localTypography = lettering(item)
+    const useMask = protection && (item.detail?.visible ?? true)
+    const paths = [...new Set([...goods, ...extras, ...(useMask ? [protection] : [])])]
+    const prompt = [
+      isSku && data.productName && `商品：${data.productName}`,
+      isSku && data.giftNote && `共用赠品说明：${data.giftNote}`,
+      !isSku && !item.detail && data.visual,
+      !isSku && !item.detail && data.modelStyle && `人物模特：${data.modelStyle}。`,
+      !isSku && !item.detail && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
+      upstreamText && !item.detail?.manual && '上游资料仅供核对商品外观，不印出文字。\n' + upstreamText,
+      !item.detail && goods.length && `前 ${goods.length} 张是商品外观依据，保持结构和标识。`,
+      extras.length && `随后 ${extras.length} 张为共用赠品素材，自然组合排版。`,
+      item.prompt,
+      useMask && '末图为保护标记，保持标记处的形状和边缘。',
+      (!item.detail || item.detail.manual) && backgroundRule(item.detail?.textPosition ?? item.textPosition,
+        !!localTypography || (!isSku && copyMode === '预留文案区域')),
+    ].filter(Boolean).join('\n')
+    return { paths, prompt, localTypography }
+  }
+
+  function artworkSubmitter(model: ReturnType<typeof selectedModel>) {
+    return (job: ArtworkJob, concurrentBatch: boolean) => api.createTask({
+      kind: job.paths.length ? 'image2image' : 'text2image',
+      ...model,
+      prompt: job.prompt,
+      referencePaths: job.paths,
+      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined,
+        ...(job.localTypography ? { localTypography: job.localTypography } : {}) },
+    })
+  }
+
   async function generateScreens(indexes: number[]) {
     const { products, references, upstreamText } = await refreshInputs()
     if (!products.length && !references.length) throw new Error('请先接入商品图或参考图')
@@ -1777,6 +1872,11 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     const updated = composeScreens(screens, detailOptions(products.length, references.length))
     await submitBatch(indexes.map(index => {
       const screen = updated[index]
+      if (localFont) {
+        // Validate the binding, but keep reference pixels out of the image model.
+        detailPaths(screen.detail, products, references)
+        return localArtworkJob(screen, products, [], upstreamText, protection)
+      }
       if (screen.detail) {
         const useMask = protection && screen.detail.visible
         const context = screen.detail.manual ? '' : upstreamText
@@ -1792,13 +1892,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         references.length && `随后 ${references.length} 张参考图仅用于风格和配色。`,
         protection && '最后一张图是商品保护参考。保留标记区域的形状、比例、边缘和细节。'].filter(Boolean).join('\n')
       return { paths, prompt }
-    }), (job, concurrentBatch) => api.createTask({
-      kind: 'image2image',
-      ...model,
-      prompt: job.prompt,
-      referencePaths: job.paths,
-      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined },
-    }), (position, taskId) => {
+    }), artworkSubmitter(model), (position, taskId) => {
       const index = indexes[position]
       updated[index] = { ...updated[index], taskId }
       return { screens: [...updated], batchOverviewOpen: true }
@@ -1815,6 +1909,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     await submitBatch(indexes.map(index => {
       const sku = skuItems[index]
       const itemProduct = sku.skuImagePath ? [sku.skuImagePath] : products.slice(0, 1)
+      if (localFont) return localArtworkJob(sku, itemProduct, gifts, upstreamText)
       const paths = [...new Set([...itemProduct, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])])]
       const prompt = [
         data.productName && `商品：${data.productName}`,
@@ -1827,13 +1922,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         activeSkuTemplate && '最后一张为风格参考模板，提取背景、配色、光线与版式结构。',
       ].filter(Boolean).join('\n')
       return { paths, prompt }
-    }), (job, concurrentBatch) => api.createTask({
-      kind: 'image2image',
-      ...model,
-      prompt: job.prompt,
-      referencePaths: job.paths,
-      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined },
-    }), (position, taskId) => {
+    }), artworkSubmitter(model), (position, taskId) => {
       const index = indexes[position]
       updated[index] = { ...updated[index], taskId }
       return { skuItems: [...updated], batchOverviewOpen: true }
@@ -1863,9 +1952,9 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
 
   function stop() {
     stopBatch.current = true
-    const currentTasks = useWorkbench.getState().tasks
+    const currentTasksById = useWorkbench.getState().tasksById
     const activeIds = [...new Set([...working, ...submittedBatchIds.current])].filter(id => {
-      const task = currentTasks.find(item => item.id === id)
+      const task = currentTasksById[id]
       return !task || task.status === 'queued' || task.status === 'running'
     })
     void Promise.all(activeIds.map(cancelTask))
@@ -1943,25 +2032,20 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
     } else patch({ screens: [], batchOverviewOpen: false })
   }
 
-  async function handleStitchLong(paths: string[]) {
-    const stitched = await api.editCanvasImage({
-      operation: 'stitch_vertical',
-      sources: paths,
-    })
-    data.onBatchStitched?.(id, stitched, `${data.productName?.trim() || '批量生图'}-详情长图.png`)
-  }
-
   function handleSpawnPaint(index: number, resultPath?: string) {
     const item = activeItems[index]
     if (!item || !data.onSpawnBatchPaint) return
+    const local = localFont && localArtworkJob(item,
+      isSku ? item.skuImagePath ? [item.skuImagePath] : products.slice(0, 1) : products, isSku ? gifts : [])
     const refs = isSku
       ? [...new Set([...(item.skuImagePath ? [item.skuImagePath] : products.slice(0, 1)), ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])])]
       : [...new Set(detailPaths(item.detail, products, references))]
     data.onSpawnBatchPaint(id, {
       title: item.headline || (isSku ? `SKU ${index + 1}` : `第 ${index + 1} 屏`),
-      prompt: item.prompt,
-      referencePaths: resultPath ? [...new Set(item.detail?.reference !== undefined
-        ? [...refs, resultPath] : [resultPath, ...refs])] : refs,
+      prompt: local?.prompt ?? item.prompt,
+      localTypography: local?.localTypography,
+      referencePaths: local?.paths ?? (resultPath ? [...new Set(item.detail?.reference !== undefined
+        ? [...refs, resultPath] : [resultPath, ...refs])] : refs),
       resultPath,
       size: outputSize,
       quality: qualityValue,
@@ -2042,6 +2126,22 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
   const modelStyleValue = data.modelStyle ?? '自动判断'
   const stylingValue = data.styling ?? '中等'
   const colorRhythmValue = data.colorRhythm ?? '错落'
+  const fontField = (
+    <BatchFontPicker
+      value={localFont}
+      disabled={locked}
+      sample={activeItems[0]?.headline || data.productName || ''}
+      language={isSku ? '中文' : (data.textLanguage ?? '中文')}
+      onChange={localFont => patch({ localFont })}
+    >
+      {!isSku && options(
+        '字体风格',
+        data.typography && !BATCH_TYPOGRAPHIES.includes(data.typography) ? [...BATCH_TYPOGRAPHIES, data.typography] : BATCH_TYPOGRAPHIES,
+        data.typography ?? '自动判断（跟首屏）',
+        typography => patch({ typography }),
+      )}
+    </BatchFontPicker>
+  )
 
   const outputGroup = (
     <section className="canvas-batch-group is-output" aria-label="输出">
@@ -2236,6 +2336,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                   <strong>SKU 编排与文案</strong>
                   <small>需支持识图</small>
                 </div>
+                {fontField}
                 <div className="canvas-batch-sku-actions">
                   <button
                     type="button"
@@ -2440,7 +2541,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                     </div>
                   </div>
                 </div>
-                {generationType === '详情页' && options(
+                {options(
                   '商品品类', ['自动识别', ...Object.keys(categories)], data.detailCategory ?? '自动识别',
                   detailCategory => patch({ detailCategory }),
                 )}
@@ -2458,12 +2559,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                     textLanguage => patch({ textLanguage }),
                   )}
                 </div>
-                {options(
-                  '字体风格',
-                  data.typography && !BATCH_TYPOGRAPHIES.includes(data.typography) ? [...BATCH_TYPOGRAPHIES, data.typography] : BATCH_TYPOGRAPHIES,
-                  data.typography ?? '自动判断（跟首屏）',
-                  typography => patch({ typography }),
-                )}
+                {fontField}
                 <div className="canvas-batch-grid-3">
                   {options(
                     '模特设置',
@@ -2472,7 +2568,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                     modelStyle => patch({ modelStyle }),
                   )}
                   {options('丰富度', ['精简', '中等', '丰富'], stylingValue, styling => patch({ styling }))}
-                  {isDetail && references.length ? <label>色彩节奏<select disabled><option>跟随参考图</option></select></label> : options(
+                  {references.length ? <label>色彩节奏<select disabled><option>跟随参考图</option></select></label> : options(
                     '色彩节奏',
                     data.colorRhythm && !BATCH_COLOR_RHYTHMS.includes(data.colorRhythm) ? [...BATCH_COLOR_RHYTHMS, data.colorRhythm] : BATCH_COLOR_RHYTHMS,
                     colorRhythmValue,
@@ -2491,7 +2587,7 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
                       onChange={textModel => patch({ textModel })}
                     />
                   </div>
-                  {isDetail && refPlan.totalRefs > 0 && (
+                  {refPlan.totalRefs > 0 && (
                     <div
                       className={`canvas-batch-ref-plan${refPlan.hasCache ? ' is-cached' : ''}${refPlan.effectiveForce ? ' is-force' : ''}`}
                       title={refPlan.detail}
@@ -2589,11 +2685,14 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
         </div>
       </footer>
 
+      {!showOverview && <ArchivedConnectionPorts data={{ hasArchivedOutput: true }} />}
       {showOverview && (
         <CanvasBatchOverview
+          key={generationType}
           nodeId={id}
           nodeData={data}
           mode={isSku ? 'sku' : 'screens'}
+          localCopyMode={localFont ? isSku ? '每屏需要文案' : copyMode : undefined}
           items={activeItems}
           studies={data.detailStudies}
           referencePaths={references}
@@ -2612,7 +2711,8 @@ function BatchTool({ id, data, patch }: { id: string; data: AdvancedData; patch:
           onGenerateItem={index => void action.run(() => (isSku ? generateSkus([index]) : generateScreens([index])))}
           onDuplicateGroup={data.onDuplicateGroup ? () => data.onDuplicateGroup?.(id) : undefined}
           onSpawnPaint={data.onSpawnBatchPaint ? handleSpawnPaint : undefined}
-          onStitchLong={data.onBatchStitched ? handleStitchLong : undefined}
+          onStitched={data.onBatchStitched ? (path, placement) =>
+            data.onBatchStitched?.(id, path, `${data.productName?.trim() || '批量生图'}-详情长图.png`, placement) : undefined}
           onSwitchToVerticalRatio={generationType === '详情页' && batchRatioValue !== '9:16'
             ? () => patch({ batchRatio: '9:16' }) : undefined}
         />
@@ -2728,8 +2828,10 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
 
 export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string; data: AdvancedData; selected: boolean; dragging?: boolean }) {
   const updateNodeInternals = useUpdateNodeInternals()
-  const tasks = useWorkbench(state => state.tasks)
+  const tasksById = useWorkbench(state => state.tasksById)
   const cardRef = useRef<HTMLDivElement>(null)
+  const [guardFull, setGuardFull] = useState(false)
+  const batchAction = useNodeAction()
   const batchAdvanced = data.kind === 'batch_gen' && Boolean(data.batchLoop?.active)
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
   const storyboard = data.kind === 'smart_storyboard'
@@ -2789,6 +2891,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const batch = data.kind === 'batch_gen'
   const fusion = data.kind === 'local_fusion'
   const retouch = data.kind === 'product_retouch'
+  const guard = data.kind === 'product_guard'
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
@@ -2800,7 +2903,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   ]).size : 0
   const batchEntries = batch ? [...(batchIsSku ? data.skuItems ?? [] : data.screens ?? []), ...(data.batchLoopTasks ?? [])] : []
   const batchWorking = batch && batchEntries.some(entry => {
-    const t = entry.taskId ? tasks.find(item => item.id === entry.taskId) : undefined
+    const t = entry.taskId ? tasksById[entry.taskId] : undefined
     return t && (t.status === 'queued' || t.status === 'running')
   })
   const batchRawType = batch ? String(data.generationType ?? '详情页') : '详情页'
@@ -2809,14 +2912,14 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     ? BATCH_GENERATION_TYPES
     : [...BATCH_GENERATION_TYPES, batchGenerationType]
   const batchHasDone = batch && batchEntries.some(entry => {
-    const t = entry.taskId ? tasks.find(item => item.id === entry.taskId) : undefined
+    const t = entry.taskId ? tasksById[entry.taskId] : undefined
     return Boolean(t?.resultPaths.length)
   })
   const minimum = canvasNodeMinimumSize(data.kind)
   return <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
-    <ArchivedConnectionPorts data={data} />
+    <ArchivedConnectionPorts data={batch ? { ...data, hasArchivedOutput: batchAdvanced } : data} />
     {/* Keep existing wires anchored when the selected batch mode hides their controls. */}
     {batch && ['image', 'image:gift', 'image:style', 'image:reference', 'prompt', 'paint-input']
       .filter(port => !ports.inputs.includes(port))
@@ -2852,7 +2955,16 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
             <small>{batchIsSku ? `${data.skuItems?.length ?? 0} 款 SKU` : `${data.screens?.length ?? 0} 屏`} · {batchSourceCount} 张素材</small></div>
         </div> : storyboard ? <div className="canvas-storyboard-heading"><span><IconImageTool tool="grid" size={15} /></span>
           <div><strong>{data.title}</strong><small>{storySummary}</small></div>
+        </div> : guard ? <div className="canvas-guard-heading">
+          <span><IconImageTool tool="shield" size={14} /></span>
+          <strong>{data.title}</strong>
         </div> : <span>{repairMode ? '细节修复' : data.title}</span>}
+      {guard && (
+        <div className="canvas-guard-header-actions nodrag nopan">
+          <NodeChoices label="保护设置范围" values={['简洁', '全部设置']} value={guardFull ? '全部设置' : '简洁'}
+            onChange={value => setGuardFull(value === '全部设置')} />
+        </div>
+      )}
       {batch && !batchAdvanced ? (
         <>
           <div className="canvas-batch-mode-bar nodrag nopan">
@@ -2860,8 +2972,22 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
               label="生成类型"
               values={batchGenerationChoices}
               value={batchGenerationType}
-              disabled={batchWorking}
-              onChange={nextType => patch({ generationType: nextType })}
+              disabled={batchWorking || batchAction.busy}
+              onChange={nextType => {
+                if (nextType === batchGenerationType) return
+                // Keep screens as the active output for downstream nodes. SKU has its own list.
+                const swap = (batchGenerationType === '主图') !== (nextType === '主图')
+                const next = swap ? data.otherPlan?.screens : data.screens
+                patch({
+                  generationType: nextType,
+                  ...(swap && {
+                    otherPlan: { screens: data.screens ?? [], studies: data.detailStudies ?? [], open: data.batchOverviewOpen },
+                    screens: next ?? [], detailStudies: data.otherPlan?.studies ?? [],
+                  }),
+                  batchOverviewOpen: nextType === '批量 SKU' ? !!data.skuItems?.length
+                    : (swap ? data.otherPlan?.open : undefined) ?? !!next?.length,
+                })
+              }}
             />
           </div>
           <div className="canvas-batch-header-right">
@@ -2888,10 +3014,10 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         : data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
         : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch}
           onAddOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
-        : data.kind === 'batch_gen' ? <BatchTool id={id} data={data} patch={patch} />
+        : data.kind === 'batch_gen' ? <BatchTool action={batchAction} id={id} data={data} patch={patch} />
         : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
         : color ? <ColorTool data={data} patch={patch} />
-          : <ImageOperation id={id} data={data} patch={patch} />}
+          : <ImageOperation id={id} data={data} patch={patch} guardFull={guardFull} />}
     </div>
     {data.kind === 'multi_table' && <div className="nx-node-foot">可接收文本或表格数据</div>}
     {data.kind === 'video_timeline' && <div className="nx-node-foot">连接图片、视频和音频后导出成片</div>}

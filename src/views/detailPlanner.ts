@@ -1,5 +1,6 @@
 import type { PlannedPromptItem } from './ecommerceModel.ts'
 import type { ReferenceStudy } from './detailReferences'
+import { backgroundRule, copyEnabled, localPlanRule, textPosition } from './batchTypography.ts'
 
 export const categories = {
   护肤彩妆: ['使用需求、外观亮点、质地近摄、配方依据', '用柔和透射光分离瓶体与背景，保留真实肤纹。', '成分须有资料，禁止疗效、虚构实测和前后对照。'],
@@ -47,12 +48,14 @@ function selectLayout(topic: string, requested: string, previous: Layout, points
 }
 
 export interface DetailSettings {
+  mainImage?: boolean
   studies?: ReferenceStudy[]
   category: string
   count: number
   language: string
   copy: string
   font: string
+  localType?: boolean
   richness: string
   models: number
   pose: string
@@ -66,6 +69,7 @@ export interface DetailSettings {
 }
 
 export interface DetailScreen {
+  textPosition?: string
   reference?: string | null
   studio?: string
   arrangement?: string
@@ -91,17 +95,23 @@ export function planningBrief(s: DetailSettings) {
     `前 ${images} 张为商品，其后 ${s.refs} 张仅供风格参考，不得借用其品牌、文字、商品或参数。`,
     ...options,
     `从以上品类中选一项。策划恰好 ${s.count} 屏，画幅 ${s.ratio}，丰富度${s.richness}。`,
-    '首屏交代商品与核心价值，多屏时末屏整理已知信息或回到商品全貌。中段从品类主题中按购买疑问取舍排序，资料不足则改讲可见细节。长方案分解使用场景和特写角度，避免相邻重复。',
-    '首尾分别使用封面与收束。中间屏按 topic 选 layout，映射如下。',
+    ...(s.mainImage ? [
+      '策划一组可独立展示的商品主图。第一张用封面展示完整商品，其余每张突出一个有依据的卖点，轮换视角、使用场景或局部。每张商品必须清晰入镜，visible=true，缩略图也能辨认。无需连续阅读或收尾。按 topic 选 layout 如下。',
+    ] : [
+      '首屏交代商品与核心价值，多屏时末屏整理已知信息或回到商品全貌。中段从品类主题中按购买疑问取舍排序，资料不足则改讲可见细节。长方案分解使用场景和特写角度，避免相邻重复。',
+      '首尾分别使用封面与收束。中间屏按 topic 选 layout，映射如下。',
+    ]),
     ...Object.entries(treatments).map(([topic, options]) => topic + ' → ' + options.join('、')),
-    '需求可设 visible=false，此时镜头中不能有商品。分区用于多个并列点，环绕需要真实配套元素。微距明确具体部位。不要连续重复相同机位与版式。',
+    ...(s.mainImage ? [] : ['需求可设 visible=false，此时镜头中不能有商品。']),
+    '分区用于多个并列点，环绕需要真实配套元素。微距明确具体部位。不要连续重复相同机位与版式。',
     `文案用${s.language}，${s.copy}。标题只讲一件事，短句有节奏，必要时用 | 标明断行，副标题补充具体依据，标签只留不重复的短语。无字模式仍给内部标题。`,
     'art 写全组固定的主色、辅色、光源方向与材质气氛，不写单屏布局。subject 只写拍摄对象与视角，不写人像、排字或背景色。focus 是本屏要回答的问题，不含画面指令。',
     '需要真人参与使用时设置 person=true，其余为 false。specs 只写资料明确提供的参数和单位，缺失时返回空数组。tags 用于卖点，不能代替参数。',
     '用具体动作或物件解释购买理由，不写“品质之选”等空话。每屏只解决一个疑问，短语避免复述标题。中文标题建议 6 至 14 字，断行不拆品牌、数值和单位，其他语言按意群断行。',
     '全组使用同一款商品。只用资料支持的道具，装饰不暗示额外成分或随赠物。',
-    s.refs ? '根据参考构图安排景别，保留商品识别性。' : '封面用一个易识别的轮廓建立记忆，中段交替环境与局部，最后回到易核对的正视角。',
+    s.refs ? '根据参考构图安排景别，保留商品识别性。' : s.mainImage ? '突出商品轮廓，背景简洁，卖点一眼可辨。' : '封面用一个易识别的轮廓建立记忆，中段交替环境与局部，最后回到易核对的正视角。',
     '只采用资料中明确或图中可核对的事实。禁止猜品牌、成分、数据、资质、售后与功效，不使用绝对承诺。空缺信息直接省略。',
+    ...(s.localType ? [localPlanRule] : []),
     '{"category":"品类名","art":"全组美术方向","screens":[{"topic":"封面","layout":"封面","visible":true,"person":false,"title":"标题","subtitle":"副标题","tags":["短语"],"specs":[],"subject":"镜头","focus":"目的"}]}',
   ].join('\n')
 }
@@ -133,16 +143,17 @@ export function parseDetailPlan(raw: string, s: DetailSettings): PlannedPromptIt
     const layout = clean(row.layout)
     const tags = (Array.isArray(row.tags) ? row.tags : clean(row.tags).split(/[,，、/]/))
       .map(clean).filter(Boolean)
-    const visible = i === 0 || i === rows.length - 1 || row.visible !== false
+    const visible = !!s.mainImage || i === 0 || i === rows.length - 1 || row.visible !== false
     const requested = row.reference
     const explicit = Number.isInteger(requested) && requested >= 0 && requested <= studies.length
     const number = explicit ? requested : studies.findIndex((_, j) => !used.has(j + 1)) + 1
     if (number) used.add(number)
-    previous = i === 0 ? '封面' : i === rows.length - 1 ? '收束'
+    previous = i === 0 ? '封面' : !s.mainImage && i === rows.length - 1 ? '收束'
       : selectLayout(visible ? clean(row.topic) : '需求', layout, previous, new Set(tags).size)
     return {
       id: crypto.randomUUID(), title, focus: clean(row.focus), prompt: '',
       detail: {
+        ...(s.localType ? { textPosition: textPosition(row.textPosition ?? studies[number - 1]?.textPosition) } : {}),
         ...(studies.length ? {
           reference: studies[number - 1]?.path ?? null,
           studio: clean(result.studio) || studies[0].lighting,
@@ -165,7 +176,7 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
   const source = params ? (d.specs ?? '').split('、') : d.tags.split(/[,，、]/)
   const tags = [...new Set(source.map(clean).filter(Boolean))]
     .slice(0, s.richness === '精简' ? 2 : s.richness === '丰富' ? 6 : 4)
-  const text = !['无文案纯海报', '预留文案区域', '全部无文字'].includes(s.copy)
+  const text = copyEnabled(s.copy)
   const short = s.copy === '每屏可加短标题'
   const lines = params ? [] : item.title.split('|').map(clean).filter(Boolean)
   const copy = [
@@ -174,11 +185,12 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
     ...(short ? [] : tags.map(tag => `${params ? '参数' : '短语'}「${tag}」`)),
   ].filter(Boolean)
   return [
-    `${d.category}详情图，${s.ratio}，${s.richness}信息量。全组方向为${d.art}。`,
+    `${d.category}${s.mainImage ? '主图' : '详情图'}，${s.ratio}，${s.richness}信息量。全组方向为${d.art}。`,
+    s.mainImage && d.visible && '独立展示商品，突出一个卖点，主体醒目，缩略图中也能辨认。',
     s.extra.trim() && `补充设计要求（服从本屏入镜和文字限制）\n${s.extra.trim()}`,
     styled && d.studio && `统一布景与拍法为${d.studio}。`,
-    styled && d.reference && `第 ${s.products + 1} 张是本屏视觉样本。仅借鉴形式，忽略其中的商品、人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
-    !styled && s.refs > 0 && `从第 ${s.products + 1} 张起的 ${s.refs} 张仅借鉴美术风格，不复制参考中的主体和文字。`,
+    !s.localType && styled && d.reference && `第 ${s.products + 1} 张是本屏视觉样本。仅借鉴形式，忽略其中的商品、人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
+    !s.localType && !styled && s.refs > 0 && `从第 ${s.products + 1} 张起的 ${s.refs} 张仅借鉴美术风格，不复制参考中的主体和文字。`,
     d.visible && s.name.trim() && `主体识别依据为${s.name.trim()}，不作为额外标题。`,
     d.visible
       ? s.products ? `前 ${s.products} 张为商品依据，保持原有标识、比例、结构与配色，不增加款式。` : '严格依照商品描述构造主体。'
@@ -187,12 +199,13 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
     study && `本屏色调与用光为${study.palette}。${study.lighting}。`,
     study && `样本空间关系为${study.composition}。仅借用符合本屏出镜要求的部分，具体位置服从本屏构图。`,
     d.arrangement ? `本屏构图为${d.arrangement}。` : !study && layouts[d.layout],
-    !styled && d.layout === '分区' && text && !short && tags.length > 1 && `用${tags.length}个信息区承载短语，每区一条。`,
+    !s.localType && !styled && d.layout === '分区' && text && !short && tags.length > 1 && `用${tags.length}个信息区承载短语，每区一条。`,
     model ? `人物自然参与使用，姿态按${s.pose.trim() || '日常动作'}，不遮挡关键细节。` : '不出现人物或人体局部。',
     styled ? '保持全组色彩关系，弱化无关道具。' : accent ? '做明暗转折，沿用主色相，以低明度背景衬托亮部，保持光向。'
       : '沿用整组主色的明亮底调，弱化背景杂物。',
     item.focus && `内部意图（严禁印出）为${item.focus}。`,
-    text && copy.length ? [
+    s.localType ? backgroundRule(d.textPosition, (text && copy.length > 0) || s.copy === '预留文案区域')
+    : text && copy.length ? [
       `新增文字仅限以下${s.language}文案，逐字呈现，不打印引号或字段名。`,
       `${lines.length ? '标题' : ''}${lines.length > 1 ? '按顺序分行' : ''}${copy.join('，')}。`,
       params ? '只标出有依据的参数，不添加标题或营销语。'

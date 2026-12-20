@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { GUARD_MODES, GUARD_SHAPE_RULES, type GuardSettings } from './canvasNodeData'
 import { NodeImage, type NodePatch, type PickCanvasImages } from './CanvasNodeTools'
 
@@ -34,14 +34,21 @@ function GuardPanel({ title, children, expanded }: { title: string; children: Re
 function GuardField({ label, value, values, disabled, onChange }: {
   label: string; value?: string; values: string[]; disabled?: boolean; onChange: (value: string) => void
 }) {
-  return <label>{label}<select value={value ?? values[0]} disabled={disabled} onChange={event => onChange(event.target.value)}>
-    {values.map(option => <option key={option}>{option}</option>)}
-  </select></label>
+  const id = useId()
+  return <div className="canvas-guard-adv-field">
+    <label htmlFor={id}>{label}</label>
+    <select id={id} value={value ?? values[0]} disabled={disabled} onChange={event => onChange(event.target.value)}>
+      {values.map(option => <option key={option}>{option}</option>)}
+    </select>
+  </div>
 }
 
 function GuardToggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return <label className="canvas-guard-checkbox"><strong>{label}</strong>
-    <span><input type="checkbox" aria-label={label} checked={checked} onChange={event => onChange(event.target.checked)} />启用</span>
+  const id = useId()
+  return <label className="canvas-guard-switch-row is-compact" htmlFor={id}>
+    <strong>{label}</strong>
+    <input id={id} type="checkbox" role="switch" {...({ switch: '' } as Record<string, string>)}
+      checked={checked} onChange={event => onChange(event.target.checked)} />
   </label>
 }
 
@@ -63,64 +70,61 @@ export function CanvasGuardSettings({ settings = {}, mode, keepMarks, angle, inc
     <button type="button" disabled={!pickImages} onClick={() => pickImages?.(settings[key] ?? [], 3, paths => set({ [key]: paths }))}>{label}</button>
   </div>
   return <div className="canvas-guard-advanced nowheel">
-    <strong>全部设置</strong>
-    <small className="muted">按需要展开设置</small>
     <GuardPanel title="出图方式与改动范围" expanded>
       <GuardField label="商品保护方式" values={GUARD_MODES} value={mode ?? '光影融合'}
         onChange={guardMode => patch({ guardMode, guardSettings: { ...settings, changeScope: undefined } })} />
-      <GuardToggle label="允许 AI 改哪里？" checked={settings.allowChanges ?? true} onChange={allowChanges => set({ allowChanges })} />
-      <GuardField label="AI 可调整的范围" values={CHANGE_SCOPES} value={currentScope} disabled={settings.allowChanges === false}
+      <GuardToggle label="允许 AI 调整画面" checked={settings.allowChanges ?? true} onChange={allowChanges => set({ allowChanges })} />
+      <GuardField label="可调整范围" values={CHANGE_SCOPES} value={currentScope} disabled={settings.allowChanges === false}
         onChange={changeScope => set({ changeScope })} />
-      <small>结合商品原图和保护参考，按选中的范围调整画面。</small>
     </GuardPanel>
-    <GuardPanel title="这是什么商品？">
-      <GuardToggle label="商品信息" checked={settings.productEnabled ?? true} onChange={productEnabled => set({ productEnabled })} />
+    <GuardPanel title="商品类目与外形">
+      <GuardToggle label="启用商品信息" checked={settings.productEnabled ?? true} onChange={productEnabled => set({ productEnabled })} />
       <GuardField label="商品类目" values={PRODUCT_CATEGORIES}
         value={settings.category && PRODUCT_CATEGORIES.includes(settings.category) ? settings.category : PRODUCT_CATEGORIES[0]}
         disabled={settings.productEnabled === false}
         onChange={category => set({ category })} />
       {settings.category === '其他商品（手动填写）' && (
-        <label>自定义商品类目<input value={settings.customCategory ?? ''} disabled={settings.productEnabled === false}
+        <label>自定义类目<input value={settings.customCategory ?? ''} disabled={settings.productEnabled === false}
           placeholder="填写具体商品类目" onChange={event => set({ customCategory: event.target.value })} /></label>
       )}
       <GuardField label="商品外形" values={SHAPES} value={settings.shape} disabled={settings.productEnabled === false}
         onChange={shape => set({ shape })} />
     </GuardPanel>
-    <GuardPanel title="商品怎么保持形状？">
-      <GuardToggle label="形状保护" checked={settings.shapeEnabled ?? true} onChange={shapeEnabled => set({ shapeEnabled })} />
-      <small className="muted">保留区域来源：直接在左侧商品图上涂抹。</small>
-      {GUARD_SHAPE_RULES.map(rule => <label className="canvas-tool-check" key={rule}>
-        <input type="checkbox" checked={shapes.includes(rule)} disabled={settings.shapeEnabled === false}
-          onChange={event => set({ shapeRules: event.target.checked ? [...shapes, rule] : shapes.filter(item => item !== rule) })} />{rule}
-      </label>)}
+    <GuardPanel title="形状保护规则">
+      <GuardToggle label="启用形状保护" checked={settings.shapeEnabled ?? true} onChange={shapeEnabled => set({ shapeEnabled })} />
+      <div className="canvas-guard-check-list">
+        {GUARD_SHAPE_RULES.map(rule => <label className="canvas-tool-check" key={rule}>
+          <input type="checkbox" checked={shapes.includes(rule)} disabled={settings.shapeEnabled === false}
+            onChange={event => set({ shapeRules: event.target.checked ? [...shapes, rule] : shapes.filter(item => item !== rule) })} />{rule}
+        </label>)}
+      </div>
     </GuardPanel>
     <GuardPanel title="Logo、文字与纹理">
-      <GuardToggle label="细节参考" checked={keepMarks ?? true} onChange={keepMarks => patch({ keepMarks })} />
+      <GuardToggle label="启用细节参考" checked={keepMarks ?? true} onChange={keepMarks => patch({ keepMarks })} />
       <GuardField label="细节参考方式" values={DETAIL_MODES} value={settings.detailMode} disabled={keepMarks === false}
         onChange={detailMode => set({ detailMode })} />
       <label className="canvas-tool-check">
         <input type="checkbox" checked={settings.detailRestoreOriginal ?? false} disabled={keepMarks === false}
           onChange={event => set({ detailRestoreOriginal: event.target.checked })} />
-        重点细节框（Logo、标签文字）出图后恢复原图纹理
+        出图后对重点细节恢复原图纹理
       </label>
       {keepMarks !== false && settings.detailMode && settings.detailMode !== DETAIL_MODES[0] && images('添加细节参考图', 'detailPaths')}
     </GuardPanel>
-    <GuardPanel title="商品拍摄角度">
-      <GuardToggle label="调整拍摄角度" checked={settings.angleEnabled ?? mode === '换拍摄角度'}
+    <GuardPanel title="拍摄角度">
+      <GuardToggle label="指定拍摄角度" checked={settings.angleEnabled ?? mode === '换拍摄角度'}
         onChange={angleEnabled => set({ angleEnabled })} />
-      <label>当前拍摄角度<input value={angle ?? ''} placeholder="自由发挥（未指定角度）"
+      <label>目标拍摄角度<input value={angle ?? ''} placeholder="自由发挥（未指定角度）"
         onChange={event => patch({ guardAngle: event.target.value })} /></label>
-      {images('添加其他角度的实拍图', 'anglePaths')}
+      {images('添加多角度实拍图', 'anglePaths')}
     </GuardPanel>
     <GuardPanel title="商品实物尺寸">
-      <GuardToggle label="填写商品实际宽高" checked={includeSize} onChange={guardIncludeSize => patch({ guardIncludeSize })} />
-      {includeSize && <label>商品实物尺寸<input value={physicalSize ?? ''} placeholder="例如 12 × 8 × 4 cm"
+      <GuardToggle label="填写实物尺寸" checked={includeSize} onChange={guardIncludeSize => patch({ guardIncludeSize })} />
+      {includeSize && <label>长宽高参考<input value={physicalSize ?? ''} placeholder="例如 12 × 8 × 4 cm"
         onChange={event => patch({ physicalSize: event.target.value })} /></label>}
     </GuardPanel>
     <GuardPanel title="出图后检查">
-      <GuardToggle label="结果检查" checked={settings.resultCheckEnabled ?? true}
+      <GuardToggle label="启用结果检查" checked={settings.resultCheckEnabled ?? true}
         onChange={resultCheckEnabled => set({ resultCheckEnabled })} />
-      <small className="muted">下游绘画生成完成后，在这里查看产品检查与原图对比。</small>
       <label className="canvas-tool-check">
         <input type="checkbox" checked={settings.ratioDriftAlert ?? true} disabled={settings.resultCheckEnabled === false}
           onChange={event => set({ ratioDriftAlert: event.target.checked })} />
@@ -128,10 +132,10 @@ export function CanvasGuardSettings({ settings = {}, mode, keepMarks, angle, inc
       </label>
     </GuardPanel>
     <GuardPanel title="微调参数">
-      <GuardToggle label="本地处理（日常无需修改）" checked={settings.localTuningEnabled ?? false}
+      <GuardToggle label="本地处理微调" checked={settings.localTuningEnabled ?? false}
         onChange={localTuningEnabled => set({ localTuningEnabled })} />
       <div className="canvas-tool-fields">
-        <label>纹理提取粗细px<input type="number" min={0.5} max={8} step={0.5}
+        <label>纹理提取粗细 (px)<input type="number" min={0.5} max={8} step={0.5}
           disabled={!settings.localTuningEnabled}
           value={settings.textureThickness ?? 2}
           onChange={event => set({ textureThickness: event.currentTarget.valueAsNumber || 2 })} /></label>
@@ -139,11 +143,11 @@ export function CanvasGuardSettings({ settings = {}, mode, keepMarks, angle, inc
           disabled={!settings.localTuningEnabled}
           value={settings.textureClarity ?? 2}
           onChange={event => set({ textureClarity: event.currentTarget.valueAsNumber || 2 })} /></label>
-        <label>商品边缘过渡px<input type="number" min={0} max={8} step={0.5}
+        <label>边缘过渡 (px)<input type="number" min={0} max={8} step={0.5}
           disabled={!settings.localTuningEnabled}
           value={settings.edgeTransition ?? 0}
           onChange={event => set({ edgeTransition: Number.isFinite(event.currentTarget.valueAsNumber) ? event.currentTarget.valueAsNumber : 0 })} /></label>
-        <label>原图纹理匹配门槛<input type="number" min={0.7} max={1} step={0.05}
+        <label>纹理匹配门槛<input type="number" min={0.7} max={1} step={0.05}
           disabled={!settings.localTuningEnabled}
           value={settings.textureMatchThreshold ?? 0.85}
           onChange={event => set({ textureMatchThreshold: event.currentTarget.valueAsNumber || 0.85 })} /></label>

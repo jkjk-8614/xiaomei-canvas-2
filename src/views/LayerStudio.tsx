@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react
 import {
   api,
   layerMedia as media,
+  resolveCanvasPreviewUrl,
   type CanvasLayerJob,
   type CanvasLayerModel,
   type CanvasLayerSource,
@@ -10,6 +11,7 @@ import {
   type LayerTextData,
   type StudioAction,
 } from '../api'
+import { isCanvasPreviewProtocolUrl } from '../canvasPreviewLoader'
 import { useWorkbench } from '../store'
 import { AssetPicker, ExportPreview, Glyph, RangeSlider, Thumbnail, Tool } from './LayerControls'
 import { LayerStage, type StageMode } from './LayerStage'
@@ -67,8 +69,12 @@ function useLayerImages(paths: string[], report: (message: string) => void) {
       while (!stopped && missing.length) {
         const path = missing.shift()!
         try {
+          const preview = await api.readCanvasImagePreview(path, 1200)
+          const resolved = resolveCanvasPreviewUrl(preview)
+          if (!resolved) throw new Error('preview unavailable')
           const img = new Image()
-          img.src = (await api.readCanvasImagePreview(path, 1200)).dataUrl
+          if (isCanvasPreviewProtocolUrl(resolved.url)) img.crossOrigin = 'anonymous'
+          img.src = resolved.url
           await img.decode()
           if (!stopped) {
             setImages(prev => new Map([...prev].filter(([p]) => needed.includes(p))).set(path, img))

@@ -66,7 +66,33 @@ export type ImageOutputFormat = 'transparent_png' | 'layered_svg'
 export type CanvasRegion = { x: number; y: number; width: number; height: number }
 export type CanvasMaskStroke = { erase: boolean; size: number; points: { x: number; y: number }[]; region?: CanvasRegion }
 
+export type LocalFontCategory =
+  | 'sans'
+  | 'serif'
+  | 'round'
+  | 'handwriting'
+  | 'display'
+  | 'mono'
+  | 'other'
+
+export interface LocalFont {
+  family: string
+  label: string
+  supportsZh?: boolean
+  category?: LocalFontCategory
+  faceCount?: number
+}
+
+export interface LocalTypography {
+  family: string
+  title: string
+  body: string
+  area: [number, number, number, number]
+  align: 'left' | 'center' | 'right'
+}
+
 export interface TaskParams {
+  localTypography?: LocalTypography
   doubaoDispatchModel?: string
   dreaminaCanvasResolution?: string
   flowImage?: { resolution: '1K' | '2K'; thinking: 'low' | 'medium' | 'high' }

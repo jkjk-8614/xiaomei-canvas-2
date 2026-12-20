@@ -12,6 +12,8 @@ test('batch reference wiring, prompt alignment and independent overview dragging
         import '../theme.css'
         import '../App.css'
         import '../index.css'
+        const completed = {id:'screen-task',status:'succeeded',resultPaths:['screen.png']}
+        useWorkbench.setState({tasks:[completed],tasksById:{[completed.id]:completed}})
         window.renderStage = initialGraph => createRoot(document.getElementById('root')).render(
           <ReactFlowProvider><CanvasStageInner canvas={{id:'test',name:'Test'}} initialGraph={initialGraph} visible onBack={()=>{}} /></ReactFlowProvider>)
 
@@ -19,16 +21,26 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     }}],build:{write:false,lib:{entry:'src/views/CanvasView.tsx',name:'stage',formats:['iife']}}})
   const browser=await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())
-  for (const [dx,dy] of [[-14,12],[0,0],[22,0]]) {
+  for (const [dx,dy] of [[-14,12],[0,0],[22,0],[null,null]]) {
     const page=await browser.newPage({viewport:{width:2200,height:900}})
 
-    await page.route('http://preview.local/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root" class="canvas-view-host" style="height:100vh;width:100vw;position:relative"></div>'}))
-    await page.goto('http://preview.local/')
+    await page.route('https://preview.local/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root" class="canvas-view-host" style="height:100vh;width:100vw;position:relative"></div>'}))
+    await page.goto('https://preview.local/')
     for(const item of [bundle].flat()[0].output){
       if(item.type==='chunk') await page.addScriptTag({content:item.code})
       else if(item.fileName.endsWith('.css')) await page.addStyleTag({content:item.source})
     }
     await page.addStyleTag({content:'.canvas-fullscreen{height:100vh}' })
+    if (dx === null) {
+      await page.evaluate(()=>window.renderStage({nodes:[
+        {id:'batch',type:'specialistNode',position:{x:0,y:0},data:{kind:'batch_gen',title:'Batch'}},
+        {id:'edit',type:'paintNode',position:{x:1200,y:0},data:{referencePaths:['a.png','b.png','c.png']}}
+      ],edges:[{id:'old',source:'batch',sourceHandle:'archive',target:'edit',targetHandle:'paint-input'}]}))
+      await page.locator('.react-flow__edge').nth(2).waitFor({state:'attached',timeout:3000})
+      assert.equal(await page.locator('.react-flow__edge').count(),3)
+      await page.close()
+      continue
+    }
     await page.evaluate(zoom=>{
       localStorage.setItem('xiaomei-canvas-viewport:test',JSON.stringify({x:80,y:80,zoom}))
       window.renderStage({nodes:[
@@ -36,7 +48,8 @@ test('batch reference wiring, prompt alignment and independent overview dragging
         {id:'group',type:'group',selected:true,position:{x:0,y:480},style:{width:600,height:800},data:{}},
         ...Array.from({length:11},(_,i)=>({id:'ref'+i,type:'uploadNode',parentId:'group',position:{x:10+i%3*190,y:40+Math.floor(i/3)*190},data:{path:i+'.png'}})),
         {id:'batch',type:'specialistNode',position:{x:950,y:120},data:{kind:'batch_gen',title:'Batch',
-          screens:Array.from({length:11},(_,i)=>({headline:String(i),prompt:'test'}))}}
+          screens:Array.from({length:11},(_,i)=>({headline:String(i),prompt:'test',taskId:i===0?'screen-task':undefined,
+            detail:i===0 ? {reference:'3.png',art:'',layout:'封面',category:'食品饮料',subject:'',subtitle:'',tags:'',specs:'',visible:true} : undefined}))}}
       ],edges:[{id:'product-edge',source:'product',sourceHandle:'image',target:'batch',targetHandle:'image',type:'removable'}]})
     }, dx === 0 ? 0.36 : 0.72)
     page.setDefaultTimeout(3000)
@@ -61,6 +74,18 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     assert.equal(await page.locator('.react-flow__edge').count(),2)
     assert.match(await rows.first().innerText(),/已连 1\b/)
     assert.match(await rows.nth(1).innerText(),/已连 11\b/)
+    if (dx === 0) {
+      const mode = page.locator('.canvas-batch-mode-bar')
+      await mode.getByText('主图', { exact:true }).click()
+      await page.locator('.canvas-batch-overview').waitFor({state:'detached'})
+      assert.match(await page.locator('.canvas-batch-heading').innerText(), /0 屏/)
+      assert.match(await page.locator('.canvas-batch-ref-plan').innerText(), /读图 6 次/)
+      assert.match(await page.locator('.canvas-kind-batch_gen').innerText(), /商品品类/)
+      assert.equal(await page.locator('.canvas-kind-batch_gen select:disabled option').getByText('跟随参考图').count(),1)
+      await mode.getByText('详情页', { exact:true }).click()
+      await page.locator('.canvas-batch-overview').waitFor()
+      assert.match(await page.locator('.canvas-batch-heading').innerText(), /11 屏/)
+    }
     const height = await checkPromptCenter()
     await page.addStyleTag({content:'.canvas-batch-prompt-input { flex: none !important; height: 85px }'})
     assert.notEqual(await checkPromptCenter(), height)
@@ -82,6 +107,37 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     assert.deepEqual(await batch.boundingBox(), original)
     const movedAnchor = await wireStart()
     assert.ok(anchor.every((value,i) => Math.abs(value - movedAnchor[i]) < 1))
+    await page.getByRole('button',{name:'在画布中编辑'}).nth(dx===0 ? 1 : 0).click()
+    const paths = page.locator('.react-flow__edge .react-flow__edge-path')
+    const expected = dx===0 ? 12 : 3
+    const editWire = paths.nth(expected+1)
+    await editWire.waitFor({state:'attached'})
+    assert.equal(await paths.count(), expected+2)
+    assert.equal(new Set(await paths.evaluateAll(list=>list.map(path=>path.getAttribute('d')))).size,expected+2)
+    if (dx === 0) {
+      await page.close()
+      continue
+    }
+    await page.locator('.paint-node-card.is-single-result').waitFor()
+    const wireX = () => editWire.evaluate(path =>
+      path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x)
+    async function checkSource(element) {
+      const box = await element.boundingBox()
+      assert.ok(Math.abs(await wireX() - box.x - box.width) < 12)
+    }
+    await checkSource(page.locator('.canvas-batch-overview'))
+    await page.getByRole('button',{name:'收起总览'}).evaluate(button => button.click())
+    await header.waitFor({state:'detached'})
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await checkSource(batch)
+    await page.locator('.paint-node-card').click()
+    const thumbs = page.locator('.canvas-reference-strip--paint .canvas-reference-thumb')
+    await thumbs.nth(2).waitFor({state:'attached'})
+    assert.equal(await thumbs.count(),3)
+    await thumbs.nth(1).locator('.canvas-reference-remove').evaluate(button=>button.click())
+    await paths.nth(4).waitFor({state:'detached'})
+    assert.equal(await paths.count(),4)
+    assert.equal(await thumbs.count(),2)
     await page.close()
   }
 })

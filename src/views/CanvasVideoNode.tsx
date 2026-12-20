@@ -4,6 +4,7 @@ import { api, type CanvasVideoInput } from '../api'
 import { closeDialogOrPopover } from '../components/dialogLightDismiss'
 import { IconImageTool, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasVideoProviders, isRunwayProvider } from '../providerCapabilities'
+import { yanzuVideoOptions } from '../yanzu'
 import { useWorkbench } from '../store'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
@@ -67,7 +68,7 @@ type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoReference?: string | null
   videoReferences?: string[]
   videoKeyframes?: string[]
-  videoTask?: { providerId: string; id: string; queued?: boolean } | null
+  videoTask?: { providerId: string; id: string; queued?: boolean; workbench?: boolean } | null
   videoRun?: VideoRun
   videoStatus?: string
   videoError?: string | null
@@ -229,7 +230,14 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
   const savedModel = data.imageModel?.model?.trim()
   const model = active?.id === data.imageModel?.providerId && savedModel && providerModels.includes(savedModel)
     ? savedModel : providerModels[0] ?? 'seedance2_5'
-  const caps = doubao ? {
+  const yanzu = yanzuVideoOptions(active?.baseUrl ?? '', model, data.videoDuration ?? 5)
+  const caps = yanzu ? {
+    aspects: yanzu.aspects, resolutions: yanzu.resolutions,
+    minDuration: yanzu.durations[0], maxDuration: yanzu.durations.at(-1)!,
+    ticks: yanzu.durations.filter((s, i, all) => !i || i === all.length - 1 || s % (all.length > 30 ? 10 : 5) === 0),
+    modes: (yanzu.frames ? ['text', 'auto', 'image', 'keyframes'] : ['text', 'auto', 'image']) as readonly VideoModeKey[],
+    showOptions: false,
+  } : doubao ? {
     aspects: ['16:9', '9:16', '1:1'], resolutions: ['720P'],
     minDuration: 4, maxDuration: 15, ticks: [4, 6, 9, 12, 15],
     modes: ['text', 'image'] as readonly VideoModeKey[], showOptions: false,
@@ -251,7 +259,9 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
   const referenceKind = mode === 'image' ? 'image' : 'video'
   const reference = keyframeMode ? keyframes[0] : mode === 'text' ? undefined : references.find(path => canvasFileKind(path) === referenceKind)
   const visibleReferences = keyframeMode ? keyframes : selectedMode === 'auto' ? references : reference ? [reference] : []
-  const duration = Math.min(caps.maxDuration, Math.max(caps.minDuration, data.videoDuration ?? (flow ? 8 : 5)))
+  const duration = yanzu?.duration ?? Math.min(caps.maxDuration, Math.max(caps.minDuration, data.videoDuration ?? (flow ? 8 : 5)))
+  const durationIndex = yanzu?.durations.indexOf(duration) ?? duration
+  const changeDuration = (value: number) => patch({ videoDuration: yanzu?.durations[value] ?? value })
   const resolution = data.videoResolution && caps.resolutions.includes(data.videoResolution)
     ? data.videoResolution
     : caps.resolutions[0]
@@ -323,12 +333,16 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       if (!remote) return
       try {
         const local = remote.queued ? await api.getTask(remote.id) : null
+        const job = remote.workbench ? await api.pollVideoWorkbenchJob(remote.id) : null
         const value = local ? {
           status: local.status === 'cancelled' ? 'CANCELED' : local.status.toUpperCase(),
           path: local.resultPaths[0], error: local.error,
+        } : job ? {
+          status: job.status === 'cancelled' ? 'CANCELED' : job.status.toUpperCase(),
+          path: job.resultPath, error: job.error,
         } : await api.canvasVideoStatus(remote.providerId, remote.id)
         if (!activePoll) return
-        setQueryError(undefined)
+        setQueryError(job?.status === 'running' ? job.error ?? undefined : undefined)
         const missingOutput = value.status === 'SUCCEEDED' && !value.path
         const nextStatus = missingOutput ? 'FAILED' : value.status
         const finished = TERMINAL_STATES.includes(nextStatus)
@@ -341,7 +355,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
             ...(value.path && !missingOutput && { resultPath: value.path, flowVideos: local?.resultPaths ?? [] }),
           }, false)
         }
-        if (!finished) timer = window.setTimeout(poll, 5000 + Math.random() * 750)
+        if (!finished) timer = window.setTimeout(poll, remote.workbench ? 10000 : 5000 + Math.random() * 750)
       } catch (error) {
         if (activePoll) setQueryError(error instanceof Error ? error.message : String(error))
       }
@@ -386,7 +400,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
     if (running) return
     void action.run(async () => {
       if (!active) throw new Error(VIDEO_PROVIDER_REQUIRED)
-      if (!flow && !doubao && !isRunwayProvider(active)) {
+      if (!flow && !doubao && !yanzu && !isRunwayProvider(active)) {
         throw new Error(`当前平台「${active.name}」暂不支持在画布直接提交视频生成，请在 API 设置中选择 Runway 平台或前往左侧「视频工作台」提交。`)
       }
       const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
@@ -419,7 +433,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       if (flow && keyframeMode && !effectiveKeyframes.length) throw new Error('请选择首帧图片，尾帧可选')
       if (!flow && keyframeMode && effectiveKeyframes.length !== 2) throw new Error('请选择首帧和尾帧图片')
       if (effectiveMode !== 'text' && !effectiveReference) throw new Error('请连接或选择参考素材')
-      if (effectiveMultimodal) {
+      if (effectiveMultimodal && !yanzu) {
         for (const kind of ['image', 'video', 'audio'] as const) {
           if (effectiveReferences.filter(path => canvasFileKind(path) === kind).length > REFERENCE_LIMITS[kind]) {
             throw new Error(`${REFERENCE_LABELS[kind]}最多可选 ${REFERENCE_LIMITS[kind]} 个，请移除多余的参考素材`)
@@ -434,6 +448,25 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       setSubmitting(videoRun)
       setQueryError(undefined)
       try {
+        if (yanzu) {
+          const paths = keyframeMode ? effectiveKeyframes : selectedMode === 'auto'
+            ? effectiveReferences : effectiveReference ? [effectiveReference] : []
+          const job = await api.submitVideoWorkbenchJob({
+            groupId: '', groupName: data.title || '画布视频', imagePaths: paths,
+            providerId: active.id, model, prompt: text,
+            params: {
+              ratio: aspect, resolution, duration,
+              ...(keyframeMode && { frameMode: 'both' }),
+              ...(selectedMode === 'image' && yanzu.frames && model !== 'M-MiniMax-H3' && { frameMode: 'first' }),
+              referenceSource: data.videoReferenceSource ?? 'auto',
+              uploadToMediaStorage: data.videoUploadToMediaStorage ?? false,
+            },
+          })
+          if (job.status === 'failed') throw new Error(job.error || '视频提交失败')
+          patch({ videoTask: { providerId: active.id, id: job.id, workbench: true }, videoRun,
+            videoStatus: 'PENDING', videoError: null }, false)
+          return
+        }
         if (flow || doubao) {
           const task = await api.createTask({
             kind: 'video', providerId: active.id, prompt: text, model,
@@ -572,7 +605,7 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
       <div className="composer-top-row">
         {visibleReferences.length > 0 && <VideoReferenceStrip paths={visibleReferences} linked={linked} keyframes={keyframeMode}
           onRemove={running ? undefined : removeReference} />}
-        {!flow && visibleReferences.length > 0 && (
+        {!flow && !yanzu?.personal && visibleReferences.length > 0 && (
           <select className="canvas-video-option-pill nodrag" aria-label="视频参考图发送方式" disabled={running}
             title={data.videoReferenceSource === 'temp6789' ? '原图会上传到 6789，持链接者可查看，通常有效 72 小时'
               : '自有公网使用视频工作台配置中的地址前缀，请先上传同名图片'}
@@ -707,15 +740,16 @@ export function CanvasVideoNode({ id, data, selected, dragging }: {
                 <span className="canvas-video-param-label">时长</span>
                 <div className="canvas-video-duration-stepper">
                   <button type="button" aria-label="缩短时长" disabled={duration <= caps.minDuration}
-                    onClick={() => patch({ videoDuration: Math.max(caps.minDuration, duration - 1) })}>−</button>
+                    onClick={() => changeDuration(durationIndex - 1)}>−</button>
                   <strong>{duration} <small>s</small></strong>
                   <button type="button" aria-label="延长时长" disabled={duration >= caps.maxDuration}
-                    onClick={() => patch({ videoDuration: Math.min(caps.maxDuration, duration + 1) })}>+</button>
+                    onClick={() => changeDuration(durationIndex + 1)}>+</button>
                 </div>
               </div>
               <input className="canvas-video-duration-slider" type="range" aria-label="视频时长（秒）"
-                min={caps.minDuration} max={caps.maxDuration} step={1} value={duration}
-                onChange={event => patch({ videoDuration: event.target.valueAsNumber })} />
+                min={yanzu ? 0 : caps.minDuration} max={yanzu ? yanzu.durations.length - 1 : caps.maxDuration}
+                step={1} value={durationIndex} aria-valuetext={`${duration} 秒`}
+                onChange={event => changeDuration(event.target.valueAsNumber)} />
               <div className="canvas-video-duration-ticks" aria-hidden="true">
                 {caps.ticks.map(tick => <span key={tick}>{tick}s</span>)}
               </div>

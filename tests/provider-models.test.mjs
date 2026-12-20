@@ -28,6 +28,17 @@ const provider = {
   modelKinds: { 'seedream-5.5': 'image', 'gemini-4-neon': 'chat', 'veo-3': 'video' },
 }
 
+test('chat selection skips media-only providers and rejects manual video models', () => {
+  const media = { ...provider, id: 'media', models: ['seedream-5.5', 'veo-3'] }
+  const chat = canvasChatOptions([media, provider], { providerId: media.id, model: 'veo-3' })
+  assert.deepEqual(chat.providers.map(p => p.models), [['gemini-4-neon']])
+  assert.deepEqual(chat.selection, { providerId: provider.id, model: 'gemini-4-neon' })
+  const manual = [{ ...provider, models: [] }]
+  const resolve = model => canvasChatOptions(manual, { providerId: provider.id, model }).selection.model
+  assert.equal(resolve('veo-3'), '')
+  assert.equal(resolve(' custom-chat '), 'custom-chat')
+})
+
 test('a saved provider model is available for retouch immediately', async (t) => {
   const newImageModel = 'provider-model-v1'
   const updated = {

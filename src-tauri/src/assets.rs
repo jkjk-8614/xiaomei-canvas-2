@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::UNIX_EPOCH;
 
 use base64::Engine;
@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::db::now;
 use crate::error::{AppError, AppResult};
+
+mod png_preview;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,11 +83,71 @@ fn read_image_metadata(path: &Path) -> std::io::Result<(i64, Option<i64>, Option
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetPreview {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) data_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) preview_token: Option<String>,
     width: u32,
     height: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_size_bytes: Option<u64>,
+}
+
+const MAX_PREVIEW_REGISTRY_ENTRIES: usize = 8192;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewFileEntry {
+    pub path: PathBuf,
+    pub mime: &'static str,
+}
+
+#[derive(Default)]
+struct PreviewRegistryInner {
+    entries: HashMap<String, PreviewFileEntry>,
+    order: VecDeque<String>,
+}
+
+#[derive(Default)]
+pub struct PreviewRegistry {
+    inner: RwLock<PreviewRegistryInner>,
+}
+
+impl PreviewRegistry {
+    pub fn register(&self, token: String, entry: PreviewFileEntry) {
+        self.register_with_limit(token, entry, MAX_PREVIEW_REGISTRY_ENTRIES);
+    }
+
+    fn register_with_limit(&self, token: String, entry: PreviewFileEntry, max_entries: usize) {
+        let mut guard = self.inner.write().unwrap_or_else(|err| err.into_inner());
+        let existed = guard.entries.insert(token.clone(), entry).is_some();
+        if !existed {
+            guard.order.push_back(token);
+            while guard.entries.len() > max_entries {
+                if let Some(oldest) = guard.order.pop_front() {
+                    guard.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn resolve(&self, token: &str) -> Option<PreviewFileEntry> {
+        if !is_valid_preview_token(token) {
+            return None;
+        }
+        let guard = self.inner.read().unwrap_or_else(|err| err.into_inner());
+        guard.entries.get(token).cloned()
+    }
+}
+
+pub fn is_valid_preview_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 80
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
+        && !token.contains("..")
 }
 
 pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
@@ -145,6 +207,7 @@ pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
     let encoded = base64::engine::general_purpose::STANDARD.encode(output.stdout);
     Ok(AssetPreview {
         data_url: format!("data:image/jpeg;base64,{encoded}"),
+        preview_token: None,
         width,
         height,
         file_size_bytes: None,
@@ -170,6 +233,7 @@ pub fn preview(path: &Path, thumbnail: bool) -> AppResult<AssetPreview> {
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
     Ok(AssetPreview {
         data_url: format!("data:image/png;base64,{encoded}"),
+        preview_token: None,
         width: image.width(),
         height: image.height(),
         file_size_bytes: None,
@@ -200,8 +264,10 @@ fn has_transparent_pixel(image: &image::DynamicImage) -> bool {
     if !image.color().has_alpha() {
         return false;
     }
-    let rgba = image.to_rgba8();
-    rgba.pixels().any(|pixel| pixel[3] < 255)
+    if let Some(rgba) = image.as_rgba8() {
+        return rgba.pixels().any(|pixel| pixel[3] < 255);
+    }
+    image.to_rgba8().pixels().any(|pixel| pixel[3] < 255)
 }
 
 fn preview_cache_key(path: &Path, size: u64, mtime_nanos: u128, max_edge: u32) -> String {
@@ -216,8 +282,93 @@ fn preview_cache_key(path: &Path, size: u64, mtime_nanos: u128, max_edge: u32) -
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult<AssetPreview> {
-    let max_edge = max_edge.clamp(256, 2048);
+fn extension_for_mime(mime: &str) -> &'static str {
+    match mime {
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "png",
+    }
+}
+
+fn is_non_empty_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+}
+
+enum CanvasPreviewSource {
+    File {
+        token: String,
+        path: PathBuf,
+        mime: &'static str,
+    },
+    Inline {
+        mime: &'static str,
+        bytes: Vec<u8>,
+    },
+}
+
+struct CanvasPreviewOutcome {
+    source: CanvasPreviewSource,
+    width: u32,
+    height: u32,
+    file_size_bytes: u64,
+}
+
+const FULL_PREVIEW_EDGE: u32 = 1200;
+const MAX_PREVIEW_PIXELS: u64 = 4096 * 4096;
+
+// Zoom previews use power-of-two levels. Allow a longer edge on tall or wide
+// images while keeping the decoded RGBA surface within 64 MiB.
+fn canvas_preview_edge(width: u32, height: u32, requested: u32) -> u32 {
+    let long = u64::from(width.max(height));
+    let short = u64::from(width.min(height));
+    let mut limit = 32768_u64;
+    while limit * limit * short > MAX_PREVIEW_PIXELS * long {
+        limit /= 2;
+    }
+    requested.clamp(256, limit as u32)
+}
+
+fn decode_image_with_limits(path: &Path) -> Result<image::DynamicImage, image::ImageError> {
+    let mut decode_reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    // 长图可以超过单边 16K，解码仍受内存上限约束。
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    decode_reader.limits(limits);
+    decode_reader.decode()
+}
+
+fn decode_preview_source(
+    path: &Path,
+    cache_dir: &Path,
+    file_size: u64,
+    mtime_nanos: u128,
+    max_edge: u32,
+    large_png: bool,
+) -> Result<image::DynamicImage, image::ImageError> {
+    // 缩略档位优先复用已存在的 1200px 缓存，避免重新解码 4K 原图。
+    if max_edge < FULL_PREVIEW_EDGE {
+        let full_key = preview_cache_key(path, file_size, mtime_nanos, FULL_PREVIEW_EDGE);
+        for ext in ["jpg", "png"] {
+            let candidate = cache_dir.join(format!("{full_key}.{ext}"));
+            if is_non_empty_file(&candidate)
+                && let Ok(decoded) = decode_image_with_limits(&candidate)
+            {
+                return Ok(decoded);
+            }
+        }
+    }
+    if large_png && let Some(preview) = png_preview::read_scaled(path, max_edge)? {
+        return Ok(preview);
+    }
+    decode_image_with_limits(path)
+}
+
+fn canvas_preview_outcome(
+    path: &Path,
+    cache_dir: &Path,
+    max_edge: u32,
+) -> AppResult<CanvasPreviewOutcome> {
     let metadata = fs::metadata(path)?;
     let file_size = metadata.len();
     let mtime_nanos = metadata
@@ -232,69 +383,164 @@ pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult
     let render_error =
         |err| AppError::Invalid(format!("无法预览图片（{}）：{err}", path.display()));
     let (orig_w, orig_h) = reader.into_dimensions().map_err(render_error)?;
-    let with_original_metadata = |mime, encoded| AssetPreview {
-        data_url: format!("data:{mime};base64,{encoded}"),
-        width: orig_w,
-        height: orig_h,
-        file_size_bytes: Some(file_size),
-    };
+    let max_edge = canvas_preview_edge(orig_w, orig_h, max_edge);
+    let key = preview_cache_key(path, file_size, mtime_nanos, max_edge);
 
     if matches!(format, Some(ImageFormat::Gif))
         || (orig_w <= max_edge && orig_h <= max_edge && file_size <= 512 * 1024)
     {
-        let raw = fs::read(path)?;
         let mime = image_mime_for_path(path, format);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(raw);
-        return Ok(with_original_metadata(mime, encoded));
+        let ext = extension_for_mime(mime);
+        return Ok(CanvasPreviewOutcome {
+            source: CanvasPreviewSource::File {
+                token: format!("{key}.{ext}"),
+                path: path.to_path_buf(),
+                mime,
+            },
+            width: orig_w,
+            height: orig_h,
+            file_size_bytes: file_size,
+        });
     }
 
-    let key = preview_cache_key(path, file_size, mtime_nanos, max_edge);
     let jpg_cache = cache_dir.join(format!("{key}.jpg"));
-    if let Ok(cached) = fs::read(&jpg_cache) {
-        let encoded = base64::engine::general_purpose::STANDARD.encode(cached);
-        return Ok(with_original_metadata("image/jpeg", encoded));
+    if is_non_empty_file(&jpg_cache) {
+        return Ok(CanvasPreviewOutcome {
+            source: CanvasPreviewSource::File {
+                token: format!("{key}.jpg"),
+                path: jpg_cache,
+                mime: "image/jpeg",
+            },
+            width: orig_w,
+            height: orig_h,
+            file_size_bytes: file_size,
+        });
     }
     let png_cache = cache_dir.join(format!("{key}.png"));
-    if let Ok(cached) = fs::read(&png_cache) {
-        let encoded = base64::engine::general_purpose::STANDARD.encode(cached);
-        return Ok(with_original_metadata("image/png", encoded));
+    if is_non_empty_file(&png_cache) {
+        return Ok(CanvasPreviewOutcome {
+            source: CanvasPreviewSource::File {
+                token: format!("{key}.png"),
+                path: png_cache,
+                mime: "image/png",
+            },
+            width: orig_w,
+            height: orig_h,
+            file_size_bytes: file_size,
+        });
     }
 
-    let mut decode_reader = ImageReader::open(path)?.with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    // 长图可以超过单边 16K，解码仍受内存上限约束。
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    decode_reader.limits(limits);
-    let decoded = decode_reader.decode().map_err(render_error)?;
-    let resized = if orig_w > max_edge || orig_h > max_edge {
+    let large_png = format == Some(ImageFormat::Png)
+        && u64::from(orig_w) * u64::from(orig_h) > MAX_PREVIEW_PIXELS;
+    let decoded = decode_preview_source(path, cache_dir, file_size, mtime_nanos, max_edge, large_png)
+        .map_err(render_error)?;
+    let resized = if decoded.width() > max_edge || decoded.height() > max_edge {
         decoded.resize(max_edge, max_edge, image::imageops::FilterType::Triangle)
     } else {
         decoded
     };
 
     let mut bytes = Vec::new();
-    let (mime, target_path) = if has_transparent_pixel(&resized) {
+    let (mime, ext, target_path) = if has_transparent_pixel(&resized) {
         let mut cursor = Cursor::new(&mut bytes);
         resized
             .write_to(&mut cursor, ImageFormat::Png)
             .map_err(render_error)?;
-        ("image/png", png_cache)
+        ("image/png", "png", png_cache)
     } else {
-        let rgb = resized.to_rgb8();
-        let mut encoder = JpegEncoder::new_with_quality(&mut bytes, 88);
+        let rgb = resized.into_rgb8();
+        let quality = match max_edge {
+            ..=512 => 82,
+            513..=2048 => 88,
+            _ => 94,
+        };
+        let mut encoder = JpegEncoder::new_with_quality(&mut bytes, quality);
         encoder.encode_image(&rgb).map_err(render_error)?;
-        ("image/jpeg", jpg_cache)
+        ("image/jpeg", "jpg", jpg_cache)
     };
 
+    let mut cached_on_disk = false;
     if fs::create_dir_all(cache_dir).is_ok() {
         let tmp = cache_dir.join(format!("{key}.{}.tmp", uuid::Uuid::new_v4()));
-        if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &target_path).is_err() {
-            let _ = fs::remove_file(&tmp);
+        if fs::write(&tmp, &bytes).is_ok() {
+            if fs::rename(&tmp, &target_path).is_ok() {
+                cached_on_disk = true;
+            } else {
+                let _ = fs::remove_file(&tmp);
+                cached_on_disk = is_non_empty_file(&target_path);
+            }
         }
     }
 
+    let source = if cached_on_disk {
+        CanvasPreviewSource::File {
+            token: format!("{key}.{ext}"),
+            path: target_path,
+            mime,
+        }
+    } else {
+        CanvasPreviewSource::Inline { mime, bytes }
+    };
+
+    Ok(CanvasPreviewOutcome {
+        source,
+        width: orig_w,
+        height: orig_h,
+        file_size_bytes: file_size,
+    })
+}
+
+pub fn canvas_preview_for_protocol(
+    path: &Path,
+    cache_dir: &Path,
+    max_edge: u32,
+    registry: &PreviewRegistry,
+) -> AppResult<AssetPreview> {
+    // Zoom requests come directly from visible nodes. Serialize the expensive
+    // decodes and let duplicate requests reuse the file written by the first.
+    static ZOOM_RENDER: Mutex<()> = Mutex::new(());
+    let _permit = (max_edge > FULL_PREVIEW_EDGE)
+        .then(|| ZOOM_RENDER.lock().unwrap_or_else(|err| err.into_inner()));
+    let outcome = canvas_preview_outcome(path, cache_dir, max_edge)?;
+    match outcome.source {
+        CanvasPreviewSource::File { token, path, mime } => {
+            registry.register(token.clone(), PreviewFileEntry { path, mime });
+            Ok(AssetPreview {
+                data_url: String::new(),
+                preview_token: Some(token),
+                width: outcome.width,
+                height: outcome.height,
+                file_size_bytes: Some(outcome.file_size_bytes),
+            })
+        }
+        CanvasPreviewSource::Inline { mime, bytes } => {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Ok(AssetPreview {
+                data_url: format!("data:{mime};base64,{encoded}"),
+                preview_token: None,
+                width: outcome.width,
+                height: outcome.height,
+                file_size_bytes: Some(outcome.file_size_bytes),
+            })
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn canvas_preview(path: &Path, cache_dir: &Path, max_edge: u32) -> AppResult<AssetPreview> {
+    let outcome = canvas_preview_outcome(path, cache_dir, max_edge)?;
+    let (mime, bytes) = match outcome.source {
+        CanvasPreviewSource::File { path, mime, .. } => (mime, fs::read(path)?),
+        CanvasPreviewSource::Inline { mime, bytes } => (mime, bytes),
+    };
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(with_original_metadata(mime, encoded))
+    Ok(AssetPreview {
+        data_url: format!("data:{mime};base64,{encoded}"),
+        preview_token: None,
+        width: outcome.width,
+        height: outcome.height,
+        file_size_bytes: Some(outcome.file_size_bytes),
+    })
 }
 
 pub fn indexed_paths(conn: &Connection) -> AppResult<HashSet<PathBuf>> {
@@ -832,6 +1078,31 @@ mod tests {
     }
 
     #[test]
+    fn zoom_preview_keeps_long_image_detail_within_pixel_budget() {
+        assert_eq!(canvas_preview_edge(1603, 39900, 1200), 1200);
+        assert_eq!(canvas_preview_edge(1603, 39900, 16384), 16384);
+        assert_eq!(canvas_preview_edge(39900, 1603, u32::MAX), 16384);
+        assert_eq!(canvas_preview_edge(9480, 11283, u32::MAX), 4096);
+        assert_eq!(canvas_preview_edge(1, u32::MAX, u32::MAX), 32768);
+
+        let root = std::env::temp_dir().join(format!("xm-zoom-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("detail.png");
+        image::GrayImage::from_pixel(256, 6400, image::Luma([60]))
+            .save(&path)
+            .unwrap();
+        let cache = root.join("cache");
+        let registry = PreviewRegistry::default();
+        for (edge, expected) in [(1200, (48, 1200)), (4096, (164, 4096))] {
+            let preview = canvas_preview_for_protocol(&path, &cache, edge, &registry).unwrap();
+            assert_eq!((preview.width, preview.height), (256, 6400));
+            let entry = registry.resolve(preview.preview_token.as_deref().unwrap()).unwrap();
+            assert_eq!(image::image_dimensions(entry.path).unwrap(), expected);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn canvas_preview_preserves_original_dimensions_and_file_size() {
         let root = std::env::temp_dir().join(format!("xm-preview-{}", uuid::Uuid::new_v4()));
         let cache = root.join("cache");
@@ -888,6 +1159,105 @@ mod tests {
             Some(fs::metadata(&transparent_path).unwrap().len())
         );
         assert!(alpha_preview.data_url.starts_with("data:image/png;base64,"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn canvas_preview_protocol_registers_tokens_without_base64_and_bounds_registry() {
+        let root = std::env::temp_dir().join(format!("xm-proto-{}", uuid::Uuid::new_v4()));
+        let cache = root.join("cache");
+        fs::create_dir_all(&root).unwrap();
+        let registry = PreviewRegistry::default();
+
+        let small_path = root.join("small.png");
+        image::RgbImage::from_pixel(48, 36, image::Rgb([180, 120, 90]))
+            .save(&small_path)
+            .unwrap();
+        let small = canvas_preview_for_protocol(&small_path, &cache, 1024, &registry).unwrap();
+        assert!(small.data_url.is_empty());
+        let small_token = small.preview_token.as_deref().unwrap();
+        assert!(small_token.ends_with(".png"));
+        let resolved_small = registry.resolve(small_token).unwrap();
+        assert_eq!(resolved_small.path, small_path);
+        assert_eq!(resolved_small.mime, "image/png");
+
+        let large_path = root.join("large.png");
+        let mut large_img = image::RgbaImage::from_pixel(1800, 1200, image::Rgba([20, 80, 160, 255]));
+        large_img.put_pixel(1, 1, image::Rgba([200, 10, 40, 255]));
+        image::DynamicImage::ImageRgba8(large_img)
+            .save_with_format(&large_path, ImageFormat::Png)
+            .unwrap();
+        let large = canvas_preview_for_protocol(&large_path, &cache, 1024, &registry).unwrap();
+        assert!(large.data_url.is_empty());
+        assert_eq!((large.width, large.height), (1800, 1200));
+        let large_token = large.preview_token.as_deref().unwrap();
+        assert!(large_token.ends_with(".jpg"));
+        let resolved_large = registry.resolve(large_token).unwrap();
+        assert!(resolved_large.path.starts_with(&cache));
+        assert!(resolved_large.path.is_file());
+        assert_eq!(resolved_large.mime, "image/jpeg");
+
+        // 非法 token 必须被拒绝
+        assert!(registry.resolve("../secret.png").is_none());
+        assert!(registry.resolve("a/b.png").is_none());
+        assert!(registry.resolve("").is_none());
+
+        // 注册表容量上限淘汰最旧条目
+        let bounded = PreviewRegistry::default();
+        bounded.register_with_limit("a.jpg".into(), PreviewFileEntry { path: small_path.clone(), mime: "image/jpeg" }, 2);
+        bounded.register_with_limit("b.jpg".into(), PreviewFileEntry { path: small_path.clone(), mime: "image/jpeg" }, 2);
+        bounded.register_with_limit("a.jpg".into(), PreviewFileEntry { path: small_path.clone(), mime: "image/jpeg" }, 2);
+        bounded.register_with_limit("c.jpg".into(), PreviewFileEntry { path: small_path, mime: "image/jpeg" }, 2);
+        assert!(bounded.resolve("a.jpg").is_none());
+        assert!(bounded.resolve("b.jpg").is_some());
+        assert!(bounded.resolve("c.jpg").is_some());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn canvas_preview_thumb_reuses_1200_cache_and_keeps_original_metadata() {
+        let root = std::env::temp_dir().join(format!("xm-lod-{}", uuid::Uuid::new_v4()));
+        let cache = root.join("cache");
+        fs::create_dir_all(&root).unwrap();
+        let registry = PreviewRegistry::default();
+
+        let opaque_path = root.join("hero-4k.png");
+        let mut opaque_img = image::RgbaImage::from_pixel(2400, 1600, image::Rgba([60, 120, 210, 255]));
+        opaque_img.put_pixel(100, 100, image::Rgba([240, 80, 40, 255]));
+        image::DynamicImage::ImageRgba8(opaque_img)
+            .save_with_format(&opaque_path, ImageFormat::Png)
+            .unwrap();
+        let orig_size = fs::metadata(&opaque_path).unwrap().len();
+
+        let full = canvas_preview_for_protocol(&opaque_path, &cache, 1200, &registry).unwrap();
+        let thumb = canvas_preview_for_protocol(&opaque_path, &cache, 384, &registry).unwrap();
+        assert_eq!((full.width, full.height), (2400, 1600));
+        assert_eq!((thumb.width, thumb.height), (2400, 1600));
+        assert_eq!(thumb.file_size_bytes, Some(orig_size));
+
+        let full_entry = registry.resolve(full.preview_token.as_deref().unwrap()).unwrap();
+        let thumb_entry = registry.resolve(thumb.preview_token.as_deref().unwrap()).unwrap();
+        assert_ne!(full_entry.path, thumb_entry.path);
+        assert_eq!(thumb_entry.mime, "image/jpeg");
+
+        let thumb_decoded = image::open(&thumb_entry.path).unwrap();
+        assert!(thumb_decoded.width() <= 384 && thumb_decoded.height() <= 384);
+        assert_eq!((thumb_decoded.width(), thumb_decoded.height()), (384, 256));
+
+        let alpha_path = root.join("sticker.png");
+        let mut alpha_img = image::RgbaImage::from_pixel(1600, 1600, image::Rgba([100, 180, 120, 255]));
+        alpha_img.put_pixel(5, 5, image::Rgba([0, 0, 0, 0]));
+        image::DynamicImage::ImageRgba8(alpha_img)
+            .save_with_format(&alpha_path, ImageFormat::Png)
+            .unwrap();
+        let _full_alpha = canvas_preview_for_protocol(&alpha_path, &cache, 1200, &registry).unwrap();
+        let thumb_alpha = canvas_preview_for_protocol(&alpha_path, &cache, 384, &registry).unwrap();
+        let alpha_entry = registry.resolve(thumb_alpha.preview_token.as_deref().unwrap()).unwrap();
+        assert_eq!(alpha_entry.mime, "image/png");
+        let alpha_decoded = image::open(&alpha_entry.path).unwrap();
+        assert_eq!((alpha_decoded.width(), alpha_decoded.height()), (384, 384));
 
         fs::remove_dir_all(root).unwrap();
     }

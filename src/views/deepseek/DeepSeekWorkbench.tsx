@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 import { api } from '../../api'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
-import { groupProvidersByChannel, providerDisplayName, supportsChat } from '../../providerCapabilities'
+import { groupProvidersByChannel, providerDisplayName, canvasChatOptions } from '../../providerCapabilities'
 import { useWorkbench } from '../../store'
 import type {
   ChatMessage,
@@ -261,7 +261,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
     pushToast,
   } = useWorkbench()
 
-  const chatProviders = useMemo(() => providers.filter(supportsChat), [providers])
+  const chatProviders = useMemo(() => canvasChatOptions(providers).providers, [providers])
   const chatProviderGroups = useMemo(
     () =>
       groupProvidersByChannel(chatProviders).flatMap((group) =>
@@ -381,7 +381,8 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
   }, [activeSession, modelOptions, defaultTarget])
 
   const composerTarget =
-    modelOverride.sessionId === (activeSession?.id ?? '') && modelOverride.model
+    modelOverride.sessionId === (activeSession?.id ?? '') &&
+    modelOptions.some(option => option.providerId === modelOverride.providerId && option.model === modelOverride.model)
       ? { providerId: modelOverride.providerId, model: modelOverride.model }
       : sessionTarget
 
@@ -528,8 +529,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
   }
 
   async function ensureSession(): Promise<ChatSession | null> {
-    if (activeSession) return activeSession
-    const target = composerTarget.providerId ? composerTarget : defaultTarget()
+    const target = composerTarget
     if (!target.providerId || !target.model) {
       pushToast({
         title: '还没有可用的对话模型',
@@ -538,6 +538,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
       })
       return null
     }
+    if (activeSession) return activeSession
     try {
       const created = await api.createChatSession(target.providerId, target.model)
       setSessions((current) => [created, ...current])
@@ -587,9 +588,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
     if ((!content && pendingImages.length === 0) || streaming) return
     const session = await ensureSession()
     if (!session) return
-    const target = composerTarget.providerId
-      ? composerTarget
-      : { providerId: session.providerId, model: session.model }
+    const target = composerTarget
     setDraft('')
     const images = pendingImages
     setPendingImages([])

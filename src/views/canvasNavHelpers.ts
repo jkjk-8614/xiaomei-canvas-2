@@ -179,7 +179,7 @@ export function findNonOverlappingPosition(
   desired: XYPosition,
   size: { width: number; height: number },
   existingNodes: Node[],
-  options?: { excludeId?: string; gap?: number; snapStep?: number },
+  options?: { excludeId?: string; gap?: number; snapStep?: number; rightOnly?: boolean },
 ): XYPosition {
   const gap = options?.gap ?? 28
   const snapStep = options?.snapStep ?? 0
@@ -192,18 +192,23 @@ export function findNonOverlappingPosition(
       return { id: n.id, x: n.position.x, y: n.position.y, width: est.width, height: est.height }
     })
 
-  const overlaps = (x: number, y: number) =>
-    obstacles.some(
-      (box) =>
-        x < box.x + box.width + gap &&
-        x + size.width + gap > box.x &&
-        y < box.y + box.height + gap &&
-        y + size.height + gap > box.y,
-    )
+  const overlapsBox = (x: number, y: number, box: NodeBox) =>
+    x < box.x + box.width + gap &&
+    x + size.width + gap > box.x &&
+    y < box.y + box.height + gap &&
+    y + size.height + gap > box.y
+  const overlaps = (x: number, y: number) => obstacles.some(box => overlapsBox(x, y, box))
 
   const baseX = align(desired.x)
   const baseY = align(desired.y)
   if (!overlaps(baseX, baseY)) return { x: baseX, y: baseY }
+  if (options?.rightOnly) {
+    let x = baseX
+    for (const box of obstacles.sort((a, b) => a.x - b.x)) {
+      if (overlapsBox(x, baseY, box)) x = box.x + box.width + gap
+    }
+    return { x, y: baseY }
+  }
 
   const stepX = Math.max(size.width + gap, 220)
   const stepY = Math.max(size.height + gap, 180)

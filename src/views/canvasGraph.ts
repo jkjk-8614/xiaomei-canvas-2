@@ -4,6 +4,8 @@ import type { CanvasLayerSource } from '../api'
 import { canvasFileKind, canvasPortMatches, canvasPorts, canvasUploadItems, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
 
+export type ScreenInputEdge = Edge & { screenInputPath?: string }
+
 export interface CanvasGraph {
   nodes: Node[]
   edges: Edge[]
@@ -13,6 +15,7 @@ export const GROUP_IMAGE_SIZE = { width: 180, height: 180 }
 
 const GROUP_PADDING = 14
 const GROUP_IMAGE_PADDING = 12
+const GROUP_IMAGE_GAP = 8
 const GROUP_HEADER_HEIGHT = 38
 const GROUP_IMAGE_HEADER_HEIGHT = 36
 
@@ -91,7 +94,7 @@ export function findDropTargetContainer(
     const pos = canvasNodePosition(current, mergedNodes)
     const size = isUploadGalleryNode(current)
       ? estimateUploadGallerySize(current)
-      : canvasNodeFrameSize(current, imagePathsByNode)
+      : canvasNodeFrameSize(current, imagePathsByNode, current.parentId ? byId.get(current.parentId) : undefined)
     return { x: pos.x, y: pos.y, width: size.width, height: size.height }
   })
   const dragLeft = Math.min(...boxes.map(b => b.x))
@@ -274,7 +277,12 @@ function stripStyleDimensions(style: Node['style']): Node['style'] {
   return Object.keys(rest).length ? rest : undefined
 }
 
-/** 将即将放入纯图分组的图片节点归一化为 180×180 网格成员，暂存其组外自定义尺寸以便解组时还原。 */
+function hasMemberSize(node: Node) {
+  return node.width !== undefined || node.height !== undefined
+    || node.style?.width !== undefined || node.style?.height !== undefined || Boolean(node.data.cardSized)
+}
+
+/** 图片在组内共用分组的缩略图尺寸，暂存其组外自定义尺寸以便解组时还原。 */
 export function prepareMemberForImageGroup(node: Node): Node {
   const existingSnapshot = node.data.preGroupSize as PreGroupSizeSnapshot | undefined
   const rawWidth = positiveLength(node.width) ?? positiveLength(node.style?.width)
@@ -287,12 +295,7 @@ export function prepareMemberForImageGroup(node: Node): Node {
     cardSized: Boolean(node.data.cardSized),
   } : undefined)
 
-  const needsCleanup = node.width !== undefined
-    || node.height !== undefined
-    || node.measured !== undefined
-    || node.style?.width !== undefined
-    || node.style?.height !== undefined
-    || Boolean(node.data.cardSized)
+  const needsCleanup = node.measured !== undefined || hasMemberSize(node)
   if (!needsCleanup && existingSnapshot === snapshot) return node
 
   const { measured: _measured, width: _width, height: _height, ...restNode } = node
@@ -324,10 +327,25 @@ export function restoreMemberFromGroup(node: Node): Node {
   }
 }
 
-export function canvasNodeFrameSize(node: Node, imagePathsByNode?: CanvasImagePathMap) {
+function clampGroupImageEdge(value: number) {
+  return Math.max(96, Math.min(900, Math.round(value)))
+}
+
+export function canvasGroupImageSize(group?: Node) {
+  const edge = positiveLength(group?.data.groupImageEdge)
+  if (!edge) return GROUP_IMAGE_SIZE
+  const side = clampGroupImageEdge(edge)
+  return { width: side, height: side }
+}
+
+export function canvasNodeFrameSize(node: Node, imagePathsByNode?: CanvasImagePathMap, group?: Node) {
   const image = isCanvasImageNode(node, imagePathsByNode)
-  if (image && node.parentId) {
-    return { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
+  if (image && node.parentId) return canvasGroupImageSize(group)
+  // 连续调整分组时，React Flow 的 measured 可能还停在上一帧。
+  if (node.type === 'group' && !node.data.collapsed) {
+    const width = positiveLength(node.style?.width)
+    const height = positiveLength(node.style?.height)
+    if (width && height) return { width, height }
   }
   return {
     width: positiveLength(node.measured?.width) ?? positiveLength(node.width) ?? positiveLength(node.style?.width) ??
@@ -349,13 +367,34 @@ export function canvasGroupColumns(count: number, imageGroup: boolean) {
   return Math.min(3, count)
 }
 
-export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImagePathMap) {
+function orderedGroupImages(members: Node[]) {
+  return [...members].sort((a, b) => {
+    const rowDiff = Math.round(a.position.y / 90) - Math.round(b.position.y / 90)
+    return rowDiff || a.position.x - b.position.x
+  })
+}
+
+function imageGroupGrid(members: Node[], edge: number) {
+  const columns = canvasGroupColumns(members.length, true)
+  const rows = Math.ceil(members.length / columns)
+  const pitch = edge + GROUP_IMAGE_GAP
+  const positions = new Map(members.map(({ id }, index) => [id, {
+    x: GROUP_IMAGE_PADDING + index % columns * pitch,
+    y: GROUP_IMAGE_HEADER_HEIGHT + Math.floor(index / columns) * pitch,
+  }]))
+  const size = {
+    width: 2 * GROUP_IMAGE_PADDING + columns * pitch - GROUP_IMAGE_GAP,
+    height: GROUP_IMAGE_HEADER_HEIGHT + GROUP_IMAGE_PADDING + rows * pitch - GROUP_IMAGE_GAP,
+  }
+  return { positions, size }
+}
+
+export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImagePathMap, group?: Node) {
   const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
-  const columns = canvasGroupColumns(members.length, imageGroup)
-  const gap = imageGroup ? 8 : 16
-  const sizes = members.map(node => imageGroup
-    ? { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
-    : canvasNodeFrameSize(node, imagePathsByNode))
+  if (imageGroup) return { ...imageGroupGrid(members, canvasGroupImageSize(group).width), imageGroup }
+  const columns = canvasGroupColumns(members.length, false)
+  const gap = 16
+  const sizes = members.map(node => canvasNodeFrameSize(node, imagePathsByNode, group))
   const cellWidth = Math.max(...sizes.map(size => size.width))
   const positions = new Map<string, XYPosition>()
   let y = header
@@ -367,8 +406,35 @@ export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImageP
   return { positions, size: { width: columns * cellWidth + (columns - 1) * gap + 2 * padding, height: y - gap + padding }, imageGroup }
 }
 
-function edgeSignature(edge: Pick<Edge, 'source' | 'sourceHandle' | 'target' | 'targetHandle'>) {
-  return `${edge.source}\0${edge.sourceHandle ?? ''}\0${edge.target}\0${edge.targetHandle ?? ''}`
+/** 从按下手柄时的尺寸和顺序计算，避免连续取整导致偏移。 */
+export function createCanvasGroupResize(group: Node, members: Node[], imagePathsByNode?: CanvasImagePathMap) {
+  const { imageGroup, padding } = canvasGroupChrome(members, imagePathsByNode)
+  if (!imageGroup) {
+    const { width, height } = canvasNodeFrameSize(group)
+    const frames = members.map(node => ({ ...node.position, ...canvasNodeFrameSize(node, imagePathsByNode, group) }))
+    const minWidth = Math.max(200, ...frames.map(frame => frame.x + frame.width + padding))
+    const minHeight = Math.max(160, ...frames.map(frame => frame.y + frame.height + padding))
+    return (dx: number, dy: number) => ({
+      size: { width: Math.max(minWidth, Math.round(width + dx)), height: Math.max(minHeight, Math.round(height + dy)) },
+      imageEdge: undefined, positions: undefined,
+    })
+  }
+
+  const edge = canvasGroupImageSize(group).width
+  const ordered = orderedGroupImages(members)
+  const columns = canvasGroupColumns(members.length, true)
+  const rows = Math.ceil(members.length / columns)
+  return (dx: number, dy: number) => {
+    const deltaX = dx / columns
+    const deltaY = dy / rows
+    const delta = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : deltaY
+    const nextEdge = clampGroupImageEdge(edge + delta)
+    return { ...imageGroupGrid(ordered, nextEdge), imageEdge: nextEdge }
+  }
+}
+
+function edgeSignature(edge: ScreenInputEdge) {
+  return `${edge.source}\0${edge.sourceHandle ?? ''}\0${edge.target}\0${edge.targetHandle ?? ''}\0${edge.screenInputPath ?? ''}`
 }
 
 export function normalizeGroupedImageEdges(
@@ -464,6 +530,13 @@ export function ungroupCanvasEdges(
       pushUnique(edge)
       continue
     }
+    const path = (edge as ScreenInputEdge).screenInputPath
+    if (fromGroup && !toGroup && path) {
+      const member = orderedMembers(edge.source).find(node =>
+        imagePathsByNode?.get(node.id)?.includes(path) || canvasUploadItems(node.data).some(item => item.path === path))
+      if (member) pushUnique({ ...edge, source: member.id, sourceHandle: 'image' })
+      continue
+    }
     if (edge.sourceHandle === 'archive' || edge.targetHandle === 'archive') continue
     const sources = fromGroup
       ? orderedMembers(edge.source).filter(node => isCanvasImageNode(node, imagePathsByNode) || canvasPorts(node).outputs.includes('image'))
@@ -543,10 +616,7 @@ export function ungroupCanvasMembers(
     for (const member of members) positions.set(member.id, canvasNodePosition(member, allNodes))
     return positions
   }
-  const ordered = [...members].sort((a, b) => {
-    const rowDiff = Math.round(a.position.y / 90) - Math.round(b.position.y / 90)
-    return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
-  })
+  const ordered = orderedGroupImages(members)
   const columns = canvasGroupColumns(ordered.length, true)
   const gap = 28
   const origin = canvasNodePosition(group, allNodes)
@@ -578,45 +648,35 @@ export function fitCanvasGroups(nodes: Node[], imagePathsByNode?: CanvasImagePat
     const members = nodes.filter(node => node.parentId === group.id)
     if (!members.length) continue
     const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
+    if (imageGroup) {
+      // 拖出或删除首图、中间图片时，外框大小可能不变，仍需逐格补位。
+      const { positions, size } = imageGroupGrid(orderedGroupImages(members), canvasGroupImageSize(group).width)
+      if (group.style?.width !== size.width || group.style?.height !== size.height ||
+        group.width !== undefined || group.height !== undefined) {
+        patches.set(group.id, { ...group, width: undefined, height: undefined, style: { ...group.style, ...size } })
+      }
+      for (const member of members) {
+        const position = positions.get(member.id)!
+        const normalized = hasMemberSize(member) ? prepareMemberForImageGroup(member) : member
+        if (normalized === member && position.x === member.position.x && position.y === member.position.y) continue
+        patches.set(member.id, { ...normalized, position })
+      }
+      continue
+    }
+
+    // 首次加载时任务结果尚未解析，先保留组坐标，避免按混合组的边距挪动图片组。
+    if (!imagePathsByNode && members.some(node => node.data.lastTaskId || node.data.retouchTask)) continue
     const boxes = members.map(node => {
       const origin = canvasNodePosition(node, nodes)
-      const frame = imageGroup
-        ? { width: GROUP_IMAGE_SIZE.width, height: GROUP_IMAGE_SIZE.height }
-        : canvasNodeFrameSize(node, imagePathsByNode)
+      const frame = canvasNodeFrameSize(node, imagePathsByNode, group)
       return { node, x: origin.x, y: origin.y, ...frame }
     })
     const left = Math.min(...boxes.map(box => box.x))
     const top = Math.min(...boxes.map(box => box.y))
     const right = Math.max(...boxes.map(box => box.x + box.width))
     const bottom = Math.max(...boxes.map(box => box.y + box.height))
-    const width = Math.round(right - left + padding * 2)
-    const height = Math.round(bottom - top + header + padding)
-
-    // 纯图分组自愈：如果成员因历史旧逻辑（把任务结果图误判为普通节点或残留大外框尺寸）被撑成稀疏大白框，自动收拢为标准 180×180 紧凑网格
-    if (imageGroup && members.length > 1) {
-      const ordered = [...members].sort((a, b) => {
-        const rowDiff = Math.round(a.position.y / 120) - Math.round(b.position.y / 120)
-        return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
-      })
-      const compact = canvasGroupGrid(ordered, imagePathsByNode)
-      const hasBloatedFrame = width > compact.size.width + 64 || height > compact.size.height + 64
-      const hasOversizedMember = members.some(node =>
-        (positiveLength(node.width) ?? 0) > GROUP_IMAGE_SIZE.width + 12
-        || (positiveLength(node.style?.width) ?? 0) > GROUP_IMAGE_SIZE.width + 12,
-      )
-      if (hasBloatedFrame || hasOversizedMember) {
-        patches.set(group.id, {
-          ...group,
-          style: { ...group.style, width: compact.size.width, height: compact.size.height },
-        })
-        for (const member of ordered) {
-          const cleaned = prepareMemberForImageGroup(member)
-          const nextPos = compact.positions.get(member.id) ?? cleaned.position
-          patches.set(member.id, { ...cleaned, position: nextPos })
-        }
-        continue
-      }
-    }
+    const width = Math.max(group.width ?? 0, Math.round(right - left + padding * 2))
+    const height = Math.max(group.height ?? 0, Math.round(bottom - top + header + padding))
 
     const position = { x: Math.round(left - padding), y: Math.round(top - header) }
     const origin = canvasNodePosition(group, nodes)
@@ -633,9 +693,8 @@ export function fitCanvasGroups(nodes: Node[], imagePathsByNode?: CanvasImagePat
     })
     for (const box of boxes) {
       const next = { x: box.x - position.x, y: box.y - position.y }
-      const normalized = imageGroup ? prepareMemberForImageGroup(box.node) : box.node
-      if (normalized !== box.node || Math.abs(next.x - box.node.position.x) > 0.01 || Math.abs(next.y - box.node.position.y) > 0.01) {
-        patches.set(box.node.id, { ...normalized, position: next })
+      if (Math.abs(next.x - box.node.position.x) > 0.01 || Math.abs(next.y - box.node.position.y) > 0.01) {
+        patches.set(box.node.id, { ...box.node, position: next })
       }
     }
   }
@@ -663,6 +722,14 @@ export function canvasNodeMinimumSize(kind: unknown) {
 }
 
 function upgradeCanvasNode(node: Node): Node {
+  // Before separate plans, only detail pages could produce structured screens.
+  if (node.data.kind === 'batch_gen' && node.data.generationType === '主图' && !node.data.otherPlan
+    && Array.isArray(node.data.screens) && node.data.screens.some(screen => screen?.detail)) {
+    return { ...node, data: { ...node.data,
+      otherPlan: { screens: node.data.screens, studies: node.data.detailStudies ?? [], open: node.data.batchOverviewOpen },
+      screens: [], detailStudies: [], batchOverviewOpen: false,
+    } }
+  }
   if (node.data.kind === 'smart_storyboard') {
     const story = normalizeStoryboardState(node.data.story)
     const active = story.modes[story.mode]
@@ -788,6 +855,10 @@ export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
     const data = { ...node.data }
     for (const field of fields) delete data[field]
     if (data.kind === 'batch_gen' || node.type === 'storyboardNode') {
+      const other = data.otherPlan as { screens?: Record<string, unknown>[] } | undefined
+      if (Array.isArray(other?.screens)) {
+        data.otherPlan = { ...other, screens: other.screens.map(({ taskId: _taskId, ...entry }) => entry) }
+      }
       for (const key of ['screens', 'skuItems']) {
         if (Array.isArray(data[key])) data[key] = data[key].map(({ taskId: _taskId, ...entry }) => entry)
       }

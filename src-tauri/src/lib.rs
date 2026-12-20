@@ -4,6 +4,7 @@ mod web_provider;
 mod canvas_background;
 mod canvas_compression;
 mod canvas_documents;
+mod canvas_fonts;
 mod canvas_layer_psd;
 mod canvas_layers;
 mod canvas_long_slices;
@@ -40,8 +41,72 @@ mod skills;
 mod tasks;
 mod updates;
 mod video_workbench;
+mod yanzu;
 
+use std::sync::Arc;
 use tauri::Manager;
+
+fn preview_empty_response(status: tauri::http::StatusCode) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        .body(Vec::new())
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn serve_canvas_preview(
+    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    if ctx.webview_label() != "main" {
+        responder.respond(preview_empty_response(tauri::http::StatusCode::FORBIDDEN));
+        return;
+    }
+    let method = request.method().clone();
+    if method == tauri::http::Method::OPTIONS {
+        responder.respond(preview_empty_response(tauri::http::StatusCode::NO_CONTENT));
+        return;
+    }
+    if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD {
+        responder.respond(preview_empty_response(tauri::http::StatusCode::METHOD_NOT_ALLOWED));
+        return;
+    }
+    let token = request.uri().path().trim_start_matches('/').to_string();
+    let Some(registry) = ctx.app_handle().try_state::<Arc<assets::PreviewRegistry>>() else {
+        responder.respond(preview_empty_response(tauri::http::StatusCode::SERVICE_UNAVAILABLE));
+        return;
+    };
+    let Some(entry) = registry.resolve(&token) else {
+        responder.respond(preview_empty_response(tauri::http::StatusCode::NOT_FOUND));
+        return;
+    };
+    if method == tauri::http::Method::HEAD {
+        let response = tauri::http::Response::builder()
+            .status(tauri::http::StatusCode::OK)
+            .header("Content-Type", entry.mime)
+            .header("Cache-Control", "public, max-age=31536000, immutable")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(Vec::new())
+            .unwrap_or_else(|_| preview_empty_response(tauri::http::StatusCode::INTERNAL_SERVER_ERROR));
+        responder.respond(response);
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || match std::fs::read(&entry.path) {
+        Ok(bytes) => {
+            let response = tauri::http::Response::builder()
+                .status(tauri::http::StatusCode::OK)
+                .header("Content-Type", entry.mime)
+                .header("Cache-Control", "public, max-age=31536000, immutable")
+                .header("Access-Control-Allow-Origin", "*")
+                .body(bytes)
+                .unwrap_or_else(|_| preview_empty_response(tauri::http::StatusCode::INTERNAL_SERVER_ERROR));
+            responder.respond(response);
+        }
+        Err(_) => responder.respond(preview_empty_response(tauri::http::StatusCode::NOT_FOUND)),
+    });
+}
 
 fn main_webview_only(
     handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
@@ -58,6 +123,8 @@ fn main_webview_only(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .manage(Arc::new(assets::PreviewRegistry::default()))
+    .register_asynchronous_uri_scheme_protocol("xmpreview", serve_canvas_preview)
     .plugin(tauri::plugin::Builder::<tauri::Wry>::new("main-navigation")
       .on_navigation(|view, url| view.label() != "main" || browser::main_page(url, view.app_handle().config().build.dev_url.as_ref()))
       .build())
@@ -156,6 +223,8 @@ pub fn run() {
       commands::read_canvas_image_preview,
       commands::read_canvas_video_poster,
       commands::save_canvas_clipboard_image,
+      canvas_fonts::list_canvas_fonts,
+      canvas_fonts::check_canvas_fonts,
       canvas_workflow_zip::read_canvas_workflow_zip,
       canvas_nodes::pick_canvas_files,
       canvas_nodes::save_canvas_files,

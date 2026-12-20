@@ -28,7 +28,7 @@ import {
   IconUpload,
   IconX,
 } from '../components/NavIcons'
-import { supportsChat } from '../providerCapabilities'
+import { canvasChatOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { Asset, CanvasWorkspace } from '../types'
 import {
@@ -490,16 +490,7 @@ export function AssetsView() {
   // 批量 AI 处理条
   const chatProviders = useMemo(
     () =>
-      providers
-        .filter(supportsChat)
-        .map((p) => ({
-          ...p,
-          models:
-            p.transport === 'http'
-              ? p.models.filter((m) => !/^(?:[^/]+\/)?(?:gpt-image-|dall-e-|flux-)/i.test(m))
-              : p.models,
-        }))
-        .filter((p) => p.transport !== 'http' || p.models.length > 0),
+      canvasChatOptions(providers).providers.filter((p) => p.transport !== 'http' || p.models.length > 0),
     [providers],
   )
   const [aiProviderId, setAiProviderId] = useState('')

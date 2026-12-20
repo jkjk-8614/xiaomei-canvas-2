@@ -15,6 +15,7 @@ import {
   IconX,
 } from '../components/NavIcons'
 import { canvasChatOptions, canvasVideoProviders } from '../providerCapabilities'
+import { yanzuVideoOptions } from '../yanzu'
 import { useWorkbench } from '../store'
 import { videoStorageStatus } from './videoStorage'
 import type { AppPreferences, VideoAssetGroup, VideoWorkbenchJob } from '../types'
@@ -110,9 +111,9 @@ export function VideoWorkbenchView() {
   const [prompt, setPrompt] = useState<string>(PROMPT_TEMPLATES[0].prompt)
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
-  const [duration, setDuration] = useState<number>(10)
-  const [ratio, setRatio] = useState<string>('9:16')
-  const [resolution, setResolution] = useState<(typeof RESOLUTION_OPTIONS)[number]>('720P')
+  const [selectedDuration, setDuration] = useState(10)
+  const [selectedRatio, setRatio] = useState('9:16')
+  const [selectedResolution, setResolution] = useState('720P')
   const [category, setCategory] = useState<string>('通用商品')
   const [customCategory, setCustomCategory] = useState('')
   const [optCopyExpert, setOptCopyExpert] = useState(false)
@@ -150,6 +151,14 @@ export function VideoWorkbenchView() {
   const activeProvider = active?.provider
   const availableModels = active?.models ?? []
   const activeModel = availableModels.includes(model) ? model : (availableModels[0] ?? '')
+  const yanzu = yanzuVideoOptions(activeProvider?.baseUrl ?? '', activeModel, selectedDuration)
+  const durations = yanzu?.durations ?? DURATION_OPTIONS
+  const duration = durations.includes(selectedDuration) ? selectedDuration : (yanzu?.duration ?? 10)
+  const ratios = yanzu ? [...RATIO_OPTIONS, { value: 'auto', label: '自动' }]
+    .filter(item => yanzu.aspects.includes(item.value)) : RATIO_OPTIONS
+  const ratio = ratios.some(item => item.value === selectedRatio) ? selectedRatio : ratios[0].value
+  const resolutions: readonly string[] = yanzu?.resolutions ?? RESOLUTION_OPTIONS
+  const resolution = resolutions.includes(selectedResolution) ? selectedResolution : resolutions[0]
 
   useEffect(() => {
     let mounted = true
@@ -386,7 +395,7 @@ export function VideoWorkbenchView() {
             addModel: optAddModel,
             voiceover: optVoiceover,
             subtitles: optSubtitles,
-            autoRetry: optAutoRetry,
+            autoRetry: !yanzu && optAutoRetry,
           },
         })
         setJobs((curr) => [created, ...curr.filter((j) => j.id !== created.id)])
@@ -465,13 +474,17 @@ export function VideoWorkbenchView() {
     }
   }
 
-  const storage = videoStorageStatus(mediaStorage, publicBaseUrl, prefs.videoReferenceSource)
+  const normalStorage = videoStorageStatus(mediaStorage, publicBaseUrl, prefs.videoReferenceSource)
+  const storage = yanzu?.personal ? { label: '参考素材直接上传至彦祖', uploading: false, blocked: false }
+    : yanzu && !normalStorage.uploading && !publicBaseUrl.trim().startsWith('https://')
+      ? { label: '参考素材需配置图床或 HTTPS 公网地址', uploading: false, blocked: true }
+      : normalStorage
   const draftStorage = videoStorageStatus(mediaStorage, publicBaseUrlDraft ?? publicBaseUrl, source)
   const videoStatus = !activeProvider ? '请配置视频 API 平台和模型'
     : !activeProvider.hasKey ? '请配置视频 API 密钥'
     : !activeModel ? '请选择视频模型' : '视频模型已配置'
-  const isConfigReady = Boolean(activeProvider?.hasKey && activeModel && mediaStorage
-    && !storage.blocked && (prefs.videoReferenceSource === 'publicUrl' || !mediaStorage.autoUpload || storage.uploading))
+  const isConfigReady = Boolean(activeProvider?.hasKey && activeModel && (yanzu?.personal || (mediaStorage
+    && !storage.blocked && (prefs.videoReferenceSource === 'publicUrl' || !mediaStorage.autoUpload || storage.uploading))))
   const assetDirDisplay = prefs.videoAssetDir || '默认应用数据目录\\video_workbench\\assets'
   const outputDirDisplay = prefs.videoOutputDir || '默认应用数据目录\\video_workbench\\outputs'
 
@@ -764,7 +777,7 @@ export function VideoWorkbenchView() {
                 <div className="field">
                   <span>时长</span>
                   <div className="vw-duration-bar">
-                    {DURATION_QUICK.map((sec) => (
+                    {DURATION_QUICK.filter(sec => durations.includes(sec)).map((sec) => (
                       <button
                         key={sec}
                         type="button"
@@ -779,7 +792,7 @@ export function VideoWorkbenchView() {
                       value={duration}
                       onChange={(e) => setDuration(Number(e.target.value))}
                     >
-                      {DURATION_OPTIONS.map((sec) => (
+                      {durations.map((sec) => (
                         <option key={sec} value={sec}>
                           {sec} 秒
                         </option>
@@ -791,7 +804,7 @@ export function VideoWorkbenchView() {
                 <label className="field">
                   <span>比例</span>
                   <select value={ratio} onChange={(e) => setRatio(e.target.value)}>
-                    {RATIO_OPTIONS.map((item) => (
+                    {ratios.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>
@@ -803,11 +816,9 @@ export function VideoWorkbenchView() {
                   <span>分辨率</span>
                   <select
                     value={resolution}
-                    onChange={(e) =>
-                      setResolution(e.target.value as (typeof RESOLUTION_OPTIONS)[number])
-                    }
+                    onChange={(e) => setResolution(e.target.value)}
                   >
-                    {RESOLUTION_OPTIONS.map((r) => (
+                    {resolutions.map((r) => (
                       <option key={r} value={r}>
                         {r}
                       </option>
@@ -872,14 +883,14 @@ export function VideoWorkbenchView() {
           </div>
 
           <div className="row between vw-submit-bar">
-            <label className="row" style={{ cursor: 'pointer' }} title="平台明确返回生成失败或限流时，自动重试一次">
+            {yanzu ? <small className="muted">提交中断后按原请求号查询</small> : <label className="row" style={{ cursor: 'pointer' }} title="平台明确返回生成失败或限流时，自动重试一次">
               <input
                 type="checkbox"
                 checked={optAutoRetry}
                 onChange={(e) => setOptAutoRetry(e.target.checked)}
               />
               <span>全局失败自动重试</span>
-            </label>
+            </label>}
             <button
               type="button"
               className="btn primary vw-run-btn"

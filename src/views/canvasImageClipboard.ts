@@ -1,5 +1,8 @@
+import { isCanvasPreviewProtocolUrl } from '../canvasPreviewLoader'
+
 async function pngBlob(url: string) {
   const source = new Image()
+  if (isCanvasPreviewProtocolUrl(url)) source.crossOrigin = 'anonymous'
   source.src = url
   await source.decode()
   const canvas = document.createElement('canvas')

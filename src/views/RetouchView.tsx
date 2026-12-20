@@ -3,7 +3,7 @@ import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { IconImageTool } from '../components/NavIcons'
 import { canvasImageEditProviders } from '../providerCapabilities'
-import { useWorkbench } from '../store'
+import { tasksStatePatch, useWorkbench } from '../store'
 import type { CanvasProject, Task } from '../types'
 import { CanvasSmartEdit, type SmartEdit } from './CanvasSmartEdit'
 import { fileName } from './canvasNodePorts'
@@ -125,7 +125,7 @@ export function RetouchView({ active = true }: { active?: boolean }) {
   const fillCaptureId = useRef<string>(undefined)
   const fillSnapshotPath = useRef<string>(undefined)
   const sendingFillId = useRef<string>(undefined)
-  const fillTask = useWorkbench(state => fillJob ? state.tasks.find(task => task.id === fillJob.id) : undefined)
+  const fillTask = useWorkbench(state => fillJob ? state.tasksById[fillJob.id] : undefined)
   const fillResult = fillTask?.status === 'succeeded' ? fillTask.resultPaths[0] : undefined
   const fillFailed = fillTask?.status === 'failed' || fillTask?.status === 'cancelled'
   const [initialIframeSrc] = useState(() => {
@@ -304,7 +304,7 @@ export function RetouchView({ active = true }: { active?: boolean }) {
   }
 
   function trackFillTask(task: Task) {
-    useWorkbench.setState(state => ({ tasks: [task, ...state.tasks.filter(item => item.id !== task.id)] }))
+    useWorkbench.setState(state => tasksStatePatch([task, ...state.tasks.filter(item => item.id !== task.id)]))
   }
 
   async function submitFill(input: SmartEdit) {

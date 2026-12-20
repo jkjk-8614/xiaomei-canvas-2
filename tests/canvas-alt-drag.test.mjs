@@ -207,3 +207,17 @@ test('copying a group uses each member’s displayed image and preserves relativ
   assert.equal(detached.parentId, undefined)
   assert.deepEqual(detached.position, { x: 80, y: 110 })
 })
+
+test('旧主图标签下的详情方案归回详情页，复制节点时保留方案但移除任务', () => {
+  const screen = { headline: '详情', detail: { reference: 'a.jpg' }, taskId: 'done' }
+  const node = { id: 'batch', type: 'specialistNode', position: { x: 0, y: 0 },
+    data: { kind: 'batch_gen', generationType: '主图', screens: [screen], detailStudies: [{path:'a.jpg'}] } }
+  const { nodes } = readCanvasGraph(JSON.stringify({ nodes:[node], edges:[] }))
+  assert.deepEqual(nodes[0].data.screens, [])
+  assert.deepEqual(nodes[0].data.otherPlan.screens, [screen])
+  assert.deepEqual(nodes[0].data.otherPlan.studies, node.data.detailStudies)
+  const copy = readCanvasGraph(serializeCanvasCopy(nodes, [])).nodes[0].data
+  assert.equal(copy.otherPlan.screens[0].headline, '详情')
+  assert.equal(copy.otherPlan.screens[0].taskId, undefined)
+  assert.equal(nodes[0].data.otherPlan.screens[0].taskId, 'done')
+})

@@ -9,6 +9,9 @@ use reqwest::blocking::{multipart, Client};
 use serde::{Deserialize, Serialize};
 
 use crate::tasks::{Task, TaskKind};
+use crate::yanzu::Channel;
+
+mod yanzu;
 
 pub fn endpoint(base_url: &str, kind: TaskKind) -> String {
     let prefix = api_prefix(base_url);
@@ -155,7 +158,8 @@ pub(crate) fn is_nano_banana_3(model: &str) -> bool {
 }
 
 fn is_nano_banana_8k(model: &str, width: u32, height: u32) -> bool {
-    is_nano_banana_3(model) && u64::from(width) * u64::from(height) >= 8192 * 4096
+    (is_nano_banana_3(model) || model == "nano-banana-3")
+        && u64::from(width) * u64::from(height) >= 8192 * 4096
 }
 
 fn infer_gemini_image_config(size: Option<&str>, model: &str) -> Option<(String, String)> {
@@ -246,6 +250,7 @@ struct ImageResponse {
 struct ImageItem {
     b64_json: Option<String>,
     url: Option<String>,
+    fallback_url: Option<String>,
     mime_type: Option<String>,
 }
 
@@ -343,7 +348,8 @@ pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
         return Other;
     }
 
-    if has_any_word(&["video", "i2v", "t2v", "s2v", "v2v", "gen3", "gen4", "pika", "luma", "vidu", "sora", "veo", "kling", "hailuo", "pixverse", "mochi"])
+    if has_any_word(&["video", "i2v", "t2v", "s2v", "v2v", "gen3", "gen4", "pika", "luma", "vidu", "sora", "veo", "kling", "hailuo", "pixverse", "mochi", "happywan"])
+        || short.contains("minimax-h3")
         || has_any_sub(&["seedance", "cogvideo", "runway", "gen-3", "gen-4", "wan2.", "wan-2", "wan2_", "wanx-video", "hunyuan-video", "jimeng-video", "minimax-video", "ray-2"])
     {
         return Video;
@@ -764,12 +770,15 @@ pub fn execute(
         mask: None,
     };
 
-    let client = image_request_client(&req)?;
-    let items = match output_format {
-        Some(format) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
-        None => execute_with_protocol_fallback(&client, base_url, api_key, req)?,
+    let client = image_request_client(&req, base_url)?;
+    let channel = Channel::from_base(base_url);
+    let items = match (channel, output_format) {
+        (Some(Channel::Personal), _) => return Err("专用视频 Key 不能用于生图".into()),
+        (Some(Channel::Standard), _) => yanzu::generate(&client, base_url, api_key, &req, &task.id)?,
+        (_, Some(format)) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
+        (_, None) => execute_with_protocol_fallback(&client, base_url, api_key, req)?,
     };
-    save_image_items(&client, &items, output_dir, &task.id, output_format)
+    save_image_items(&client, &items, output_dir, &task.id, output_format, channel)
 }
 
 pub fn inpaint_marked_region(
@@ -854,7 +863,7 @@ pub(crate) fn decompose_canvas_image(
         }],
     };
     #[cfg(not(test))]
-    let client = image_request_client(&req)?;
+    let client = image_request_client(&req, base_url)?;
     #[cfg(test)]
     let client = Client::builder().no_proxy().build().unwrap();
     let mut payload = build_gemini_payload(&req, false);
@@ -918,7 +927,15 @@ pub fn edit_canvas_image_bytes(
         }],
         mask: edit.mask,
     };
-    let client = image_request_client(&req)?;
+    let client = image_request_client(&req, base_url)?;
+    if let Some(channel) = Channel::from_base(base_url) {
+        if channel == Channel::Personal {
+            return Err("专用视频 Key 不能用于编辑图片".into());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        return yanzu::generate(&client, base_url, api_key, &req, &id)?
+            .iter().take(count).map(yanzu::image_bytes).collect();
+    }
     let items = execute_with_protocol_fallback(&client, base_url, api_key, req)?;
     items
         .iter()
@@ -1612,6 +1629,7 @@ fn item_from_data_or_url(raw: &str) -> Option<ImageItem> {
             return Some(ImageItem {
                 b64_json: Some(cleaned),
                 url: None,
+                fallback_url: None,
                 mime_type: Some(format!("image/{subtype}")),
             });
         }
@@ -1620,6 +1638,7 @@ fn item_from_data_or_url(raw: &str) -> Option<ImageItem> {
         return Some(ImageItem {
             b64_json: None,
             url: Some(trimmed.to_string()),
+            fallback_url: None,
             mime_type: None,
         });
     }
@@ -1644,6 +1663,7 @@ fn extract_images_from_text(text: &str, out: &mut Vec<ImageItem>) {
             out.push(ImageItem {
                 b64_json: Some(cleaned),
                 url: None,
+                fallback_url: None,
                 mime_type: None,
             });
         }
@@ -1723,7 +1743,7 @@ fn append_layer_chunk(chunk: &serde_json::Value, items: &mut Vec<ImageItem>) -> 
             return Err(format!("分层输出提前结束（{reason}）"));
         }
     }
-    collect_gemini_images(chunk, items);
+    collect_gemini_images(chunk, items, true);
     Ok(())
 }
 
@@ -1774,6 +1794,10 @@ fn extract_layer_response(body: &str) -> Result<Vec<ImageItem>, String> {
 }
 
 fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
+    parse_gemini_images(body, true)
+}
+
+fn parse_gemini_images(body: &str, include_text: bool) -> Result<Vec<ImageItem>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("响应格式无法解析：{e}"))?;
 
@@ -1784,7 +1808,7 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
     }
 
     let mut items = Vec::new();
-    collect_gemini_images(&value, &mut items);
+    collect_gemini_images(&value, &mut items, include_text);
     if items.is_empty() {
         if let Some(reason) = value["candidates"][0]["finishReason"].as_str()
             && !reason.eq_ignore_ascii_case("STOP")
@@ -1796,7 +1820,7 @@ fn extract_gemini_images(body: &str) -> Result<Vec<ImageItem>, String> {
     Ok(items)
 }
 
-fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>) {
+fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>, include_text: bool) {
     if let Some(candidates) = value.get("candidates").and_then(|v| v.as_array()) {
         for candidate in candidates {
             let Some(parts) = candidate
@@ -1811,6 +1835,7 @@ fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>) 
                     continue;
                 }
                 if let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data"))
+                    && (include_text || gemini_part_mime(inline).is_none_or(|mime| mime.starts_with("image/")))
                     && let Some(data) = inline.get("data").and_then(|d| d.as_str())
                 {
                     let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1818,11 +1843,13 @@ fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>) 
                         items.push(ImageItem {
                             b64_json: Some(cleaned),
                             url: None,
+                            fallback_url: None,
                             mime_type: gemini_part_mime(inline),
                         });
                     }
                 }
                 if let Some(file_data) = part.get("fileData").or_else(|| part.get("file_data"))
+                    && (include_text || gemini_part_mime(file_data).is_none_or(|mime| mime.starts_with("image/")))
                     && let Some(uri) = file_data
                         .get("fileUri")
                         .or_else(|| file_data.get("file_uri"))
@@ -1830,9 +1857,11 @@ fn collect_gemini_images(value: &serde_json::Value, items: &mut Vec<ImageItem>) 
                     && let Some(mut item) = item_from_data_or_url(uri)
                 {
                     item.mime_type = gemini_part_mime(file_data).or(item.mime_type);
+                    item.fallback_url = file_data.get("fallbackUri").or_else(|| file_data.get("fallback_uri"))
+                        .and_then(|value| value.as_str()).map(str::to_owned);
                     items.push(item);
                 }
-                if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
+                if include_text && let Some(text) = part.get("text").and_then(|t| t.as_str()) {
                     extract_images_from_text(text, items);
                 }
             }
@@ -1861,6 +1890,7 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
                         items.push(ImageItem {
                             b64_json: Some(b64.trim().to_string()),
                             url: None,
+                            fallback_url: None,
                             mime_type: None,
                         });
                     } else if let Some(raw) = entry
@@ -1882,6 +1912,7 @@ fn extract_chat_images(body: &str) -> Result<Vec<ImageItem>, String> {
                             items.push(ImageItem {
                                 b64_json: Some(b64.trim().to_string()),
                                 url: None,
+                                fallback_url: None,
                                 mime_type: None,
                             });
                         } else if let Some(raw) = part
@@ -1919,8 +1950,12 @@ fn image_request_timeout(req: &UnifiedImageRequest<'_>) -> Duration {
     Duration::from_secs(minutes * 60)
 }
 
-fn image_request_client(req: &UnifiedImageRequest<'_>) -> Result<Client, String> {
-    crate::network::blocking()
+fn image_request_client(req: &UnifiedImageRequest<'_>, base_url: &str) -> Result<Client, String> {
+    let mut builder = crate::network::blocking();
+    if Channel::from_base(base_url).is_some() {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    builder
         .timeout(image_request_timeout(req))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
@@ -1957,18 +1992,27 @@ fn save_image_items(
     output_dir: &Path,
     task_id: &str,
     output_format: Option<ImageOutputFormat>,
+    channel: Option<Channel>,
 ) -> Result<Vec<String>, String> {
     let mut saved = Vec::with_capacity(items.len());
     let outcome = (|| {
         for (idx, item) in items.iter().enumerate() {
+            let bytes = if channel.is_some() { yanzu::image_bytes(item)? } else { image_item_bytes(client, item)? };
             let (index, extension) = if output_format == Some(ImageOutputFormat::LayeredSvg) {
                 // Each response adds a PNG and SVG in that order. They share a filename stem.
                 let extension = if item.mime_type.as_deref() == Some("image/svg+xml") { "svg" } else { "png" };
                 (idx / 2, extension)
+            } else if channel.is_some() && output_format.is_none() {
+                let extension = match sniff_image_mime(&bytes, None) {
+                    "image/jpeg" => "jpg",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    _ => "png",
+                };
+                (idx, extension)
             } else {
                 (idx, "png")
             };
-            let bytes = image_item_bytes(client, item)?;
             if extension == "png" && output_format.is_some() {
                 let decoder = image::codecs::png::PngDecoder::new(Cursor::new(&bytes))
                     .map_err(|err| format!("接口返回的 PNG 无法读取：{err}"))?;
@@ -2002,7 +2046,7 @@ fn save_response_images(
     task_id: &str,
 ) -> Result<Vec<String>, String> {
     let items = response_image_items(body)?;
-    save_image_items(client, &items, output_dir, task_id, None)
+    save_image_items(client, &items, output_dir, task_id, None, None)
 }
 
 fn response_image_items(body: &str) -> Result<Vec<ImageItem>, String> {
@@ -2034,7 +2078,7 @@ fn image_item_bytes(client: &Client, item: &ImageItem) -> Result<Vec<u8>, String
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tasks::TaskStatus;
 
@@ -2323,7 +2367,7 @@ mod tests {
         assert_eq!(infer_gemini_image_config(Some("8192x8192"), "nano-banana-2.1"), Some(("1:1".into(), "4K".into())));
     }
 
-    fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String) {
+    pub(crate) fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String) {
         use std::io::{BufRead, BufReader, Read};
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut reader = BufReader::new(stream);
@@ -2799,7 +2843,8 @@ mod tests {
             model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
             size: Some("8192x8192"), gemini_image_size: None, quality: None, output_format: None, count: 1, references: vec![], mask: None,
         };
-        let outcome = execute_with_protocol_fallback(&image_request_client(&req).unwrap(), &format!("http://{address}"), "test-key", req);
+        let base = format!("http://{address}");
+        let outcome = execute_with_protocol_fallback(&image_request_client(&req, &base).unwrap(), &base, "test-key", req);
         assert_eq!(outcome.err().as_deref(), Some("接口返回 400：unsupported size: imageSize 8K"));
         server.join().unwrap();
     }

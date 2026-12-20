@@ -4,10 +4,11 @@ import { IconTrash } from '../components/NavIcons'
 import { WebProviders } from './WebProviders'
 import { useWorkbench } from '../store'
 import { modelDisplayName, rememberDreaminaCatalog } from '../providerCapabilities'
+import { YANZU_VIDEO, yanzuChannel } from '../yanzu'
 import type { CliUpdate, CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
-type PresetKey = '6789api'
+type PresetKey = '6789api' | 'yanzu'
 
 interface PresetItem {
   key: PresetKey
@@ -19,6 +20,10 @@ interface PresetItem {
 const presets: PresetItem[] = [
   { key: '6789api', name: '6789API', address: 'https://www.6789api.top', types: ['图像', '视频', 'LLM'] },
 ]
+
+const personalVideoPreset: PresetItem = {
+  key: 'yanzu', name: '彦祖专用视频', address: YANZU_VIDEO, types: ['视频'],
+}
 
 const cliMeta = {
   flow: {
@@ -112,6 +117,16 @@ function BrandIcon({
   }
 
   switch (presetKey) {
+    case 'yanzu':
+      return (
+        <span className="api-platform-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="#4338ca" />
+            <path d="m7 7 5 6v4m0-4 5-6" stroke="white" strokeWidth="2.5" strokeLinecap="round" />
+            <circle cx="17" cy="17" r="1.5" fill="#67e8f9" />
+          </svg>
+        </span>
+      )
     case '6789api':
       return (
         <span className="api-platform-icon" aria-hidden="true">
@@ -261,6 +276,10 @@ export function SettingsView() {
   })
 
   const configuredCount = catalog.filter((item) => item.configured).length
+  const personalVideo = httpProviders.find(item => yanzuChannel(item.baseUrl) === 'personal')
+  function openPersonalVideo() {
+    select(personalVideo ? { kind: 'provider', id: personalVideo.id } : { kind: 'new', preset: personalVideoPreset })
+  }
   const shown = catalog.filter(
     (item) =>
       filter === 'all' ||
@@ -415,7 +434,8 @@ export function SettingsView() {
                       <li className="api-nav-empty">暂无已添加的 API 平台，可从推荐目录添加或点右上角新增。</li>
                     ) : (
                       httpProviders.map((item) => {
-                        const preset = catalog.find((entry) => entry.provider?.id === item.id)?.preset
+                        const preset = yanzuChannel(item.baseUrl) === 'personal' ? personalVideoPreset
+                          : catalog.find((entry) => entry.provider?.id === item.id)?.preset
                         const isSelected = panel.kind === 'provider' && panel.id === item.id
                         const detail = item.baseUrl.replace(/^https?:\/\//, '')
 
@@ -682,6 +702,7 @@ export function SettingsView() {
               ref={formRef}
               key={panel.preset?.name ?? 'new'}
               preset={panel.preset}
+              onPersonalVideo={openPersonalVideo}
               onCancel={() => select({ kind: 'recommend' })}
               onSave={async (input) => {
                 const saved = await createProvider(input)
@@ -696,6 +717,7 @@ export function SettingsView() {
               ref={formRef}
               key={active.id}
               provider={active}
+              onPersonalVideo={openPersonalVideo}
               onCancel={() => select({ kind: 'recommend' }, true)}
               onSave={(input) => useWorkbench.getState().updateProvider(active.id, input)}
             />
@@ -853,6 +875,7 @@ function ProviderForm({
   ref,
   provider,
   preset,
+  onPersonalVideo,
   embedded = false,
   onSave,
   onCancel,
@@ -860,6 +883,7 @@ function ProviderForm({
   ref: Ref<ProviderFormHandle>
   provider?: Provider
   preset?: PresetItem
+  onPersonalVideo?: () => void
   embedded?: boolean
   onSave: (input: ProviderInput) => Promise<Provider | null>
   onCancel: () => void
@@ -928,6 +952,8 @@ function ProviderForm({
   const visibleModels = modelRows.filter(({ kind }) => kind === modelKind)
   const modelLabel = modelGroups.find(([kind]) => kind === modelKind)![1]
   const activeKey = provider?.keys.find((key) => key.active) ?? provider?.keys[0]
+  const channel = isHttp && yanzuChannel(address)
+  const envKey = channel === 'personal' ? 'YANZU_VIDEO_KEY' : 'YANZU_API_KEY'
 
   async function perform(operation: () => Promise<void>) {
     setBusy(true)
@@ -1230,13 +1256,25 @@ function ProviderForm({
               </label>
             )}
           </div>
+          {channel && (
+            <div className="row between">
+              <small>{channel === 'personal' ? '仅限专用视频 Key' : '使用常规 API Key'}，也可在启动前设置 {envKey}。</small>
+              {channel === 'standard' && (
+                <div className="row">
+                  <button type="button" className="api-button" disabled={busy}
+                    onClick={() => void api.openExternalUrl('https://api.yanzuai.xyz/keys')}>获取 Key</button>
+                  <button type="button" className="api-button" disabled={busy} onClick={onPersonalVideo}>配置专用视频</button>
+                </div>
+              )}
+            </div>
+          )}
           {provider && isHttp && (
             <div className="api-credentials">
               <div className="api-key-row row between">
                 <div className="api-key-summary row">
                   <h4>API Key</h4>
                   <span className="api-key-state" data-configured={provider.hasKey}>
-                    {provider.keys.length ? `已配置 ${provider.keys.length} 个` : '未配置'}
+                    {provider.keys.length ? `已配置 ${provider.keys.length} 个` : provider.hasKey ? '使用环境变量' : '未配置'}
                   </span>
                 </div>
                 <div className="row">
@@ -1310,7 +1348,7 @@ function ProviderForm({
                 </div>
               )}
               {addressChanged && <small>请先保存新地址。</small>}
-              {!addressChanged && !provider.keys.length && <small>添加 Key 后可验证连接和拉取模型；可保存多个 Key 随时切换。</small>}
+              {!addressChanged && !provider.keys.length && !provider.hasKey && <small>添加 Key 后可验证连接和拉取模型，可保存多个 Key 随时切换。</small>}
               {keyFeedback && <small className="api-key-feedback" role="status">{keyFeedback}</small>}
             </div>
           )}

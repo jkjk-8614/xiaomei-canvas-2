@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supportsChat } from '../providerCapabilities'
+import { canvasChatOptions } from '../providerCapabilities'
 import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
 import { useWorkbench } from '../store'
 import { DeepSeekWorkbench } from './deepseek/DeepSeekWorkbench'
@@ -21,13 +21,12 @@ function StandardChatPanel({ onWorkbench }: { onWorkbench: () => void }) {
     ensureImageUrl,
     createSkill,
     deleteSkill,
+    pushToast,
     runMultimodalChat,
   } = useWorkbench()
 
-  const providers = allProviders.filter(supportsChat)
-  const activeProvider = providers[0]
-  const [providerId, setProviderId] = useState(activeProvider?.id ?? '')
-  const [model, setModel] = useState(activeProvider?.models[0] ?? '')
+  const [choice, setChoice] = useState({ providerId: '', model: '' })
+  const { providers, selection } = canvasChatOptions(allProviders, { providerId: choice.providerId })
   const [systemPrompt, setSystemPrompt] = useState(
     skills[0]?.systemPrompt ?? '你是资深电商视觉与提示词策划专家。',
   )
@@ -42,16 +41,26 @@ function StandardChatPanel({ onWorkbench }: { onWorkbench: () => void }) {
   const [skillPrompt, setSkillPrompt] = useState('')
 
   const selectedProvider =
-    providers.find((p) => p.id === providerId) ?? providers[0]
+    providers.find((p) => p.id === selection.providerId)
   const availableModels = selectedProvider?.models ?? []
+
+  const model = choice.providerId === selection.providerId && (!availableModels.length || availableModels.includes(choice.model))
+    ? choice.model
+    : selection.model
+  const setModel = (value: string) => setChoice({ providerId: selection.providerId ?? '', model: value })
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault()
     if (!selectedProvider) return
+    const resolved = canvasChatOptions([selectedProvider], { providerId: selectedProvider.id, model }).selection
+    if (!resolved.model) {
+      pushToast({ title: '模型不可用', body: '请输入对话或视觉模型名。', tone: 'error' })
+      return
+    }
     setBusy(true)
     const res = await runMultimodalChat({
       providerId: selectedProvider.id,
-      model: (providerId === selectedProvider.id && model) || availableModels[0] || '',
+      model: resolved.model,
       systemPrompt,
       userPrompt,
       imagePaths,
@@ -95,11 +104,7 @@ function StandardChatPanel({ onWorkbench }: { onWorkbench: () => void }) {
               <span>API 平台</span>
               <select
                 value={selectedProvider?.id ?? ''}
-                onChange={(e) => {
-                  const p = providers.find((item) => item.id === e.target.value)
-                  setProviderId(e.target.value)
-                  setModel(p?.models[0] ?? '')
-                }}
+                onChange={(e) => setChoice({ providerId: e.target.value, model: '' })}
               >
                 <ProviderSelectOptions providers={providers} />
               </select>

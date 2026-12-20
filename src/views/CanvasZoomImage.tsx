@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import { useStoreApi } from '@xyflow/react'
-import { api } from '../api'
+import { api, convertCanvasPreviewToken } from '../api'
+import {
+  CANVAS_PREVIEW_FULL_EDGE,
+  CANVAS_PREVIEW_THUMB_EDGE,
+  canDisplayCanvasOriginal,
+  isCanvasPreviewProtocolUrl,
+  previewSatisfiesEdge,
+} from '../canvasPreviewLoader'
 import { useWorkbench, type CanvasImagePreview } from '../store'
-import { canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from './canvasImageResolution'
+import { canvasDetailEdge, canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from './canvasImageResolution'
 
 const thumbnails = new WeakMap<CanvasImagePreview, Blob>()
 
@@ -70,14 +77,25 @@ type Props = ComponentPropsWithoutRef<'img'> & {
   preview?: CanvasImagePreview
 }
 
+async function loadDetail(path: string, level: 'original' | number) {
+  if (level === 'original') return useWorkbench.getState().imageCache[path] ?? api.readImageDataUrl(path)
+  const { previewToken, dataUrl } = await api.readCanvasImagePreview(path, level)
+  return previewToken ? convertCanvasPreviewToken(previewToken) : dataUrl
+}
+
 export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props }: Props) {
   const image = useRef<HTMLImageElement>(null)
-  const [size, setSize] = useState<{ width: number; height: number }>()
+  const [loadedSize, setLoadedSize] = useState<{ src: string; width: number; height: number }>()
+  const size = loadedSize && loadedSize.src === src ? loadedSize : undefined
   const store = useStoreApi()
-  const [quality, setQuality] = useState<'preview' | 'original' | 'thumbnail'>('preview')
-  const needsOriginal = quality === 'original'
-  const [thumbnail, setThumbnail] = useState<string>()
-  const [original, setOriginal] = useState<string>()
+  const [quality, setQuality] = useState<'preview' | 'original' | 'thumbnail' | number>('preview')
+  const detailLevel = quality === 'original' || typeof quality === 'number' ? quality : undefined
+  const [generatedThumbnail, setGeneratedThumbnail] = useState<string>()
+  const [detail, setDetail] = useState<string>()
+  const hasNativeThumb = Boolean(preview?.thumbUrl && preview.thumbUrl !== src)
+  const thumbnail = quality === 'thumbnail'
+    ? (hasNativeThumb ? preview?.thumbUrl : generatedThumbnail)
+    : undefined
 
   useEffect(() => {
     const element = image.current
@@ -87,16 +105,46 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
     let visible = false
     const update = (zoom: number) => {
       if (!visible) {
-        setQuality(previous => previous === 'original' ? 'preview' : previous)
+        setDetail(undefined)
+        setQuality(previous => previous === 'thumbnail' ? previous : 'preview')
         return
       }
       const fit = getComputedStyle(element).objectFit
-      const small = canvasThumbnailSize(size)
       if (!element.width || !element.height) return
       const limit = previewZoomLimit(size, element, window.devicePixelRatio, fit)
-      if (isDownscaledPreview(preview, size) && zoom > limit) setQuality('original')
-      else if (small && zoom <= previewZoomLimit(small, element, window.devicePixelRatio, fit)) setQuality('thumbnail')
-      else setQuality('preview')
+      const hasFullPreview = previewSatisfiesEdge(preview, CANVAS_PREVIEW_FULL_EDGE)
+      if (hasFullPreview && zoom > limit && isDownscaledPreview(preview, size)) {
+        setQuality(canDisplayCanvasOriginal(preview) ? 'original' : canvasDetailEdge(size, zoom, limit))
+        return
+      }
+      setDetail(undefined)
+      if (!hasFullPreview) {
+        if (zoom > limit * 1.05) {
+          void useWorkbench.getState().ensureCanvasPreview(path, 'image', {
+            priority: 'high',
+            maxEdge: CANVAS_PREVIEW_FULL_EDGE,
+          })
+        }
+        setQuality('preview')
+        return
+      }
+      const small = canvasThumbnailSize(size)
+      if (hasNativeThumb && size.width > 0 && size.height > 0) {
+        const edge = Math.max(size.width, size.height)
+        const scale = Math.min(1, CANVAS_PREVIEW_THUMB_EDGE / edge)
+        const nativeThumbSize = {
+          width: Math.max(1, Math.round(size.width * scale)),
+          height: Math.max(1, Math.round(size.height * scale)),
+        }
+        if (zoom <= previewZoomLimit(nativeThumbSize, element, window.devicePixelRatio, fit)) {
+          setQuality('thumbnail')
+          return
+        }
+      } else if (small && zoom <= previewZoomLimit(small, element, window.devicePixelRatio, fit)) {
+        setQuality('thumbnail')
+        return
+      }
+      setQuality('preview')
     }
     const unwatch = queue.watch(update)
     const measure = () => queue.schedule(update)
@@ -119,19 +167,20 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
       resize.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [size, preview, store])
+  }, [hasNativeThumb, path, preview, size, store])
 
   useEffect(() => {
+    if (quality !== 'thumbnail' || hasNativeThumb) return
     const element = image.current
     const small = size && canvasThumbnailSize(size)
-    if (!element || !small || !preview || quality !== 'thumbnail') return
+    if (!element || !small || !preview) return
     let cancelled = false
     let url: string | undefined
     const show = (blob: Blob | null) => {
       if (!blob || cancelled) return
       thumbnails.set(preview, blob)
       url = URL.createObjectURL(blob)
-      setThumbnail(url)
+      setGeneratedThumbnail(url)
     }
     const cached = thumbnails.get(preview)
     if (cached) show(cached)
@@ -153,19 +202,19 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
       cancelled = true
       if (idle !== undefined) window.cancelIdleCallback(idle)
       if (url) URL.revokeObjectURL(url)
-      setThumbnail(undefined)
+      setGeneratedThumbnail(undefined)
     }
-  }, [preview, quality, size])
+  }, [hasNativeThumb, preview, quality, size])
 
   useEffect(() => {
-    if (!needsOriginal) return
-    // Keep zoom-only originals local so panning across a large canvas does not
-    // permanently retain every full-size file in the workbench cache.
+    if (detailLevel === undefined) return
+    // Keep the last usable detail while changing levels. Never put zoom-only
+    // images in the shared cache used by other nodes and the overview.
     let cancelled = false
     const timer = window.setTimeout(async () => {
       try {
-        const url = useWorkbench.getState().imageCache[path] ?? await api.readImageDataUrl(path)
-        if (!cancelled) setOriginal(url)
+        const url = await loadDetail(path, detailLevel)
+        if (!cancelled && url) setDetail(url)
       } catch {
         // The file may have moved since its preview was cached.
       }
@@ -173,17 +222,23 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
     return () => {
       cancelled = true
       window.clearTimeout(timer)
-      setOriginal(undefined)
     }
-  }, [needsOriginal, path])
+  }, [detailLevel, path])
 
-  return <img loading="lazy" {...props} data-original-image={path} ref={image} src={original ?? thumbnail ?? src}
+  const activeSrc = detail ?? thumbnail ?? src
+  return <img loading="lazy" {...props}
+    crossOrigin={isCanvasPreviewProtocolUrl(activeSrc) ? 'anonymous' : props.crossOrigin}
+    data-original-image={path} ref={image} src={activeSrc}
     onLoad={event => {
       const { naturalWidth: width, naturalHeight: height } = event.currentTarget
-      if (!original && !thumbnail && !size && preview?.width && preview.height && !/\.gif$/i.test(path)) {
-        setSize({ width, height })
+      if (src && event.currentTarget.getAttribute('src') === src && width && height && preview?.width && preview.height && !/\.gif$/i.test(path)) {
+        setLoadedSize(prev => prev?.src === src && prev.width === width && prev.height === height ? prev : { src, width, height })
       }
       onLoad?.(event)
     }}
-    onError={original ? () => setOriginal(undefined) : thumbnail ? () => setThumbnail(undefined) : onError} />
+    onError={detail
+      ? () => setDetail(undefined)
+      : thumbnail
+        ? () => { setGeneratedThumbnail(undefined); setQuality('preview') }
+        : onError} />
 }

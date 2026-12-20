@@ -1,5 +1,16 @@
 import { create } from 'zustand'
-import { api, type MediaStorageSettings } from './api'
+import { api, resolveCanvasPreviewUrl, type MediaStorageSettings } from './api'
+import {
+  CANVAS_PREVIEW_FULL_EDGE,
+  CANVAS_PREVIEW_THUMB_EDGE,
+  canDisplayCanvasOriginal,
+  createCanvasPreviewScheduler,
+  decodePreviewDataUrl,
+  mergeCanvasPreviewEntry,
+  normalizeCanvasPreviewEdge,
+  previewSatisfiesEdge,
+  type CanvasPreviewPriority,
+} from './canvasPreviewLoader'
 import { imageTaskFailureReason } from './imageTaskFailure'
 import { canvasImageOptions, supportsNanoBanana3Output } from './providerCapabilities'
 import type {
@@ -77,10 +88,14 @@ type AssetScanStatus =
 
 export interface CanvasImagePreview {
   url: string
+  maxEdge?: number
+  thumbUrl?: string
   width?: number
   height?: number
   fileSizeBytes?: number
 }
+
+export type CanvasPreviewPromoteTarget = string | { path: string; maxEdge?: number }
 
 interface WorkbenchStore {
   themeMode: AppearancePreferences['themeMode']
@@ -95,6 +110,7 @@ interface WorkbenchStore {
   tab: NavPage
   providers: Provider[]
   tasks: Task[]
+  tasksById: Record<string, Task>
   prompts: PromptTemplate[]
   assets: Asset[]
   assetScan: AssetScanStatus
@@ -153,7 +169,26 @@ interface WorkbenchStore {
   pickImageFiles: (multiple: boolean) => Promise<string[]>
 
   ensureImageUrl: (path: string) => Promise<void>
-  ensureCanvasPreview: (path: string, kind?: 'image' | 'video') => Promise<void>
+  ensureCanvasPreview: (
+    path: string,
+    kind?: 'image' | 'video',
+    options?: { priority?: CanvasPreviewPriority; maxEdge?: number },
+  ) => Promise<void>
+  promoteCanvasPreviews: (
+    paths: readonly CanvasPreviewPromoteTarget[] | (() => readonly CanvasPreviewPromoteTarget[]),
+  ) => void
+}
+
+export function indexTasksById(tasks: readonly Task[]): Record<string, Task> {
+  const byId: Record<string, Task> = {}
+  for (const task of tasks) {
+    byId[task.id] = task
+  }
+  return byId
+}
+
+export function tasksStatePatch(tasks: Task[]) {
+  return { tasks, tasksById: indexTasksById(tasks) }
 }
 
 function formatErr(err: unknown): string {
@@ -201,26 +236,59 @@ export function resolveFontBase(value: number): number {
 
 let activeAssetScan: Promise<void> | undefined
 const inFlightImageUrls = new Map<string, Promise<void>>()
-const inFlightCanvasPreviews = new Map<string, Promise<void>>()
 
-function decodePreviewDataUrl(dataUrl: string): { url: string; bytes?: number } {
-  if (!dataUrl.startsWith('data:') || typeof URL.createObjectURL !== 'function') return { url: dataUrl }
-  const comma = dataUrl.indexOf(',')
-  if (comma < 0) return { url: dataUrl }
-  const header = dataUrl.slice(5, comma)
-  if (!header.includes(';base64')) return { url: dataUrl }
-  try {
-    const mime = header.split(';')[0] || 'image/jpeg'
-    const binary = atob(dataUrl.slice(comma + 1))
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-    return { url: URL.createObjectURL(new Blob([bytes], { type: mime })), bytes: bytes.length }
-  } catch {
-    return { url: dataUrl }
-  }
-}
+export const useWorkbench = create<WorkbenchStore>((set, get) => {
+  const previewScheduler = createCanvasPreviewScheduler<CanvasImagePreview>({
+    maxConcurrent: 4,
+    batchDelayMs: 20,
+    maxBatchSize: 16,
+    hasCached: (path, maxEdge) => previewSatisfiesEdge(get().canvasPreviewCache[path], maxEdge),
+    load: async (path, kind, maxEdge) => {
+      try {
+        const preview = kind === 'video'
+          ? await api.readCanvasVideoPoster(path)
+          : await api.readCanvasImagePreview(path, maxEdge)
+        const resolved = resolveCanvasPreviewUrl(preview)
+        if (resolved) {
+          return {
+            ...resolved,
+            maxEdge,
+            ...(kind === 'image' && maxEdge <= CANVAS_PREVIEW_THUMB_EDGE ? { thumbUrl: resolved.url } : {}),
+          }
+        }
+      } catch {
+        if (kind === 'video') return null
+      }
+      if (kind === 'video') return null
+      try {
+        // A decoder memory limit must not turn a tiny node into an unbounded
+        // base64 transfer and full-resolution WebView bitmap.
+        const [width, height] = await api.canvasImageSize(path)
+        if (!canDisplayCanvasOriginal({ width, height })) return null
+        const cached = get().imageCache[path]
+        const dataUrl = cached ?? await api.readImageDataUrl(path)
+        const { url, bytes } = decodePreviewDataUrl(dataUrl)
+        return { url, width, height, maxEdge: CANVAS_PREVIEW_FULL_EDGE, fileSizeBytes: bytes }
+      } catch {
+        return null
+      }
+    },
+    commitBatch: (entries) => {
+      set((state) => {
+        let next: Record<string, CanvasImagePreview> | undefined
+        for (const [path, incoming] of entries) {
+          const current = next ? next[path] : state.canvasPreviewCache[path]
+          const merged = mergeCanvasPreviewEntry(current, incoming)
+          if (merged === current) continue
+          if (!next) next = { ...state.canvasPreviewCache }
+          next[path] = merged
+        }
+        return next ? { canvasPreviewCache: next } : state
+      })
+    },
+  })
 
-export const useWorkbench = create<WorkbenchStore>((set, get) => ({
+  return ({
   themeMode: 'light',
   canvasGridStyle: 'dots',
   tab: readLastPage(),
@@ -228,6 +296,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   closeHistory: () => set({ historyOpen: false }),
   providers: [],
   tasks: [],
+  tasksById: {},
   prompts: [],
   assets: [],
   assetScan: { state: 'idle' },
@@ -317,14 +386,14 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
   refreshTasks: async () => {
     try {
       const tasks = await api.listTasks()
-      const previous = get().tasks
+      const previousById = get().tasksById
       const finished = tasks.filter((t) => {
-        const before = previous.find((p) => p.id === t.id)
+        const before = previousById[t.id]
         if (!before) return false
         const wasActive = before.status === 'queued' || before.status === 'running'
         return wasActive && (t.status === 'succeeded' || t.status === 'failed')
       })
-      set({ tasks })
+      set(tasksStatePatch(tasks))
       for (const t of finished) {
         if (t.status === 'succeeded') {
           get().pushToast({
@@ -705,43 +774,29 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => ({
     return task
   },
 
-  ensureCanvasPreview: async (path, kind = 'image') => {
-    if (!path || get().canvasPreviewCache[path]) return
-    const existing = inFlightCanvasPreviews.get(path)
-    if (existing) return existing
-    const task = (async () => {
-      try {
-        const preview = kind === 'video' ? await api.readCanvasVideoPoster(path) : await api.readCanvasImagePreview(path, 1200)
-        const { url } = decodePreviewDataUrl(preview.dataUrl)
-        set((state) => (state.canvasPreviewCache[path] ? state : {
-          canvasPreviewCache: {
-            ...state.canvasPreviewCache,
-            [path]: { url, width: preview.width, height: preview.height, fileSizeBytes: preview.fileSizeBytes },
-          },
-        }))
-      } catch {
-        if (kind === 'video') return
-        try {
-          const cached = get().imageCache[path]
-          const dataUrl = cached ?? await api.readImageDataUrl(path)
-          const { url, bytes } = decodePreviewDataUrl(dataUrl)
-          set((state) => (state.canvasPreviewCache[path] ? state : {
-            canvasPreviewCache: {
-              ...state.canvasPreviewCache,
-              [path]: { url, fileSizeBytes: bytes },
-            },
-          }))
-        } catch {
-          // ignore missing file preview
-        }
-      } finally {
-        inFlightCanvasPreviews.delete(path)
-      }
-    })()
-    inFlightCanvasPreviews.set(path, task)
-    return task
+  ensureCanvasPreview: (path, kind = 'image', options) => {
+    const edge = kind === 'video'
+      ? CANVAS_PREVIEW_THUMB_EDGE
+      : normalizeCanvasPreviewEdge(options?.maxEdge)
+    if (!path || previewSatisfiesEdge(get().canvasPreviewCache[path], edge)) return Promise.resolve()
+    return previewScheduler.enqueue(path, kind, options?.priority ?? 'normal', edge)
   },
-}))
+
+  promoteCanvasPreviews: (paths) => {
+    if (previewScheduler.stats().queued === 0) return
+    const list = typeof paths === 'function' ? paths() : paths
+    if (!list.length) return
+    const cached = get().canvasPreviewCache
+    for (const item of list) {
+      const path = typeof item === 'string' ? item : item.path
+      const edge = normalizeCanvasPreviewEdge(typeof item === 'string' ? CANVAS_PREVIEW_THUMB_EDGE : item.maxEdge)
+      if (path && !previewSatisfiesEdge(cached[path], edge)) {
+        void previewScheduler.enqueue(path, 'image', 'high', edge)
+      }
+    }
+  },
+})
+})
 
 useWorkbench.subscribe((state, previous) => {
   if (state.tab === previous.tab) return

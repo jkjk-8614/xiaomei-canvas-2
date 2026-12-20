@@ -21,3 +21,9 @@ export function previewZoomLimit(preview: Size, box: Size, pixelRatio: number, f
   const scale = fit === 'contain' ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY)
   return 1 / (scale * pixelRatio)
 }
+
+// Round up to reusable cache levels. Rust also caps the output by pixel count.
+export function canvasDetailEdge(preview: Size, zoom: number, limit: number) {
+  const required = Math.max(preview.width, preview.height) * zoom / limit
+  return Math.min(32768, 2 ** Math.ceil(Math.log2(required)))
+}
