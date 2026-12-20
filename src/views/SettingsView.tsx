@@ -4,7 +4,7 @@ import { IconTrash } from '../components/NavIcons'
 import { WebProviders } from './WebProviders'
 import { useWorkbench } from '../store'
 import { modelDisplayName, rememberDreaminaCatalog } from '../providerCapabilities'
-import { YANZU_VIDEO, yanzuChannel } from '../yanzu'
+import { YANZU_API, YANZU_VIDEO, yanzuChannel } from '../yanzu'
 import type { CliUpdate, CliStatus, CliTransport, DiscoveredModel, Provider, ProviderInput } from '../types'
 import './SettingsView.css'
 
@@ -19,6 +19,7 @@ interface PresetItem {
 
 const presets: PresetItem[] = [
   { key: '6789api', name: '6789API', address: 'https://www.6789api.top', types: ['图像', '视频', 'LLM'] },
+  { key: 'yanzu', name: '彦祖中转站', address: YANZU_API, types: ['图像', '视频', 'LLM'] },
 ]
 
 const personalVideoPreset: PresetItem = {
