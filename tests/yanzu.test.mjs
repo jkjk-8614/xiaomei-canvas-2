@@ -35,7 +35,7 @@ test('彦祖视频参数随型号和秒数切换', () => {
   assert.equal(yanzuVideoOptions(YANZU_VIDEO, 'yanzu-seedance-2.5', 30).duration, 30)
 })
 
-test('仅推荐 6789API，手动添加彦祖后可拉取模型并单独配置专用视频', { timeout: 30000 }, async t => {
+test('推荐 6789API 和彦祖中转站，添加彦祖后可拉取模型并单独配置专用视频', { timeout: 30000 }, async t => {
   const bundle = await build({ configFile: false, define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'error', build: { write: false, lib: { entry: 'tests/web-provider-fixture.js', name: 'fixtureApp', formats: ['iife'] } } })
   const browser = await chromium.launch({ executablePath: chromium.executablePath() })
@@ -66,13 +66,12 @@ test('仅推荐 6789API，手动添加彦祖后可拉取模型并单独配置专
     dom.createRoot(document.querySelector('main')).render(react.createElement(SettingsView))
   })
   const click = name => page.getByRole('button', { name, exact: true }).click()
-  const row = page.locator('.api-catalog tr').filter({ hasText: '6789API' })
-  await row.waitFor()
-  assert.equal(await page.locator('.api-catalog tbody tr').count(), 1)
+  const rows = page.locator('.api-catalog tbody tr')
+  await rows.filter({ hasText: '6789API' }).waitFor()
+  assert.equal(await rows.count(), 2)
+  const row = rows.filter({ hasText: '彦祖中转站' })
   assert.deepEqual(await row.locator('.api-model-types span').allTextContents(), ['图像模型', '视频模型', 'LLM模型'])
-  await click('新增')
-  await page.getByLabel('平台名称').fill('彦祖中转站')
-  await page.getByLabel('请求地址').fill(YANZU_API)
+  await row.getByText('添加平台').click()
   assert.equal(await page.getByLabel('平台名称').inputValue(), '彦祖中转站')
   assert.equal(await page.getByLabel('请求地址').inputValue(), YANZU_API)
   await click('保存')
@@ -85,7 +84,7 @@ test('仅推荐 6789API，手动添加彦祖后可拉取模型并单独配置专
   await click('拉取模型')
   await page.getByText('模型接口返回 401').waitFor()
   await page.getByRole('button', { name: /推荐 API/ }).click()
-  await page.locator('.api-settings-sidebar .api-provider-nav').filter({hasText:'彦祖中转站'}).click()
+  await row.getByText('管理配置').click()
   assert.equal(await page.getByLabel('请求地址').inputValue(), YANZU_API)
   await click('配置专用视频')
   assert.equal(await page.getByLabel('请求地址').inputValue(), YANZU_VIDEO)
