@@ -1,0 +1,26 @@
+name: 提出功能建议
+description: 描述使用场景、希望改进的操作和验收方式
+title: "[建议] "
+labels: [enhancement, 待确认]
+body:
+  - type: markdown
+    attributes:
+      value: 请先搜索已有建议。每条建议聚焦一个场景，示例请使用虚构数据。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 想完成什么工作？目前卡在哪一步？
+      placeholder: 例如批量制作 SKU 图时，每次都要重新选择同一套导出尺寸。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样操作？怎样算完成？
+      description: 请给出一组输入、操作和期望结果。
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 目前的替代办法和使用频率
