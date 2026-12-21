@@ -192,22 +192,9 @@ dialog.layer-studio :focus-visible {
   cursor: grabbing;
 }
 
-.ls-marks,
-.ls-dim {
+.ls-marks {
   pointer-events: none;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
-}
-
-.ls-dim {
-  position: absolute;
-  white-space: nowrap;
-  padding: 2px 8px;
-  background: var(--c-panel);
-  color: var(--c-text);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  border-radius: 999px;
 }
 
 .ls-stage-top-left {

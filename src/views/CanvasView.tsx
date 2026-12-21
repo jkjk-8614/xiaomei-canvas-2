@@ -4726,7 +4726,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [canvas.id])
 
   const addCanvasFiles = useCallback((paths: string[], position: XYPosition, {
-    replaceId, groupId, labels, groupUploads, center, firstId, alignedSize,
+    replaceId, groupId, labels, groupUploads, center, firstId, alignedSize, skipCloudUpload,
   }: {
     replaceId?: string
     groupId?: string
@@ -4735,11 +4735,14 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     center?: boolean
     firstId?: string
     alignedSize?: { width: number; height: number }
+    skipCloudUpload?: boolean
   } = {}) => {
     if (!paths.length) return
-    void api.uploadCanvasAssets(paths).catch((error: unknown) => {
-      pushToast({ title: '画布素材上传失败', body: String(error), tone: 'error' })
-    })
+    if (!skipCloudUpload) {
+      void api.uploadCanvasAssets(paths).catch((error: unknown) => {
+        pushToast({ title: '画布素材上传失败', body: String(error), tone: 'error' })
+      })
+    }
     const picked = paths.map((path, i) => ({ path, label: labels?.[i] || fileName(path) }))
     const files = groupUploads ? [...new Map(picked.map(item => [item.path, item])).values()] : picked
     const galleryId = groupUploads && files.length > 1 ? crypto.randomUUID() : undefined
@@ -8115,11 +8118,31 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const insertAsset = useCallback((path: string, point?: XYPosition) => {
     const bounds = stageRef.current?.getBoundingClientRect()
     if (!bounds) return
-    addCanvasFiles([path], reactFlow.screenToFlowPosition(point ?? {
+    const flowPosition = reactFlow.screenToFlowPosition(point ?? {
       x: bounds.left + Math.max(20, (bounds.width - 300) / 2 - 100),
       y: bounds.top + bounds.height / 2 - 90,
-    }))
-  }, [addCanvasFiles, reactFlow])
+    })
+    if (/^https?:\/\//i.test(path)) {
+      const label = (() => {
+        try {
+          const decoded = decodeURIComponent(new URL(path).pathname.split('/').pop() || '')
+          return decoded || '图床图片.png'
+        } catch {
+          return '图床图片.png'
+        }
+      })()
+      void api.downloadMediaStorageImage(path).then(
+        (localPath) => {
+          addCanvasFiles([localPath], flowPosition, { labels: [label], skipCloudUpload: true })
+        },
+        (error: unknown) => {
+          pushToast({ title: '图床图片导入画布失败', body: String(error), tone: 'error' })
+        },
+      )
+      return
+    }
+    addCanvasFiles([path], flowPosition)
+  }, [addCanvasFiles, pushToast, reactFlow])
 
   function groupImages(collapsed = false, warnWhenInsufficient = false) {
     if (groupMembers.length < 2) {

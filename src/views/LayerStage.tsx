@@ -62,7 +62,6 @@ type FrameWire = {
   corners: { x: number; y: number }[]
   selected: boolean
   locked: boolean
-  label?: string
 }
 
 export type StageMode = 'original' | '2d' | '3d'
@@ -380,10 +379,7 @@ export function LayerStage({
           [x + cw, y + ch],
           [x, y + ch],
         ].map(([a, b]) => point(matrix, a, b))
-        const label = isSelected
-          ? `${Math.round((cw * size[0]) / Math.max(1, sw))} × ${Math.round((ch * size[1]) / Math.max(1, sh))} · ${Math.round(layer.scale * 100)}%`
-          : undefined
-        nextWires.push({ uid: layer.uid, corners, selected: isSelected, locked: layer.locked, label })
+        nextWires.push({ uid: layer.uid, corners, selected: isSelected, locked: layer.locked })
       })
       setWires(nextWires)
 
@@ -641,21 +637,6 @@ export function LayerStage({
             </g>
           ))}
         </svg>
-        {selectedWires.length === 1 && selectedWires[0].label && (
-          <span
-            className="ls-dim"
-            style={{
-              left: (selectedWires[0].corners[2].x + selectedWires[0].corners[3].x) / 2,
-              top: (selectedWires[0].corners[2].y + selectedWires[0].corners[3].y) / 2 + 10,
-              transform: `translateX(-50%) rotate(${Math.atan2(
-                selectedWires[0].corners[2].y - selectedWires[0].corners[3].y,
-                selectedWires[0].corners[2].x - selectedWires[0].corners[3].x,
-              )}rad)`,
-            }}
-          >
-            {selectedWires[0].label}
-          </span>
-        )}
       </div>
 
       <div className="ls-stage-bottom">

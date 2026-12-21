@@ -1265,7 +1265,7 @@ html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
   --batch-card-gap: 10px;
   --batch-stage-padding: 12px;
   position: absolute;
-  left: calc(100% + 46px);
+  left: calc(100% + var(--batch-overview-gap));
   top: 0;
   inline-size: min(calc(var(--batch-overview-columns, 1) * (var(--batch-card-min) + var(--batch-card-gap)) + 2 * var(--batch-stage-padding) + 2px - var(--batch-card-gap)), 60svw);
   border-radius: 14px;
@@ -1280,6 +1280,7 @@ html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_gen .canva
 
 .canvas-batch-overview-wire {
   position: absolute;
+  z-index: -1;
   left: 0;
   top: 0;
   width: 1px;

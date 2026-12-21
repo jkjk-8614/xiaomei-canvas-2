@@ -40,7 +40,7 @@ function LayerElapsed({ job }: { job: CanvasLayerJob }) {
 }
 
 function layerError(job?: CanvasLayerJob) {
-  if (job && !job.settings.analysis && job.error) {
+  if (job && !job.compositePath && !job.settings.materialId && !job.settings.analysis && job.error) {
     const gateway = job.error.match(/接口返回 (524|504)\b/)
     const warning = '请先查看平台任务记录，避免重复扣费。'
     if (gateway) return `平台网关超时（${gateway[1]}），任务可能仍在处理。${warning}`
@@ -88,6 +88,8 @@ function resolveSettings(
   const fallback = raw.analysis ? defaultImage : images[0] ?? emptyModel
   return {
     ...raw,
+    materialId: false,
+    includeMaterialId: raw.includeMaterialId ?? !!raw.materialId,
     layerCount: !raw.analysis && raw.layerCount != null && (raw.layerCount < 3 || raw.layerCount > 6) ? null : raw.layerCount,
     preserve: raw.preserve ?? true,
     resolution: raw.resolution || '2K',
@@ -252,6 +254,20 @@ function LayerSettingsFields({ id, settings, vision, generation, frozen, onChang
           </button>
         )}
       </div>
+      <label className="ls-material-option nodrag">
+        <input type="checkbox" disabled={frozen} checked={!!settings.includeMaterialId}
+          onChange={e => changeSetting('includeMaterialId', e.target.checked)} />
+        <span>同时生成材质 ID<small>额外调用一次生图模型，结果放在隐藏图层中</small></span>
+      </label>
+      {settings.includeMaterialId && (
+        <div className="ls-setup-field nodrag">
+          <label htmlFor={`material-${id}`}>材质分区要求（选填）</label>
+          <textarea id={`material-${id}`} disabled={frozen} className="nowheel" rows={3}
+            maxLength={500} placeholder="例如，将瓶盖和瓶身分成两种颜色"
+            value={settings.materialNotes ?? ''}
+            onChange={e => changeSetting('materialNotes', e.target.value)} />
+        </div>
+      )}
     </>
   )
 }
@@ -392,8 +408,10 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
   }
 
   const layerCount = selected?.draft?.length ?? readyLayers.length
+  const generatingMaterial = selected?.status === 'generating' && selected.settings.includeMaterialId &&
+    selected.compositePath && selected.retryLayer == null
   const titleCountText = isJobActive(selected)
-    ? selected?.layers.length
+    ? generatingMaterial ? '生成中…' : selected?.layers.length
       ? `分解中 ${readyLayers.length}/${selected.layers.length}`
       : selected?.status === 'generating'
         ? '分解中…'
@@ -476,16 +494,16 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                   <div className="ls-progress-pill">
                     <span>
                       <span role="status">
-                        {selected.layers.length
+                        {generatingMaterial ? '正在生成材质 ID…' : selected.layers.length
                           ? `正在提取图层 (${readyLayers.length}/${selected.layers.length})`
                           : statusLabels[selected.status]}
                       </span>
                       <LayerElapsed key={selected.id} job={selected} />
                     </span>
                     <progress
-                      max={selected?.layers.length || undefined}
+                      max={generatingMaterial ? undefined : selected?.layers.length || undefined}
                       value={
-                        selected?.layers.length
+                        !generatingMaterial && selected?.layers.length
                           ? selected.layers.filter(l => l.path || l.warning).length
                           : undefined
                       }
@@ -494,7 +512,7 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                 ) : (
                   <p className="ls-stage-hint">
                     {selected
-                      ? '调整模型或模式后点击「重新图层分解」，或点击右上角返回 3D 视图继续编辑'
+                      ? '调整模型或模式后点击「重新图层分解」，或点击右上角返回编辑视图继续编辑'
                       : '在右侧选择模型后点击「开始图层分解」，完成后自动进入 3D 爆炸视图'}
                   </p>
                 )}
@@ -572,7 +590,7 @@ export function CanvasLayerOutput({ id, data }: { id: string; data: CanvasLayerO
                     {canEdit && (
                       <div className="ls-setup-sub-actions">
                         <button type="button" className="ls-outline-btn" onClick={() => setShowSettings(false)}>
-                          进入 3D 编辑
+                          {selected?.settings.materialId ? '进入 2D 编辑' : '进入 3D 编辑'}
                         </button>
                         <button type="button" className="ls-outline-btn" disabled={action.busy} onClick={exportPsd}>
                           导出 PSD

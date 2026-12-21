@@ -234,6 +234,23 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const providerNames = useMemo(() => new Map(providers.map(({ id, name }) => [id, name])), [providers])
+  const [copyNotice, setCopyNotice] = useState<{ id: string; message: string }>()
+
+  useEffect(() => {
+    if (!copyNotice) return
+    const timer = window.setTimeout(() => setCopyNotice(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copyNotice])
+
+  async function copyPrompt({ id, prompt }: Task) {
+    if (!prompt?.trim()) return
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setCopyNotice({ id, message: '已复制完整提示词' })
+    } catch {
+      setCopyNotice({ id, message: '复制失败，请重试' })
+    }
+  }
 
   useEffect(() => {
     for (const task of tasks) {
@@ -322,12 +339,14 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
                       <span>{task.providerId}</span>
                     </div>
                     {task.error && <p className="canvas-log-error-box">{task.error}</p>}
-                    <p className="canvas-log-prompt" title={task.prompt}>{task.prompt}</p>
+                    <p className="canvas-log-prompt" title={task.prompt && `双击复制完整提示词\n${task.prompt}`}
+                      onDoubleClick={() => void copyPrompt(task)}>{task.prompt}</p>
                     <div className="canvas-log-actions">
                       <button type="button" className="btn small" disabled={disabled}
                         onClick={() => void remove(task, false)}><IconTrash size={12} /> 删日志</button>
                       <button type="button" className="btn small" disabled={disabled || (!paths.length && !task.svgPaths?.length)}
                         onClick={() => void remove(task, true)}><IconTrash size={12} /> 删日志并清理媒体</button>
+                      {copyNotice?.id === task.id && <span role="status">{copyNotice.message}</span>}
                     </div>
                   </div>
                   {paths[0] && <button type="button" className="canvas-log-result" aria-label={`查看生成图片，共 ${paths.length} 张`}

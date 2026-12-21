@@ -1,15 +1,3 @@
-@property --pgb-fade-start {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --pgb-fade-end {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
 html.pgb-dragging-cursor,
 html.pgb-dragging-cursor * {
   cursor: grabbing !important;
@@ -24,13 +12,7 @@ html.pgb-dragging-cursor * {
 }
 
 .pgb-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
-}
-
-.pgb-bar.is-expanded {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
@@ -39,86 +21,43 @@ html.pgb-dragging-cursor * {
 
 .pgb-pinned {
   display: flex;
-  flex: none;
   align-items: center;
   gap: 5px;
-  padding-inline-end: 6px;
-  border-inline-end: 1px solid var(--desktop-line);
-}
-
-.pgb-bar.is-expanded .pgb-pinned {
   grid-column: 1 / 2;
-  border-inline-end: 0;
-  padding-inline-end: 0;
 }
 
 .pgb-actions {
   display: flex;
-  flex: none;
   align-items: center;
   gap: 5px;
-}
-
-.pgb-bar.is-expanded .pgb-actions {
   grid-column: 2 / 3;
   grid-row: 1 / 2;
 }
 
-/* 可滚动/展开分组容器 */
 .pgb-chips {
-  --pgb-fade-size: 26px;
-  --pgb-fade-dir: right;
-  --pgb-fade-start-pos: 0;
-  --pgb-fade-end-pos: 100%;
   --pgb-scroll-thumb: color-mix(in srgb, var(--desktop-muted) 58%, transparent);
   --pgb-scroll-track: transparent;
 
   position: relative;
   display: flex;
-  flex: 1;
   min-width: 0;
   align-items: center;
   gap: 5px;
-  padding: 2px 2px 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-padding-inline: var(--pgb-fade-size);
   scrollbar-width: thin;
   scrollbar-color: var(--pgb-scroll-thumb) var(--pgb-scroll-track);
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to var(--pgb-fade-dir), black, transparent) var(--pgb-fade-start-pos) 0 / var(--pgb-fade-start) 100% no-repeat no-clip,
-    linear-gradient(to var(--pgb-fade-dir), transparent, black) var(--pgb-fade-end-pos) 0 / var(--pgb-fade-end) 100% no-repeat no-clip;
-  animation: pgb-reveal-fade-start linear both, pgb-hide-fade-end linear both;
-  animation-timeline: scroll(self inline);
-  animation-range: 0 var(--pgb-fade-size), calc(100% - var(--pgb-fade-size)) 100%;
-  transition: --pgb-fade-start 0.18s, --pgb-fade-end 0.18s;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 152px;
+  padding: 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-neutral) 52%, var(--desktop-panel));
 }
 
-.pgb-chips:dir(rtl) {
-  --pgb-fade-dir: left;
-  --pgb-fade-start-pos: 100%;
-  --pgb-fade-end-pos: 0;
-}
-
-.pgb-chips.more-start {
-  --pgb-fade-start: var(--pgb-fade-size);
-}
-
-.pgb-chips.more-end {
-  --pgb-fade-end: var(--pgb-fade-size);
-}
-
-@keyframes pgb-reveal-fade-start {
-  to {
-    --pgb-fade-start: var(--pgb-fade-size);
-  }
-}
-
-@keyframes pgb-hide-fade-end {
-  from {
-    --pgb-fade-end: var(--pgb-fade-size);
-  }
+.pgb-chips:empty {
+  display: none;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -136,20 +75,6 @@ html.pgb-dragging-cursor * {
   .pgb-chips::-webkit-scrollbar-track {
     background: var(--pgb-scroll-track);
   }
-}
-
-.pgb-chips.is-expanded {
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  overflow-x: hidden;
-  overflow-y: auto;
-  max-height: 152px;
-  padding: 6px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--desktop-neutral) 52%, var(--desktop-panel));
-  mask: none;
-  animation: none;
 }
 
 /* 拖拽插入指示线（fixed 锚定在列表容器伪元素上，避免写入 body 且兼容 top-layer dialog） */
@@ -270,10 +195,6 @@ html.pgb-dragging-cursor * {
   cursor: grab;
   -webkit-user-select: none;
   user-select: none;
-  touch-action: pan-x;
-}
-
-.pgb-root .pgb-chips.is-expanded button.pgb-chip-sortable {
   touch-action: pan-y;
 }
 
@@ -308,14 +229,6 @@ html.pgb-dragging-cursor * {
   background: color-mix(in srgb, var(--ui-accent, #0e7490) 88%, black);
   border-color: var(--ui-accent, #0e7490);
   color: #ffffff;
-}
-
-.pgb-root button.pgb-expand-btn svg {
-  transition: transform 0.16s ease;
-}
-
-.pgb-root button.pgb-expand-btn.is-open svg {
-  transform: rotate(180deg);
 }
 
 .pgb-root button.pgb-tool-btn.is-open {
@@ -543,7 +456,6 @@ html[data-theme='dark'] .pgb-root button.pgb-mini-btn.is-danger {
 @media (prefers-reduced-motion: reduce) {
   .pgb-chip,
   .pgb-tool-btn,
-  .pgb-expand-btn svg,
   .pgb-chips {
     transition: none;
   }

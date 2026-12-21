@@ -75,6 +75,12 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     assert.match(await rows.first().innerText(),/已连 1\b/)
     assert.match(await rows.nth(1).innerText(),/已连 11\b/)
     if (dx === 0) {
+      const order = page.getByRole('button', { name: /^生成顺序：/ })
+      assert.equal(await order.innerText(), '并发')
+      await order.click()
+      assert.equal(await order.innerText(), '按顺序')
+      await order.click()
+      assert.equal(await order.innerText(), '并发')
       const mode = page.locator('.canvas-batch-mode-bar')
       await mode.getByText('主图', { exact:true }).click()
       await page.locator('.canvas-batch-overview').waitFor({state:'detached'})
@@ -107,6 +113,23 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     assert.deepEqual(await batch.boundingBox(), original)
     const movedAnchor = await wireStart()
     assert.ok(anchor.every((value,i) => Math.abs(value - movedAnchor[i]) < 1))
+    const layering = await page.locator('.canvas-batch-overview-wire path').evaluate(path => {
+      const matrix = path.getScreenCTM()
+      const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(matrix)
+      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+      const card = document.querySelector('.react-flow__node[data-id="product"]')
+      const box = card.getBoundingClientRect()
+      // Use hit testing to check paint order, even though wires normally ignore clicks.
+      path.style.pointerEvents = 'stroke'
+      const visible = document.elementFromPoint(point.x, point.y) === path
+      card.style.translate = `${(point.x - box.x - box.width / 2) / matrix.a}px ${(point.y - box.y - box.height / 2) / matrix.d}px`
+      const covered = card.contains(document.elementFromPoint(point.x, point.y))
+      card.style.removeProperty('translate')
+      path.style.removeProperty('pointer-events')
+      return { visible, covered, endX: end.x }
+    })
+    assert.ok(layering.visible && layering.covered)
+    assert.ok(Math.abs(layering.endX - after.x) < 2)
     await page.getByRole('button',{name:'在画布中编辑'}).nth(dx===0 ? 1 : 0).click()
     const paths = page.locator('.react-flow__edge .react-flow__edge-path')
     const expected = dx===0 ? 12 : 3

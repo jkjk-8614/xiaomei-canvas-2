@@ -68,7 +68,7 @@ pub(super) fn restore_background(
     }
     let mut background = load(plate)?.into_rgba8();
     let mut covered = vec![false; background.len() / 4];
-    for path in job.layers.iter().skip(1).filter_map(|l| l.path.as_ref()) {
+    for path in job.layers.iter().skip(1).filter(|l| !l.hidden).filter_map(|l| l.path.as_ref()) {
         for (flag, p) in covered.iter_mut().zip(load(path)?.into_rgba8().pixels()) {
             *flag |= p[3] > 0
         }
@@ -638,7 +638,7 @@ fn with_render<T>(
 fn export(
     path: &Path,
     action: &str,
-    dir: &Path,
+    original: Option<PathBuf>,
     size: [u32; 2],
     layers: Vec<LayerOutput>,
 ) -> AppResult<()> {
@@ -667,7 +667,7 @@ fn export(
         "psd" | "photoshop" => {
             let selection = PsdSelection {
                 size,
-                original: dir.join("source.png"),
+                original,
                 layers: layers
                     .into_iter()
                     .map(|l| (l.name, l.path.unwrap(), l.hidden))
@@ -850,11 +850,11 @@ pub async fn canvas_layer_studio(
                 layer.y *= 2.;
                 layer.feather *= 2.;
                 with_render(&dir, double_size(size)?, &[layer], |layers| {
-                    export(&path, action, &dir, size, layers)
+                    export(&path, action, (!job.settings.material_id).then(|| dir.join("source.png")), size, layers)
                 })?;
             } else {
                 with_render(&dir, size, planes, |layers| {
-                    export(&path, action, &dir, size, layers)
+                    export(&path, action, (!job.settings.material_id).then(|| dir.join("source.png")), size, layers)
                 })?;
             }
             if library {
@@ -1021,7 +1021,7 @@ mod tests {
         let dest = dir.join("test.zip");
         with_render(&dir, size, &[p.clone()], |layers| {
             assert!(flatten(size, &layers)?.pixels().all(|p| p[3] == 0));
-            export(&dest, "zip", &dir, size, layers)
+            export(&dest, "zip", None, size, layers)
         })
         .unwrap();
         let bytes = fs::read(&dest).unwrap();
@@ -1061,6 +1061,15 @@ mod tests {
             "layers":[{"name":"底图","description":"底图","background":true,"attempts":1,"path":plate},
             {"name":"主体","description":"主体","background":false,"attempts":1,"path":front}]
         })).unwrap();
+        assert!(!job.settings.include_material_id);
+        job.settings.include_material_id = true;
+        let mut pass = job.layers[0].clone();
+        pass.hidden = true;
+        pass.background = false;
+        pass.name = "材质 ID".into();
+        job.layers.push(pass);
+        let mut job = decode(&encode(&job).unwrap()).unwrap();
+        assert!(job.settings.include_material_id && job.layers[2].hidden);
         restore_background(&mut job, &dir, None).unwrap();
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE canvas_layer_jobs(id TEXT PRIMARY KEY,active INTEGER,snapshot TEXT,updated_at INTEGER);INSERT INTO canvas_layer_jobs VALUES ('test',1,'{}',0);").unwrap();

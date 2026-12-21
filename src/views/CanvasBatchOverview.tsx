@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { getBezierPath, Position, useReactFlow, useStore, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
+import { EdgeLabelRenderer, getBezierPath, Position, useReactFlow, useStore, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
 import { ArchivedConnectionPorts } from './CanvasImportedMedia'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
@@ -29,6 +29,26 @@ export type BatchScreenItem = {
 type OverviewSize = { width?: number; height?: number }
 
 const MIN_OVERVIEW_SIZE = { width: 540, height: 280 }
+const OVERVIEW_GAP = 46
+
+// Keep the wire outside the selected node's stacking context.
+function OverviewWire({ nodeId, x, y }: XYPosition & { nodeId: string }) {
+  const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute)
+  const size = useStore(state => state.nodeLookup.get(nodeId)?.measured)
+  if (!position || !size?.width || !size.height) return null
+  const right = position.x + size.width
+  const [wire] = getBezierPath({
+    sourceX: right, sourceY: position.y + size.height / 2, sourcePosition: Position.Right,
+    targetX: right + OVERVIEW_GAP + x - 1, targetY: position.y + y + 126, targetPosition: Position.Left,
+  })
+  return (
+    <EdgeLabelRenderer>
+      <svg className="canvas-batch-overview-wire" aria-hidden="true">
+        <path d={wire} />
+      </svg>
+    </EdgeLabelRenderer>
+  )
+}
 
 type BatchOverviewProps = {
   nodeId: string
@@ -101,11 +121,6 @@ export function CanvasBatchOverview({
   useEffect(() => {
     updateNodeInternals(nodeId)
   }, [nodeId, updateNodeInternals, x, y])
-  const nodeHeight = useStore(state => state.nodeLookup.get(nodeId)?.measured.height ?? 0)
-  const [wire] = getBezierPath({
-    sourceX: -47 - x, sourceY: nodeHeight / 2 - 2 - y, sourcePosition: Position.Right,
-    targetX: -1, targetY: 124, targetPosition: Position.Left,
-  })
 
   function finishMove(pointerId: number, commit: boolean) {
     const gesture = move.current
@@ -230,6 +245,7 @@ export function CanvasBatchOverview({
       aria-label="结果总览"
       style={{
         '--batch-overview-columns': Math.max(1, Math.min(totalCount, 4)),
+        '--batch-overview-gap': `${OVERVIEW_GAP}px`,
         translate: `${x}px ${y}px`,
         inlineSize: panelSize.width,
         minInlineSize: MIN_OVERVIEW_SIZE.width,
@@ -237,9 +253,7 @@ export function CanvasBatchOverview({
       } as CSSProperties}
     >
       <ArchivedConnectionPorts data={{ hasArchivedOutput: true }} />
-      <svg className="canvas-batch-overview-wire" aria-hidden="true">
-        <path d={wire} />
-      </svg>
+      <OverviewWire nodeId={nodeId} x={x} y={y} />
 
       <header
         className="canvas-batch-overview-head"

@@ -223,6 +223,9 @@ export const layerMedia = (p: LayerPlane) => p.versions[p.version]
 export type StudioAction = 'jpg' | 'replace' | 'extract' | 'draft' | 'publish' | 'merge' | 'split' | 'import' | 'edit' | 'upscale' | 'enhance'
   | 'png' | 'single' | 'psd' | 'photoshop' | 'zip' | 'rasterize_text' | 'extract_canvas'
 export type CanvasLayerSettings = {
+  materialId?: boolean // Legacy standalone jobs
+  includeMaterialId?: boolean
+  materialNotes?: string
   streamLayers?: boolean
   preserve?: boolean
   analysis: CanvasLayerModel | null; image: CanvasLayerModel; layerCount: number | null
@@ -389,6 +392,7 @@ export const api = {
   listMediaStorageImages: (cursor?: string) => call<MediaStorageImagePage>('list_media_storage_images', { cursor }),
   deleteMediaStorageImages: (storageId: string, keys: string[]) =>
     call<{ deletedKeys: string[]; error: string | null }>('delete_media_storage_images', { storageId, keys }),
+  downloadMediaStorageImage: (url: string) => call<string>('download_media_storage_image', { url }),
   saveMediaStorage: (input: MediaStorageInput) => call<MediaStorageSettings>('save_media_storage', { input }),
   testMediaStorage: (input: MediaStorageInput) => call<string>('test_media_storage', { input }),
   uploadCanvasAssets: (paths: string[]) => call<void>('upload_canvas_assets', { paths }),
@@ -413,6 +417,7 @@ export const api = {
   discoverProviderModels: (id: string) =>
     call<DiscoveredModel[]>('discover_provider_models', { id }),
   enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
+  installDoubaoCli: () => call<void>('install_doubao_cli'),
   checkCliUpdate: (transport: Exclude<CliTransport, 'flow'>) => call<CliUpdate>('check_cli_update', { transport }),
   installCliUpdate: (transport: Exclude<CliTransport, 'flow'>, expected: CliUpdate) =>
     call<void>('install_cli_update', { transport, expected }),
@@ -661,10 +666,11 @@ export const api = {
   startComfyDesktopInstall: () => call<import('./types').ComfyInstallProgress>('start_comfy_desktop_install'),
   comfyDesktopInstallStatus: () => call<import('./types').ComfyInstallProgress>('comfy_desktop_install_status'),
   cancelComfyDesktopInstall: () => call<import('./types').ComfyInstallProgress>('cancel_comfy_desktop_install'),
-  openExternalUrl: async (url: string) => {
+  openExternalUrl: async (url: string, reportFailure = false) => {
     try {
       await call<void>('open_external_url', { url })
-    } catch {
+    } catch (err) {
+      if (reportFailure && isTauri()) throw err
       window.open(url, '_blank', 'noopener,noreferrer')
     }
   },

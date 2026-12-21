@@ -8,7 +8,6 @@ import {
 import {
   IconArrowDown,
   IconArrowUp,
-  IconChevronDown,
   IconImageTool,
   IconStar,
   IconX,
@@ -64,9 +63,8 @@ const DRAG_THRESHOLD_PX = 6
 const MAX_AUTO_SCROLL_PX_PER_SEC = 480
 
 /**
- * 提示词分组标签栏 + 分组拖拽排序 + 固定收藏入口 + 展开全部 + 管理分组面板。
- * - 支持直接拖拽分组标签移动顺序（单行横向与展开多行均可拖）
- * - 支持单行鼠标滚轮横向滚动、边缘渐隐提示与自动滚动
+ * 提示词分组栏固定显示全部和收藏，分组标签自动换行。
+ * - 支持跨行拖拽排序和边缘自动滚动
  * - 支持 Alt+ArrowLeft / Alt+ArrowRight 键盘移动与「管理分组」一键置顶/上下移/重命名/移除
  */
 export function PromptGroupBar({
@@ -82,9 +80,7 @@ export function PromptGroupBar({
   onRemoveGroup,
   variant = 'drawer',
 }: PromptGroupBarProps) {
-  const [expanded, setExpanded] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
-  const [isOverflowing, setIsOverflowing] = useState(false)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const [renamingGroup, setRenamingGroup] = useState<{ from: string; to: string } | null>(null)
@@ -101,75 +97,14 @@ export function PromptGroupBar({
   const groupNames = groups.map(([name]) => name)
   const groupNamesRef = useRef(groupNames)
   const groupOrderRef = useRef(groupOrder)
-  const expandedRef = useRef(expanded)
 
   useEffect(() => {
     groupNamesRef.current = groupNames
     groupOrderRef.current = groupOrder
-    expandedRef.current = expanded
   })
 
   const customGroupSet = new Set(customGroupNames)
   const hasCustomOrder = groupOrder.length > 0
-
-  // 检测单行横向是否溢出，以便自动显露「展开」按钮并在无 scroll-driven animations 时回退边缘渐隐
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || expanded) return
-
-    const checkOverflow = () => {
-      setIsOverflowing(el.scrollWidth > el.clientWidth + 4)
-    }
-    checkOverflow()
-
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(checkOverflow) : null
-    resizeObserver?.observe(el)
-
-    let intersectionObserver: IntersectionObserver | null = null
-    const supportsScrollTimeline =
-      typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
-        ? CSS.supports('animation-timeline', 'scroll()')
-        : false
-
-    if (!supportsScrollTimeline && typeof IntersectionObserver !== 'undefined') {
-      const first = el.firstElementChild
-      const last = el.lastElementChild
-      if (first && last) {
-        intersectionObserver = new IntersectionObserver(
-          (entries) => {
-            for (const { target, intersectionRatio } of entries) {
-              if (target === first) el.classList.toggle('more-start', intersectionRatio < 1)
-              if (target === last) el.classList.toggle('more-end', intersectionRatio < 1)
-            }
-          },
-          { root: el, threshold: 1, rootMargin: '1px' },
-        )
-        intersectionObserver.observe(first)
-        if (last !== first) intersectionObserver.observe(last)
-      }
-    }
-
-    return () => {
-      resizeObserver?.disconnect()
-      intersectionObserver?.disconnect()
-      el.classList.remove('more-start', 'more-end')
-    }
-  }, [groups, expanded])
-
-  // 单行模式下把纵向鼠标滚轮平滑转为横向滚动（non-passive 以防止带动弹窗滚动）
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || expanded) return
-    const onWheel = (event: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth + 1) return
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-      event.preventDefault()
-      el.scrollLeft += event.deltaY
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [expanded, groups.length])
 
   // 选中靠后的分组时自动滚入可见视野
   useEffect(() => {
@@ -233,98 +168,63 @@ export function PromptGroupBar({
       return
     }
 
-    const containerRect = container.getBoundingClientRect()
     const rects = chips.map((chip) => chip.getBoundingClientRect())
-
-    let insertBefore = chips.length
-    let markerX = rects[rects.length - 1].right + 3
-    let markerY = rects[rects.length - 1].top + 2
-    let markerH = Math.max(18, rects[rects.length - 1].height - 4)
-
-    if (!expandedRef.current) {
-      // 单行横向模式：基于布局中点定位
-      const clampedX = Math.max(containerRect.left, Math.min(containerRect.right, clientX))
-      insertBefore = chips.length
-      for (let i = 0; i < rects.length; i += 1) {
-        if (clampedX < rects[i].left + rects[i].width / 2) {
-          insertBefore = i
-          break
-        }
-      }
-      if (insertBefore === 0) {
-        markerX = rects[0].left - 3
-        markerY = rects[0].top + 2
-        markerH = Math.max(18, rects[0].height - 4)
-      } else if (insertBefore >= rects.length) {
-        const last = rects[rects.length - 1]
-        markerX = last.right + 3
-        markerY = last.top + 2
-        markerH = Math.max(18, last.height - 4)
+    // 先找垂直距离最近的行，再按标签水平中点定位。
+    const rows: { top: number; bottom: number; indices: number[] }[] = []
+    rects.forEach((rect, index) => {
+      const existing = rows.find((row) => Math.abs(row.top - rect.top) <= 8)
+      if (existing) {
+        existing.indices.push(index)
+        existing.top = Math.min(existing.top, rect.top)
+        existing.bottom = Math.max(existing.bottom, rect.bottom)
       } else {
-        const prev = rects[insertBefore - 1]
-        const next = rects[insertBefore]
-        markerX = (prev.right + next.left) / 2
-        markerY = Math.min(prev.top, next.top) + 2
-        markerH = Math.max(18, Math.max(prev.height, next.height) - 4)
+        rows.push({ top: rect.top, bottom: rect.bottom, indices: [index] })
       }
-      markerX = Math.max(containerRect.left + 2, Math.min(containerRect.right - 2, markerX))
+    })
+
+    let targetRow = rows[0]
+    let bestDist = Infinity
+    for (const row of rows) {
+      const centerY = (row.top + row.bottom) / 2
+      const dist = Math.abs(clientY - centerY)
+      if (dist < bestDist) {
+        bestDist = dist
+        targetRow = row
+      }
+    }
+
+    const rowIndices = targetRow.indices
+    const lastInRow = rowIndices[rowIndices.length - 1]
+    let insertBefore = lastInRow + 1
+    let posInRow = rowIndices.length
+
+    for (let i = 0; i < rowIndices.length; i += 1) {
+      const idx = rowIndices[i]
+      const rect = rects[idx]
+      if (clientX < rect.left + rect.width / 2) {
+        insertBefore = idx
+        posInRow = i
+        break
+      }
+    }
+
+    let markerX: number, markerY: number, markerH: number
+    if (posInRow === 0) {
+      const firstRect = rects[rowIndices[0]]
+      markerX = firstRect.left - 3
+      markerY = firstRect.top + 2
+      markerH = Math.max(18, firstRect.height - 4)
+    } else if (posInRow >= rowIndices.length) {
+      const lastRect = rects[lastInRow]
+      markerX = lastRect.right + 3
+      markerY = lastRect.top + 2
+      markerH = Math.max(18, lastRect.height - 4)
     } else {
-      // 展开多行流式模式：先按行分桶，找垂直最近行，再在该行按水平中点定位
-      const rows: { top: number; bottom: number; indices: number[] }[] = []
-      rects.forEach((rect, index) => {
-        const existing = rows.find((row) => Math.abs(row.top - rect.top) <= 8)
-        if (existing) {
-          existing.indices.push(index)
-          existing.top = Math.min(existing.top, rect.top)
-          existing.bottom = Math.max(existing.bottom, rect.bottom)
-        } else {
-          rows.push({ top: rect.top, bottom: rect.bottom, indices: [index] })
-        }
-      })
-
-      let targetRow = rows[0]
-      let bestDist = Infinity
-      for (const row of rows) {
-        const centerY = (row.top + row.bottom) / 2
-        const dist = Math.abs(clientY - centerY)
-        if (dist < bestDist) {
-          bestDist = dist
-          targetRow = row
-        }
-      }
-
-      const rowIndices = targetRow.indices
-      const lastInRow = rowIndices[rowIndices.length - 1]
-      insertBefore = lastInRow + 1
-      let posInRow = rowIndices.length
-
-      for (let i = 0; i < rowIndices.length; i += 1) {
-        const idx = rowIndices[i]
-        const rect = rects[idx]
-        if (clientX < rect.left + rect.width / 2) {
-          insertBefore = idx
-          posInRow = i
-          break
-        }
-      }
-
-      if (posInRow === 0) {
-        const firstRect = rects[rowIndices[0]]
-        markerX = firstRect.left - 3
-        markerY = firstRect.top + 2
-        markerH = Math.max(18, firstRect.height - 4)
-      } else if (posInRow >= rowIndices.length) {
-        const lastRect = rects[lastInRow]
-        markerX = lastRect.right + 3
-        markerY = lastRect.top + 2
-        markerH = Math.max(18, lastRect.height - 4)
-      } else {
-        const prev = rects[rowIndices[posInRow - 1]]
-        const next = rects[rowIndices[posInRow]]
-        markerX = (prev.right + next.left) / 2
-        markerY = Math.min(prev.top, next.top) + 2
-        markerH = Math.max(18, Math.max(prev.height, next.height) - 4)
-      }
+      const prev = rects[rowIndices[posInRow - 1]]
+      const next = rects[rowIndices[posInRow]]
+      markerX = (prev.right + next.left) / 2
+      markerY = Math.min(prev.top, next.top) + 2
+      markerH = Math.max(18, Math.max(prev.height, next.height) - 4)
     }
 
     if (insertBefore === drag.fromIndex || insertBefore === drag.fromIndex + 1) {
@@ -353,39 +253,20 @@ export function PromptGroupBar({
       lastFrameRef.current = now
 
       const rect = container.getBoundingClientRect()
-      if (!expandedRef.current) {
-        const edgeZone = Math.min(44, rect.width / 3)
-        let vx = 0
-        if (drag.lastClientX < rect.left + edgeZone) {
-          const depth = Math.min(1.5, (rect.left + edgeZone - drag.lastClientX) / Math.max(1, edgeZone))
-          vx = -MAX_AUTO_SCROLL_PX_PER_SEC * depth
-        } else if (drag.lastClientX > rect.right - edgeZone) {
-          const depth = Math.min(1.5, (drag.lastClientX - (rect.right - edgeZone)) / Math.max(1, edgeZone))
-          vx = MAX_AUTO_SCROLL_PX_PER_SEC * depth
-        }
-        if (vx !== 0 && container.scrollWidth > container.clientWidth) {
-          const before = container.scrollLeft
-          container.scrollLeft += vx * dt
-          if (container.scrollLeft !== before) {
-            updateDropTarget(drag.lastClientX, drag.lastClientY)
-          }
-        }
-      } else {
-        const edgeZone = Math.min(36, rect.height / 3)
-        let vy = 0
-        if (drag.lastClientY < rect.top + edgeZone) {
-          const depth = Math.min(1.5, (rect.top + edgeZone - drag.lastClientY) / Math.max(1, edgeZone))
-          vy = -MAX_AUTO_SCROLL_PX_PER_SEC * depth
-        } else if (drag.lastClientY > rect.bottom - edgeZone) {
-          const depth = Math.min(1.5, (drag.lastClientY - (rect.bottom - edgeZone)) / Math.max(1, edgeZone))
-          vy = MAX_AUTO_SCROLL_PX_PER_SEC * depth
-        }
-        if (vy !== 0 && container.scrollHeight > container.clientHeight) {
-          const before = container.scrollTop
-          container.scrollTop += vy * dt
-          if (container.scrollTop !== before) {
-            updateDropTarget(drag.lastClientX, drag.lastClientY)
-          }
+      const edgeZone = Math.min(36, rect.height / 3)
+      let vy = 0
+      if (drag.lastClientY < rect.top + edgeZone) {
+        const depth = Math.min(1.5, (rect.top + edgeZone - drag.lastClientY) / Math.max(1, edgeZone))
+        vy = -MAX_AUTO_SCROLL_PX_PER_SEC * depth
+      } else if (drag.lastClientY > rect.bottom - edgeZone) {
+        const depth = Math.min(1.5, (drag.lastClientY - (rect.bottom - edgeZone)) / Math.max(1, edgeZone))
+        vy = MAX_AUTO_SCROLL_PX_PER_SEC * depth
+      }
+      if (vy !== 0 && container.scrollHeight > container.clientHeight) {
+        const before = container.scrollTop
+        container.scrollTop += vy * dt
+        if (container.scrollTop !== before) {
+          updateDropTarget(drag.lastClientX, drag.lastClientY)
         }
       }
       rafRef.current = requestAnimationFrame(tick)
@@ -547,11 +428,9 @@ export function PromptGroupBar({
     }
   }
 
-  const showExpandToggle = expanded || isOverflowing || groups.length >= 5
-
   return (
     <div className={`pgb-root pgb-variant-${variant}`}>
-      <div className={`pgb-bar${expanded ? ' is-expanded' : ''}`}>
+      <div className="pgb-bar">
         <div className="pgb-pinned" role="group" aria-label="快捷筛选">
           <button
             type="button"
@@ -577,7 +456,7 @@ export function PromptGroupBar({
 
         <div
           ref={scrollRef}
-          className={`pgb-chips${expanded ? ' is-expanded' : ''}`}
+          className="pgb-chips"
           role="group"
           aria-label="模板分组（可拖动或 Alt+方向键调整顺序）"
         >
@@ -609,18 +488,6 @@ export function PromptGroupBar({
         </div>
 
         <div className="pgb-actions">
-          {showExpandToggle && (
-            <button
-              type="button"
-              className={`pgb-tool-btn pgb-expand-btn${expanded ? ' is-open' : ''}`}
-              aria-expanded={expanded}
-              title={expanded ? '收起分组栏' : `展开查看全部 ${groups.length} 个分组`}
-              onClick={() => setExpanded((curr) => !curr)}
-            >
-              <IconChevronDown size={13} />
-              <span>{expanded ? '收起' : '展开'}</span>
-            </button>
-          )}
           <button
             type="button"
             className={`pgb-tool-btn${managerOpen ? ' is-open' : ''}`}

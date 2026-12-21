@@ -1577,7 +1577,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
   const [templateCandidate, setTemplateCandidate] = useState('')
   const stopBatch = useRef(false)
   const submittedBatchIds = useRef<string[]>([])
-  const sequential = data.batchOrder !== '同时生成'
+  const sequential = data.batchOrder === '按顺序生成'
   useEffect(() => () => { stopBatch.current = true }, [])
 
   const rawGenerationType = data.generationType ?? '详情页'

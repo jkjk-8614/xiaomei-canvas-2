@@ -34,7 +34,6 @@ import type { Asset, CanvasWorkspace } from '../types'
 import {
   buildCanvasWorkspaceIndex,
   indexSliceProjects,
-  buildFolderTree,
   classifyAssetBucket,
   copyImageDataUrlToClipboard,
   detectMediaKind,
@@ -44,7 +43,6 @@ import {
   normalizeFsPath,
   stripBucketFolderPrefix,
   type AssetBucket,
-  type FolderTreeNode,
   type MediaKind,
   type OrientationKind,
 } from './assetWorkspaceIndex'
@@ -349,77 +347,6 @@ function AssetCardGrid({
   )
 }
 
-function FolderTreeBranch({
-  nodes,
-  depth,
-  selectedKey,
-  expandedKeys,
-  onToggleExpand,
-  onSelect,
-}: {
-  nodes: FolderTreeNode[]
-  depth: number
-  selectedKey: string | null
-  expandedKeys: Set<string>
-  onToggleExpand: (key: string) => void
-  onSelect: (node: FolderTreeNode) => void
-}) {
-  return (
-    <>
-      {nodes.map((node) => {
-        const hasChildren = node.children.length > 0
-        const expanded = expandedKeys.has(node.key)
-        const active = selectedKey === node.key
-        return (
-          <div key={node.key} className="am-tree-branch">
-            <div
-              className={`am-tree-row ${active ? 'is-active' : ''}`}
-              style={{ paddingLeft: `${0.5 + depth * 0.85}rem` }}
-            >
-              {hasChildren ? (
-                <button
-                  type="button"
-                  className="am-tree-caret"
-                  aria-label={expanded ? `收起 ${node.label}` : `展开 ${node.label}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onToggleExpand(node.key)
-                  }}
-                >
-                  {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-                </button>
-              ) : (
-                <span className="am-tree-caret-spacer" aria-hidden="true">
-                  {depth > 0 ? '—' : ''}
-                </span>
-              )}
-              <button
-                type="button"
-                className="am-tree-item-btn"
-                onClick={() => onSelect(node)}
-              >
-                <IconFolder size={13} />
-                <span className="am-tree-label" title={node.label}>{node.label}</span>
-                <span className={`am-tree-badge ${active ? 'is-active' : ''}`}>{node.totalCount}</span>
-              </button>
-            </div>
-            {hasChildren && expanded && (
-              <FolderTreeBranch
-                nodes={node.children}
-                depth={depth + 1}
-                selectedKey={selectedKey}
-                expandedKeys={expandedKeys}
-                onToggleExpand={onToggleExpand}
-                onSelect={onSelect}
-              />
-            )}
-          </div>
-        )
-      })}
-    </>
-  )
-}
-
 export function AssetsView() {
   const {
     assets,
@@ -446,7 +373,6 @@ export function AssetsView() {
   const [selectedId, setSelectedId] = useState('')
   const [manageMode, setManageMode] = useState(false)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
-  const [customFolders, setCustomFolders] = useState<string[]>([])
   const [gridDensity, setGridDensity] = useState<GridDensity>(() => {
     try {
       const raw = localStorage.getItem(GRID_DENSITY_KEY)
@@ -469,9 +395,7 @@ export function AssetsView() {
   // 目录树折叠状态
   const [typeTreeOpen, setTypeTreeOpen] = useState(true)
   const [projectTreeOpen, setProjectTreeOpen] = useState(true)
-  const [folderTreeOpen, setFolderTreeOpen] = useState(true)
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
 
   // 筛选展开栏
   const [filterOpen, setFilterOpen] = useState(false)
@@ -564,7 +488,6 @@ export function AssetsView() {
 
   useEffect(() => {
     void scanAssets()
-    void api.listAssetFolders().then(setCustomFolders).catch(() => {})
     window.addEventListener('xiaomei:canvas-graph-saved', refreshWorkspace)
     refreshWorkspace()
     return () => window.removeEventListener('xiaomei:canvas-graph-saved', refreshWorkspace)
@@ -630,25 +553,6 @@ export function AssetsView() {
     }
     return { items, unassignedCount }
   }, [bucketAssets, workspaceIndex])
-
-  // 文件夹树（仅当前分区，避免长路径脏数据）
-  const folderTree = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const f of customFolders) {
-      const trimmed = f.trim()
-      if (!trimmed) continue
-      const bucketHit = classifyAssetBucket({ folder: trimmed, path: '' }) === bucket
-      if (bucketHit || (!trimmed.includes('上传') && !trimmed.includes('生成') && !trimmed.includes('本地') && bucket === 'local')) {
-        counts.set(trimmed, 0)
-      }
-    }
-    for (const a of bucketAssets) {
-      if (a.folder.trim()) {
-        counts.set(a.folder.trim(), (counts.get(a.folder.trim()) ?? 0) + 1)
-      }
-    }
-    return buildFolderTree(counts, bucket)
-  }, [bucketAssets, customFolders, bucket])
 
   // 所有已记录的色调和风格标签，供筛选下拉使用
   const availableTones = useMemo(() => {
@@ -902,7 +806,6 @@ export function AssetsView() {
     if (!name?.trim()) return
     const full = `${BUCKET_META[bucket].label}\\${name.trim().replace(/^\\+|\\+$/g, '')}`
     await api.saveAssetFolder(full).catch(() => {})
-    setCustomFolders((curr) => [...new Set([...curr, full])])
     pushToast({ title: '已新建文件夹', body: name.trim(), tone: 'success' })
   }
 
@@ -912,7 +815,6 @@ export function AssetsView() {
     if (!nextLabel?.trim() || nextLabel.trim() === navScope.folderKey) return
     const nextFull = `${BUCKET_META[bucket].label}\\${nextLabel.trim().replace(/^\\+|\\+$/g, '')}`
     await api.saveAssetFolder(nextFull, navScope.folderFull).catch(() => {})
-    setCustomFolders((curr) => curr.map((item) => (item === navScope.folderFull ? nextFull : item)))
     setNavScope({ kind: 'folder', folderKey: nextLabel.trim(), folderFull: nextFull })
     pushToast({ title: '已重命名文件夹', body: nextLabel.trim(), tone: 'success' })
   }
@@ -927,7 +829,6 @@ export function AssetsView() {
     for (const a of targetAssets) {
       await trashAsset(a.id)
     }
-    setCustomFolders((curr) => curr.filter((item) => item !== navScope.folderFull))
     setNavScope({ kind: 'all' })
   }
 
@@ -1530,72 +1431,6 @@ export function AssetsView() {
                 </div>
               )}
             </div>
-
-            {/* 按文件夹（非生成素材显示层级折叠目录树与操作按钮） */}
-            {bucket !== 'generated' && (
-              <div className="am-tree-section">
-                <div className="am-tree-section-head-row">
-                  <button
-                    type="button"
-                    className="am-tree-section-head"
-                    onClick={() => setFolderTreeOpen((v) => !v)}
-                  >
-                    <span>按文件夹</span>
-                    {folderTreeOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-                  </button>
-                  <div className="am-sidebar-folder-ops">
-                    <button type="button" className="am-icon-sq-btn" title="新建文件夹" onClick={() => void createAssetFolder()}>
-                      <IconFolderAdd size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="am-icon-sq-btn"
-                      title="重命名当前文件夹"
-                      disabled={navScope.kind !== 'folder'}
-                      onClick={() => void renameCurrentFolder()}
-                    >
-                      <IconEdit size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="am-icon-sq-btn"
-                      title="将当前文件夹移入回收站"
-                      disabled={navScope.kind !== 'folder'}
-                      onClick={() => void deleteCurrentFolder()}
-                    >
-                      <IconTrash size={12} />
-                    </button>
-                  </div>
-                </div>
-
-                {folderTreeOpen && (
-                  <div className="am-tree-group">
-                    {folderTree.length > 0 ? (
-                      <FolderTreeBranch
-                        nodes={folderTree}
-                        depth={0}
-                        selectedKey={navScope.kind === 'folder' ? navScope.folderKey : null}
-                        expandedKeys={expandedFolders}
-                        onToggleExpand={(key) =>
-                          setExpandedFolders((curr) => {
-                            const next = new Set(curr)
-                            if (next.has(key)) next.delete(key)
-                            else next.add(key)
-                            return next
-                          })
-                        }
-                        onSelect={(node) => {
-                          setNavScope({ kind: 'folder', folderKey: node.key, folderFull: node.fullPath })
-                          setPage(1)
-                        }}
-                      />
-                    ) : (
-                      <small className="am-tree-empty-hint">暂无子文件夹</small>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* 智能合集 */}
             <div className="am-tree-section">

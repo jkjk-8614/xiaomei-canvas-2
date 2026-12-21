@@ -160,7 +160,7 @@ type SidebarCategory = 'all' | 'api' | 'cli' | 'web'
 
 type Panel =
   | { kind: 'recommend' }
-  | { kind: 'provider'; id: string }
+  | { kind: 'provider'; id: string; keySaveFailed?: boolean }
   | { kind: 'new'; preset?: PresetItem }
   | { kind: 'cli'; transport: LocalCliTransport }
   | { kind: 'web'; site: WebSite; view: 'workspace' | 'config' }
@@ -269,13 +269,15 @@ export function SettingsView() {
 
   const updates = useCliUpdates()
 
-  const catalog = presets.map((preset) => {
-    const provider = httpProviders.find(
+  const matchedPresets = presets.map((preset) => {
+    const matches = httpProviders.filter(
       (item) => normalizedAddress(item.baseUrl) === normalizedAddress(preset.address),
     )
-    return { preset, provider, configured: provider?.hasKey === true }
+    const provider = matches.find(item => item.hasKey) ?? matches[0]
+    return { preset, provider, configured: Boolean(provider?.hasKey) }
   })
 
+  const catalog = matchedPresets.filter(({ preset }) => preset.key === '6789api' || preset.key === 'yanzu')
   const configuredCount = catalog.filter((item) => item.configured).length
   const personalVideo = httpProviders.find(item => yanzuChannel(item.baseUrl) === 'personal')
   function openPersonalVideo() {
@@ -436,7 +438,7 @@ export function SettingsView() {
                     ) : (
                       httpProviders.map((item) => {
                         const preset = yanzuChannel(item.baseUrl) === 'personal' ? personalVideoPreset
-                          : catalog.find((entry) => entry.provider?.id === item.id)?.preset
+                          : matchedPresets.find((entry) => entry.provider?.id === item.id)?.preset
                         const isSelected = panel.kind === 'provider' && panel.id === item.id
                         const detail = item.baseUrl.replace(/^https?:\/\//, '')
 
@@ -705,10 +707,16 @@ export function SettingsView() {
               preset={panel.preset}
               onPersonalVideo={openPersonalVideo}
               onCancel={() => select({ kind: 'recommend' })}
-              onSave={async (input) => {
+              onSave={async (input, initialKey) => {
                 const saved = await createProvider(input)
-                if (saved) setPanel({ kind: 'provider', id: saved.id })
-                return saved
+                if (!saved) return null
+                const result = initialKey
+                  ? await useWorkbench.getState().addProviderKey(saved.id, initialKey, '')
+                  : saved
+                setPanel(current => current === panel
+                  ? { kind: 'provider', id: saved.id, keySaveFailed: !result }
+                  : current)
+                return result
               }}
             />
           )}
@@ -718,6 +726,7 @@ export function SettingsView() {
               ref={formRef}
               key={active.id}
               provider={active}
+              keySaveFailed={panel.keySaveFailed}
               onPersonalVideo={openPersonalVideo}
               onCancel={() => select({ kind: 'recommend' }, true)}
               onSave={(input) => useWorkbench.getState().updateProvider(active.id, input)}
@@ -875,6 +884,7 @@ export function SettingsView() {
 function ProviderForm({
   ref,
   provider,
+  keySaveFailed = false,
   preset,
   onPersonalVideo,
   embedded = false,
@@ -883,10 +893,11 @@ function ProviderForm({
 }: {
   ref: Ref<ProviderFormHandle>
   provider?: Provider
+  keySaveFailed?: boolean
   preset?: PresetItem
   onPersonalVideo?: () => void
   embedded?: boolean
-  onSave: (input: ProviderInput) => Promise<Provider | null>
+  onSave: (input: ProviderInput, initialKey?: string) => Promise<Provider | null>
   onCancel: () => void
 }) {
   const {
@@ -914,10 +925,10 @@ function ProviderForm({
   const formId = useId()
   const [secret, setSecret] = useState('')
   const [keyLabel, setKeyLabel] = useState('')
-  const [editingKey, setEditingKey] = useState(false)
+  const [editingKey, setEditingKey] = useState(keySaveFailed)
   const [keyMenuOpen, setKeyMenuOpen] = useState(false)
   const keyMenuRef = useRef<HTMLDivElement>(null)
-  const [keyFeedback, setKeyFeedback] = useState('')
+  const [keyFeedback, setKeyFeedback] = useState(keySaveFailed ? '平台已创建，Key 保存失败。请重新粘贴并保存 Key。' : '')
   const [busy, setBusy] = useState(false)
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'error'>('idle')
   const [feedback, setFeedback] = useState('')
@@ -934,9 +945,11 @@ function ProviderForm({
   const addressChanged = provider && address.trim() !== provider.baseUrl
   const modelsChanged = modelRows.length !== (provider?.models.length ?? 0) || modelRows.some(({ id, kind }, index) =>
     id !== provider?.models[index] || kind !== (provider?.modelKinds?.[id] ?? 'other'))
+  const pendingKey = editingKey && secret.trim() !== ''
   const dirty = name !== (provider?.name ?? preset?.name ?? '') ||
-    address !== (provider?.baseUrl ?? preset?.address ?? '') || modelsChanged
-  const hasUnsavedChanges = dirty || (editingKey && (secret.trim() !== '' || keyLabel.trim() !== ''))
+    address !== (provider?.baseUrl ?? preset?.address ?? '') || modelsChanged || secret.trim() !== ''
+  const hasUnsavedChanges = dirty || (editingKey && keyLabel.trim() !== '')
+  const discoveryDisabled = busy || Boolean(addressChanged) || pendingKey || (isHttp && !provider?.hasKey)
   useImperativeHandle(ref, () => ({ hasUnsavedChanges }), [hasUnsavedChanges])
   useEffect(() => {
     if (!keyMenuOpen) return
@@ -948,12 +961,14 @@ function ProviderForm({
   }, [keyMenuOpen])
   const saveMessage = saveStatus === 'saving' ? '保存中…'
     : saveStatus === 'error' ? '保存失败，请重试'
-    : dirty ? '有未保存更改'
+    : hasUnsavedChanges ? '有未保存更改'
+    : editingKey ? ''
     : provider ? '已保存' : ''
   const visibleModels = modelRows.filter(({ kind }) => kind === modelKind)
   const modelLabel = modelGroups.find(([kind]) => kind === modelKind)![1]
   const activeKey = provider?.keys.find((key) => key.active) ?? provider?.keys[0]
   const channel = isHttp && yanzuChannel(address)
+  const is6789 = isHttp && /^https?:\/\/(?:www\.)?6789api\.top$/.test(normalizedAddress(address))
   const envKey = channel === 'personal' ? 'YANZU_VIDEO_KEY' : 'YANZU_API_KEY'
 
   async function perform(operation: () => Promise<void>) {
@@ -986,12 +1001,13 @@ function ProviderForm({
         baseUrl: address,
         models: modelIds,
         modelKinds,
-      })
+      }, provider ? undefined : secret.trim())
+      if (saved && pendingKey) await saveKey()
       setSaveStatus(saved ? 'idle' : 'error')
       if (saved) {
         if (addressChanged) {
           resetDiscovery()
-          setKeyFeedback('')
+          if (!pendingKey) setKeyFeedback('')
         }
         setName(saved.name)
         setAddress(saved.baseUrl)
@@ -1002,7 +1018,7 @@ function ProviderForm({
           const firstPopulated = modelGroups.find(([kind]) => nextRows.some((row) => row.kind === kind))?.[0]
           if (firstPopulated) setModelKind(firstPopulated)
         }
-        if (closePickerAfter) {
+        if (closePickerAfter && !pendingKey) {
           setPickerOpen(false)
           setFeedback(`已保存 ${saved.models.length} 个模型配置。`)
         }
@@ -1063,17 +1079,16 @@ function ProviderForm({
     }
   }
 
-  function addKey() {
-    if (!provider) return
-    void perform(async () => {
-      if (await addProviderKey(provider.id, secret, keyLabel)) {
-        setSecret('')
-        setKeyLabel('')
-        setEditingKey(false)
-        resetDiscovery()
-        setKeyFeedback('Key 已保存')
-      }
-    })
+  async function saveKey() {
+    if (!provider || !(await addProviderKey(provider.id, secret.trim(), keyLabel))) {
+      setKeyFeedback('Key 保存失败，请检查后重试。')
+      return
+    }
+    setSecret('')
+    setKeyLabel('')
+    setEditingKey(false)
+    resetDiscovery()
+    setKeyFeedback('Key 已保存')
   }
 
   function activateKey(keyId: string, label: string) {
@@ -1257,6 +1272,13 @@ function ProviderForm({
               </label>
             )}
           </div>
+          {is6789 && (
+            <div className="row between">
+              <small>通过邀请链接注册 6789API，已有账号可直接粘贴 Key。</small>
+              <button type="button" className="api-button" disabled={busy}
+                onClick={() => void api.openExternalUrl('https://www.6789api.top/sign-up?aff=T8qq')}>获取 Key</button>
+            </div>
+          )}
           {channel && (
             <div className="row between">
               <small>{channel === 'personal' ? '仅限专用视频 Key' : '使用常规 API Key'}，也可在启动前设置 {envKey}。</small>
@@ -1269,6 +1291,14 @@ function ProviderForm({
               )}
             </div>
           )}
+          {!provider && (
+            <label className="api-credentials">
+              API Key（可选）
+              <input type="password" aria-label="API Key" autoComplete="off" value={secret}
+                onChange={(event) => setSecret(event.target.value)} disabled={busy}
+                placeholder="粘贴 API Key，保存后可拉取模型" />
+            </label>
+          )}
           {provider && isHttp && (
             <div className="api-credentials">
               <div className="api-key-row row between">
@@ -1280,7 +1310,7 @@ function ProviderForm({
                 </div>
                 <div className="row">
                   <button type="button" className="api-button"
-                    disabled={busy || Boolean(addressChanged) || !provider.hasKey}
+                    disabled={discoveryDisabled}
                     onClick={() => void discover(provider.id, true)}>
                     {verifying ? '验证中…' : '验证连接'}
                   </button>
@@ -1343,13 +1373,14 @@ function ProviderForm({
                     onChange={(event) => setSecret(event.target.value)} disabled={busy} placeholder="粘贴 API Key"
                     onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} />
                   <button type="button" className="api-button" disabled={busy || !secret.trim() || Boolean(addressChanged)}
-                    onClick={addKey}>
+                    onClick={() => void perform(saveKey)}>
                     保存 Key
                   </button>
                 </div>
               )}
               {addressChanged && <small>请先保存新地址。</small>}
-              {!addressChanged && !provider.keys.length && !provider.hasKey && <small>添加 Key 后可验证连接和拉取模型，可保存多个 Key 随时切换。</small>}
+              {!addressChanged && pendingKey && <small>保存新 Key 后可验证连接和拉取模型。</small>}
+              {!addressChanged && !editingKey && !provider.keys.length && !provider.hasKey && <small>添加 Key 后可验证连接和拉取模型，可保存多个 Key 随时切换。</small>}
               {keyFeedback && <small className="api-key-feedback" role="status">{keyFeedback}</small>}
             </div>
           )}
@@ -1387,7 +1418,7 @@ function ProviderForm({
                 <button
                   type="button"
                   className={`api-button${!hasCatalog ? ' api-button-accent' : ''}`}
-                  disabled={busy || Boolean(addressChanged) || (isHttp && !provider.hasKey)}
+                  disabled={discoveryDisabled}
                   onClick={() => void discover(provider.id)}
                 >
                   <SettingsIcon name={hasCatalog ? 'refresh' : 'download'} />
@@ -1474,7 +1505,7 @@ function ProviderForm({
                               : `浏览平台目录 (${candidates.length})`}
                           </button>
                         ) : (
-                          <button type="button" className="api-button api-button-accent" disabled={busy || (isHttp && !provider.hasKey)}
+                          <button type="button" className="api-button api-button-accent" disabled={discoveryDisabled}
                             onClick={() => void discover(provider.id)}>
                             <SettingsIcon name="download" /> 拉取平台模型
                           </button>
@@ -1831,6 +1862,7 @@ type UpdateKind = typeof updateKinds[number]
 type UpdateRow = { info?: CliUpdate; error?: string; busy?: 'checking' | 'installing'; installed?: boolean }
 
 function useCliUpdates() {
+  const [installingDoubao, setInstallingDoubao] = useState(false)
   const [rows, setRows] = useState<Partial<Record<UpdateKind, UpdateRow>>>({})
   const [revisions, setRevisions] = useState<Partial<Record<UpdateKind, number>>>({})
   function put(kind: UpdateKind, row: UpdateRow) {
@@ -1855,7 +1887,15 @@ function useCliUpdates() {
       put(kind, { error: failure || (expected ? '更新后复查失败，请重新检查。' : '') + String(err) })
     }
   }
-  return { rows, revisions, check, busy: Object.values(rows).some(row => row.busy) }
+  async function installDoubao() {
+    setInstallingDoubao(true)
+    try {
+      await api.installDoubaoCli()
+    } finally {
+      setInstallingDoubao(false)
+    }
+  }
+  return { rows, revisions, check, installingDoubao, installDoubao, busy: installingDoubao || Object.values(rows).some(row => row.busy) }
 }
 
 function CliUpdates({ kind, updates }: { kind: UpdateKind; updates: ReturnType<typeof useCliUpdates> }) {
@@ -1922,8 +1962,15 @@ function CliSettings({
   const [check, setCheck] = useState(0)
   const [completeCheck, setCompleteCheck] = useState(-1)
   const [error, setError] = useState('')
+  const installing = kind === 'doubao_cli' && updates.installingDoubao
+  const [actionError, setActionError] = useState('')
+  function openGuide(url: string) {
+    setActionError('')
+    void api.openExternalUrl(url, true).catch(() => setActionError(`浏览器打开失败，请复制网址访问 ${url}`))
+  }
 
   useEffect(() => {
+    if (installing) return
     let mounted = true
     void api
       .detectCli(kind)
@@ -1947,7 +1994,7 @@ function CliSettings({
     return () => {
       mounted = false
     }
-  }, [kind, check])
+  }, [kind, check, installing])
 
   const checking = completeCheck !== check
   const login =
@@ -1984,20 +2031,21 @@ function CliSettings({
       {kind === 'doubao_cli' && (
         <div className="api-cli-note">
           <p>
-            安装命令 <code>npm install -g @bytedance/doubao-cli</code>。用手机豆包扫码登录后重新检测。生成会使用账号额度，视频仅请求免费额度。CLI 可执行本机命令，请只提交可信内容。
+            下载安装会通过 npm 全局安装 <code>@bytedance/doubao-cli</code>，需要 Node.js 18 或更高版本。安装后打开登录窗口，用手机豆包扫码，再点「重新检测」。生成会使用账号额度，视频仅请求免费额度。CLI 可执行本机命令，请只提交可信内容。
           </p>
         </div>
       )}
       <section className="api-cli-status">
         <div className="row between">
           <strong>
-            {checking ? '正在检测…' : status ? (flow ? '内置窗口可用' : '已安装') : '检测失败'}
+            {installing ? '正在下载安装豆包 CLI…' : checking ? '正在检测…' : status ? (flow ? '内置窗口可用' : '已安装') : '检测失败'}
           </strong>
           <button
             type="button"
             className="api-button"
             disabled={checking || (!flow && updates.busy)}
             onClick={() => {
+              setActionError('')
               setCheck(check + 1)
               if (kind !== 'flow' && kind !== 'doubao_cli' && kind !== 'dreamina_canvas' && updates.rows[kind]) void updates.check(kind)
             }}
@@ -2015,23 +2063,36 @@ function CliSettings({
                 : '登录状态由 CLI 确认'}
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
-        <div className="row">
-          <button
-            type="button"
-            className="api-button"
-            disabled={!status || checking}
-            onClick={() => {
-              void api
-                .openCliLogin(kind)
-                .catch((err) => setError(String(err)))
-            }}
-          >
-            {flow ? '打开内置窗口' : '打开登录窗口'}
+        {actionError ? <p role="alert">{actionError}</p> : !installing && !checking && error && <p role="alert">{error}</p>}
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {!status && kind === 'doubao_cli' && (
+            <>
+              <button type="button" className="api-button api-button-primary" disabled={updates.busy || checking}
+                onClick={() => {
+                  setActionError('')
+                  setCompleteCheck(-1)
+                  void updates.installDoubao().catch(err => setActionError(String(err)))
+                }}>下载安装豆包 CLI</button>
+              <button type="button" className="api-button" onClick={() => openGuide('https://nodejs.org/zh-cn/download')}>下载 Node.js ↗</button>
+            </>
+          )}
+          {(status || flow) && (
+            <button
+              type="button"
+              className="api-button"
+              disabled={!status || checking}
+              onClick={() => {
+                setActionError('')
+                void api.openCliLogin(kind).catch((err) => setActionError(String(err)))
+              }}
+            >
+              {flow ? '打开内置窗口' : '打开登录窗口'}
+            </button>
+          )}
+          <button type="button" className={status || flow || kind === 'doubao_cli' ? 'api-button' : 'api-button api-button-primary'}
+            onClick={() => openGuide(profile.docs)}>
+            {flow ? 'Flow 帮助' : status || kind === 'doubao_cli' ? '安装与更新说明' : '前往官网下载与安装'} ↗
           </button>
-          <a href={profile.docs} target="_blank" rel="noreferrer">
-            {flow ? 'Flow 帮助' : '安装与更新说明'} ↗
-          </a>
         </div>
         {flow ? <p>画布生成会在内置 Flow 新建项目，上传提示词和参考图，按所选参数生成并回传结果。提交会使用当前账号额度，遇到登录或验证请在内置窗口完成。</p> : <p>终端登录命令 <code>{login}</code></p>}
       </section>

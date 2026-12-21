@@ -346,7 +346,11 @@ pub fn open_login(kind: Transport) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         let login = match (kind, backend) {
-            (Transport::DoubaoCli, _) => "doubao.cmd login",
+            (Transport::DoubaoCli, _) => {
+                command(kind, backend).arg("login").creation_flags(0x00000010)
+                    .spawn().map_err(|err| format!("无法打开登录窗口：{err}"))?;
+                return Ok(());
+            }
             (Transport::DreaminaCanvas, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec dreamina-canvas auth login""#,
             (Transport::DreaminaCanvas, Backend::Native) => {
                 Command::new(command(kind, backend).get_program())

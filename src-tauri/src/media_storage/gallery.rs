@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 const PAGE_SIZE: &str = "64";
 const R2_DELETE_BATCH_SIZE: usize = 1_000;
+const MAX_GALLERY_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +184,119 @@ pub async fn delete_media_storage_images(
         Ok(outcome)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn download_media_storage_image(
+    state: State<'_, AppState>,
+    url: String,
+) -> AppResult<String> {
+    let state = state.inner().clone();
+    worker(move || {
+        let uploader = active_uploader(&state, true)?
+            .ok_or_else(|| invalid("请先在资产管理设置中保存图床配置"))?;
+        let target = validate_gallery_download_url(&uploader.config, &url)?;
+        let cache_dir = state.0.data_dir.join("media-storage-cache");
+        fs::create_dir_all(&cache_dir)?;
+
+        let hash_full = format!("{:x}", Sha256::digest(target.as_str().as_bytes()));
+        let stem = &hash_full[..24];
+        for ext in ["png", "jpg", "webp", "gif", "bmp", "avif"] {
+            let candidate = cache_dir.join(format!("{stem}.{ext}"));
+            if candidate.is_file() {
+                return Ok(candidate.to_string_lossy().into_owned());
+            }
+        }
+
+        let response = uploader
+            .client
+            .get(target.clone())
+            .send()
+            .map_err(|_| invalid("无法下载图床图片，请检查网络连接"))?;
+        let status = response.status().as_u16();
+        if !(200..=299).contains(&status) {
+            return Err(invalid(format!("下载图床图片失败（HTTP {status}）")));
+        }
+
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_GALLERY_DOWNLOAD_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| invalid("读取图床图片数据失败"))?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX_GALLERY_DOWNLOAD_BYTES {
+            return Err(invalid("图床图片大小超出限制（最大 50 MB）"));
+        }
+
+        let ext = detect_image_extension(&bytes, target.path())?;
+        let dest = cache_dir.join(format!("{stem}.{ext}"));
+        let tmp = cache_dir.join(format!("{stem}.{ext}.tmp"));
+        fs::write(&tmp, &bytes)?;
+        if fs::rename(&tmp, &dest).is_err() {
+            let _ = fs::remove_file(&tmp);
+            if !dest.is_file() {
+                fs::write(&dest, &bytes)?;
+            }
+        }
+        Ok(dest.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+fn validate_gallery_download_url(config: &StorageConfig, raw: &str) -> AppResult<Url> {
+    let target = https_url(raw.trim(), "图床图片地址")?;
+    let host = target
+        .host_str()
+        .ok_or_else(|| invalid("图床图片地址缺少主机名"))?
+        .to_ascii_lowercase();
+    if config.provider == Provider::Cloudinary {
+        if host == "res.cloudinary.com" || host.ends_with(".cloudinary.com") {
+            return Ok(target);
+        }
+        if !config.public_base_url.trim().is_empty() {
+            let base = https_url(&config.public_base_url, "图床公开访问地址")?;
+            if base
+                .host_str()
+                .is_some_and(|allowed| allowed.eq_ignore_ascii_case(&host))
+            {
+                return Ok(target);
+            }
+        }
+        return Err(invalid("只能下载当前已配置图床内的图片"));
+    }
+    let base = https_url(&config.public_base_url, "图床公开访问地址")?;
+    if !base
+        .host_str()
+        .is_some_and(|allowed| allowed.eq_ignore_ascii_case(&host))
+    {
+        return Err(invalid("只能下载当前已配置图床内的图片"));
+    }
+    Ok(target)
+}
+
+fn detect_image_extension(bytes: &[u8], path: &str) -> AppResult<&'static str> {
+    if let Ok(format) = image::guess_format(bytes) {
+        return match format {
+            image::ImageFormat::Png => Ok("png"),
+            image::ImageFormat::Jpeg => Ok("jpg"),
+            image::ImageFormat::WebP => Ok("webp"),
+            image::ImageFormat::Gif => Ok("gif"),
+            image::ImageFormat::Bmp => Ok("bmp"),
+            image::ImageFormat::Avif => Ok("avif"),
+            _ => Err(invalid("图床返回的文件不是画布支持的图片格式")),
+        };
+    }
+    let ext = path
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png") => Ok("png"),
+        Some("jpg" | "jpeg") => Ok("jpg"),
+        Some("webp") => Ok("webp"),
+        Some("gif") => Ok("gif"),
+        _ => Err(invalid("图床返回的文件不是有效的图片")),
+    }
 }
 
 fn gallery_storage_id(config: &StorageConfig) -> String {
@@ -575,5 +689,20 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].url, "https://images.example.com/cover");
         assert_eq!(cursor.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn gallery_download_url_must_match_configured_host() {
+        let config = StorageConfig {
+            provider: Provider::R2,
+            endpoint: "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com".into(),
+            bucket: "demo".into(),
+            public_base_url: "https://images.example.com".into(),
+            api_folder: String::new(),
+            asset_prefix: String::new(),
+        };
+        assert!(validate_gallery_download_url(&config, "https://images.example.com/a/b.png").is_ok());
+        assert!(validate_gallery_download_url(&config, "https://evil.example.org/a/b.png").is_err());
+        assert!(validate_gallery_download_url(&config, "http://images.example.com/a/b.png").is_err());
     }
 }

@@ -47,6 +47,12 @@ enum Resolution {
 #[serde(rename_all = "camelCase")]
 pub struct LayerJobSettings {
     #[serde(default)]
+    material_id: bool, // Standalone records created before the checkbox was introduced.
+    #[serde(default)]
+    include_material_id: bool,
+    #[serde(default)]
+    material_notes: String,
+    #[serde(default)]
     preserve: bool,
     analysis: Option<ModelChoice>,
     image: ModelChoice,
@@ -216,6 +222,12 @@ fn check_settings(conn: &Connection, settings: &LayerJobSettings) -> AppResult<(
     if settings.image.model.trim().is_empty() {
         return Err(invalid("请选择生图模型"));
     }
+    if settings.material_id {
+        return Err(invalid("请选择分层模式并勾选「同时生成材质 ID」"));
+    }
+    if settings.include_material_id && settings.material_notes.chars().count() > 500 {
+        return Err(invalid("材质分区要求最多 500 字"));
+    }
     if let Some(analysis) = &settings.analysis {
         if analysis.model.trim().is_empty() {
             return Err(invalid("高级分层需要选择分析模型"));
@@ -337,6 +349,9 @@ pub async fn retry_canvas_layer(
             }
             if job.draft.is_some() {
                 return Err(invalid("已有编辑草稿，请在工作台内修改或新建分层"));
+            }
+            if job.settings.material_id || job.layers.get(index).is_some_and(|l| l.hidden) {
+                return Err(invalid("请在分层设置中重新生成材质 ID"));
             }
             if job.settings.analysis.is_none() {
                 return Err(invalid("原生分层一次返回全部图层，请重新分层"));
@@ -492,6 +507,7 @@ fn run_job(
     let paths: Vec<_> = job
         .layers
         .iter()
+        .filter(|layer| !layer.hidden)
         .filter_map(|layer| layer.path.as_deref())
         .collect();
     if paths.is_empty() {
@@ -505,6 +521,27 @@ fn run_job(
     }
     if settings.analysis.is_some() {
         job.error = studio::compare(state, job, &original_path);
+    }
+    if settings.include_material_id && retry.is_none() {
+        if !running(state, &job.id, job.revision) {
+            return Ok(());
+        }
+        // Publish the ordinary layers before requesting the optional pass.
+        update(&*lock(state)?, job)?;
+        let result = generate_material(&settings, &dir, size, &url, &key);
+        if !running(state, &job.id, job.revision) {
+            return Ok(());
+        }
+        match result {
+            Ok(layer) => job.layers.push(layer),
+            Err(error) => {
+                let warning = format!("分层已保留，材质 ID 生成失败：{error}");
+                job.error = Some(match job.error.take() {
+                    Some(previous) => format!("{previous}。{warning}"),
+                    None => warning,
+                });
+            }
+        }
     }
     job.retry_layer = None;
     job.status = if job.error.is_some()
@@ -735,6 +772,87 @@ fn save_native_layers(parts: Vec<Vec<u8>>, size: [u32; 2], dir: &Path) -> AppRes
         });
     }
     Ok(layers)
+}
+
+fn generate_material(
+    settings: &LayerJobSettings,
+    dir: &Path,
+    size: [u32; 2],
+    url: &str,
+    key: &str,
+) -> AppResult<LayerOutput> {
+    let prompt = material_prompt(&settings.material_notes);
+    let mut response = image_client::edit_canvas_image_bytes(
+        url,
+        key,
+        CanvasImageRequest {
+            model: &settings.image.model,
+            prompt: &prompt,
+            size: None,
+            gemini_image_size: None,
+            quality: None,
+            count: 1,
+            source: fs::read(dir.join("source.png"))?,
+            mask: None,
+        },
+    ).map_err(invalid)?;
+    let bytes = response.pop().ok_or_else(|| invalid("模型没有返回材质 ID 图片"))?;
+    let map = normalize_material(read_canvas_edit_image(Cursor::new(bytes))?, size)?;
+    let path = dir.join("material-id.png");
+    fs::write(&path, png_bytes(map)?)?;
+    Ok(LayerOutput {
+        uid: None,
+        hidden: true,
+        name: "材质 ID".into(),
+        description: "材质分区选色图".into(),
+        background: false,
+        path: Some(path.to_string_lossy().into_owned()),
+        warning: None,
+        attempts: 1,
+    })
+}
+
+const MATERIAL_COLORS: [[u8; 3]; 9] = [
+    [0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0],
+    [255, 0, 255], [0, 255, 255], [255, 128, 0], [128, 0, 255],
+];
+
+fn material_prompt(notes: &str) -> String {
+    let palette = MATERIAL_COLORS[1..].iter()
+        .map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
+        .collect::<Vec<_>>().join("、");
+    format!("将输入图转换为一张用于 Photoshop 选区的材质 ID 通道图（Material ID / Clown Pass）。
+严格保持原画幅、构图、位置、透视、轮廓、细小零件、孔洞和缝隙，不要添加、移动或重绘物体。
+按可见材质和表面处理分区，同材质同处理使用同色，忽略光照导致的色差。不同材质和指定独立部件分色，邻接区域颜色明显不同。
+分区补充要求：{}
+背景统一纯黑 #000000。主体仅用以下不透明纯色：{palette}。玻璃也填满纯色。
+消除纹理、光影、高光、反射、折射、渐变、噪点和环境遮蔽。边缘精确硬切，不描边、不羽化。
+仅输出一张平面色块图，不要文字、标注、图例、色卡、水印或边框。", notes.trim())
+}
+
+fn normalize_material(image: DynamicImage, [w, h]: [u32; 2]) -> AppResult<RgbaImage> {
+    let mut map = image.into_rgba8();
+    let mut foreground = false;
+    for pixel in map.pixels_mut() {
+        let [r, g, b, a] = pixel.0;
+        let [red, green, blue] = if a < 128 {
+            MATERIAL_COLORS[0]
+        } else {
+            *MATERIAL_COLORS.iter().min_by_key(|color| {
+                let square = |x: u8, y: u8| i32::from(x.abs_diff(y)).pow(2);
+                square(r, color[0]) + square(g, color[1]) + square(b, color[2])
+            }).unwrap()
+        };
+        foreground |= [red, green, blue] != MATERIAL_COLORS[0];
+        pixel.0 = [red, green, blue, 255];
+    }
+    if !foreground {
+        return Err(invalid("材质 ID 只有背景，请检查原图或更换图片编辑模型"));
+    }
+    if map.dimensions() != (w, h) {
+        map = imageops::resize(&map, w, h, imageops::FilterType::Nearest);
+    }
+    Ok(map)
 }
 
 fn analysis_prompt(count: Option<u8>) -> String {
@@ -1001,7 +1119,7 @@ fn inspect_layer(
 
 struct PsdSelection {
     size: [u32; 2],
-    original: PathBuf,
+    original: Option<PathBuf>,
     layers: Vec<(String, String, bool)>,
 }
 
@@ -1036,7 +1154,7 @@ fn select_psd_layers(
     }
     Ok(PsdSelection {
         size,
-        original,
+        original: (!job.settings.material_id).then_some(original),
         layers,
     })
 }
@@ -1047,7 +1165,7 @@ fn save_layer_psd(selection: PsdSelection, path: &Path) -> AppResult<()> {
         .iter()
         .map(|(name, path, hidden)| (name.as_str(), Path::new(path), *hidden))
         .collect();
-    let bytes = write_layered_psd(selection.size, &selection.original, &ordered)?;
+    let bytes = write_layered_psd(selection.size, selection.original.as_deref(), &ordered)?;
     let partial = path.with_file_name(format!(".{}.psd.part", uuid::Uuid::new_v4()));
     let saved = fs::write(&partial, bytes).and_then(|()| fs::rename(&partial, path));
     if saved.is_err() {
@@ -1207,6 +1325,25 @@ fn launch_photoshop(_path: &Path) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_map_keeps_hard_edges_and_black_background() {
+        let raw = RgbaImage::from_raw(4, 1, vec![
+            250, 9, 1, 255, 246, 3, 4, 255, 252, 251, 3, 255, 255, 255, 255, 0,
+        ]).unwrap();
+        let map = normalize_material(raw.into(), [8, 2]).unwrap();
+        assert_eq!(map.dimensions(), (8, 2));
+        for (x, _, pixel) in map.enumerate_pixels() {
+            assert_eq!(pixel.0, match x {
+                0..=3 => [255, 0, 0, 255],
+                4..=5 => [255, 255, 0, 255],
+                _ => [0, 0, 0, 255],
+            });
+        }
+        assert!(normalize_material(RgbaImage::new(2, 2).into(), [2, 2]).is_err());
+        let prompt = material_prompt("瓶盖单独分色");
+        assert!(prompt.contains("瓶盖单独分色") && prompt.contains("#FF8000"));
+    }
 
     fn jpeg_bytes(image: RgbaImage) -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());

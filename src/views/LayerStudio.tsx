@@ -139,7 +139,7 @@ export function LayerWorkspace({
     initialPlanes(job).map((p, i): LayerPlane => ({ ...p, order: p.order ?? i })),
   )
   const [ids, setIds] = useState<string[]>(() => {
-    const lead = layers.at(-1) ?? layers[0]
+    const lead = layers.slice().reverse().find(layer => !layer.hidden) ?? layers.at(-1)
     if (!lead) return []
     return lead.group ? layers.filter(p => p.group === lead.group).map(p => p.uid) : [lead.uid]
   })
@@ -147,7 +147,8 @@ export function LayerWorkspace({
   const selected = layers.filter(p => ids.includes(p.uid))
   const [past, setPast] = useState<LayerPlane[][]>([])
   const [future, setFuture] = useState<LayerPlane[][]>([])
-  const [mode, setMode] = useState<StageMode>('3d')
+  const initialMode = job.settings.materialId ? '2d' : '3d'
+  const [mode, setMode] = useState<StageMode>(initialMode)
   const [prompts, setPrompts] = useState<Record<string, string>>({})
   const promptKey = ids.slice().sort().join(':')
   const prompt = prompts[promptKey] ?? ''
@@ -159,7 +160,7 @@ export function LayerWorkspace({
     ),
   )
   const [busy, setBusy] = useState('')
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(job.settings.includeMaterialId ? job.error ?? '' : '')
   const [dirty, setDirty] = useState(false)
   const [saved, setSaved] = useState(!!job.draft)
   const revision = useRef(job.revision ?? 0)
@@ -856,7 +857,7 @@ export function LayerWorkspace({
               name="eye"
               size={14}
               aria-pressed={mode === 'original'}
-              onClick={() => setMode(mode === 'original' ? '3d' : 'original')}
+              onClick={() => setMode(mode === 'original' ? initialMode : 'original')}
             />
             {onOpenSettings && <Tool label="分层设置" name="settings" size={14} onClick={onOpenSettings} />}
             <Tool

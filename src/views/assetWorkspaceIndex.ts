@@ -120,11 +120,27 @@ const SYSTEM_INTERNAL_ROOTS = new Set([
   'commerce_exports',
   'canvas-preview',
   'canvas-favorites',
+  'media-storage-cache',
+  'cloud-cache',
   'temp',
   'tmp',
   '.trash',
   'trash',
 ])
+
+const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 判断单个目录段是否为系统生成的 UUID / 哈希 / 临时切片等无业务意义的乱码目录名 */
+export function isOpaqueFolderSegment(segment: string): boolean {
+  const low = segment.trim().toLowerCase()
+  if (!low) return true
+  if (SYSTEM_INTERNAL_ROOTS.has(low)) return true
+  if (low.startsWith('workflow_import_') || low.startsWith('long-slices-')) return true
+  if (low === 'originals') return true
+  if (UUID_SEGMENT_RE.test(low)) return true
+  if (/^[0-9a-f]{24,}$/.test(low)) return true
+  return false
+}
 
 const CONTAINER_ONLY_FOLDERS = new Set([
   '本地素材',
@@ -149,6 +165,7 @@ export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean 
     || normPath.includes('\\commerce_cache\\')
     || normPath.includes('\\commerce_exports\\')
     || normPath.includes('\\canvas-preview\\')
+    || normPath.includes('\\media-storage-cache\\')
     || normPath.includes('\\workflow_import_')
   ) {
     return true
@@ -157,10 +174,7 @@ export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean 
   const segments = normFolder.split('\\').map((s) => s.trim()).filter(Boolean)
   if (segments.length === 0) return false
   if (SYSTEM_INTERNAL_ROOTS.has(segments[0].toLowerCase())) return true
-  return segments.some((seg) => {
-    const low = seg.toLowerCase()
-    return low.startsWith('workflow_import_') || low === 'originals' || /^[0-9a-f]{32,}$/.test(low)
-  })
+  return segments.some((seg) => isOpaqueFolderSegment(seg))
 }
 
 export type FavoriteLibrarySource = 'local' | 'uploaded' | 'generated' | 'favorite'

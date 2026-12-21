@@ -91,22 +91,23 @@ fn append_png_asset(assets: &mut Vec<u8>, id: &str, name: &str, png: &[u8]) {
 
 pub(crate) fn write_layered_psd(
     size: [u32; 2],
-    original: &Path,
+    original: Option<&Path>,
     ordered: &[(&str, &Path, bool)],
 ) -> AppResult<Vec<u8>> {
     let [width, height] = size;
     let mut layers = Vec::with_capacity(ordered.len() + 1);
     let mut assets = Vec::new();
-    let original = read(original)?;
-    layers.push(Layer {
-        additional_info: LayerAdditionalInfo {
-            name: Some("原图对照".into()),
+    if let Some(original) = original {
+        layers.push(Layer {
+            additional_info: LayerAdditionalInfo {
+                name: Some("原图对照".into()),
+                ..Default::default()
+            },
+            image_data: Some(bitmap(read(original)?)),
+            hidden: Some(true),
             ..Default::default()
-        },
-        image_data: Some(bitmap(original)),
-        hidden: Some(true),
-        ..Default::default()
-    });
+        });
+    }
 
     for (name, path, hidden) in ordered {
         let id = uuid::Uuid::new_v4().to_string();
@@ -197,7 +198,7 @@ mod tests {
         .unwrap();
         let bytes = write_layered_psd(
             [4, 3],
-            &original,
+            Some(&original),
             &[("背景", &bottom, false), ("前景", &top, false)],
         )
         .unwrap();
@@ -211,6 +212,18 @@ mod tests {
         .unwrap();
         let layers = psd.children.as_ref().unwrap();
         assert_eq!(layers.len(), 3);
+        let material = write_layered_psd(
+            [4, 3],
+            None,
+            &[("原始图片", &original, false), ("材质 ID", &top, false)],
+        )
+        .unwrap();
+        let material = ag_psd::read_psd(&material, &Default::default()).unwrap();
+        let material_layers = material.children.unwrap();
+        assert_eq!(material_layers.len(), 2);
+        assert_eq!(material_layers[0].additional_info.name.as_deref(), Some("原始图片"));
+        assert_eq!(material_layers[1].additional_info.name.as_deref(), Some("材质 ID"));
+
         let reference = layers
             .iter()
             .find(|item| item.additional_info.name.as_deref() == Some("原图对照"))
@@ -246,7 +259,7 @@ mod tests {
         assert_eq!(&composite.data[..8], &[255, 0, 0, 255, 0, 0, 90, 255]);
         let hidden = write_layered_psd(
             [4, 3],
-            &original,
+            Some(&original),
             &[("底图", &bottom, false), ("隐藏", &top, true)],
         )
         .unwrap();

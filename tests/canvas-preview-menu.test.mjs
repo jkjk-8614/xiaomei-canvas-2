@@ -28,6 +28,33 @@ async function previewPage(t) {
   return {page,dataUrl,errors}
 }
 
+test('Log prompt copies the full text only on double click and reports clipboard errors', {timeout:30000}, async t=>{
+  const {page,errors}=await previewPage(t)
+  const prompt='家居日用详情图'.repeat(50)+'\n末尾内容'
+  await page.evaluate(prompt=>{
+    const {react,dom,CanvasLogs}=window.fixture
+    window.writes=[]
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
+      if(window.writes.length) throw new Error('denied')
+      window.writes.push(text)
+    }}})
+    dom.createRoot(document.getElementById('root')).render(react.createElement(CanvasLogs,{
+      dialogRef:{current:null},providers:[],statusLabels:{},
+      tasks:[{id:'log',status:'succeeded',createdAt:1,resultPaths:[],prompt}],
+    }))
+  },prompt)
+  await page.locator('.canvas-log-dialog').evaluate(dialog=>dialog.showModal())
+  const row=page.locator('.canvas-log-prompt')
+  await row.click()
+  assert.deepEqual(await page.evaluate(()=>window.writes),[])
+  await row.dblclick()
+  await page.getByText('已复制完整提示词',{exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.writes),[prompt])
+  await row.dblclick()
+  await page.getByText('复制失败，请重试',{exact:true}).waitFor()
+  assert.deepEqual(errors,[])
+})
+
 test('Log preview keeps the image point under the cursor and resets on navigation', {timeout:30000}, async t=>{
   const {page,dataUrl,errors}=await previewPage(t)
   await page.evaluate(url=>{
