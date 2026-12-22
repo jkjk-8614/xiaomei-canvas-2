@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { build } from 'vite'
+import { chromium } from 'playwright-core'
+
+const bundle = await build({
+  configFile: false, logLevel: 'error', define: { 'process.env.NODE_ENV': '"production"' },
+  build: { write: false, lib: { entry: 'tests/workbench-actions-fixture.js', name: 'workbench', formats: ['iife'] } },
+})
+
+async function openWorkbench(t) {
+  const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(5000)
+  await page.route('http://tauri.localhost/**', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><div id="root"></div>',
+  }))
+  await page.goto('http://tauri.localhost/')
+  for (const item of [bundle].flat()[0].output) {
+    if (item.type === 'chunk') await page.addScriptTag({ content: item.code })
+    if (item.fileName.endsWith('.css')) await page.addStyleTag({ content: item.source })
+  }
+  return page
+}
+
+test('history removes only confirmed visible rows, keeping failed and running items selected', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show, tasksStatePatch } = window.app
+    window.removed = []
+    const tasks = ['running', 'cancelled', 'hidden'].map(id => ({
+      id, kind: 'text2image', model: 'image', status: id === 'hidden' ? 'failed' : id,
+      prompt: id === 'hidden' ? id : 'sample ' + id, resultPaths: [], createdAt: 1,
+    }))
+    store.setState(tasksStatePatch(tasks))
+    api.listTasks = async () => tasks.filter(task => !window.removed.includes(task.id))
+    api.deleteTask = async id => { window.removed.push(id) }
+    api.listVideoJobs = async () => [{
+      id: 'video', groupName: 'sample', imagePaths: [], status: 'failed', model: 'video', prompt: 'clip', createdAt: 2,
+    }]
+    api.deleteVideoWorkbenchJob = async () => { throw new Error('video busy') }
+    api.retryVideoWorkbenchJob = async id => { window.retry = id; return { ...(await api.listVideoJobs())[0], status: 'running' } }
+    show('history')
+  })
+  const drawer = page.locator('.history-card-grid')
+  const cancelled = drawer.locator('li').filter({ hasText: 'sample cancelled' })
+  assert.equal(await cancelled.getByLabel('质量评价').count(), 0)
+  await cancelled.getByLabel('重试任务').waitFor()
+  await page.getByText('管理历史', { exact: true }).click()
+  const dialog = page.locator('dialog.hm-modal-dialog')
+  await dialog.getByText('选择模式', { exact: true }).click()
+  await dialog.getByText('全选', { exact: true }).click()
+  await dialog.getByRole('searchbox').fill('sample')
+  await dialog.getByText('已选 3 个').waitFor()
+  page.once('dialog', d => d.accept())
+  await dialog.getByText('删除所选').click()
+  await dialog.getByRole('alert').filter({ hasText: 'video busy' }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.removed), ['cancelled'])
+  assert.equal(await dialog.locator('li.selected').count(), 2)
+  await dialog.locator('li').filter({ hasText: 'clip' }).getByLabel('重试任务').click()
+  await page.waitForFunction(() => window.retry === 'video')
+})
+
+test('cleanup protects draft and library assets and never proceeds on a failed check or dismissal', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show } = window.app
+    const assets = ['draft', 'library', 'used', 'free', 'canvas.png'].map(id => ({ id, path: 'D:/img/' + id, deletedAt: null }))
+    window.app.trackOpenCanvas(() => ({ nodes: [{ data: { path: 'd:/img/Canvas.png' } }] }))
+    localStorage.setItem('xiaomei-asset-image-library-v1', '["library"]')
+    store.setState({ assets })
+    store.getState().patchDraft({ referencePaths: ['d:\\IMG\\draft'] })
+    api.listUnreferencedAssets = async () => { throw new Error('invalid graph') }
+    api.trashUnreferencedAssets = async ids => { window.trashed = ids; return 1 }
+    api.listAssets = async () => assets.map(a => a.id === 'free' ? { ...a, deletedAt: 1 } : a)
+    show('history')
+  })
+  await page.getByText('管理历史', { exact: true }).click()
+  const clean = page.getByText('清理未引用文件')
+  await clean.click()
+  await page.getByRole('alert').filter({ hasText: 'invalid graph' }).waitFor()
+  await page.evaluate(() => {
+    window.app.api.listUnreferencedAssets = async ids => { window.checked = ids; return ['free'] }
+  })
+  page.once('dialog', d => d.dismiss())
+  await clean.click()
+  assert.deepEqual(await page.evaluate(() => window.checked), ['used', 'free'])
+  assert.equal(await page.evaluate(() => window.trashed), undefined)
+  page.once('dialog', d => d.accept())
+  await clean.click()
+  await page.getByText('已将 1 个文件移入素材回收站').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.trashed), ['free'])
+})
+
+test('day selection includes later pages without rendering all cards at once', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { store, show, tasksStatePatch } = window.app
+    store.setState(tasksStatePatch(Array.from({ length: 34 }, (_, id) => ({
+      id, kind: 'text2image', model: 'image', status: 'cancelled',
+      prompt: 'same day', resultPaths: [], createdAt: 100,
+    }))))
+    show('history')
+  })
+  await page.getByText('管理历史', { exact: true }).click()
+  const dialog = page.locator('dialog.hm-modal-dialog')
+  await dialog.getByText('日期分组', { exact: true }).click()
+  await dialog.getByText('选择本日', { exact: true }).click()
+  await dialog.getByText('已选 34 个').waitFor()
+  assert.equal(await dialog.locator('li.selected').count(), 30)
+})
+
+test('history copies the original, and a failed asset import never marks the item as saved', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show, tasksStatePatch } = window.app
+    function png(size) {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = size
+      return canvas.toDataURL()
+    }
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async write([item]) {
+        const bitmap = await createImageBitmap(await item.getType('image/png'))
+        window.imageWidth = bitmap.width
+        bitmap.close()
+      },
+    } })
+    store.setState({
+      ...tasksStatePatch([{ id: 'saved', kind: 'text2image', model: 'image', status: 'succeeded',
+        prompt: 'test', resultPaths: ['demo.png'], createdAt: 1 }]),
+      canvasPreviewCache: { 'demo.png': { url: png(10) } },
+    })
+    api.readImageDataUrl = async () => png(120)
+    api.importAsset = async () => { throw new Error('file missing') }
+    show('history')
+  })
+  await page.getByText('管理历史', { exact: true }).click()
+  const dialog = page.locator('dialog.hm-modal-dialog')
+  await dialog.getByLabel('复制图片', { exact: true }).click()
+  await page.waitForFunction(() => window.imageWidth === 120)
+  await dialog.getByLabel('收藏到灵感库').click()
+  await dialog.getByRole('alert').filter({ hasText: 'file missing' }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('xiaomei-history-bookmarked-ids-v1')), null)
+})
+
+test('custom model input stays editable through the whole ID and submits the displayed selection', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show } = window.app
+    store.setState({ providers: [{ id: 'manual', name: 'manual', transport: 'http', models: [], modelKinds: {}, hasKey: true }] })
+    store.getState().patchDraft({ providerId: 'manual', prompt: 'test', size: '2048x1536' })
+    api.createTask = async input => { window.submitted = input; return input }
+    api.listTasks = async () => []
+    show('generate')
+  })
+  const field = page.getByPlaceholder('请先在设置页为该平台添加或拉取模型')
+  await field.pressSequentially('custom-image')
+  assert.equal(await field.inputValue(), 'custom-image')
+  assert.equal(await page.getByLabel('尺寸').inputValue(), '2048x1536')
+  await page.getByText('加入生成队列').click()
+  assert.equal(await page.evaluate(() => window.submitted.model), 'custom-image')
+})
+
+test('folder tree selects nested assets and reflects saved empty folders, errors and removals', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show } = window.app
+    const assets = ['样片/商品', '样片备份'].map((folder, i) => ({
+      id: String(i), folder: '本地素材/' + folder, name: i + '.png', path: i + '.png', size: 1, deletedAt: null,
+    }))
+    const names = new Set()
+    store.setState({ assets })
+    api.listAssetFolders = async () => [...names]
+    api.listAssets = async () => assets.slice()
+    api.saveAssetFolder = async (name, previous) => {
+      if (names.has(name)) throw new Error('已有同名文件夹')
+      names.delete(previous)
+      names.add(name)
+    }
+    api.trashAssetFolder = async (name, ids) => { names.delete(name); window.trash = { name, ids } }
+    show('assets')
+  })
+  await page.getByTitle('样片', { exact: true }).click()
+  assert.equal(await page.locator('.am-asset-card').count(), 1)
+  await page.getByLabel('收起文件夹 样片').click()
+  assert.equal(await page.locator('.am-tree-branch').getByText('商品', { exact: true }).count(), 0)
+  const add = page.getByTitle('新建文件夹')
+  page.once('dialog', d => d.accept('自定义'))
+  await add.click()
+  await page.getByTitle('自定义', { exact: true }).waitFor()
+  page.once('dialog', d => d.accept('自定义'))
+  await add.click()
+  await page.waitForFunction(() => window.app.store.getState().toasts.at(-1)?.tone === 'error')
+  page.once('dialog', d => d.accept('改名'))
+  await page.getByTitle('重命名当前文件夹').click()
+  await page.getByTitle('改名', { exact: true }).waitFor()
+  page.once('dialog', d => d.accept())
+  await page.getByTitle('将当前文件夹移入回收站').click()
+  await page.getByTitle('改名', { exact: true }).waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => window.trash), { name: '本地素材\\改名', ids: [] })
+})

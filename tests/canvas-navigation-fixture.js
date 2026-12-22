@@ -59,7 +59,7 @@ window.api = api
 api.updateCanvasGraph = async (_, json) => { window.savedGraph = JSON.parse(json) }
 localStorage.setItem('xiaomei-canvas-viewport:test', JSON.stringify({ x: 10, y: 60, zoom: window.testZoom ?? 1 }))
 useWorkbench.setState({
-  tab: 'canvas', canvasPreviewCache: { 'sample.png': preview },
-  requestedCanvas: { id: 'test', title: 'Test', graphJson: JSON.stringify({ nodes, edges: [] }) },
+  tab: 'canvas', canvasPreviewCache: { 'sample.png': preview, 'second.png': preview },
+  requestedCanvas: { id: 'test', title: 'Test', graphJson: JSON.stringify({ nodes, edges: window.testEdges ?? [] }) },
 })
 createRoot(document.getElementById('root')).render(createElement(CanvasView))

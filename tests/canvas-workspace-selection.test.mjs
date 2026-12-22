@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 
 test('canvas batch selection checks crossed cards once and preserves single clicks', async t => {
   const server = await createServer({
+    cacheDir: 'node_modules/.vite-tests/canvas-workspace-selection',
     plugins: [{
       name: 'workspace-test',
       resolveId(id) { if (id === '/fixture.js') return id },

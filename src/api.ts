@@ -429,6 +429,7 @@ export const api = {
   clearWebSearchKey: () => call<void>('clear_web_search_key'),
   searchWeb: (query: string, key?: string) => call<WebSearchResult[]>('search_web', { query, key }),
 
+  taskActivity: () => call<Pick<Task, 'id' | 'status' | 'attempts' | 'updatedAt'>[]>('task_activity'),
   listTasks: (status?: TaskStatus) =>
     call<Task[]>('list_tasks', status ? { status } : {}),
   createTask: (input: TaskInput) => call<Task>('create_task', { input }),
@@ -509,7 +510,12 @@ export const api = {
   listAssetFolders: () => call<string[]>('list_asset_folders'),
   saveAssetFolder: (name: string, previous?: string) =>
     call<void>('save_asset_folder', { name, previous }),
-  saveCanvasAsset: (path: string, folder: string) => call<Asset>('save_canvas_asset', { path, folder }),
+  trashAssetFolder: (name: string, ids: string[]) =>
+    call<void>('trash_asset_folder', { name, ids }),
+  saveCanvasAsset: (path: string, folder: string, projectId?: string) =>
+    call<Asset>('save_canvas_asset', { path, folder, projectId }),
+  moveCollectionAsset: (id: string, projectId: string) =>
+    call<Asset>('move_collection_asset', { id, projectId }),
   scanAssetDirectory: () => call<{ added: number; skipped: number }>('scan_asset_directory'),
   readAssetPreview: (id: string, thumbnail: boolean) =>
     call<AssetPreview>('read_asset_preview', { id, thumbnail }),
@@ -518,6 +524,8 @@ export const api = {
   updateAsset: (id: string, input: AssetUpdateInput) =>
     call<Asset>('update_asset', { id, input }),
   trashAsset: (id: string) => call<Asset>('trash_asset', { id }),
+  listUnreferencedAssets: (ids: string[]) => call<string[]>('list_unreferenced_assets', { ids }),
+  trashUnreferencedAssets: (ids: string[]) => call<number>('trash_unreferenced_assets', { ids }),
   restoreAsset: (id: string) => call<Asset>('restore_asset', { id }),
   purgeAsset: (id: string) => call<void>('purge_asset', { id }),
 
@@ -585,11 +593,16 @@ export const api = {
   hideToTray: () => call<void>('hide_to_tray'),
 
   probeComfy: (url: string) => call<ComfyProbe>('probe_comfy', { url }),
+  listComfyModels: (url: string) =>
+    call<{ groups: Record<string, string[]>; skipped: string[] }>('list_comfy_models', { url }),
+  displayComfyEditor: (url: string, bounds: number[] | null) =>
+    call<void>('display_comfy_editor', { url, bounds }),
   listComfyWorkflows: () => call<ComfyWorkflow[]>('list_comfy_workflows'),
   importComfyWorkflow: (title: string, source: string) => call<ComfyWorkflow>('import_comfy_workflow', { title, source }),
   updateComfyWorkflowForm: (id: string, title: string, fields: ComfyFormField[]) =>
     call<ComfyWorkflow>('update_comfy_workflow_form', { id, title, fields }),
   deleteComfyWorkflow: (id: string) => call<void>('delete_comfy_workflow', { id }),
+  renameComfyWorkflow: (id: string, title: string) => call<void>('rename_comfy_workflow', { id, title }),
   queueComfyWorkflow: (url: string, graph: ComfyGraph, images: { nodeId: string; path: string }[]) =>
     call<string>('queue_comfy_workflow', { url, graph, images }),
   comfyWorkflowStatus: (url: string, id: string) => call<ComfyRunStatus>('comfy_workflow_status', { url, id }),

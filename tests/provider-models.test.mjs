@@ -28,6 +28,111 @@ const provider = {
   modelKinds: { 'seedream-5.5': 'image', 'gemini-4-neon': 'chat', 'veo-3': 'video' },
 }
 
+test('reused tasks submit the displayed image provider and model, including after a catalog change', async t => {
+  const create = t.mock.method(api, 'createTask', async input => ({ ...input, id: 'new' }))
+  t.mock.method(api, 'listTasks', async () => [])
+  useWorkbench.setState({ providers: [provider] })
+  const store = useWorkbench.getState()
+  store.reuseTaskToDraft({
+    kind: 'image2image', providerId: 'deleted', model: 'veo-3', prompt: 'keep the product',
+    params: { outputFormat: 'layered_svg' }, referencePaths: ['photo.png'],
+  })
+  const draft = useWorkbench.getState().draft
+  assert.equal(draft.providerId, provider.id)
+  assert.equal(draft.model, 'seedream-5.5')
+  store.patchDraft({ model: 'gemini-4-neon' })
+  await store.submitDraftTask()
+  const submitted = create.mock.calls[0].arguments[0]
+  assert.equal(submitted.providerId, provider.id)
+  assert.equal(submitted.model, draft.model)
+  assert.deepEqual(submitted.referencePaths, ['photo.png'])
+  assert.equal(submitted.params.outputFormat, undefined)
+})
+
+test('custom image models are trimmed and manual video or chat IDs never enter the image queue', async t => {
+  const create = t.mock.method(api, 'createTask', async input => input)
+  t.mock.method(api, 'listTasks', async () => [])
+  useWorkbench.setState({ providers: [{ ...provider, models: [], modelKinds: {} }] })
+  const store = useWorkbench.getState()
+  for (const model of ['veo-3', 'gpt-4o', '   ']) {
+    store.patchDraft({ providerId: provider.id, model })
+    assert.equal(await store.submitDraftTask(), null)
+  }
+  store.patchDraft({ model: '  custom-xyz  ' })
+  await store.submitDraftTask()
+  assert.equal(create.mock.callCount(), 1)
+  assert.equal(create.mock.calls[0].arguments[0].model, 'custom-xyz')
+})
+
+test('an accepted paint task is immediately cancellable even if an older history read returns late', async t => {
+  const slow = Promise.withResolvers()
+  t.mock.method(api, 'listTasks', () => slow.promise)
+  useWorkbench.setState({ tasks: [], tasksById: {} })
+  const { refreshTasks, trackSubmittedTask } = useWorkbench.getState()
+  const pending = refreshTasks()
+  const queued = { id: 'paint', status: 'queued', attempts: 0, updatedAt: 1, resultPaths: [] }
+  trackSubmittedTask(queued)
+  assert.equal(useWorkbench.getState().tasksById.paint, queued)
+  slow.resolve([])
+  await pending
+  assert.deepEqual(useWorkbench.getState().tasks, [queued])
+})
+
+test('polls avoid overlapping reads and leave unchanged task and canvas state alone', async t => {
+  const running = { id: 'task', model: 'demo', status: 'running', attempts: 1, updatedAt: 2, resultPaths: [] }
+  const done = { ...running, status: 'succeeded', resultPaths: ['1.png', '2.png'] }
+  const tasks = [running]
+  useWorkbench.setState({ tasks, tasksById: { task: running }, toasts: [] })
+  const slow = Promise.withResolvers()
+  const activity = t.mock.method(api, 'taskActivity', async () => [])
+  activity.mock.mockImplementationOnce(() => slow.promise)
+  const list = t.mock.method(api, 'listTasks', async () => [done])
+  const { pollActiveTasks } = useWorkbench.getState()
+  const first = pollActiveTasks()
+  await pollActiveTasks()
+  assert.equal(activity.mock.callCount(), 1)
+  slow.resolve([{ id: 'task', status: 'running', attempts: 1, updatedAt: 2 }])
+  await first
+  assert.equal(list.mock.callCount(), 0)
+  assert.equal(useWorkbench.getState().tasks, tasks)
+  await pollActiveTasks()
+  assert.equal(list.mock.callCount(), 1)
+  assert.equal(useWorkbench.getState().tasksById.task, done)
+  assert.equal(useWorkbench.getState().toasts.length, 1)
+})
+
+test('a late poll cannot undo a finished task or fire the completion toast twice', async t => {
+  const running = { id: 'task', status: 'running', model: 'demo' }
+  const finished = { ...running, status: 'succeeded', resultPaths: ['out.png'] }
+  const slow = Promise.withResolvers()
+  const list = t.mock.method(api, 'listTasks', async () => [finished])
+  list.mock.mockImplementationOnce(() => slow.promise)
+  useWorkbench.setState({ tasks: [running], tasksById: { task: running }, toasts: [] })
+  const { refreshTasks } = useWorkbench.getState()
+  const pending = refreshTasks()
+  await refreshTasks()
+  slow.resolve([running])
+  await pending
+  assert.equal(useWorkbench.getState().tasksById.task.status, 'succeeded')
+  await refreshTasks()
+  assert.equal(useWorkbench.getState().toasts.length, 1)
+})
+
+test('a slow provider refresh does not overwrite a newly saved model list', async t => {
+  const slow = Promise.withResolvers()
+  const updated = { ...provider, models: [banana], modelKinds: { [banana]: 'image' } }
+  t.mock.method(api, 'listProviders', () => slow.promise)
+  t.mock.method(api, 'updateProvider', async () => updated)
+  useWorkbench.setState({ providers: [provider] })
+  const store = useWorkbench.getState()
+  const pending = store.refreshProviders()
+  await store.updateProvider(provider.id, updated)
+  slow.resolve([provider])
+  await pending
+  assert.equal(useWorkbench.getState().draft.model, banana)
+  assert.deepEqual(useWorkbench.getState().providers, [updated])
+})
+
 test('chat selection skips media-only providers and rejects manual video models', () => {
   const media = { ...provider, id: 'media', models: ['seedream-5.5', 'veo-3'] }
   const chat = canvasChatOptions([media, provider], { providerId: media.id, model: 'veo-3' })

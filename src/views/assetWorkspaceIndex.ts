@@ -3,6 +3,7 @@ import type { Asset, CanvasProject, CanvasWorkspace } from '../types'
 export type MediaKind = 'image' | 'video' | 'audio'
 export type OrientationKind = 'landscape' | 'portrait' | 'square' | 'unknown'
 export type AssetBucket = 'uploaded' | 'generated' | 'local'
+export const LIBRARY_IDS_KEY = 'xiaomei-asset-image-library-v1'
 
 export function formatAssetSize(bytes: number, decimals = 1): string {
   if (bytes < 1024) return `${bytes} B`
@@ -142,20 +143,6 @@ export function isOpaqueFolderSegment(segment: string): boolean {
   return false
 }
 
-const CONTAINER_ONLY_FOLDERS = new Set([
-  '本地素材',
-  'local',
-  '上传素材',
-  'upload',
-  'uploads',
-  '生成素材',
-  'generated',
-  'outputs',
-  'output',
-  '图片',
-  'images',
-])
-
 /** 判断文件夹路径是否属于应用内部缓存、账号数据或工作流自动导入临时目录 */
 export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean {
   const normFolder = rawFolder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
@@ -175,62 +162,6 @@ export function isInternalAssetFolder(rawFolder: string, rawPath = ''): boolean 
   if (segments.length === 0) return false
   if (SYSTEM_INTERNAL_ROOTS.has(segments[0].toLowerCase())) return true
   return segments.some((seg) => isOpaqueFolderSegment(seg))
-}
-
-export type FavoriteLibrarySource = 'local' | 'uploaded' | 'generated' | 'favorite'
-
-/**
- * 将原始嵌套目录路径归并为画布「收藏库」下拉框中的干净一级分类名称：
- * - 过滤掉 6789studio / workflow_import_* / 哈希缓存目录等系统路径
- * - 按当前来源（本地素材 / 上传素材 / 生成素材 / 我的收藏）精准剥离桶前缀并提取一级目录名
- * - 过滤掉纯容器目录名（本地素材 / 上传素材 / 生成素材 / 图片）
- * 返回 `null` 表示该目录不属于当前来源分类；返回 `""` 表示属于当前来源的根级。
- */
-export function resolveFavoriteFolderCategory(
-  rawFolder: string,
-  source: FavoriteLibrarySource,
-  rawPath = '',
-): string | null {
-  if (isInternalAssetFolder(rawFolder, rawPath)) return null
-  const norm = rawFolder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '')
-  if (!norm) return ''
-  const segments = norm.split('\\').map((s) => s.trim()).filter(Boolean)
-  if (segments.length === 0) return ''
-  const headLow = segments[0].toLowerCase()
-  const isLocalHead = headLow === '本地素材' || headLow === 'local'
-  const isUploadedHead = headLow === '上传素材' || headLow === 'upload' || headLow === 'uploads'
-  const isGeneratedHead = headLow === '生成素材' || headLow === 'generated' || headLow === 'outputs' || headLow === 'output'
-
-  const extractSub = () => {
-    if (segments.length === 1) return ''
-    const firstCat = segments[1]
-    return CONTAINER_ONLY_FOLDERS.has(firstCat.toLowerCase()) ? '' : firstCat
-  }
-
-  if (source === 'favorite') {
-    if (isLocalHead || isUploadedHead || isGeneratedHead) return extractSub()
-    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
-    return segments[0]
-  }
-
-  if (source === 'local') {
-    if (isLocalHead) return extractSub()
-    if (isUploadedHead || isGeneratedHead) return null
-    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
-    return segments[0]
-  }
-
-  if (source === 'uploaded') {
-    if (isUploadedHead) return extractSub()
-    if (isLocalHead || isGeneratedHead) return null
-    if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
-    return segments[0]
-  }
-
-  if (isGeneratedHead) return extractSub()
-  if (isLocalHead || isUploadedHead) return null
-  if (CONTAINER_ONLY_FOLDERS.has(headLow)) return ''
-  return segments[0]
 }
 
 export function stripBucketFolderPrefix(folder: string, bucket: AssetBucket): string {
@@ -271,6 +202,7 @@ export function buildFolderTree(
   for (const [rawFolder, count] of rawCounts.entries()) {
     const relative = stripBucketFolderPrefix(rawFolder, bucket)
     if (!relative) continue
+    const prefix = rawFolder.trim().replaceAll('/', '\\').replace(/^\\+|\\+$/g, '').slice(0, -relative.length)
     const segments = relative.split('\\').map((s) => s.trim()).filter(Boolean)
     if (segments.length === 0) continue
 
@@ -283,7 +215,7 @@ export function buildFolderTree(
         node = {
           key: accRel,
           label: seg,
-          fullPath: idx === segments.length - 1 ? rawFolder : accRel,
+          fullPath: prefix + accRel,
           directCount: 0,
           totalCount: 0,
           children: new Map(),
@@ -337,8 +269,28 @@ function collectMediaStrings(value: unknown, out: Set<string>, depth = 0) {
   }
 }
 
+// An editor can still be waiting for its debounced save when history opens.
+const openCanvases = new Set<() => unknown>()
+
+export function trackOpenCanvas(readGraph: () => unknown) {
+  openCanvases.add(readGraph)
+  return () => { openCanvases.delete(readGraph) }
+}
+
+export function assetCleanupIds(assets: Asset[], draftPaths: string[]) {
+  const library: unknown = JSON.parse(localStorage.getItem(LIBRARY_IDS_KEY) ?? '[]')
+  if (!Array.isArray(library) || !library.every(id => typeof id === 'string')) {
+    throw new Error('无法读取图片资产库，请稍后重试。')
+  }
+  const protectedIds = new Set(library)
+  const paths = new Set(draftPaths.map(normalizeFsPath))
+  for (const readGraph of openCanvases) collectMediaStrings(readGraph(), paths)
+  return assets.filter(asset => asset.deletedAt === null && !protectedIds.has(asset.id)
+    && !paths.has(normalizeFsPath(asset.path))).map(asset => asset.id)
+}
+
 // 同批切片可以归入同一个项目，但只有实际出现在画布上的文件才建立画布链接。
-export function indexSliceProjects(index: WorkspaceReferenceIndex, assets: Pick<Asset, 'path'>[]) {
+export function indexSliceProjects(index: WorkspaceReferenceIndex, assets: Pick<Asset, 'path' | 'collectionProjectId'>[]) {
   const batches = new Map<string, WorkspaceProjectGroup | null>()
   const batchPattern = /^(.*\\long-slices-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})\\[^\\]+_\d{2,}\.(?:png|jpg)$/
   for (const project of index.projects) {
@@ -362,6 +314,12 @@ export function indexSliceProjects(index: WorkspaceReferenceIndex, assets: Pick<
   const projects = index.projects.map(project => ({ ...project, paths: new Set(project.paths) }))
   const byId = new Map(projects.map(project => [project.id, project]))
   const allReferencedPaths = new Set(index.allReferencedPaths)
+  // 收藏副本按项目 ID 归类，保留真实画布引用，不为收藏操作创建画布节点。
+  for (const asset of assets) {
+    if (!asset.collectionProjectId) continue
+    const project = byId.get(asset.collectionProjectId)
+    if (project) inferred.set(normalizeFsPath(asset.path), project)
+  }
   for (const [path, project] of inferred) {
     byId.get(project.id)?.paths.add(path)
     allReferencedPaths.add(path)

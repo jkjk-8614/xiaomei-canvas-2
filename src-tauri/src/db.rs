@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 21;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE providers (
@@ -345,6 +345,21 @@ fn migrate(conn: &Connection) -> AppResult<()> {
             download_id TEXT NOT NULL,
             PRIMARY KEY(provider, download_id)
         );")?;
+    }
+    if version < 20 {
+        ensure_column(conn, "assets", "collection_project_id", "TEXT")?;
+    }
+    if version < 21 {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS canvas_codex_chats (
+            id TEXT PRIMARY KEY,
+            canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+            title TEXT NOT NULL DEFAULT '',
+            messages TEXT NOT NULL DEFAULT '[]',
+            draft TEXT NOT NULL DEFAULT '',
+            updated INTEGER NOT NULL,
+            opened INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS codex_chats_canvas ON canvas_codex_chats(canvas_id, opened DESC);")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

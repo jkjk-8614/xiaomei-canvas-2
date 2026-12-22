@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
 
-async function openCanvas(t, { testPreviewLoading = false, nodes, zoom } = {}) {
+async function openCanvas(t, { testPreviewLoading = false, nodes, edges, zoom } = {}) {
   const bundle = await build({ configFile: false, define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'error', build: { write: false, lib: {
       entry: 'tests/canvas-navigation-fixture.js', name: 'navigation', formats: ['iife'],
@@ -16,7 +16,7 @@ async function openCanvas(t, { testPreviewLoading = false, nodes, zoom } = {}) {
     contentType: 'text/html', body: '<!doctype html><div id="root" style="height:100vh"></div>',
   }))
   await page.goto('https://canvas.local/')
-  await page.evaluate(options => { Object.assign(window, options) }, { testPreviewLoading, testNodes: nodes, testZoom: zoom })
+  await page.evaluate(options => { Object.assign(window, options) }, { testPreviewLoading, testNodes: nodes, testEdges: edges, testZoom: zoom })
   const output = [bundle].flat()[0].output
   for (const item of output) {
     if (item.fileName.endsWith('.css')) await page.addStyleTag({ content: item.source })
@@ -312,4 +312,73 @@ test('canvas keeps image nodes stable through pan and zoom and updates resolutio
   await page.mouse.wheel(0, 120)
   await page.waitForFunction(() => Number(document.querySelector('.canvas-nav-slider').value) < 100)
   assert.equal(await page.locator('.react-flow__minimap-node').count(), 81)
+})
+
+test('library drag moves the asset between categories without inserting a node', async t => {
+  const page = await openCanvas(t, { nodes: [] })
+  await page.evaluate(() => {
+    window.api.getCanvasWorkspace = async () => ({
+      folders: [{ id: 'p', title: '人物', deletedAt: null }, { id: 's', title: '风景', deletedAt: null }],
+      canvases: [],
+    })
+    window.moves = []
+    window.api.moveCollectionAsset = async (id, projectId) => { window.moves.push([id, projectId]) }
+    window.workbench.setState({
+      scanAssets: async () => {},
+      assets: [{ id: 'photo', path: 'sample.png', folder: '本地素材', name: '样图.png', deletedAt: null }],
+    })
+  })
+  await page.getByRole('button', { name: '收藏库', exact: true }).click()
+  const thumb = page.locator('[data-library-id="photo"]')
+  for (const scope of ['project:p', 'project:s', 'unassigned']) {
+    const target = page.locator('[data-collection-scope="' + scope + '"]')
+    await thumb.hover()
+    await page.mouse.down()
+    const rect = await target.boundingBox()
+    await page.mouse.move(rect.x + 24, rect.y + rect.height / 2, { steps: 10 })
+    await page.locator('[data-drop-target="true"]').waitFor()
+    await page.mouse.up()
+    await target.click()
+    await thumb.waitFor()
+    assert.equal(await page.locator('.react-flow__node').count(), 0)
+  }
+  assert.deepEqual(await page.evaluate(() => window.moves), [['photo', 'p'], ['photo', 's'], ['photo', '']])
+  assert.equal(await page.evaluate(() => window.workbench.getState().assets.length), 1)
+})
+
+test('comparison divider can be dragged repeatedly in a node and zoomed preview', async t => {
+  const sources = ['sample.png', 'second.png']
+  const page = await openCanvas(t, {
+    nodes: [
+      ...sources.map((path, i) => ({ id: path, type: 'uploadNode', data: { path }, position: { x: 10, y: i * 310 } })),
+      { id: 'compare', type: 'specialistNode', data: { kind: 'compare_slider', title: 'Compare' }, position: { x: 500, y: 100 } },
+    ],
+    edges: sources.map(source => ({ id: source, source, sourceHandle: 'image', target: 'compare', targetHandle: 'image' })),
+  })
+  const comparison = page.locator('.canvas-compare:visible').last()
+  async function drag(fraction, y = .5) {
+    const box = await comparison.boundingBox()
+    const line = await comparison.locator('.canvas-compare-line').boundingBox()
+    await page.mouse.move(line.x + 1, box.y + box.height * y)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * fraction, box.y + box.height * y, { steps: 8 })
+    await page.mouse.up()
+    assert.ok(Math.abs(Number(await comparison.locator('input').inputValue()) - fraction * 100) <= 1)
+  }
+  await comparison.waitFor()
+  await drag(.7)
+  await page.locator('.canvas-compare-enlarge').click()
+  await comparison.locator('.canvas-compare-line i').dblclick()
+  await drag(.25)
+  await comparison.hover()
+  await page.mouse.wheel(0, -100)
+  await page.waitForFunction(() => document.querySelector('.canvas-compare-dialog footer button').textContent.includes('112%'))
+  await drag(.75, .3)
+  const box = await comparison.boundingBox()
+  await page.mouse.move(box.x + 40, box.y + 150)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 80, box.y + 150, { steps: 5 })
+  await page.mouse.up()
+  assert.equal((await comparison.boundingBox()).x, box.x + 40)
+  assert.equal(await comparison.locator('input').inputValue(), '75')
 })

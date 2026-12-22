@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 
 async function openCanvas(t, layers = false) {
   const server = await createServer({
+    cacheDir: 'node_modules/.vite-tests/canvas-copy-clipboard',
     plugins: [{
       name: 'canvas-copy-fixture',
       resolveId(id) { if (id === '/fixture.js') return id },

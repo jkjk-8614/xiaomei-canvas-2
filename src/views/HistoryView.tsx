@@ -28,11 +28,12 @@ import {
   IconZoomIn,
   IconZoomOut,
 } from '../components/NavIcons'
-import { useWorkbench } from '../store'
+import { useWorkbench, type Toast } from '../store'
 import type { CanvasWorkspace, ChatSession, Task, TaskStatus, VideoWorkbenchJob } from '../types'
 import {
   buildCanvasWorkspaceIndex,
   copyImageDataUrlToClipboard,
+  assetCleanupIds,
   normalizeFsPath,
 } from './assetWorkspaceIndex'
 import './AssetHubPanels.css'
@@ -100,6 +101,10 @@ type UnifiedHistoryItem =
       downloadPaths: string[]
       session: ChatSession
     }
+
+function canRemove(item: UnifiedHistoryItem) {
+  return item.status !== 'running' && !(item.kind === 'video_job' && item.status === 'queued')
+}
 
 function loadIdSet(key: string): string[] {
   try {
@@ -297,15 +302,12 @@ function HistoryMedia({ item, selecting, checked, onActivate }: {
 export function HistoryView({ onClose }: { onClose: () => void }) {
   const {
     tasks,
-    assets,
     imageCache,
     canvasPreviewCache,
     ensureImageUrl,
     refreshTasks,
     reuseTaskToDraft,
-    retryTask,
-    deleteTask,
-    trashAsset,
+    refreshAssets,
     importAsset,
     pushToast,
     setTab,
@@ -328,11 +330,17 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [manageLimit, setManageLimit] = useState(30)
+  const [deleting, setDeleting] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const [bookmarking, setBookmarking] = useState(false)
+  const [retrying, setRetrying] = useState<string[]>([])
+  const [feedback, setFeedback] = useState<Omit<Toast, 'id'> | null>(null)
 
   // 关联数据
   const [videoJobs, setVideoJobs] = useState<VideoWorkbenchJob[]>([])
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [workspace, setWorkspace] = useState<CanvasWorkspace | null>(null)
+  const [historyRevision, setHistoryRevision] = useState(0)
   const [ratedIds, setRatedIds] = useState<string[]>(() => loadIdSet(RATED_KEY))
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => loadIdSet(BOOKMARKED_KEY))
 
@@ -348,22 +356,29 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   const manageDismiss = useDialogLightDismiss()
   const lightboxDismiss = useDialogLightDismiss()
 
+  const notify = useCallback((message: Omit<Toast, 'id'>) => {
+    if (manageDialogRef.current?.open) setFeedback(message)
+    else pushToast(message)
+  }, [pushToast])
+
   useEffect(() => {
     let active = true
-    void Promise.all([
-      api.listVideoJobs().catch(() => []),
-      api.listChatSessions().catch(() => []),
-      api.getCanvasWorkspace().catch(() => null),
+    void Promise.allSettled([
+      api.listVideoJobs(),
+      api.listChatSessions(),
+      api.getCanvasWorkspace(),
     ]).then(([vJobs, sessions, ws]) => {
       if (!active) return
-      setVideoJobs(vJobs)
-      setChatSessions(sessions)
-      setWorkspace(ws)
+      if (vJobs.status === 'fulfilled') setVideoJobs(vJobs.value)
+      if (sessions.status === 'fulfilled') setChatSessions(sessions.value)
+      if (ws.status === 'fulfilled') setWorkspace(ws.value)
+      const failure = [vJobs, sessions, ws].find(result => result.status === 'rejected')
+      if (failure) notify({ title: '部分历史记录读取失败', body: String(failure.reason), tone: 'error' })
     })
     return () => {
       active = false
     }
-  }, [])
+  }, [historyRevision, notify])
 
   // 同步管理大模态窗 <dialog>
   useEffect(() => {
@@ -537,26 +552,27 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
 
   // 按天分组数据（开启日期分组时渲染）
   const groupedByDay = useMemo(() => {
-    const map = new Map<string, UnifiedHistoryItem[]>()
-    for (const item of manageVisible.slice(0, manageLimit)) {
-      const k = toDayKey(item.createdAt)
-      const arr = map.get(k)
-      if (arr) arr.push(item)
-      else map.set(k, [item])
+    const groups = new Map<string, { items: UnifiedHistoryItem[]; visibleCount: number }>()
+    if (dateGroupOpen) {
+      for (const [index, item] of manageVisible.entries()) {
+        const day = toDayKey(item.createdAt)
+        let group = groups.get(day)
+        if (!group) {
+          if (index >= manageLimit) break
+          group = { items: [], visibleCount: 0 }
+          groups.set(day, group)
+        }
+        group.items.push(item)
+        if (index < manageLimit) group.visibleCount++
+      }
     }
-    return [...map.entries()]
-  }, [manageVisible, manageLimit])
+    return [...groups.entries()]
+  }, [dateGroupOpen, manageVisible, manageLimit])
 
-  async function refreshAll() {
-    await refreshTasks()
-    const [vJobs, sessions, ws] = await Promise.all([
-      api.listVideoJobs().catch(() => []),
-      api.listChatSessions().catch(() => []),
-      api.getCanvasWorkspace().catch(() => null),
-    ])
-    setVideoJobs(vJobs)
-    setChatSessions(sessions)
-    setWorkspace(ws)
+  function refreshAll() {
+    setFeedback(null)
+    void refreshTasks()
+    setHistoryRevision(current => current + 1)
   }
 
   function toggleSelect(id: string) {
@@ -590,61 +606,76 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function handleDeleteOne(item: UnifiedHistoryItem) {
-    if (item.kind === 'image_task') {
-      await deleteTask(item.task.id)
-    } else if (item.kind === 'video_job') {
-      await api.deleteVideoWorkbenchJob(item.job.id).catch(() => {})
-      setVideoJobs((curr) => curr.filter((j) => j.id !== item.job.id))
-    } else {
-      await api.deleteChatSession(item.session.id).catch(() => {})
-      setChatSessions((curr) => curr.filter((s) => s.id !== item.session.id))
-    }
-    setSelectedIds((curr) => curr.filter((x) => x !== item.id))
-  }
+  const selected = new Set(selectedIds)
+  const selectedItems = manageVisible.filter(item => selected.has(item.id))
 
-  async function handleBulkDelete() {
-    if (!selectedIds.length) return
-    if (!window.confirm(`确定从历史记录中移除选中的 ${selectedIds.length} 条记录吗？`)) return
-    for (const id of selectedIds) {
-      const target = unified.find((u) => u.id === id)
-      if (target) await handleDeleteOne(target)
+  async function removeHistory(items: UnifiedHistoryItem[], bulk = false) {
+    if (deleting || !items.length) return
+    const targets = items.filter(canRemove)
+    if (!targets.length) {
+      notify({ title: '无法移除', body: '请先取消正在处理的任务。', tone: 'error' })
+      return
     }
-    setSelectedIds([])
-    setSelectMode(false)
-    pushToast({ title: '已批量移除历史记录', body: '', tone: 'success' })
+    const skipped = items.length - targets.length
+    const skipText = skipped ? `已跳过 ${skipped} 条正在处理的任务。` : ''
+    if (bulk && !window.confirm(`确定从历史记录中移除选中的 ${targets.length} 条记录吗？${skipText}`)) return
+    setDeleting(true)
+    setFeedback(null)
+    const removed = new Set<string>()
+    let firstError = ''
+    try {
+      for (const item of targets) {
+        try {
+          if (item.kind === 'image_task') await api.deleteTask(item.task.id)
+          else if (item.kind === 'video_job') await api.deleteVideoWorkbenchJob(item.job.id)
+          else await api.deleteChatSession(item.session.id)
+          removed.add(item.id)
+        } catch (error) {
+          firstError ||= String(error)
+        }
+      }
+      setVideoJobs(curr => curr.filter(job => !removed.has(`video:${job.id}`)))
+      setChatSessions(curr => curr.filter(session => !removed.has(`chat:${session.id}`)))
+      setSelectedIds(curr => curr.filter(id => !removed.has(id)))
+      if (targets.some(item => item.kind === 'image_task')) await refreshTasks()
+      const failed = targets.length - removed.size
+      if (bulk && !failed && !skipped) {
+        setSelectedIds([])
+        setSelectMode(false)
+      }
+      if (bulk || failed) notify({
+        title: `已移除 ${removed.size} 条记录`,
+        body: skipText + (failed ? `${failed} 条移除失败。${firstError}` : ''),
+        tone: failed ? 'error' : 'success',
+      })
+    } finally {
+      setDeleting(false)
+    }
   }
 
   async function handleCleanUnreferencedFiles() {
-    const historyPaths = new Set<string>()
-    for (const item of unified) {
-      if (item.thumbPath) historyPaths.add(normalizeFsPath(item.thumbPath))
-      for (const p of item.downloadPaths) historyPaths.add(normalizeFsPath(p))
+    if (cleaning) return
+    setCleaning(true)
+    setFeedback(null)
+    try {
+      const { assets, draft } = useWorkbench.getState()
+      const ids = assetCleanupIds(assets, draft.referencePaths)
+      const candidates = await api.listUnreferencedAssets(ids)
+      if (!manageDialogRef.current?.open) return
+      if (!candidates.length) {
+        notify({ title: '没有未引用文件', body: '', tone: 'success' })
+        return
+      }
+      if (!window.confirm(`将 ${candidates.length} 个未引用文件移入素材回收站吗？可随时恢复。`)) return
+      const count = await api.trashUnreferencedAssets(candidates)
+      await refreshAssets()
+      notify({ title: `已将 ${count} 个文件移入素材回收站`, body: count < candidates.length
+        ? `另有 ${candidates.length - count} 个文件状态已变化，已跳过。` : '', tone: 'success' })
+    } catch (error) {
+      notify({ title: '清理未完成', body: String(error), tone: 'error' })
+    } finally {
+      setCleaning(false)
     }
-    const candidates = assets.filter((a) => {
-      if (a.deletedAt !== null || a.favorite) return false
-      const norm = normalizeFsPath(a.path)
-      return !historyPaths.has(norm) && !workspaceIndex.allReferencedPaths.has(norm)
-    })
-    if (candidates.length === 0) {
-      pushToast({ title: '没有未引用文件', body: '当前所有素材均已被历史记录、画布或收藏引用。', tone: 'success' })
-      return
-    }
-    if (
-      !window.confirm(
-        `检测到 ${candidates.length} 个未被历史记录、画布或收藏引用的素材文件，是否将它们安全移入回收站（可随时恢复）？`,
-      )
-    ) {
-      return
-    }
-    for (const a of candidates) {
-      await trashAsset(a.id)
-    }
-    pushToast({
-      title: '清理完成',
-      body: `已将 ${candidates.length} 个未引用文件移入素材回收站（可恢复）`,
-      tone: 'success',
-    })
   }
 
   function openLightboxFor(item: UnifiedHistoryItem, listSource: UnifiedHistoryItem[]) {
@@ -668,16 +699,14 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
 
   async function handleCopyImage(path?: string) {
     if (!path) return
-    let dataUrl: string | undefined = imageCache[path] ?? canvasPreviewCache[path]?.url
+    await ensureImageUrl(path)
+    const dataUrl = useWorkbench.getState().imageCache[path]
     if (!dataUrl) {
-      dataUrl = await api.readImageDataUrl(path).catch(() => undefined)
-    }
-    if (!dataUrl) {
-      pushToast({ title: '无法读取图片', body: '', tone: 'error' })
+      notify({ title: '无法读取原图', body: '请检查原文件是否存在。', tone: 'error' })
       return
     }
     const ok = await copyImageDataUrlToClipboard(dataUrl)
-    pushToast({
+    notify({
       title: ok ? '已复制图片' : '复制图片失败',
       body: ok ? '可直接粘贴到画布或外部软件' : '请检查系统剪贴板权限',
       tone: ok ? 'success' : 'error',
@@ -685,19 +714,40 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   }
 
   async function handleBookmarkItem(item: UnifiedHistoryItem) {
+    if (bookmarking) return
     const already = bookmarkedIds.includes(item.id)
+    if (!already && item.kind === 'image_task' && item.task.resultPaths[0]) {
+      setBookmarking(true)
+      const imported = await importAsset({ path: item.task.resultPaths[0], folder: '灵感收藏' })
+      setBookmarking(false)
+      if (!imported) {
+        notify({ title: '收藏失败', body: useWorkbench.getState().bannerError ?? '无法读取生成结果。', tone: 'error' })
+        return
+      }
+    }
     const next = already
       ? bookmarkedIds.filter((x) => x !== item.id)
       : [...bookmarkedIds, item.id]
     setBookmarkedIds(next)
     saveIdSet(BOOKMARKED_KEY, next)
-    if (!already && item.kind === 'image_task' && item.task.resultPaths[0]) {
-      await importAsset({ path: item.task.resultPaths[0], folder: '灵感收藏' }).catch(() => {})
-      pushToast({ title: '已收藏到灵感库', body: '同步归入素材库「灵感收藏」文件夹', tone: 'success' })
-    } else if (already) {
-      pushToast({ title: '已取消灵感收藏', body: '', tone: 'success' })
-    } else if (item.kind === 'image_task') {
-      reuseTaskToDraft(item.task)
+    notify({ title: already ? '已取消灵感收藏' : '已收藏', body: !already && item.kind === 'image_task' && item.task.resultPaths.length
+      ? '已加入素材库「灵感收藏」文件夹' : '', tone: 'success' })
+  }
+
+  async function retryHistoryItem(item: UnifiedHistoryItem) {
+    setRetrying(current => [...current, item.id])
+    try {
+      if (item.kind === 'image_task') {
+        await api.retryTask(item.task.id)
+        await refreshTasks()
+      } else if (item.kind === 'video_job') {
+        const updated = await api.retryVideoWorkbenchJob(item.job.id)
+        setVideoJobs(current => current.map(job => job.id === updated.id ? updated : job))
+      }
+    } catch (error) {
+      notify({ title: '重试失败', body: String(error), tone: 'error' })
+    } finally {
+      setRetrying(current => current.filter(id => id !== item.id))
     }
   }
 
@@ -715,8 +765,11 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     isManageView: boolean,
     index: number,
   ) {
-    const checked = selectedIds.includes(item.id)
+    const checked = selected.has(item.id)
     const isBookmarked = bookmarkedIds.includes(item.id)
+    const reuse = item.kind === 'image_task' && item.mediaType === 'image' && !item.task.resultPaths.length
+    const bookmarkLabel = reuse ? '复用生成参数' : isBookmarked ? '取消灵感收藏' : '收藏到灵感库'
+    const retry = item.status === 'failed' || (item.kind === 'image_task' && item.status === 'cancelled')
     const isRated = ratedIds.includes(item.id)
     const deferClass = isManageView && index >= 10 ? 'hm-card-deferred' : ''
 
@@ -817,13 +870,14 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             title="复制提示词"
             aria-label="复制提示词"
             onClick={() => {
-              void navigator.clipboard.writeText(item.title).then(() => {
-                pushToast({
+              const text = item.kind === 'video_job' ? item.job.prompt : item.title
+              void navigator.clipboard.writeText(text).then(() => {
+                notify({
                   title: '已复制提示词',
-                  body: item.title.slice(0, 48),
+                  body: text.slice(0, 48),
                   tone: 'success',
                 })
-              })
+              }, error => notify({ title: '复制提示词失败', body: String(error), tone: 'error' }))
             }}
           >
             <IconImageTool tool="copy" size={13} />
@@ -832,27 +886,23 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className={`history-icon-act ${isBookmarked ? 'is-marked' : ''}`}
-            title="收藏到灵感库"
-            aria-label="收藏到灵感库"
-            onClick={() => void handleBookmarkItem(item)}
+            title={bookmarkLabel}
+            aria-label={bookmarkLabel}
+            disabled={bookmarking}
+            onClick={() => reuse ? reuseTaskToDraft(item.task) : void handleBookmarkItem(item)}
           >
-            <IconBookmark size={13} filled={isBookmarked} />
+            {reuse ? <IconImageTool tool="copy" size={13} /> : <IconBookmark size={13} filled={isBookmarked} />}
           </button>
 
           <button
             type="button"
             className={`history-icon-act ${isRated ? 'is-starred' : ''}`}
-            title={item.status === 'failed' ? '重试任务' : '质量评价'}
-            aria-label={item.status === 'failed' ? '重试任务' : '质量评价'}
-            onClick={() => {
-              if (item.kind === 'image_task' && (item.status === 'failed' || item.status === 'cancelled')) {
-                void retryTask(item.task.id)
-              } else {
-                handleRateItem(item)
-              }
-            }}
+            title={retry ? '重试任务' : '质量评价'}
+            aria-label={retry ? '重试任务' : '质量评价'}
+            disabled={retrying.includes(item.id)}
+            onClick={() => retry ? void retryHistoryItem(item) : handleRateItem(item)}
           >
-            <IconStar size={13} filled={isRated} />
+            {retry ? <IconRefresh size={13} /> : <IconStar size={13} filled={isRated} />}
           </button>
 
           <button
@@ -860,8 +910,8 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             className="history-icon-act danger"
             title="从历史记录移除"
             aria-label="从历史记录移除"
-            disabled={item.status === 'running'}
-            onClick={() => void handleDeleteOne(item)}
+            disabled={deleting || retrying.includes(item.id) || !canRemove(item)}
+            onClick={() => void removeHistory([item])}
           >
             <IconTrash size={13} />
           </button>
@@ -991,6 +1041,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
         }}
         onClose={() => {
           setManageOpen(false)
+          setFeedback(null)
           setSelectMode(false)
           setSelectedIds([])
         }}
@@ -1120,7 +1171,11 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                   <span className="hm-title-icon"><IconClock size={18} /></span>
                   <span>历史记录管理</span>
                 </h1>
-                <p className="muted">查看、下载并批量整理所有生成图片和视频。</p>
+                {feedback ? (
+                  <p className={feedback.tone === 'error' ? 'error-line' : 'muted'} role={feedback.tone === 'error' ? 'alert' : 'status'}>
+                    {feedback.title} {feedback.body}
+                  </p>
+                ) : <p className="muted">查看、下载并批量整理所有生成图片和视频。</p>}
               </div>
 
               <label className="am-search-input-wrap hm-modal-search">
@@ -1182,7 +1237,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                     >
                       <IconCheck size={12} /> 选择模式
                     </button>
-                    <span className="hm-selection-count">已选 {selectedIds.length} 个</span>
+                    <span className="hm-selection-count">已选 {selectedItems.length} 个</span>
                     <button
                       type="button"
                       className="btn small"
@@ -1193,8 +1248,8 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       className="btn small danger"
-                      disabled={!selectedIds.length}
-                      onClick={() => void handleBulkDelete()}
+                      disabled={deleting || !selectedItems.length}
+                      onClick={() => void removeHistory(selectedItems, true)}
                     >
                       <IconTrash size={12} /> 删除所选
                     </button>
@@ -1226,9 +1281,10 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                   type="button"
                   className="btn small"
                   title="把图片空间中不再被历史记录、画布或素材收藏引用的文件移入回收站（可恢复）"
+                  disabled={cleaning || deleting}
                   onClick={() => void handleCleanUnreferencedFiles()}
                 >
-                  <IconImageTool tool="eraser" size={13} /> 清理未引用文件
+                  <IconImageTool tool="eraser" size={13} /> {cleaning ? '正在核对素材…' : '清理未引用文件'}
                 </button>
               </div>
 
@@ -1355,7 +1411,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 </div>
               ) : dateGroupOpen ? (
                 <div className="hm-day-groups">
-                  {groupedByDay.map(([dayKey, items]) => (
+                  {groupedByDay.map(([dayKey, { items, visibleCount }]) => (
                     <section key={dayKey} className="hm-day-section">
                       <div className="hm-day-section-head">
                         <div className="row" style={{ gap: '0.45rem' }}>
@@ -1372,7 +1428,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                         </button>
                       </div>
                       <ul className="hm-card-grid-5">
-                        {items.map((item, idx) => renderHistoryCard(item, manageVisible, true, idx))}
+                        {items.slice(0, visibleCount).map((item, idx) => renderHistoryCard(item, manageVisible, true, idx))}
                       </ul>
                     </section>
                   ))}

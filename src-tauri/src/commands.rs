@@ -494,7 +494,14 @@ pub fn clear_provider_key(state: State<'_, AppState>, id: String) -> AppResult<P
     provider_with_keys(&conn, &id)
 }
 
-#[tauri::command]
+// Keep database contention and history serialization off the WebView event thread.
+#[tauri::command(async)]
+pub fn task_activity(state: State<'_, AppState>) -> AppResult<Vec<tasks::TaskActivity>> {
+    let conn = lock(&state)?;
+    tasks::activity(&conn)
+}
+
+#[tauri::command(async)]
 pub fn list_tasks(state: State<'_, AppState>, status: Option<TaskStatus>) -> AppResult<Vec<Task>> {
     let conn = lock(&state)?;
     tasks::list(&conn, status)
@@ -506,7 +513,7 @@ pub fn get_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     tasks::get(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_task(state: State<'_, AppState>, input: TaskInput) -> AppResult<Task> {
     let task = {
         let conn = lock(&state)?;
@@ -516,13 +523,13 @@ pub fn create_task(state: State<'_, AppState>, input: TaskInput) -> AppResult<Ta
     Ok(task)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     let conn = lock(&state)?;
     tasks::cancel(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn retry_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     let task = {
         let conn = lock(&state)?;
@@ -763,9 +770,19 @@ pub fn delete_prompt_template(state: State<'_, AppState>, id: String) -> AppResu
 }
 
 #[tauri::command]
-pub fn list_assets(state: State<'_, AppState>, include_deleted: bool) -> AppResult<Vec<Asset>> {
-    let conn = lock(&state)?;
-    assets::list(&conn, include_deleted)
+pub async fn list_assets(state: State<'_, AppState>, include_deleted: bool) -> AppResult<Vec<Asset>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut items = {
+            let conn = lock(&state)?;
+            assets::list(&conn, include_deleted)?
+        };
+        // Disk access must not block other commands holding the shared database.
+        assets::retain_available(&mut items);
+        Ok(items)
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -781,7 +798,13 @@ pub fn save_asset_folder(state: State<'_, AppState>, name: String, previous: Opt
 }
 
 #[tauri::command]
-pub async fn save_canvas_asset(state: State<'_, AppState>, path: String, folder: String) -> AppResult<Asset> {
+pub fn trash_asset_folder(state: State<'_, AppState>, name: String, ids: Vec<String>) -> AppResult<()> {
+    let conn = lock(&state)?;
+    assets::trash_folder(&conn, &name, &ids)
+}
+
+#[tauri::command]
+pub async fn save_canvas_asset(state: State<'_, AppState>, path: String, folder: String, project_id: Option<String>) -> AppResult<Asset> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock(&state)?;
@@ -790,6 +813,7 @@ pub async fn save_canvas_asset(state: State<'_, AppState>, path: String, folder:
             &state.0.data_dir.join("canvas-favorites"),
             std::path::Path::new(&path),
             folder,
+            project_id.as_deref(),
         )
     }).await.map_err(|err| AppError::State(err.to_string()))?
 }
@@ -855,6 +879,30 @@ pub fn update_asset(
 ) -> AppResult<Asset> {
     let conn = lock(&state)?;
     assets::update(&conn, &id, input)
+}
+
+#[tauri::command]
+pub fn move_collection_asset(state: State<'_, AppState>, id: String, project_id: String) -> AppResult<Asset> {
+    let conn = lock(&state)?;
+    assets::move_collection_asset(&conn, &id, &project_id)
+}
+
+#[tauri::command]
+pub async fn list_unreferenced_assets(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<Vec<String>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock(&state)?;
+        assets::cleanup::unreferenced_ids(&conn, &ids)
+    }).await.map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn trash_unreferenced_assets(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<usize> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock(&state)?;
+        assets::cleanup::trash_unreferenced(&conn, &ids)
+    }).await.map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -991,7 +1039,7 @@ pub fn rename_canvas(
     canvases::rename(&conn, &id, &title)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_canvas_graph(
     state: State<'_, AppState>,
     id: String,
@@ -1702,6 +1750,13 @@ pub async fn probe_comfy(url: String) -> AppResult<ComfyProbe> {
 }
 
 #[tauri::command]
+pub async fn list_comfy_models(url: String) -> AppResult<comfy_workflows::ModelCatalog> {
+    tauri::async_runtime::spawn_blocking(move || comfy_workflows::model_catalog(&url))
+        .await
+        .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
 pub fn list_comfy_workflows(state: State<'_, AppState>) -> AppResult<Vec<comfy_workflows::Workflow>> {
     let conn = lock(&state)?;
     comfy_workflows::list(&conn)
@@ -1722,6 +1777,12 @@ pub fn update_comfy_workflow_form(
 ) -> AppResult<comfy_workflows::Workflow> {
     let conn = lock(&state)?;
     comfy_workflows::update_form(&conn, &id, &title, fields)
+}
+
+#[tauri::command]
+pub fn rename_comfy_workflow(state: State<'_, AppState>, id: String, title: String) -> AppResult<()> {
+    let conn = lock(&state)?;
+    comfy_workflows::rename(&conn, &id, &title)
 }
 
 #[tauri::command]

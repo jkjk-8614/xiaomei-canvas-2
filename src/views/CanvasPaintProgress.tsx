@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useWorkbench } from '../store'
 import type { PaintProgressState } from './paintProgressState'
 
-export function PaintProgressPanel({ progress }: { progress: PaintProgressState }) {
+export function PaintProgressPanel({ progress, count = 1 }: { progress: PaintProgressState; count?: number }) {
+  const label = count > 1 && progress.taskId ? progress.label + ' · ' + count + ' 张' : progress.label
   const cancelTask = useWorkbench(state => state.cancelTask)
   const [cancellingId, setCancellingId] = useState<string>()
   const cancelling = Boolean(progress.taskId && cancellingId === progress.taskId)
@@ -23,8 +24,8 @@ export function PaintProgressPanel({ progress }: { progress: PaintProgressState 
       <div className="canvas-paint-progress-time" role="timer" aria-label="已用时间">
         <time dateTime={`PT${progress.elapsedSec}S`}>{progress.elapsedLabel}</time>
       </div>
-      <div className="canvas-paint-progress-label" role="status" title={progress.label}>
-        {progress.label}
+      <div className="canvas-paint-progress-label" role="status" title={label}>
+        {label}
       </div>
 
       {progress.taskId && (

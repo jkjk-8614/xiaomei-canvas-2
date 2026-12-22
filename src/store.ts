@@ -132,6 +132,8 @@ interface WorkbenchStore {
   attachAssetAsReference: (asset: Asset) => void
 
   refreshProviders: () => Promise<void>
+  trackSubmittedTask: (task: Task) => void
+  pollActiveTasks: () => Promise<void>
   refreshTasks: () => Promise<void>
   refreshPrompts: () => Promise<void>
   refreshAssets: () => Promise<void>
@@ -155,7 +157,6 @@ interface WorkbenchStore {
   submitDraftTask: () => Promise<Task | null>
   cancelTask: (id: string) => Promise<void>
   retryTask: (id: string) => Promise<void>
-  deleteTask: (id: string) => Promise<void>
 
   createPromptTemplate: (input: PromptTemplateInput) => Promise<PromptTemplate | null>
   updatePromptTemplate: (id: string, input: PromptTemplateInput) => Promise<PromptTemplate | null>
@@ -238,6 +239,11 @@ let activeAssetScan: Promise<void> | undefined
 const inFlightImageUrls = new Map<string, Promise<void>>()
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => {
+  let providerRevision = 0
+  let assetRevision = 0
+  let taskRequest = 0
+  let appliedTaskRequest = 0
+  let pollingTasks = false
   const previewScheduler = createCanvasPreviewScheduler<CanvasImagePreview>({
     maxConcurrent: 4,
     batchDelayMs: 20,
@@ -336,14 +342,16 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
       draft: { ...state.draft, ...patch },
     })),
 
-  reuseTaskToDraft: (task) =>
-    task.kind !== 'video' && set({
+  reuseTaskToDraft: (task) => {
+    if (task.kind === 'video') return
+    const { selection } = canvasImageOptions(get().providers, task)
+    set({
       tab: 'generate',
       historyOpen: false,
       draft: {
         kind: task.kind,
-        providerId: task.providerId,
-        model: task.model,
+        providerId: selection.providerId ?? '',
+        model: selection.model,
         prompt: task.prompt,
         size: task.params.size ?? '1024x1024',
         n: task.params.n ?? 1,
@@ -351,7 +359,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         outputFormat: task.params.outputFormat,
         referencePaths: [...task.referencePaths],
       },
-    }),
+    })
+  },
 
   applyPromptTemplate: (tpl) =>
     set((state) => ({
@@ -375,17 +384,55 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     }),
 
   refreshProviders: async () => {
+    const revision = ++providerRevision
     try {
       const providers = await api.listProviders()
+      if (revision !== providerRevision) return
       set((state) => providerSelection(providers, state.draft))
     } catch (err) {
-      set({ bannerError: formatErr(err) })
+      if (revision === providerRevision) set({ bannerError: formatErr(err) })
+    }
+  },
+
+  trackSubmittedTask: task => {
+    // A history request started before submission may not include the accepted job.
+    appliedTaskRequest = ++taskRequest
+    const { tasks, tasksById } = get()
+    const current = tasksById[task.id]
+    if (current && (current.attempts > task.attempts || current.status === 'running' || current.status === 'succeeded')) return
+    set(tasksStatePatch(current ? tasks.map(item => item.id === task.id ? task : item) : [task, ...tasks]))
+  },
+
+  pollActiveTasks: async () => {
+    if (pollingTasks) return
+    pollingTasks = true
+    try {
+      const { tasks, tasksById } = get()
+      const active = await api.taskActivity()
+      if (get().tasks !== tasks) return
+      const changed = active.some(item => {
+        const before = tasksById[item.id]
+        return !before || before.status !== item.status || before.attempts !== item.attempts
+          || before.updatedAt !== item.updatedAt
+      })
+      if (changed || active.length !== tasks.filter(t => t.status === 'queued' || t.status === 'running').length) {
+        await get().refreshTasks()
+      }
+    } catch {
+      // Keep an existing queue observable if the lightweight query fails.
+      await get().refreshTasks()
+    } finally {
+      pollingTasks = false
     }
   },
 
   refreshTasks: async () => {
+    const request = ++taskRequest
     try {
       const tasks = await api.listTasks()
+      // Slow polling can overlap the next tick. Keep making progress in request order.
+      if (request < appliedTaskRequest) return
+      appliedTaskRequest = request
       const previousById = get().tasksById
       const finished = tasks.filter((t) => {
         const before = previousById[t.id]
@@ -410,7 +457,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         }
       }
     } catch (err) {
-      set({ bannerError: formatErr(err) })
+      if (request === taskRequest) set({ bannerError: formatErr(err) })
     }
   },
 
@@ -424,11 +471,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   },
 
   refreshAssets: async () => {
+    const revision = ++assetRevision
     try {
       const assets = await api.listAssets(true)
-      set({ assets })
+      if (revision === assetRevision) set({ assets })
     } catch (err) {
-      set({ bannerError: formatErr(err) })
+      if (revision === assetRevision) set({ bannerError: formatErr(err) })
     }
   },
 
@@ -440,8 +488,9 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     activeAssetScan = (async () => {
       try {
         const result = await api.scanAssetDirectory()
+        const revision = ++assetRevision
         const assets = await api.listAssets(true)
-        set({ assets, assetScan: { state: 'complete', ...result } })
+        set({ ...(revision === assetRevision ? { assets } : {}), assetScan: { state: 'complete', ...result } })
       } catch (err) {
         set({ assetScan: { state: 'failed', message: formatErr(err) } })
       } finally {
@@ -519,6 +568,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   updateProvider: async (id, input) => {
     try {
       const updated = await api.updateProvider(id, input)
+      providerRevision++
       set((state) => {
         const providers = state.providers.some((provider) => provider.id === updated.id)
           ? state.providers.map((provider) => provider.id === updated.id ? updated : provider)
@@ -605,8 +655,13 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   },
 
   submitDraftTask: async () => {
-    const { draft, providers } = get()
+    const state = get()
+    const { draft, providers } = providerSelection(state.providers, state.draft)
     const provider = providers.find(item => item.id === draft.providerId)
+    if (!provider || !draft.model) {
+      set({ bannerError: '请选择可用的生图平台和图片模型。' })
+      return null
+    }
     const outputFormat = supportsNanoBanana3Output(provider, draft.model) ? draft.outputFormat : undefined
     const payload: TaskInput = {
       kind: draft.kind,
@@ -643,15 +698,6 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   retryTask: async (id) => {
     try {
       await api.retryTask(id)
-      await get().refreshTasks()
-    } catch (err) {
-      set({ bannerError: formatErr(err) })
-    }
-  },
-
-  deleteTask: async (id) => {
-    try {
-      await api.deleteTask(id)
       await get().refreshTasks()
     } catch (err) {
       set({ bannerError: formatErr(err) })

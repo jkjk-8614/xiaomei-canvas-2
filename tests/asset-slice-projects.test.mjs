@@ -31,3 +31,16 @@ test('shared batches and unrelated directories remain unassigned', () => {
   assert.equal(indexSliceProjects(workspace('A', 'B'), assets).inferred.size, 0)
   assert.equal(indexSliceProjects(workspace('A'), [{ path: path.replace('f:', 'g:') }]).inferred.size, 0)
 })
+
+test('saved collection uses the project ID across renames and keeps actual canvas links', () => {
+  const path = normalizeFsPath('D:/canvas-favorites/photo.png')
+  const assigned = { path, collectionProjectId: 'B' }
+  const index = workspace('A', 'B')
+  index.projects[1].title = '改名后的项目'
+  index.projects[0].paths.add(path)
+  index.allReferencedPaths.add(path)
+  const result = indexSliceProjects(index, [assigned])
+  assert.ok(result.projects.every(p => p.paths.has(path)))
+  assert.equal(result.inferred.get(path).title, '改名后的项目')
+  assert.equal(indexSliceProjects(workspace('A'), [assigned]).allReferencedPaths.has(path), false)
+})

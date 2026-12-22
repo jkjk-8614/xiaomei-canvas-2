@@ -1,3 +1,4 @@
+import { startComfyService, useComfyStartup } from './comfyStartup'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useWorkbench } from '../store'
@@ -349,6 +350,7 @@ function ComfyRuntimePanel({
   onPickInstallDir: (dir: string) => void
   onPersist: (dir: string) => void
 }) {
+  const { pending, seconds } = useComfyStartup()
   const [setup, setSetup] = useState<ComfySetup | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
@@ -384,7 +386,7 @@ function ComfyRuntimePanel({
     return () => {
       cancelled = true
     }
-  }, [installDir])
+  }, [installDir, pending])
 
   async function guard(key: string, action: () => Promise<string | void>) {
     setBusy(key)
@@ -432,9 +434,9 @@ function ComfyRuntimePanel({
       <div className="row between">
         <h3>运行与自启管理</h3>
         <div className="row">
-          <span className={`conn-dot ${setup?.running ? 'ok' : 'fail'}`} />
+          {!pending && <span className={`conn-dot ${setup?.running ? 'ok' : 'fail'}`} />}
           <span className="muted">
-            {setup?.running ? `服务运行中（:${port}）` : '服务未运行'}
+            {pending ? `正在启动 ComfyUI，已等待 ${seconds} 秒` : setup?.running ? `服务运行中（:${port}）` : '服务未运行'}
           </span>
         </div>
       </div>
@@ -506,15 +508,18 @@ function ComfyRuntimePanel({
         <button
           type="button"
           className="btn primary"
-          disabled={busy !== null || !installDir}
-          onClick={() => void guard('start', () => api.startComfy(installDir))}
+          disabled={busy !== null || !!pending || !installDir || setup?.running}
+          onClick={() => void guard('start', async () => {
+            const result = await startComfyService(() => api.startComfy(installDir), () => api.probeComfy(serverUrl))
+            if (!result.ok) return result.detail
+          })}
         >
-          {busy === 'start' ? '启动中…' : '▶ 启动 ComfyUI'}
+          ▶ 启动 ComfyUI
         </button>
         <button
           type="button"
           className="btn"
-          disabled={busy !== null || !setup?.running}
+          disabled={busy !== null || !!pending || !setup?.running}
           onClick={() => void guard('stop', () => api.stopComfy(port))}
         >
           {busy === 'stop' ? '停止中…' : '■ 停止 ComfyUI'}
@@ -576,4 +581,3 @@ function ComfyRuntimePanel({
     </div>
   )
 }
-

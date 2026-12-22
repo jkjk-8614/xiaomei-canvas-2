@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 
 async function setup(t, graph, tasks, viewport) {
   const server = await createServer({
+    cacheDir: 'node_modules/.vite-tests/canvas-result-split',
     plugins: [{
       name: 'canvas-result-split-fixture',
       resolveId(id) { if (id === '/fixture.js') return id },
@@ -252,25 +253,18 @@ test('connect selected sources to a card, disconnect a curve and undo', async t 
   assert.equal(await edges.count(), 2)
 })
 
-test('an existing two-result paint task splits into two canvas cards', { timeout: 30000 }, async t => {
+test('reopening a two-result task shows both images on the original card', async t => {
   const task = {
     id: 'task-2', kind: 'image2image', status: 'succeeded', providerId: 'flow', model: 'Nano Banana 3',
     prompt: 'test', params: { n: 2, size: '1152x2048' }, referencePaths: [], resultPaths: ['a.jpg', 'b.jpg'],
     error: null, attempts: 1, createdAt: 1, updatedAt: 2, startedAt: 1,
   }
-  const page = await setup(t, paintGraph({ lastTaskId: 'task-2' }), [task])
-  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length === 2)
-  const result = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map(node => ({
-    id: node.getAttribute('data-id'),
-    result: node.querySelector('[data-paint-result]')?.getAttribute('data-paint-result'),
-    pager: node.querySelectorAll('.paint-result-pages button').length,
-  })))
-  assert.deepEqual(result.map(item => item.result).sort(), ['a.jpg', 'b.jpg'])
-  const source = result.find(item => item.id === 'paint-1')
-  const child = result.find(item => item.id === 'split-task-2-1')
-  assert.equal(source.result, 'a.jpg')
-  assert.equal(child.result, 'b.jpg')
-  assert.equal(source.pager, 0)
+  const page = await setup(t, paintGraph({ lastTaskId: task.id }), [task])
+  await page.locator('[data-paint-result="a.jpg"]').waitFor()
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
+  await page.getByRole('button', { name: '选择绘画结果 2' }).click()
+  await page.locator('[data-paint-result="b.jpg"]').waitFor()
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
 })
 
 test('reopened split results resize as one group without changing the selected outputs', async t => {
@@ -301,28 +295,148 @@ test('reopened split results resize as one group without changing the selected o
     task.resultPaths)
 })
 
-test('submitting count 2 creates a second waiting card immediately and fills each result', { timeout: 30000 }, async t => {
-  const page = await setup(t, paintGraph(), [])
-  await page.waitForSelector('.composer-go-btn')
-  await page.locator('.composer-go-btn').click()
-  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length === 2)
-  assert.equal(await page.locator('.react-flow__node[data-id="split-new-task-1"]').count(), 1)
-  assert.equal(await page.locator('.react-flow__node [data-paint-progress-phase]').count() >= 2, true)
-  await page.evaluate(() => {
-    window.currentTasks = window.currentTasks.map(task => task.id === 'new-task' ? {
-      ...task, status: 'succeeded', updatedAt: 2, startedAt: 1, resultPaths: ['c.jpg', 'd.jpg'],
+test('cancelling a multi-image run and retrying keeps the same card and one progress indicator', async t => {
+  const page = await setup(t, paintGraph({ n: 8, model: 'gpt-image-2', providerId: 'preset-6789api', resultDisplayWidth: 128 }),
+    [], { x: 380, y: 30, zoom: 0.8 })
+  await page.evaluate(async () => {
+    await import('/src/App.css')
+    await import('/src/index.css')
+    const { api } = await import('/src/api.ts')
+    const create = api.createTask
+    api.createTask = async input => {
+      const task = await create(input)
+      task.id = 'run-' + window.currentTasks.length
+      return task
+    }
+    api.cancelTask = async id => {
+      const task = { ...window.currentTasks.find(item => item.id === id), status: 'cancelled' }
+      window.currentTasks = window.currentTasks.map(item => item.id === id ? task : item)
+      return task
+    }
+  })
+  const card = page.locator('.react-flow__node[data-id="paint-1"]')
+  await card.locator('.composer-go-btn').click()
+  await card.locator('[data-paint-progress-phase="queued"]').waitFor()
+  assert.equal(await page.locator('[data-paint-progress-phase]').count(), 1)
+  await card.getByRole('button', { name: '取消生图' }).click()
+  await card.getByRole('button', { name: '重新生成' }).click()
+  await card.locator('[data-paint-progress-phase="queued"]').waitFor()
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
+  assert.deepEqual(await page.evaluate(() => window.currentTasks.map(task => [task.status, task.params.n])),
+    [['cancelled', 8], ['queued', 8]])
+  await page.evaluate(async () => {
+    const { useWorkbench } = await import('/src/store.ts')
+    const { api } = await import('/src/api.ts')
+    api.taskActivity = async () => []
+    window.currentTasks = window.currentTasks.map(task => task.id === 'run-2' ? {
+      ...task, status: 'succeeded', resultPaths: Array.from({ length: 8 }, (_, i) => (i + 1) + '.png'),
     } : task)
-    return import('/src/store.ts').then(({ useWorkbench }) => useWorkbench.getState().refreshTasks())
+    await useWorkbench.getState().pollActiveTasks()
   })
-  await page.waitForFunction(() => {
-    const values = [...document.querySelectorAll('.react-flow__node [data-paint-result]')]
-      .map(element => element.getAttribute('data-paint-result'))
-    return values.includes('c.jpg') && values.includes('d.jpg')
+  await card.getByRole('button', { name: '选择绘画结果 8' }).click()
+  await card.locator('[data-paint-result="8.png"]').waitFor()
+  assert.equal(await card.locator('.paint-result-pages button').count(), 8)
+  assert.equal(await card.locator('.paint-result-pages').evaluate(el => el.scrollWidth <= el.clientWidth), true)
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
+})
+
+test('canvas remains interactive with two linked references and two pending paint requests', { timeout: 30000 }, async t => {
+  const graph = paintGraph({ paintResolution: '4K', paintRatio: '3:4', ratioLabel: '3:4', size: '3072x4096',
+    providerId: 'preset-6789api', model: 'gpt-image-2', extraPrompt: '保留第一张图里的产品构图和完整背景，参考图二调整材质。'.repeat(12) })
+  const paint = graph.nodes[0]
+  paint.position = { x: 900, y: 910 }
+  graph.nodes.push({ ...paint, id: 'paint-0', position: { x: 900, y: 260 }, selected: false,
+    data: { ...paint.data, lastTaskId: 'earlier', taskIds: ['earlier'] } })
+  for (const [id, y] of [['a', 0], ['b', 570]]) {
+    graph.nodes.push({ id, type: 'uploadNode', position: { x: 0, y }, data: { path: id + '.png', label: id } })
+    for (const target of ['paint-0', 'paint-1']) graph.edges.push({
+      id: id + target, source: id, target, sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable',
+    })
+  }
+  const now = Math.floor(Date.now() / 1000)
+  const task = { id: 'earlier', kind: 'image2image', status: 'running', providerId: 'preset-6789api', model: 'gpt-image-2',
+    prompt: 'test', params: { n: 2, size: '3072x4096' }, referencePaths: ['a.png', 'b.png'], resultPaths: [],
+    error: null, attempts: 1, createdAt: now - 25, updatedAt: now - 25, startedAt: now - 25 }
+  const page = await setup(t, graph, [task], { x: 220, y: 40, zoom: 0.38 })
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  await page.evaluate(async () => {
+    await import('/src/App.css')
+    await import('/src/index.css')
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench } = await import('/src/store.ts')
+    const preview = { url: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', width: 3000, height: 4000, maxEdge: 4096 }
+    api.readCanvasImagePreview = async () => preview
+    useWorkbench.setState({ canvasPreviewCache: { 'a.png': preview, 'b.png': preview } })
+    const history = Promise.withResolvers()
+    api.listTasks = async () => {
+      await history.promise
+      return window.currentTasks
+    }
+    window.releaseHistory = () => history.resolve()
   })
-  const result = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map(node => ({
-    id: node.getAttribute('data-id'),
-    result: node.querySelector('[data-paint-result]')?.getAttribute('data-paint-result'),
-  })))
-  assert.equal(result.find(item => item.id === 'paint-1').result, 'c.jpg')
-  assert.equal(result.find(item => item.id === 'split-new-task-1').result, 'd.jpg')
+  const card = page.locator('.react-flow__node[data-id="paint-1"]')
+  const earlier = page.locator('.react-flow__node[data-id="paint-0"]')
+  const panel = page.locator('.paint-composer')
+  const progress = card.locator('[data-paint-progress-phase]')
+  const paintCards = page.locator('.react-flow__node-paintNode')
+  await page.locator('.composer-go-btn').click()
+  await card.locator('[data-paint-progress-phase="queued"]').waitFor()
+  await panel.waitFor({ state: 'hidden' })
+  assert.match(await progress.innerText(), /2 张/)
+  assert.equal(await paintCards.count(), 2)
+  assert.equal(await page.evaluate(() => window.currentTasks.length), 2)
+  assert.deepEqual(await page.evaluate(() => window.currentTasks[1].referencePaths), ['a.png', 'b.png'])
+  assert.equal(await page.evaluate(() => window.currentTasks[1].params.n), 2)
+  assert.equal(await page.locator('.react-flow__edge').count(), 4)
+
+  // The history read is still pending. A click, drag or pan must not wait on it.
+  await earlier.click({ position: { x: 10, y: 40 } })
+  await earlier.locator('.paint-composer').waitFor()
+  const clickBlank = async () => {
+    const point = { x: 1080, y: 340 }
+    assert.ok(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).classList.contains('react-flow__pane'), point))
+    await page.mouse.click(point.x, point.y)
+  }
+  await clickBlank()
+  await panel.waitFor({ state: 'hidden' })
+  const location = await card.boundingBox()
+  await page.mouse.move(location.x + 10, location.y + 40)
+  await page.mouse.down()
+  await page.mouse.move(location.x + 115, location.y + 40, { steps: 10 })
+  await page.mouse.up()
+  assert.ok((await card.boundingBox()).x > location.x + 80)
+  await card.locator('.paint-composer').waitFor()
+  assert.equal(await card.locator('.composer-go-btn').isDisabled(), true)
+  await clickBlank()
+  await panel.waitFor({ state: 'hidden' })
+  const beforePan = await card.boundingBox()
+  await page.mouse.move(1090, 320)
+  await page.mouse.down()
+  await page.mouse.move(1170, 320, { steps: 8 })
+  await page.mouse.up()
+  assert.ok((await card.boundingBox()).x > beforePan.x + 60)
+
+  await page.evaluate(() => {
+    window.currentTasks[1] = { ...window.currentTasks[1], status: 'running', startedAt: Math.floor(Date.now() / 1000) }
+    window.releaseHistory()
+  })
+  await card.locator('[data-paint-progress-phase="running"]').waitFor()
+  await page.evaluate(async () => {
+    window.currentTasks = window.currentTasks.map(task => task.id === 'new-task' ? {
+      ...task, status: 'succeeded', resultPaths: ['c.jpg', 'd.jpg'],
+    } : task)
+    const { useWorkbench } = await import('/src/store.ts')
+    await useWorkbench.getState().refreshTasks()
+  })
+  await card.locator('[data-paint-result="c.jpg"]').waitFor()
+  await card.getByRole('button', { name: '选择绘画结果 2' }).click()
+  await card.locator('[data-paint-result="d.jpg"]').waitFor()
+  assert.equal(await paintCards.count(), 2)
+  assert.equal(await page.locator('.react-flow__edge').count(), 4)
+  await card.locator('[data-paint-result]').click()
+  await panel.waitFor()
+  await clickBlank()
+  await panel.waitFor({ state: 'hidden' })
+  assert.deepEqual(errors, [])
 })

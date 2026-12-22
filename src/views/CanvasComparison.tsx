@@ -20,6 +20,8 @@ export function CanvasImageComparison({ first, second, value, onChange, style, o
   }
   return <div className={`canvas-compare${compareOriginal ? ' canvas-preview-compare' : ''}`} style={style} onPointerDown={event => {
     if (event.button !== 0) return
+    // Native selection drags can cancel pointer capture after repeated clicks.
+    event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     const splitting = (event.target as Element).closest('.canvas-compare-line')
     panStart.current = onPan && !splitting ? { x: event.clientX, y: event.clientY } : null

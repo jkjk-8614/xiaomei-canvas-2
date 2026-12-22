@@ -7,6 +7,25 @@
 .comfy-library-list article { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--desktop-line); border-radius: 10px; background: var(--desktop-panel); overflow-wrap: anywhere; }
 .comfy-library-list article.selected { border-color: var(--desktop-accent); }
 .comfy-library-list small { color: var(--desktop-muted); }
+.comfy-workflow-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+.comfy-workflow-title svg { flex: none; opacity: .55; }
+.comfy-workflow-title:is(:hover, :focus-visible) { color: var(--desktop-accent); }
+.comfy-workflow-title:is(:hover, :focus-visible) svg { opacity: 1; }
+.comfy-rename { display: grid; gap: 7px; min-width: 0; }
+.comfy-rename input { min-width: 0; box-sizing: border-box; }
 .comfy-library-main { overflow: auto; min-width: 0; }
 .comfy-library-main .comfy-offline { min-height: 100%; padding: 20px; }
 .comfy-runner { padding: clamp(12px, 2.4vw, 34px); }

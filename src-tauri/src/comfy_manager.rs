@@ -179,8 +179,8 @@ fn download_installer_to_dir(
     }
 
     let part_path = dest_dir.join(format!("{file_name}.part"));
-    let mut file = std::fs::File::create(&part_path)
-        .map_err(|err| format!("无法创建临时下载文件：{err}"))?;
+    let mut file =
+        std::fs::File::create(&part_path).map_err(|err| format!("无法创建临时下载文件：{err}"))?;
 
     let mut buf = [0u8; 64 * 1024];
     let mut downloaded: u64 = 0;
@@ -234,7 +234,10 @@ fn download_installer_to_dir(
 
     if first_two_len < 2 || first_two != [0x4D, 0x5A] {
         let _ = std::fs::remove_file(&part_path);
-        return Err("下载到的文件不是有效的 Windows 安装程序（可能被网络拦截），请使用浏览器打开官网下载".into());
+        return Err(
+            "下载到的文件不是有效的 Windows 安装程序（可能被网络拦截），请使用浏览器打开官网下载"
+                .into(),
+        );
     }
     if let Some(expected) = total_bytes
         && downloaded != expected
@@ -248,12 +251,16 @@ fn download_installer_to_dir(
     if final_path.exists() {
         let _ = std::fs::remove_file(&final_path);
     }
-    std::fs::rename(&part_path, &final_path)
-        .map_err(|err| format!("保存安装程序失败：{err}"))?;
+    std::fs::rename(&part_path, &final_path).map_err(|err| format!("保存安装程序失败：{err}"))?;
 
     let elapsed = started.elapsed().as_secs_f64().max(0.05);
     let speed = (downloaded as f64 / elapsed) as u64;
-    on_progress(downloaded, total_bytes.or(Some(downloaded)), speed, &file_name);
+    on_progress(
+        downloaded,
+        total_bytes.or(Some(downloaded)),
+        speed,
+        &file_name,
+    );
     Ok(final_path)
 }
 
@@ -277,9 +284,13 @@ pub fn start_desktop_install(data_dir: &Path) -> AppResult<ComfyInstallProgress>
         // 若刚下完且安装包仍有效，再次点击直接再次拉起安装向导
         if !guard.progress.installer_path.is_empty() {
             let existing = PathBuf::from(&guard.progress.installer_path);
-            if existing.is_file() && is_valid_pe_file(&existing) && guard.progress.state == "launched" {
+            if existing.is_file()
+                && is_valid_pe_file(&existing)
+                && guard.progress.state == "launched"
+            {
                 launch_installer_executable(&existing).map_err(AppError::Invalid)?;
-                guard.progress.message = "已重新启动 ComfyUI 官方安装向导，请按提示完成安装后启动 ComfyUI".into();
+                guard.progress.message =
+                    "已重新启动 ComfyUI 官方安装向导，请按提示完成安装后启动 ComfyUI".into();
                 return Ok(guard.progress.clone());
             }
         }
@@ -333,7 +344,10 @@ pub fn start_desktop_install(data_dir: &Path) -> AppResult<ComfyInstallProgress>
                     Err(err) => {
                         if let Ok(mut guard) = installer_state().lock() {
                             guard.progress.state = "failed".into();
-                            guard.progress.message = format!("安装程序已下载至 {}，但自动启动失败：{err}", installer_path.display());
+                            guard.progress.message = format!(
+                                "安装程序已下载至 {}，但自动启动失败：{err}",
+                                installer_path.display()
+                            );
                         }
                     }
                 }
@@ -400,10 +414,7 @@ fn log_paths() -> (PathBuf, PathBuf, PathBuf) {
 
 pub fn port_of(url: &str) -> u16 {
     let without_scheme = url.trim().trim_end_matches('/');
-    let host_part = without_scheme
-        .split("://")
-        .nth(1)
-        .unwrap_or(without_scheme);
+    let host_part = without_scheme.split("://").nth(1).unwrap_or(without_scheme);
     let host_port = host_part.split('/').next().unwrap_or("");
     host_port
         .rsplit_once(':')
@@ -458,7 +469,7 @@ if ($listening) {{
 Start-Sleep -Seconds 20
 
 Start-Process -FilePath $Python `
-    -ArgumentList '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--listen', '127.0.0.1', '--port', "$Port" `
+    -ArgumentList '-X', 'utf8', '-s', 'ComfyUI\main.py', '--windows-standalone-build', '--disable-auto-launch', '--listen', '127.0.0.1', '--port', "$Port" `
     -WorkingDirectory $Root `
     -WindowStyle Hidden `
     -RedirectStandardOutput $OutLog `
@@ -477,8 +488,7 @@ exit 0
 }
 
 fn write_autostart_vbs(script: &Path, install_dir: &str) -> AppResult<PathBuf> {
-    let target = autostart_path()
-        .ok_or_else(|| AppError::State("无法定位启动文件夹".into()))?;
+    let target = autostart_path().ok_or_else(|| AppError::State("无法定位启动文件夹".into()))?;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -515,8 +525,7 @@ pub fn info(data_dir: &Path, install_dir: &str, port: u16) -> ComfySetup {
 }
 
 pub fn set_autostart(data_dir: &Path, enabled: bool, install_dir: &str) -> AppResult<ComfySetup> {
-    let vbs = autostart_path()
-        .ok_or_else(|| AppError::State("无法定位启动文件夹".into()))?;
+    let vbs = autostart_path().ok_or_else(|| AppError::State("无法定位启动文件夹".into()))?;
     if enabled {
         let trimmed = install_dir.trim();
         if trimmed.is_empty() {
@@ -533,6 +542,28 @@ pub fn set_autostart(data_dir: &Path, enabled: bool, install_dir: &str) -> AppRe
     Ok(info(data_dir, install_dir, 8188))
 }
 
+fn background_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn spawn_background(cmd: &mut Command, root: &Path) -> AppResult<()> {
+    let (out, err, _) = log_paths();
+    cmd.current_dir(root)
+        .stdout(std::fs::File::create(out)?)
+        .stderr(std::fs::File::create(err)?)
+        .spawn()
+        .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
+    Ok(())
+}
+
 pub fn start(install_dir: &str) -> AppResult<String> {
     let root = PathBuf::from(install_dir.trim());
     if !root.is_dir() {
@@ -540,32 +571,27 @@ pub fn start(install_dir: &str) -> AppResult<String> {
     }
     match launcher(&root) {
         Some(Launcher::Portable(python)) => {
-            let (out_log, err_log, _) = log_paths();
-            let out = std::fs::File::create(&out_log)?;
-            let err = std::fs::File::create(&err_log)?;
-            Command::new(&python)
-                .args([
-                    "-s",
-                    "ComfyUI\\main.py",
-                    "--windows-standalone-build",
-                    "--listen",
-                    "127.0.0.1",
-                    "--port",
-                    "8188",
-                ])
-                .current_dir(&root)
-                .stdout(out)
-                .stderr(err)
-                .spawn()
-                .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
+            let mut cmd = background_command(&python);
+            // Redirected plugin logs may contain characters outside the Windows code page.
+            cmd.args([
+                "-X",
+                "utf8",
+                "-s",
+                "ComfyUI\\main.py",
+                "--windows-standalone-build",
+                "--disable-auto-launch",
+                "--listen",
+                "127.0.0.1",
+                "--port",
+                "8188",
+            ]);
+            spawn_background(&mut cmd, &root)?;
             Ok("已启动 ComfyUI，首次加载约需 30–60 秒".into())
         }
         Some(Launcher::Script(name)) => {
-            Command::new("cmd")
-                .args(["/C", "start", "", name])
-                .current_dir(&root)
-                .spawn()
-                .map_err(|e| AppError::Invalid(format!("启动失败：{e}")))?;
+            let mut cmd = background_command(Path::new("cmd.exe"));
+            cmd.args(["/D", "/C", name]);
+            spawn_background(&mut cmd, &root)?;
             Ok(format!("已通过 {name} 启动 ComfyUI"))
         }
         Some(Launcher::Desktop(exe)) => {
@@ -671,9 +697,9 @@ fn launcher(dir: &Path) -> Option<Launcher> {
     }
     // 通用 run.bat 可能属于宿主程序，不能仅凭下级 ComfyUI 目录认定它是启动器。
     if dir.join("run.bat").is_file()
-        && [dir.to_path_buf(), dir.join("core")].iter().any(|base| {
-            base.join("main.py").is_file() && base.join("comfy").is_dir()
-        })
+        && [dir.to_path_buf(), dir.join("core")]
+            .iter()
+            .any(|base| base.join("main.py").is_file() && base.join("comfy").is_dir())
     {
         return Some(Launcher::Script("run.bat"));
     }
@@ -682,7 +708,9 @@ fn launcher(dir: &Path) -> Option<Launcher> {
 
 pub fn probe_install(dir: &Path) -> Option<String> {
     Some(match launcher(dir)? {
-        Launcher::Desktop(_) => "官方桌面版：找到 ComfyUI.exe，可直接一键启动（默认端口 8000）".into(),
+        Launcher::Desktop(_) => {
+            "官方桌面版：找到 ComfyUI.exe，可直接一键启动（默认端口 8000）".into()
+        }
         Launcher::Portable(_) => "便携版：自带 Python，可直接一键启动".into(),
         Launcher::Script(name) => format!("找到启动脚本：{}", dir.join(name).display()),
     })
@@ -760,6 +788,18 @@ fn dedup_candidate_dirs(dirs: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn background_process_has_no_console() {
+        let output = background_command(Path::new("powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                r#"Add-Type -Name ConsoleCheck -Namespace Test -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'; [Test.ConsoleCheck]::GetConsoleWindow().ToInt64()"#])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "0");
+    }
+
     #[test]
     fn scan_excludes_host_script_and_source_only_child() {
         let root = std::env::temp_dir().join(format!("xm-comfy-scan-{}", uuid::Uuid::new_v4()));
@@ -775,7 +815,10 @@ mod tests {
         assert!(matches!(launcher(&root), Some(Launcher::Portable(_))));
         assert!(probe_install(&source).is_none());
         std::fs::write(source.join("run.bat"), "").unwrap();
-        assert!(matches!(launcher(&source), Some(Launcher::Script("run.bat"))));
+        assert!(matches!(
+            launcher(&source),
+            Some(Launcher::Script("run.bat"))
+        ));
         std::fs::write(source.join("ComfyUI.exe"), "").unwrap();
         assert!(matches!(launcher(&source), Some(Launcher::Desktop(_))));
         std::fs::remove_dir_all(root).unwrap();
@@ -806,11 +849,15 @@ mod tests {
     #[test]
     fn parses_content_disposition_installer_filename() {
         assert_eq!(
-            parse_filename_from_disposition(r#"attachment; filename="Comfy Desktop Setup 1.2.3 - x64.exe""#).as_deref(),
+            parse_filename_from_disposition(
+                r#"attachment; filename="Comfy Desktop Setup 1.2.3 - x64.exe""#
+            )
+            .as_deref(),
             Some("Comfy Desktop Setup 1.2.3 - x64.exe")
         );
         assert_eq!(
-            parse_filename_from_disposition("attachment; filename*=UTF-8''ComfyUI_Setup.exe").as_deref(),
+            parse_filename_from_disposition("attachment; filename*=UTF-8''ComfyUI_Setup.exe")
+                .as_deref(),
             Some("ComfyUI_Setup.exe")
         );
         assert!(parse_filename_from_disposition(r#"attachment; filename="index.html""#).is_none());

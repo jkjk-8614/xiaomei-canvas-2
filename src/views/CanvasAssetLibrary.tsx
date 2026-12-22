@@ -15,6 +15,7 @@ import {
   IconTrash,
 } from '../components/NavIcons'
 import { useWorkbench } from '../store'
+import { useAssetRefreshOnFocus } from './useAssetRefreshOnFocus'
 import type { Asset, CanvasWorkspace } from '../types'
 import {
   buildCanvasWorkspaceIndex,
@@ -32,7 +33,8 @@ type LibraryTab = 'local' | 'cloud'
 const CLOUD_CONTAINER_SEGMENTS = new Set(['images', 'image', 'videos', 'video', 'audio', 'assets', 'asset', 'files', 'uploads', 'upload', 'media', 'api'])
 
 export type CanvasLibraryActions = {
-  saveImages: (paths: string[]) => Promise<void>
+  moveImage: (assetId: string, scope: string) => Promise<void>
+  saveImages: (paths: string[], target?: Element | null) => Promise<void>
 }
 
 function cloudImageName(image: MediaStorageImage): string {
@@ -88,6 +90,7 @@ const AssetThumbnail = memo(function AssetThumbnail({
       type="button"
       className="canvas-asset-thumbnail"
       data-library-image={asset.path}
+      data-library-id={asset.id}
       data-library-preview={preview || undefined}
       data-library-name={asset.name}
       aria-label={`插入图片 ${asset.name}`}
@@ -147,6 +150,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   onClose,
   onInsert,
   dragOver,
+  dropScope,
 }: {
   panelRef: RefObject<HTMLElement | null>
   actionsRef: RefObject<CanvasLibraryActions | null>
@@ -154,7 +158,9 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   onClose: () => void
   onInsert: (path: string) => void
   dragOver: boolean
+  dropScope?: string
 }) {
+  useAssetRefreshOnFocus()
   const assets = useWorkbench((state) => state.assets)
   const tasks = useWorkbench((state) => state.tasks)
   const refreshAssets = useWorkbench((state) => state.refreshAssets)
@@ -207,30 +213,36 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   )
 
   const localProjects = useMemo(() => {
-    const bucketPathSet = new Map<string, number>()
-    for (const a of localAssets) {
-      const norm = normalizeFsPath(a.path)
-      bucketPathSet.set(norm, (bucketPathSet.get(norm) ?? 0) + 1)
-    }
-    const items = workspaceIndex.projects.map((proj) => {
-      let count = 0
-      for (const p of proj.paths) {
-        count += bucketPathSet.get(p) ?? 0
-      }
-      return { id: proj.id, title: proj.title, paths: proj.paths, count }
-    })
-    let unassignedCount = 0
-    for (const a of localAssets) {
-      if (!workspaceIndex.allReferencedPaths.has(normalizeFsPath(a.path))) {
-        unassignedCount += 1
+    const items = workspaceIndex.projects.map(({ id, title }) => ({ id, title, ids: new Set<string>() }))
+    const byProject = new Map(items.map(item => [item.id, item.ids]))
+    const automatic = new Map<string, string>()
+    const unassigned = new Set<string>()
+    for (const asset of localAssets) {
+      if (asset.collectionProjectId != null) {
+        // Manual filing takes precedence here without changing any actual canvas links.
+        const target = byProject.get(asset.collectionProjectId) ?? unassigned
+        target.add(asset.id)
+      } else {
+        automatic.set(normalizeFsPath(asset.path), asset.id)
+        unassigned.add(asset.id)
       }
     }
-    return { items, unassignedCount }
+    for (const project of workspaceIndex.projects) {
+      const ids = byProject.get(project.id)!
+      for (const path of project.paths) {
+        const id = automatic.get(path)
+        if (id !== undefined) {
+          ids.add(id)
+          unassigned.delete(id)
+        }
+      }
+    }
+    return { items, unassigned }
   }, [localAssets, workspaceIndex])
 
   const effectiveLocalScope: LocalCategoryScope = useMemo(() => {
     if (localScope === 'all') return 'all'
-    if (localScope === 'unassigned') return localProjects.unassignedCount > 0 ? 'unassigned' : 'all'
+    if (localScope === 'unassigned') return 'unassigned'
     const pid = localScope.slice('project:'.length)
     return localProjects.items.some((p) => p.id === pid) ? localScope : 'all'
   }, [localScope, localProjects])
@@ -238,18 +250,18 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   const scopedLocalAssets = useMemo(() => {
     let filtered = localAssets
     if (effectiveLocalScope === 'unassigned') {
-      filtered = localAssets.filter((a) => !workspaceIndex.allReferencedPaths.has(normalizeFsPath(a.path)))
+      filtered = localAssets.filter((a) => localProjects.unassigned.has(a.id))
     } else if (effectiveLocalScope.startsWith('project:')) {
       const pid = effectiveLocalScope.slice('project:'.length)
       const proj = localProjects.items.find((p) => p.id === pid)
-      filtered = proj ? localAssets.filter((a) => proj.paths.has(normalizeFsPath(a.path))) : []
+      filtered = proj ? localAssets.filter((a) => proj.ids.has(a.id)) : []
     }
     return [...filtered].sort(
       (left, right) =>
         (newest ? -1 : 1) * ((left.updatedAt ?? left.importedAt) - (right.updatedAt ?? right.importedAt))
         || left.name.localeCompare(right.name, 'zh-CN'),
     )
-  }, [localAssets, effectiveLocalScope, localProjects, workspaceIndex, newest])
+  }, [localAssets, effectiveLocalScope, localProjects, newest])
 
   const query = search.trim().toLowerCase()
 
@@ -321,8 +333,15 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
     }
   }, [tab, loadCloud])
 
-  async function saveImages(paths?: string[]) {
+  const activeScope = tab === 'local' ? effectiveLocalScope : 'all'
+  const activeProject = localProjects.items.find(p => activeScope === `project:${p.id}`)
+  const destination = activeProject?.title ?? (activeScope === 'unassigned' ? '未归属' : '本地素材')
+
+  async function saveImages(paths?: string[], target?: Element | null) {
     if (busy || saving.current) return
+    const scope = target?.closest<HTMLElement>('[data-collection-scope]')?.dataset.collectionScope ?? activeScope
+    const project = localProjects.items.find(p => scope === `project:${p.id}`)
+    const label = project?.title ?? (scope === 'unassigned' ? '未归属' : '本地素材')
     saving.current = true
     setBusy(true)
     setError('')
@@ -333,18 +352,23 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
       const failures: string[] = []
       for (const path of images) {
         try {
-          const saved = await api.saveCanvasAsset(path, '本地素材')
+          const saved = await api.saveCanvasAsset(path, '本地素材', project?.id)
           savedNames.push(saved.name)
         } catch (reason) {
           failures.push(String(reason))
         }
       }
       await refreshAssets()
+      if (savedNames.length) {
+        setTab('local')
+        setLocalScope(project ? `project:${project.id}` : scope === 'unassigned' ? 'unassigned' : 'all')
+        setSearch('')
+      }
       if (failures.length) {
         setError(`已保存 ${savedNames.length} 张，${failures.length} 张保存失败。 ${failures[0]}`)
       } else {
         pushToast({
-          title: '已保存到「本地素材」',
+          title: `已保存到「${label}」`,
           body: savedNames.length === 1 ? savedNames[0] : `共 ${savedNames.length} 张图片`,
           tone: 'success',
         })
@@ -357,7 +381,24 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
     }
   }
 
-  useImperativeHandle(actionsRef, () => ({ saveImages }))
+  async function moveImage(assetId: string, scope: string) {
+    const asset = localAssets.find(item => item.id === assetId)
+    const project = localProjects.items.find(item => scope === `project:${item.id}`)
+    if (!asset || (!project && scope !== 'unassigned')) return
+    const projectId = project?.id ?? ''
+    if (asset.collectionProjectId === projectId) return
+    try {
+      await api.moveCollectionAsset(assetId, projectId)
+      useWorkbench.setState(state => ({
+        assets: state.assets.map(item => item.id === assetId ? { ...item, collectionProjectId: projectId } : item),
+      }))
+      pushToast({ title: `已移到「${project?.title ?? '未归属'}」`, body: asset.name, tone: 'success' })
+    } catch (reason) {
+      pushToast({ title: '移动图片失败', body: String(reason), tone: 'error' })
+    }
+  }
+
+  useImperativeHandle(actionsRef, () => ({ saveImages, moveImage }))
 
   function beginRenameAsset(asset: Asset) {
     setEditAsset(asset)
@@ -504,6 +545,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
                   className={`canvas-favorites-cat-item${effectiveLocalScope === 'all' ? ' is-active' : ''}`}
                   aria-current={effectiveLocalScope === 'all' ? 'true' : undefined}
                   title="全部本地素材"
+                  data-collection-scope="all"
                   onClick={() => setLocalScope('all')}
                 >
                   <span className="canvas-favorites-cat-label">全部本地</span>
@@ -519,23 +561,27 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
                       className={`canvas-favorites-cat-item${isSelected ? ' is-active' : ''}`}
                       aria-current={isSelected ? 'true' : undefined}
                       title={proj.title}
+                      data-collection-scope={scopeKey}
+                      data-drop-target={dropScope === scopeKey}
                       onClick={() => setLocalScope(scopeKey)}
                     >
                       <span className="canvas-favorites-cat-label">{proj.title}</span>
-                      <span className="canvas-favorites-cat-count">{proj.count}</span>
+                      <span className="canvas-favorites-cat-count">{proj.ids.size}</span>
                     </button>
                   )
                 })}
-                {localProjects.unassignedCount > 0 && (
+                {(localProjects.unassigned.size > 0 || localProjects.items.length > 0) && (
                   <button
                     type="button"
                     className={`canvas-favorites-cat-item${effectiveLocalScope === 'unassigned' ? ' is-active' : ''}`}
                     aria-current={effectiveLocalScope === 'unassigned' ? 'true' : undefined}
                     title="未归属项目"
+                    data-collection-scope="unassigned"
+                    data-drop-target={dropScope === 'unassigned'}
                     onClick={() => setLocalScope('unassigned')}
                   >
                     <span className="canvas-favorites-cat-label">未归属</span>
-                    <span className="canvas-favorites-cat-count">{localProjects.unassignedCount}</span>
+                    <span className="canvas-favorites-cat-count">{localProjects.unassigned.size}</span>
                   </button>
                 )}
               </div>
@@ -807,12 +853,14 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
 
       <div className="canvas-assets-drop" data-drag-over={dragOver}>
         <IconImage size={14} />
-        <span title={dragOver ? '松开保存到「本地素材」' : undefined}>
+        <span>
           {busy && saving.current
-            ? '正在保存到「本地素材」…'
+            ? '正在保存图片…'
             : dragOver
-              ? '松开保存到「本地素材」'
-              : '点击插入画布，或将素材拖入画布；拖图到此面板可保存到本地素材。'}
+              ? '松开保存到当前分类，或拖到左侧分类名'
+              : tab === 'local' && showSidebar
+                ? `拖到左侧分类可移动图片，拖入画布可插入。当前保存到「${destination}」。`
+                : '点击图片或拖入画布即可插入。'}
         </span>
       </div>
 

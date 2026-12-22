@@ -1,0 +1,21 @@
+dialog.comfy-models {
+  width: min(660px, 90vw);
+  max-height: 82vh;
+  box-sizing: border-box;
+  padding: 20px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 16px;
+  color: var(--desktop-fg);
+  background: var(--desktop-panel);
+  overflow-wrap: anywhere;
+}
+.comfy-models[open] { display: flex; flex-direction: column; gap: 12px; }
+.comfy-models::backdrop { background: rgb(0 0 0 / 35%); }
+.comfy-models h2 { margin: 0 auto 0 0; font-size: 1.15rem; }
+.comfy-models p { margin: 0; }
+.comfy-model-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 40%); gap: 10px; }
+.comfy-model-filters > * { min-width: 0; }
+.comfy-model-results { overflow: auto; max-height: 52vh; user-select: text; }
+.comfy-model-results h3 { margin: 0; padding: 9px 10px; background: var(--desktop-neutral); font-size: .9rem; }
+.comfy-model-results ul { list-style: none; margin: 0; padding: 4px 10px 10px; }
+.comfy-model-results li { padding: 6px 0; font-size: .87rem; }

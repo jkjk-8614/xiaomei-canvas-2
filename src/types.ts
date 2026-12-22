@@ -163,6 +163,7 @@ export interface PromptTemplateInput {
 }
 
 export interface Asset {
+  collectionProjectId?: string | null
   id: string
   path: string
   name: string

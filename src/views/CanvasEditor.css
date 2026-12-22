@@ -5043,7 +5043,7 @@ html[data-theme='dark'] .canvas-chat-template-detail > header button.is-fav-btn 
 }
 .paint-result-toolbar > button[aria-disabled=true] { opacity: .55; cursor: progress; }
 .paint-result-toolbar.is-grid-slice-toolbar > button { min-height: 27px; gap: 5px; font-size: var(--c-font-small); }
-.paint-result-pages { display: flex; justify-content: center; gap: 4px; padding-block: 3px; }
+.paint-result-pages { display: flex; flex-wrap: wrap; max-width: 100%; justify-content: center; gap: 4px; padding-block: 3px; }
 .paint-result-pages button {
   min-width: 22px;
   padding: 2px 4px;
@@ -6230,7 +6230,7 @@ html[data-theme='dark'] .canvas-stage-full .composer-go-btn {
 .paint-ref-strip span:hover button, .paint-ref-strip button:focus-visible { opacity: 1; }
 .canvas-compare {
   position: relative; aspect-ratio: 4/3; overflow: hidden; background: var(--desktop-neutral);
-  border-radius: 12px; border: 1px solid var(--desktop-line); touch-action: none; cursor: ew-resize;
+  border-radius: 12px; border: 1px solid var(--desktop-line); touch-action: none; cursor: ew-resize; user-select: none;
 }
 .canvas-compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .canvas-compare-line { position: absolute; inset-block: 0; width: 2px; background: #fff; box-shadow: 0 0 2px #0008; }
@@ -7037,6 +7037,11 @@ html[data-theme='dark'] .canvas-log-error { color: #ffada6; }
   background: var(--fav-accent-soft);
   color: var(--fav-accent);
   font-weight: 600;
+}
+.canvas-favorites-cat-item[data-drop-target="true"] {
+  outline: 2px solid var(--fav-accent);
+  outline-offset: -2px;
+  background: var(--fav-accent-soft);
 }
 .canvas-favorites-cat-item:focus-visible {
   outline: 2px solid var(--fav-accent);

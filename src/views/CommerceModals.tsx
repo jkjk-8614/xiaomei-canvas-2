@@ -6,7 +6,6 @@ import type {
 } from '../api'
 import type { CanvasProject } from '../types'
 import {
-  IconCheck,
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
@@ -1085,8 +1084,4 @@ export function CommerceFeedbackModal({
       </div>
     </dialog>
   )
-}
-
-export function CommerceCheckIcon() {
-  return <IconCheck size={12} />
 }

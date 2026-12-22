@@ -1022,8 +1022,12 @@ export function VideoWorkbenchView() {
                               className="btn small danger"
                               disabled={retryingJobIds.includes(job.id)}
                               onClick={async () => {
-                                await api.deleteVideoWorkbenchJob(job.id).catch(() => {})
-                                await loadAll()
+                                try {
+                                  await api.deleteVideoWorkbenchJob(job.id)
+                                  setJobs(current => current.filter(item => item.id !== job.id))
+                                } catch (error) {
+                                  setError(error instanceof Error ? error.message : String(error))
+                                }
                               }}
                             >
                               删除

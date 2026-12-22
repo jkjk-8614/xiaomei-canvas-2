@@ -359,9 +359,13 @@ pub fn recover_interrupted(conn: &Connection) -> AppResult<()> {
 }
 
 pub fn delete_job(conn: &Connection, id: &str) -> AppResult<()> {
-    let affected = conn.execute("DELETE FROM video_workbench_jobs WHERE id = ?1", params![id])?;
+    let affected = conn.execute(
+        "DELETE FROM video_workbench_jobs WHERE id = ?1 AND status IN ('succeeded', 'failed', 'cancelled')",
+        params![id],
+    )?;
     if affected == 0 {
-        return Err(AppError::NotFound("视频任务不存在".into()));
+        get_job(conn, id)?;
+        return Err(AppError::State("请先取消排队或运行中的视频任务".into()));
     }
     Ok(())
 }
@@ -733,6 +737,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(job1.status, "queued");
+        assert!(delete_job(&conn, "j-1").is_err());
 
         let (done, _) = update_job_state(
             &conn,
@@ -762,12 +767,16 @@ mod tests {
         )
         .unwrap();
         update_job_state(&conn, &running, "running", Some("remote-42"), None, None, false).unwrap();
+        assert!(delete_job(&conn, "j-2").is_err());
 
         let cleared = clear_finished_jobs(&conn).unwrap();
         assert_eq!(cleared, 1);
         let remaining = list_jobs(&conn).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, "j-2");
+        cancel_job(&conn, "j-2").unwrap();
+        delete_job(&conn, "j-2").unwrap();
+        assert!(list_jobs(&conn).unwrap().is_empty());
 
         delete_group(&conn, "g-1").unwrap();
         assert!(list_groups(&conn).unwrap().is_empty());

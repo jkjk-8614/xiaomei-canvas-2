@@ -246,15 +246,8 @@ function computeCanvasImageOptions(providers: Provider[], saved: { providerId?: 
     const baseModels = imageModelsForProvider(provider)
     if (provider.transport === 'dreamina_canvas' && !baseModels.length) return []
     const savedModel = saved.providerId === provider.id ? saved.model?.trim() : undefined
-    const hasRealModel = baseModels.some(m => m !== PLACEHOLDER_MODEL)
-    const shouldAppendSaved = (
-      cleaned.length === 0
-      && Boolean(savedModel)
-      && !(hasRealModel && savedModel === PLACEHOLDER_MODEL)
-      && !isNonImageModelForProvider(provider, savedModel!)
-      && !baseModels.includes(savedModel!)
-    )
-    const models = shouldAppendSaved ? [...baseModels, savedModel!] : baseModels
+    const models = !cleaned.length && savedModel && !isNonImageModelForProvider(provider, savedModel)
+      ? [savedModel] : baseModels
     if ((cleaned.length || usesImageTool(provider)) && !models.length) return []
     return [{ ...provider, models }]
   })
@@ -264,9 +257,7 @@ function computeCanvasImageOptions(providers: Provider[], saved: { providerId?: 
     ?? available[0]
   const models = provider?.models ?? []
   const chosen = provider?.id === saved.providerId ? saved.model?.trim() ?? '' : ''
-  const model = models.includes(chosen)
-    ? chosen
-    : models[0] ?? (chosen && provider && !isNonImageModelForProvider(provider, chosen) ? chosen : '')
+  const model = models.includes(chosen) ? chosen : models[0] ?? ''
   // An unconfigured platform can be set up from the picker, but cannot run a task.
   const pending = providers.find(item => item.transport === 'dreamina_canvas' && !item.models.length)
   const pickerProviders = pending ? [...available, pending] : available

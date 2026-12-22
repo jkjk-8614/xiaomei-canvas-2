@@ -47,7 +47,7 @@ import {
 } from '../canvasPreviewLoader'
 import { IconChat, IconCheck, IconCube, IconDoc, IconKeyboard, IconImage, IconImageTool, IconLayers, IconLibrary, IconLink, IconLog, IconPalette, IconRefresh, IconTrash, IconUpload, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions, supportsNanoBanana3Output } from '../providerCapabilities'
-import { tasksStatePatch, useWorkbench, type CanvasPreviewPromoteTarget } from '../store'
+import { useWorkbench, type CanvasPreviewPromoteTarget } from '../store'
 import type { CanvasChatStreamEvent, CanvasProject, Provider, Skill, Task, TaskInput, TaskParams, TaskStatus } from '../types'
 import { CanvasWorkspace } from './CanvasWorkspace'
 import { recordCanvasUse } from './canvasRecents'
@@ -77,6 +77,7 @@ import {
   type EdgePolyline,
 } from './canvasNavHelpers'
 import { CanvasAssetLibrary, type CanvasLibraryActions } from './CanvasAssetLibrary'
+import { trackOpenCanvas } from './assetWorkspaceIndex'
 import { CanvasImageInfo } from './CanvasImageInfo'
 import { CanvasZoomImage } from './CanvasZoomImage'
 import { CanvasSketchBoard } from './CanvasSketchBoard'
@@ -138,6 +139,8 @@ import { canvasGroupColumns, canvasGroupGrid, canvasGroupImageSize, createCanvas
   createCanvasGroup, findDropTargetContainer, fitCanvasGroups, GROUP_IMAGE_SIZE, isCanvasImageNode, isUploadGalleryNode, mergeNodesIntoUploadGallery, normalizeGroupedImageEdges, prepareAltDragNodes, prepareMemberForImageGroup, readCanvasGraph, restoreMemberFromGroup, selectedCanvasGraph,
   bindCanvasCopy, serializeCanvasCopy, serializeCanvasGraph, ungroupCanvasEdges, ungroupCanvasMembers, type CanvasGraph, type ScreenInputEdge } from './canvasGraph'
 import { useCanvasUndo } from './useCanvasUndo'
+import { CanvasCodex } from './CanvasCodex'
+import { handleCanvasRequest } from './canvasMcpTools'
 import {
   chatNodeInputSignature,
   collectTopologicalUpstream,
@@ -190,7 +193,6 @@ const LAYER_OUTPUT_SIZE = { width: 980, height: 680 }
 const LAYER_EXTRACT_SIZE = { width: 280, height: 360 }
 const LAYER_OUTPUT_MINIMUM = [720, 480] as const
 const LAYER_OUTPUT_GAP = 140
-const SPLIT_RESULT_GAP = 32
 const PROMPT_LLM_MINIMUM = [260, 490] as const
 const CHAT_SYSTEM_PLACEHOLDER = '设定身份、规则和输出格式'
 
@@ -206,7 +208,7 @@ function isTextInput(target: EventTarget | null) {
 
 function canvasAcceptsGlobalInput(stage: HTMLElement | null) {
   const { tab, historyOpen } = useWorkbench.getState()
-  return tab === 'canvas' && !historyOpen && Boolean(stage && !stage.closest('[hidden]'))
+  return tab === 'canvas' && !historyOpen && !document.querySelector('.canvas-codex[open]') && Boolean(stage && !stage.closest('[hidden]'))
 }
 
 function replaceUploadData(node: Node, path: string, label = fileName(path)): Node['data'] {
@@ -325,56 +327,6 @@ async function paintRequest(data: PaintNodeData, providers: Provider[], prompts:
     if (width > 0 && height > 0) size = { width, height }
   }
   return buildPaintRequest(data, providers, prompts, images, size)
-}
-
-function splitPaintResultWidth(data: PaintNodeData, task: Task) {
-  if (typeof data.resultDisplayWidth === 'number' && data.resultDisplayWidth > 0) return data.resultDisplayWidth
-  if (data.renderResult) return RENDER_RESULT_WIDTH
-  const [width, height] = parsePaintSize(task.params?.size ?? data.size)
-  const ratio = width > 0 && height > 0 ? width / height : 1
-  return Math.max(128, Math.min(380, Math.round(354 * ratio)))
-}
-
-function splitPaintResultSize(data: PaintNodeData, task: Task) {
-  const width = splitPaintResultWidth(data, task)
-  const [ratioW, ratioH] = parsePaintSize(task.params?.size ?? data.size)
-  const heightRatio = ratioW > 0 && ratioH > 0 ? ratioH / ratioW : 1
-  return { width, height: Math.max(220, Math.round(width * heightRatio)) }
-}
-
-function splitPaintResultData(sourceId: string, data: PaintNodeData, task: Task, index: number, width: number): PaintNodeData {
-  return {
-    renderResult: true,
-    title: data.title ?? '绘画',
-    providerId: data.providerId,
-    model: data.model,
-    size: task.params?.size ?? data.size,
-    ratioLabel: data.ratioLabel,
-    paintResolution: data.paintResolution,
-    doubaoDispatchModel: task.params?.doubaoDispatchModel,
-    dreaminaCanvasResolution: task.params?.dreaminaCanvasResolution ?? data.dreaminaCanvasResolution,
-    paintRatio: data.paintRatio,
-    paintCustomWidth: data.paintCustomWidth,
-    paintCustomHeight: data.paintCustomHeight,
-    paintRatioW: data.paintRatioW,
-    paintRatioH: data.paintRatioH,
-    quality: task.params?.quality ?? data.quality,
-    ...((task.params?.outputFormat ?? data.outputFormat) ? { outputFormat: task.params?.outputFormat ?? data.outputFormat } : {}),
-    ...((task.params?.flowImage ?? data.flowImage) ? { flowImage: task.params?.flowImage ?? data.flowImage } : {}),
-    n: 1,
-    extraPrompt: data.extraPrompt,
-    localTypography: data.localTypography,
-    referencePaths: task.referencePaths ?? data.referencePaths,
-    lastTaskId: task.id,
-    resultTaskIndex: index,
-    resultSplitTaskId: task.id,
-    resultSplitFrom: sourceId,
-    resultDisplayWidth: width,
-  }
-}
-
-function isSplitPaintTask(data: PaintNodeData, task: Task) {
-  return task.kind !== 'video' && !data.canvasExpansion && !data.retouchRunId && !data.smartEdit
 }
 
 function paintReferenceImages(data: PaintNodeData, linkedImages = data.linkedImagePaths) {
@@ -1593,6 +1545,7 @@ export interface PaintNodeData extends Record<string, unknown> {
   lastTaskId?: string
   activeTaskIds?: string[]
   batchPending?: boolean
+  // Only older saved canvases have separate result cards. Keep their positions and links.
   resultSplitTaskId?: string
   resultSplitNodeIds?: string[]
   resultTaskIndex?: number
@@ -3385,7 +3338,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
   const activeTaskPaths = taskResultPaths
     ? typeof data.resultTaskIndex === 'number'
       ? (taskResultPaths[data.resultTaskIndex] ? [taskResultPaths[data.resultTaskIndex]] : [])
-      : data.resultSplitTaskId === resultTask?.id ? taskResultPaths.slice(0, 1) : taskResultPaths
+      : data.resultSplitTaskId === resultTask?.id || data.resultSplitNodeIds?.length ? taskResultPaths.slice(0, 1) : taskResultPaths
     : undefined
   const originals = comfyOutcome?.phase === 'finished' ? comfyOutcome.paths
     : activeTaskPaths ? activeTaskPaths :
@@ -3593,7 +3546,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
               <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
             </>
           )}
-          {busy && <PaintProgressPanel progress={paintProgress} />}
+          {busy && <PaintProgressPanel progress={paintProgress} count={linkedTask?.params.n} />}
         </div>
         {!busy && results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
           {results.map((path, index) => <button type="button" key={originals[index]}
@@ -3946,7 +3899,6 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)
   const providers = useWorkbench((state) => state.providers)
   const tasks = useWorkbench((state) => state.tasks)
-  const tasksById = useWorkbench((state) => state.tasksById)
   const refreshTasks = useWorkbench((state) => state.refreshTasks)
   const pushToast = useWorkbench((state) => state.pushToast)
   const promoteCanvasPreviews = useWorkbench((state) => state.promoteCanvasPreviews)
@@ -4142,6 +4094,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialGraph.edges)
   const graphRef = useRef<CanvasGraph>({ nodes, edges })
   useEffect(() => { graphRef.current = { nodes, edges } }, [nodes, edges])
+  useEffect(() => trackOpenCanvas(() => graphRef.current), [])
   const { record, undo, redo } = useCanvasUndo({ nodes, edges }, (graph) => {
     setNodes(graph.nodes.map(({ dragging: _dragging, ...node }) => ({
       ...node, data: { ...node.data, running: false },
@@ -4150,83 +4103,6 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   })
   const recordEdit = useCallback((key?: string) => record(graphRef.current, key), [record])
   const comfyRetries = useRef(new Map<string, (id: string) => void>())
-
-  useEffect(() => {
-    if (!visible) return
-    const current = graphRef.current.nodes
-    if (!current.length) return
-    const removeIds = new Set<string>()
-    const patches = new Map<string, Partial<PaintNodeData>>()
-    const created: Node[] = []
-    for (const node of current) {
-      if ((node.type !== 'paintNode' && node.type !== 'generatorNode') || typeof node.data.resultTaskIndex === 'number') continue
-      const data = node.data as PaintNodeData
-      const task = typeof data.lastTaskId === 'string' ? tasksById[data.lastTaskId] : undefined
-      if (!task || data.activeTaskIds?.length || !isSplitPaintTask(data, task)) continue
-      const children = current.filter(child => child.type === 'paintNode'
-        && (child.data as PaintNodeData).resultSplitFrom === node.id
-        && typeof (child.data as PaintNodeData).resultTaskIndex === 'number')
-      if (task.status === 'failed' || task.status === 'cancelled') {
-        const previousIds = Array.isArray(data.resultSplitNodeIds) ? data.resultSplitNodeIds : []
-        const doomed = children.filter(child => (child.data as PaintNodeData).lastTaskId === task.id || previousIds.includes(child.id))
-        for (const child of doomed) removeIds.add(child.id)
-        if (doomed.length || data.resultSplitNodeIds !== undefined || data.resultSplitTaskId !== undefined) {
-          patches.set(node.id, { resultSplitTaskId: undefined, resultSplitNodeIds: undefined })
-        }
-        continue
-      }
-      if (task.status !== 'succeeded') continue
-      const paths = task.resultPaths
-      if (paths.length <= 1) {
-        for (const child of children) removeIds.add(child.id)
-        if (children.length || data.resultSplitNodeIds !== undefined || data.resultSplitTaskId !== undefined) {
-          patches.set(node.id, { resultSplitTaskId: undefined, resultSplitNodeIds: undefined })
-        }
-        continue
-      }
-      if (data.resultSplitTaskId === task.id) continue
-      const keptByIndex = new Map<number, Node>()
-      for (const child of children) {
-        const childData = child.data as PaintNodeData
-        const index = Number(childData.resultTaskIndex)
-        if (childData.lastTaskId !== task.id || !Number.isInteger(index) || index < 1 || index >= paths.length || keptByIndex.has(index)) {
-          removeIds.add(child.id)
-        } else {
-          keptByIndex.set(index, child)
-        }
-      }
-      const size = splitPaintResultSize(data, task)
-      const occupied = [...current.filter(item => !removeIds.has(item.id)), ...created]
-      const origin = canvasNodePosition(node, current)
-      const sourceWidth = node.measured?.width ?? size.width
-      let cursorX = origin.x + sourceWidth + SPLIT_RESULT_GAP
-      let cursorY = origin.y
-      for (let index = 1; index < paths.length; index += 1) {
-        if (keptByIndex.has(index)) continue
-        const id = `split-${task.id}-${index}`
-        if (occupied.some(item => item.id === id)) continue
-        const position = findNonOverlappingPosition({ x: cursorX, y: cursorY }, size, occupied, { gap: 24 })
-        const child: Node = {
-          id, type: 'paintNode', position,
-          data: splitPaintResultData(node.id, data, task, index, size.width),
-        }
-        created.push(child)
-        occupied.push(child)
-        keptByIndex.set(index, child)
-        cursorX = position.x + size.width + SPLIT_RESULT_GAP
-        cursorY = position.y
-      }
-      const ids = [...keptByIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, child]) => child.id)
-      patches.set(node.id, { resultSplitTaskId: task.id, resultSplitNodeIds: ids })
-    }
-    if (!removeIds.size && !patches.size && !created.length) return
-    setNodes(nodes => {
-      const kept = nodes.filter(node => !removeIds.has(node.id) && !created.some(child => child.id === node.id))
-      const mapped = kept.map(node => patches.has(node.id) ? { ...node, data: { ...node.data, ...patches.get(node.id) } } : node)
-      return [...mapped, ...created]
-    })
-    if (removeIds.size) setEdges(edges => edges.filter(edge => !removeIds.has(edge.source) && !removeIds.has(edge.target)))
-  }, [tasksById, visible, setEdges, setNodes])
 
   useEffect(() => {
     if (!visible || !requestedComfyWorkflow || useWorkbench.getState().requestedComfyWorkflow !== requestedComfyWorkflow) return
@@ -4423,6 +4299,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     y: number
   } | null>(null)
   const imageDrag = useRef<{
+    assetId?: string
+    dropScope?: string
     path: string
     label: string
     previewUrl?: string
@@ -4440,6 +4318,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   } | null>(null)
   const dragPreviewRef = useRef<HTMLDivElement>(null)
   const [libraryDragGhost, setLibraryDragGhost] = useState<{
+    dropScope?: string
+    dropLabel?: string
     source: 'canvas' | 'library'
     previewUrl?: string
     label: string
@@ -4878,7 +4758,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       if (!stage || !target || !stage.contains(target)) return
       if (favoritesRef.current?.contains(target)) {
         const images = payload.paths.filter((path) => canvasFileKind(path) === 'image')
-        if (images.length) void favoritesActions.current?.saveImages(images)
+        if (images.length) void favoritesActions.current?.saveImages(images, target)
         else pushToast({ title: '无法导入图片', body: '请选择 PNG、JPEG、WebP 或 GIF 图片', tone: 'error' })
         return
       }
@@ -5509,6 +5389,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     paintSubmissionError: undefined,
     resultReplacements: undefined,
     resultSplitTaskId: undefined,
+    resultSplitNodeIds: undefined,
     resultTaskIndex: undefined,
     resultSplitFrom: undefined,
     taskIds: [...new Set([
@@ -5517,55 +5398,6 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       taskId,
     ])],
   }), false), [patchNodeData])
-
-  const prepareSplitResultNodes = useCallback((sourceId: string, task: Task) => {
-    const current = graphRef.current.nodes
-    const source = current.find(node => node.id === sourceId && (node.type === 'paintNode' || node.type === 'generatorNode'))
-    if (!source) return
-    const data = source.data as PaintNodeData
-    if (!isSplitPaintTask(data, task)) return
-    const removable = new Set(current.filter(node => node.id !== sourceId && node.type === 'paintNode'
-      && node.data.renderResult && (node.data as PaintNodeData).resultSplitFrom === sourceId).map(node => node.id))
-    const count = Math.max(1, Math.min(8, Math.round(Number(task.params?.n ?? data.n ?? 1)) || 1))
-    if (count <= 1) {
-      setNodes(nodes => nodes.filter(node => !removable.has(node.id)).map(node => node.id === sourceId ? {
-        ...node, data: { ...node.data, resultSplitTaskId: undefined, resultTaskIndex: undefined, resultSplitNodeIds: undefined },
-      } : node))
-      if (removable.size) setEdges(edges => edges.filter(edge => !removable.has(edge.source) && !removable.has(edge.target)))
-      return
-    }
-    const remaining = current.filter(node => !removable.has(node.id))
-    const size = splitPaintResultSize(data, task)
-    const origin = canvasNodePosition(source, remaining)
-    const sourceWidth = source.measured?.width ?? size.width
-    let cursorX = origin.x + sourceWidth + SPLIT_RESULT_GAP
-    let cursorY = origin.y
-    const created: Node[] = []
-    const occupied = [...remaining]
-    for (let index = 1; index < count; index += 1) {
-      const id = `split-${task.id}-${index}`
-      if (current.some(node => node.id === id)) continue
-      const position = findNonOverlappingPosition({ x: cursorX, y: cursorY }, size, occupied, { gap: 24 })
-      const node: Node = {
-        id, type: 'paintNode', position,
-        data: splitPaintResultData(sourceId, data, task, index, size.width),
-      }
-      created.push(node)
-      occupied.push(node)
-      cursorX = position.x + size.width + SPLIT_RESULT_GAP
-      cursorY = position.y
-    }
-    const ids = created.map(node => node.id)
-    setNodes(nodes => {
-      const keep = nodes.filter(node => !removable.has(node.id) && !created.some(item => item.id === node.id))
-      const patched = keep.map(node => node.id === sourceId ? {
-        ...node,
-        data: { ...node.data, resultSplitTaskId: undefined, resultTaskIndex: undefined, resultSplitNodeIds: ids },
-      } : node)
-      return [...patched, ...created]
-    })
-    if (removable.size) setEdges(edges => edges.filter(edge => !removable.has(edge.source) && !removable.has(edge.target)))
-  }, [setEdges, setNodes])
 
   const executePromptLlmOnly = useCallback(
     async (promptId: string, upstream: Map<string, string[]> | (() => Promise<Map<string, string[]>>)): Promise<boolean> => {
@@ -5810,14 +5642,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             return false
           }
           await new Promise<void>((resolve) => { window.setTimeout(resolve, 700) })
-          const latestList = await api.listTasks().catch(() => null)
-          if (latestList) {
-            useWorkbench.setState(tasksStatePatch(latestList))
-            taskByIdRef.current = new Map(latestList.map((item) => [item.id, item]))
-            task = taskByIdRef.current.get(taskId)
-          } else {
-            task = useWorkbench.getState().tasksById[taskId]
-          }
+          await refreshTasks()
+          task = useWorkbench.getState().tasksById[taskId]
+          if (task) taskByIdRef.current.set(taskId, task)
         }
         if (task?.status === 'succeeded' && task.resultPaths.length > 0) {
           freshPathsByNode.set(paintId, task.resultPaths)
@@ -6012,10 +5839,15 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           && samePaintRequest(input, previous)
         const created = retry ? await api.retryTask(previous.id) : await api.createTask(input)
         recordPaintTask(paintId, created.id)
-        prepareSplitResultNodes(paintId, created)
+        useWorkbench.getState().trackSubmittedTask(created)
+        // Release the area under the composer. The user can reselect this card while it runs.
+        if (!gData.renderResult) {
+          setNodes(current => current.map(node => node.id === paintId && node.selected
+            ? { ...node, selected: false } : node))
+        }
         if (gData.retouchSubmissionError) patchNodeData(paintId, { retouchSubmissionError: undefined }, false)
         if (gData.expansionSubmissionError) patchNodeData(paintId, { expansionSubmissionError: undefined }, false)
-        await refreshTasks()
+        void refreshTasks()
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err)
         if (initialData.canvasExpansion) patchNodeData(paintId, { expansionSubmissionError: error }, false)
@@ -6027,7 +5859,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         patchNodeData(paintId, { running: false }, false)
       }
     },
-    [imageProviders, ensureUpstreamExecuted, collectUpstreamFrom, patchNodeData, recordPaintTask, refreshTasks, prepareSplitResultNodes],
+    [imageProviders, ensureUpstreamExecuted, collectUpstreamFrom, patchNodeData, recordPaintTask, refreshTasks, setNodes],
   )
 
   const runCanvasBatchLoop = useCallback(async (batchId: string, run: Parameters<RunBatchLoop>[0]) => {
@@ -6747,18 +6579,11 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const eraseImageRegion = useCallback(async (id: string, source: string, strokes: CanvasMaskStroke[]) => {
     const original = graphRef.current.nodes.find(node => node.id === id)
     const paint = original?.type === 'paintNode' ? original.data as PaintNodeData : undefined
-    const available = imageProviders.filter(provider => provider.transport === 'http' && provider.hasKey)
-      .flatMap(provider => provider.models.map(model => ({ providerId: provider.id, model, kind: provider.modelKinds?.[model] })))
-      .filter(option => option.kind !== 'chat' && option.kind !== 'video')
-    const selected = available.find(option => option.providerId === paint?.providerId && option.model === paint?.model)
-      ?? available.find(option => option.providerId === paint?.providerId && option.kind === 'image')
-      ?? available.find(option => option.kind === 'image')
-      ?? available[0]
-    if (!selected) throw new Error('请先在 API 设置添加支持图片编辑的生图模型并填写密钥')
-    const { providerId, model } = selected
+    const { selection: { providerId, model } } = canvasImageOptions(canvasImageEditProviders(providers), paint)
+    if (!providerId || !model) throw new Error('请先在 API 设置添加支持图片编辑的生图模型并填写密钥')
     const result = await api.eraseCanvasRegion({ source, strokes, providerId, model })
     addEditedResult(id, result, '抹除结果.png')
-  }, [addEditedResult, imageProviders])
+  }, [addEditedResult, providers])
   const expandImage = useCallback(async (id: string, source: string, input: CanvasExpansion) => {
     const current = graphRef.current.nodes
     const original = current.find(node => node.id === id)
@@ -8642,6 +8467,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }
 
   function startCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    if (event.target instanceof Element && event.target.closest('.xm-codex-panel')) return
     if (!event.isPrimary) return
     window.clearTimeout(contextHoverTimer.current)
     if (event.button !== 2) restoreContextImage()
@@ -8679,6 +8505,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         ? { x: hitNode.position.x, y: hitNode.position.y }
         : undefined
       imageDrag.current = {
+        assetId: asset?.dataset.libraryId,
         start,
         path: imagePath,
         label,
@@ -8943,7 +8770,12 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const overPanel = inRect(image.panelRect) || inRect(image.dropRect)
       const overLibrary = image.source === 'canvas' && overPanel
       const overFlow = image.source === 'library' && inRect(image.flowRect) && !overPanel
-      const stateChanged = newlyActivated || image.overLibrary !== overLibrary || image.overFlow !== overFlow
+      const category = image.assetId && overPanel
+        ? document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-collection-scope]:not([data-collection-scope="all"])')
+        : null
+      const dropScope = category?.dataset.collectionScope
+      const stateChanged = newlyActivated || image.overLibrary !== overLibrary || image.overFlow !== overFlow || image.dropScope !== dropScope
+      image.dropScope = dropScope
       if (image.overLibrary !== overLibrary) {
         image.overLibrary = overLibrary
         setDragOverLibrary(overLibrary)
@@ -8965,7 +8797,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             source: image.source,
             previewUrl: image.previewUrl,
             label: image.label,
-            ready: image.source === 'library' ? overFlow : overLibrary,
+            dropScope,
+            dropLabel: category?.querySelector('.canvas-favorites-cat-label')?.textContent ?? undefined,
+            ready: image.source === 'library' ? overFlow || !!dropScope : overLibrary,
             x: ghostX,
             y: ghostY,
           })
@@ -9096,7 +8930,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         const hitElement = document.elementFromPoint(event.clientX, event.clientY)
         const insideLibrary = inRect(image.dropRect) || inRect(image.panelRect) || Boolean(hitElement?.closest('.canvas-favorites'))
         if (insideLibrary) {
-          void favoritesActions.current?.saveImages([image.path])
+          void favoritesActions.current?.saveImages([image.path], hitElement)
           if (image.sourceNodeId && image.originPos) {
             const restoreId = image.sourceNodeId
             const restorePos = image.originPos
@@ -9117,9 +8951,13 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         const inRect = (rect: DOMRect | null) => Boolean(
           rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
         )
-        const overPanel = inRect(image.panelRect) || Boolean(document.elementFromPoint(event.clientX, event.clientY)?.closest('.canvas-favorites'))
-        const inFlow = inRect(image.flowRect) || Boolean(document.elementFromPoint(event.clientX, event.clientY)?.closest('.react-flow'))
-        if (inFlow && !overPanel) {
+        const hit = document.elementFromPoint(event.clientX, event.clientY)
+        const scope = hit?.closest<HTMLElement>('[data-collection-scope]')?.dataset.collectionScope
+        const overPanel = inRect(image.panelRect) || Boolean(hit?.closest('.canvas-favorites'))
+        const inFlow = inRect(image.flowRect) || Boolean(hit?.closest('.react-flow'))
+        if (image.assetId && scope && scope !== 'all') {
+          void favoritesActions.current?.moveImage(image.assetId, scope)
+        } else if (inFlow && !overPanel) {
           insertAsset(image.path, { x: event.clientX, y: event.clientY })
         }
       }
@@ -9509,6 +9347,30 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
 
         <div className="canvas-top-right-stack">
           <div className="row canvas-toolbar-actions" role="group" aria-label="画布工具">
+            {visible && !returning && <CanvasCodex id={canvas.id} title={canvas.title}
+              handle={(request, confirm) => {
+                const stage = stageRef.current
+                if (!stage || stage.closest('[hidden]') || useWorkbench.getState().tab !== 'canvas') throw Error('画布已切换')
+                return handleCanvasRequest(request, {
+                  id: canvas.id, title: canvas.title, providers, graph: graphRef.current, confirm,
+                  status: id => useWorkbench.getState().tasksById[id]?.status,
+                  place: () => {
+                    const rect = stage.getBoundingClientRect()
+                    const center = reactFlow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+                    return resolveAutoAvoid({ x: center.x - 160, y: center.y - 130 }, { width: 320, height: 260 }, graphRef.current.nodes)
+                  },
+                  commit: graph => {
+                    recordEdit()
+                    graphRef.current = graph
+                    setNodes(graph.nodes)
+                    setEdges(graph.edges)
+                  },
+                })
+              }}
+              run={node => {
+                if (node.type === 'chatNode') void runChatNode(node.id)
+                else void runPaintNode(node.id)
+              }} />}
             <button
               type="button"
               className={`top-pill-btn ${showPromptQuick ? 'primary-tint' : ''}`}
@@ -9610,7 +9472,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           />
         )}
         {showFavorites && <CanvasAssetLibrary panelRef={favoritesRef} actionsRef={favoritesActions} id={favoritesId}
-          onClose={closeFavorites} onInsert={insertAsset} dragOver={dragOverLibrary} />}
+          onClose={closeFavorites} onInsert={insertAsset} dragOver={dragOverLibrary} dropScope={libraryDragGhost?.dropScope} />}
       </div>
       {saveError && <div className="canvas-save-error workspace-error" role="alert">
         画布保存失败。{saveError}
@@ -9888,7 +9750,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           </div>
           <span className="canvas-gallery-extract-tip">
             {libraryDragGhost.source === 'library'
-              ? (libraryDragGhost.ready ? '松开添加到画布' : '拖入画布添加')
+              ? (libraryDragGhost.dropLabel ? `松开移到「${libraryDragGhost.dropLabel}」` : libraryDragGhost.ready ? '松开添加到画布' : '拖入画布添加')
               : (libraryDragGhost.ready ? '松开保存到收藏库' : '拖到右侧收藏库保存')}
           </span>
         </div>

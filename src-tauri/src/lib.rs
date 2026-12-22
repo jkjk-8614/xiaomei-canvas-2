@@ -4,6 +4,8 @@ mod web_provider;
 mod canvas_background;
 mod canvas_compression;
 mod canvas_documents;
+mod canvas_mcp;
+mod canvas_chats;
 mod canvas_fonts;
 mod canvas_layer_psd;
 mod canvas_layers;
@@ -19,6 +21,7 @@ mod project_import;
 mod chat_client;
 mod chat_sessions;
 mod chat_stream;
+mod comfy_editor;
 mod comfy_manager;
 mod comfy_workflows;
 mod commands;
@@ -123,6 +126,7 @@ fn main_webview_only(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .manage(canvas_mcp::Bridge::default())
     .manage(Arc::new(assets::PreviewRegistry::default()))
     .register_asynchronous_uri_scheme_protocol("xmpreview", serve_canvas_preview)
     .plugin(tauri::plugin::Builder::<tauri::Wry>::new("main-navigation")
@@ -170,6 +174,15 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(main_webview_only(tauri::generate_handler![
+      canvas_mcp::canvas_mcp_start,
+      canvas_chats::canvas_codex_history,
+      canvas_chats::canvas_codex_save,
+      canvas_mcp::canvas_mcp_stop,
+      canvas_mcp::canvas_mcp_reply,
+      canvas_mcp::canvas_mcp_install,
+      canvas_mcp::canvas_codex_send,
+      canvas_mcp::canvas_codex_models,
+      canvas_mcp::canvas_codex_interrupt,
       updates::check_app_update,
       project_import::scan_classic_projects,
       project_import::read_classic_canvas,
@@ -192,6 +205,7 @@ pub fn run() {
       commands::delete_provider_key,
       commands::clear_provider_key,
       commands::list_tasks,
+      commands::task_activity,
       commands::create_task,
       dreamina_approval::dreamina_pending_quote,
       dreamina_approval::answer_dreamina_quote,
@@ -268,12 +282,16 @@ pub fn run() {
       commands::list_assets,
       commands::list_asset_folders,
       commands::save_asset_folder,
+      commands::trash_asset_folder,
       commands::save_canvas_asset,
+      commands::move_collection_asset,
       commands::scan_asset_directory,
       commands::read_asset_preview,
       commands::import_asset,
       commands::update_asset,
       commands::trash_asset,
+      commands::list_unreferenced_assets,
+      commands::trash_unreferenced_assets,
       commands::restore_asset,
       commands::purge_asset,
       commands::pick_image_files,
@@ -315,6 +333,8 @@ pub fn run() {
       commands::open_external_url,
       commands::hide_to_tray,
       commands::probe_comfy,
+      commands::list_comfy_models,
+      comfy_editor::display_comfy_editor,
       commands::detect_comfy_installs,
       commands::launch_comfy,
       commands::comfy_setup_info,
@@ -329,6 +349,7 @@ pub fn run() {
       commands::list_comfy_workflows,
       commands::import_comfy_workflow,
       commands::update_comfy_workflow_form,
+      commands::rename_comfy_workflow,
       commands::delete_comfy_workflow,
       commands::queue_comfy_workflow,
       commands::comfy_workflow_status,

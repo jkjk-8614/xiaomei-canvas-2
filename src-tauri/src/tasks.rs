@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::now;
 use crate::error::{AppError, AppResult};
-use crate::image_client::{is_nano_banana_3, ImageOutputFormat};
+use crate::image_client::{is_nano_banana_3, ImageOutputFormat, ModelKind};
 use crate::providers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +175,19 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
     })
 }
 
+fn validate_http_image_model(provider: &providers::Provider, model: &str) -> AppResult<()> {
+    if provider.transport != providers::Transport::Http {
+        return Ok(());
+    }
+    let model = model.trim();
+    let kind = provider.model_kinds.get(model).copied()
+        .unwrap_or_else(|| providers::default_model_kind(provider.transport, model));
+    if matches!(kind, ModelKind::Chat | ModelKind::Video) {
+        return Err(AppError::Invalid("生图任务不能使用对话或视频模型，请重新选择图片模型".into()));
+    }
+    Ok(())
+}
+
 fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
     if input.prompt.trim().is_empty() {
         return Err(AppError::Invalid("提示词不能为空".into()));
@@ -215,7 +228,7 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
         return crate::local_cli::agent_image::validate(&provider, input).map_err(AppError::Invalid);
     }
     if provider.transport == providers::Transport::DreaminaCanvas
-        && (!provider.models.contains(&input.model) || provider.model_kinds.get(&input.model) != Some(&crate::image_client::ModelKind::Image))
+        && (!provider.models.contains(&input.model) || provider.model_kinds.get(&input.model) != Some(&ModelKind::Image))
     {
         return Err(AppError::Invalid("请先在即梦画布 CLI 拉取并启用图片模型".into()));
     }
@@ -236,7 +249,7 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
     if !provider.models.is_empty() && !provider.models.contains(&input.model) {
         return Err(AppError::Invalid("模型不在该平台的模型列表中".into()));
     }
-    Ok(())
+    validate_http_image_model(&provider, &input.model)
 }
 
 pub fn create(conn: &Connection, id: &str, input: TaskInput) -> AppResult<Task> {
@@ -279,6 +292,31 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Task> {
     conn.query_row("SELECT * FROM tasks WHERE id = ?1", params![id], row_to_task)
         .optional()?
         .ok_or_else(|| AppError::NotFound(format!("任务 {id}")))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskActivity {
+    id: String,
+    status: String,
+    attempts: i64,
+    updated_at: i64,
+}
+
+// Poll the status index without deserializing historical prompts, masks and result paths.
+pub fn activity(conn: &Connection) -> AppResult<Vec<TaskActivity>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, status, attempts, updated_at FROM tasks WHERE status IN ('queued', 'running')",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TaskActivity {
+            id: row.get(0)?,
+            status: row.get(1)?,
+            attempts: row.get(2)?,
+            updated_at: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub fn list(conn: &Connection, status: Option<TaskStatus>) -> AppResult<Vec<Task>> {
@@ -355,6 +393,10 @@ pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
     let task = get(&tx, id)?;
     if task.provider_id == "dreamina" {
         return Err(AppError::Invalid("旧版即梦 CLI 已移除，请选择即梦画布 CLI 的图片模型后新建任务".into()));
+    }
+    // A remote receipt resumes the existing request without submitting a new one.
+    if task.kind != TaskKind::Video && task.remote_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+        validate_http_image_model(&providers::get(&tx, &task.provider_id)?, &task.model)?;
     }
     // Older clients reserved a submit ID before the CLI rejected the credit limit.
     // Only reset a definite preflight refusal, never an ambiguous timeout.
@@ -537,6 +579,25 @@ mod tests {
     }
 
     #[test]
+    fn activity_tracks_queue_changes_and_excludes_finished_history() {
+        let conn = setup();
+        create(&conn, "a", text_input("first")).unwrap();
+        create(&conn, "b", text_input("second")).unwrap();
+        let running = transition(&conn, "a", TaskStatus::Running, None).unwrap();
+        let active = activity(&conn).unwrap();
+        assert_eq!(active.len(), 2);
+        let first = active.iter().find(|task| task.id == "a").unwrap();
+        assert_eq!(first.status, "running");
+        assert_eq!(first.attempts, running.attempts);
+        assert_eq!(first.updated_at, running.updated_at);
+        assert!(active.iter().any(|task| task.id == "b" && task.status == "queued"));
+        finish(&conn, "a", Ok(vec!["1.png".into(), "2.png".into()])).unwrap();
+        cancel(&conn, "b").unwrap();
+        assert!(activity(&conn).unwrap().is_empty());
+        assert_eq!(list(&conn, None).unwrap().len(), 2);
+    }
+
+    #[test]
     fn retry_requotes_only_old_dreamina_approval_refusals() {
         let conn = setup();
         providers::enable_cli(&conn, providers::Transport::DreaminaCanvas, "即梦画布", &["seedream_5.5"]).unwrap();
@@ -669,6 +730,26 @@ mod tests {
         let task = create(&conn, "web", input("Seedream 5.5")).unwrap();
         assert_eq!(task.status, TaskStatus::Queued);
         assert_eq!(providers::get(&conn, "doubao").unwrap().transport, providers::Transport::Doubao);
+    }
+
+    #[test]
+    fn image_queue_respects_mixed_http_model_kinds() {
+        let conn = setup();
+        conn.execute(
+            r#"UPDATE providers SET models = '["a","b","c"]', model_kinds = '{"a":"video","b":"chat","c":"image"}' WHERE id = 'p1'"#,
+            [],
+        ).unwrap();
+        for model in ["a", "b"] {
+            assert!(create(&conn, "t", TaskInput { model: model.into(), ..text_input("test") }).is_err());
+        }
+        create(&conn, "t", TaskInput { model: "c".into(), ..text_input("test") }).unwrap();
+        cancel(&conn, "t").unwrap();
+        conn.execute(r#"UPDATE providers SET model_kinds = '{"c":"chat"}' WHERE id = 'p1'"#, []).unwrap();
+        assert!(retry(&conn, "t").is_err());
+        assert_eq!(get(&conn, "t").unwrap().status, TaskStatus::Cancelled);
+        conn.execute("UPDATE providers SET models = '[]' WHERE id = 'p1'", []).unwrap();
+        assert!(create(&conn, "manual", TaskInput { model: "veo-3".into(), ..text_input("test") }).is_err());
+        create(&conn, "manual", TaskInput { model: "custom-xyz".into(), ..text_input("test") }).unwrap();
     }
 
     #[test]

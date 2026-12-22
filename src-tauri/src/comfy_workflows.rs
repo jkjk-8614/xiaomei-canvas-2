@@ -156,6 +156,17 @@ pub fn save(conn: &Connection, title: &str, source: &str) -> AppResult<Workflow>
     })
 }
 
+pub fn rename(conn: &Connection, id: &str, title: &str) -> AppResult<()> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 160 {
+        return Err(AppError::Invalid("工作流名称须为 1 至 160 字".into()));
+    }
+    if conn.execute("UPDATE comfy_workflows SET title = ?2 WHERE id = ?1", params![id, title])? == 0 {
+        return Err(AppError::NotFound("工作流已移除".into()));
+    }
+    Ok(())
+}
+
 pub fn update_form(
     conn: &Connection,
     id: &str,
@@ -256,6 +267,59 @@ fn checked(response: Response) -> AppResult<Response> {
         "ComfyUI 返回 HTTP {status}。{}",
         detail.chars().take(500).collect::<String>()
     )))
+}
+
+#[derive(Serialize, Default)]
+pub struct ModelCatalog {
+    groups: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    skipped: Vec<String>,
+}
+
+impl ModelCatalog {
+    fn add(&mut self, category: &str, files: Vec<String>) {
+        let key = category.to_ascii_lowercase();
+        for file in files {
+            let path = file.replace('\\', "/");
+            if path.split('/').any(|part| part.starts_with('.')) {
+                continue;
+            }
+            let ext = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
+            if !matches!(ext.as_deref(), Some("safetensors" | "ckpt" | "pt" | "pth" | "bin" | "onnx" | "gguf" | "sft" | "pkl" | "pt2" | "engine" | "tflite" | "h5" | "safetensor" | "torchscript" | "patch" | "model")) && !(key == "diffusers" && ext.is_none()) {
+                continue;
+            }
+            self.groups.entry(key.clone()).or_default().insert(path);
+        }
+    }
+}
+
+pub fn model_catalog(base: &str) -> AppResult<ModelCatalog> {
+    let http = client()?;
+    let root = endpoint(base, "models")?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let read = |url: Url| -> AppResult<Vec<String>> {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(AppError::State("读取模型列表超时".into()));
+        }
+        let response = checked(http.get(url).timeout(remaining.min(Duration::from_secs(5)))
+            .send().map_err(network_error)?)?;
+        response.json().map_err(network_error)
+    };
+    let categories = read(root.clone())?;
+    let mut catalog = ModelCatalog::default();
+    for category in categories {
+        if matches!(category.as_str(), "custom_nodes" | "datasets" | "configs" | "kjnodes_fonts")
+            || category.is_empty() || category.starts_with('.') || category.contains(['/', '\\']) {
+            continue;
+        }
+        let mut url = root.clone();
+        url.path_segments_mut().map_err(|_| AppError::Invalid("模型地址无效".into()))?.push(&category);
+        match read(url) {
+            Ok(files) => catalog.add(&category, files),
+            Err(_) => catalog.skipped.push(category),
+        }
+    }
+    Ok(catalog)
 }
 
 #[derive(Deserialize)]
@@ -448,6 +512,43 @@ mod tests {
         assert!(save(&conn, "图形", r#"{"nodes":[],"links":[]}"#).is_err());
         delete(&conn, &item.id).unwrap();
         assert!(list(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires a running local ComfyUI service"]
+    fn live_comfy_models() {
+        let catalog = model_catalog("http://127.0.0.1:8188").unwrap();
+        assert!(catalog.skipped.is_empty(), "{:?}", catalog.skipped);
+        for (category, files) in &catalog.groups {
+            println!("{category}: {}", files.len());
+        }
+        assert!(!catalog.groups.is_empty());
+    }
+
+    #[test]
+    fn model_catalog_merges_aliases_and_ignores_download_files() {
+        let mut catalog = ModelCatalog::default();
+        catalog.add("SEEDVR2", vec![r"sub\model.safetensors".into(), ".cache/old.pt".into(),
+            "x.safetensors.part".into(), "config.json".into()]);
+        catalog.add("seedvr2", vec!["sub/model.safetensors".into(), "second.gguf".into()]);
+        assert_eq!(catalog.groups.len(), 1);
+        assert_eq!(catalog.groups["seedvr2"].len(), 2);
+        assert!(catalog.groups["seedvr2"].contains("sub/model.safetensors"));
+    }
+
+    #[test]
+    fn rename_changes_only_the_workflow_title() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let row = save(&conn, "原名称", r#"{"1":{"class_type":"LoadImage","inputs":{"image":"a.png"}}}"#).unwrap();
+        rename(&conn, &row.id, "  商品精修  ").unwrap();
+        assert!(rename(&conn, &row.id, "  ").is_err());
+        assert!(rename(&conn, &row.id, &"图".repeat(161)).is_err());
+        assert!(rename(&conn, "missing", "测试").is_err());
+        let stored = list(&conn).unwrap().pop().unwrap();
+        assert_eq!(stored.title, "商品精修");
+        assert_eq!(stored.id, row.id);
+        assert_eq!(stored.graph, row.graph);
+        assert_eq!(stored.form_fields, row.form_fields);
     }
 
     #[test]

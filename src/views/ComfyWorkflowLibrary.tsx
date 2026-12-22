@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import { IconEdit } from '../components/NavIcons'
 import { useWorkbench } from '../store'
 import { describeComfyFields, type ComfyFormField, type ComfyGraph, type ComfyImage, type ComfyWorkflow } from './comfyTypes'
 import './ComfyWorkflowLibrary.css'
@@ -35,6 +36,31 @@ export function ComfyWorkflowLibrary({ url, connected, hidden, importSignal, onA
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const picker = useRef<HTMLInputElement>(null)
+  const formName = useRef<HTMLInputElement>(null)
+  const [rename, setRename] = useState<{ id: string; value: string; error?: string }>()
+  const [renaming, setRenaming] = useState(false)
+
+  async function saveName(item: ComfyWorkflow) {
+    if (!rename || renaming) return
+    const title = rename.value.trim()
+    if (!title) return
+    if (title === item.title) {
+      setRename(undefined)
+      return
+    }
+    setRenaming(true)
+    try {
+      await api.renameComfyWorkflow(item.id, title)
+      setItems(list => list.map(entry => entry.id === item.id ? { ...entry, title } : entry))
+      setActive(current => current?.id === item.id ? { ...current, title } : current)
+      setFilter(query => title.toLowerCase().includes(query.trim().toLowerCase()) ? query : '')
+      setRename(undefined)
+    } catch (err) {
+      setRename({ ...rename, error: String(err) })
+    } finally {
+      setRenaming(false)
+    }
+  }
 
   useEffect(() => {
     if (importSignal && importSignal > 0) {
@@ -112,16 +138,45 @@ export function ComfyWorkflowLibrary({ url, connected, hidden, importSignal, onA
       {!loading && !shown.length && <p className="muted">{filter ? '没有匹配的工作流。' : '暂无工作流。'}</p>}
       <div className="comfy-library-list">
         {shown.map((item) => <article key={item.id} className={active?.id === item.id ? 'selected' : ''}>
-          <strong>{item.title}</strong>
+          {rename?.id === item.id ? <form className="comfy-rename" onSubmit={event => {
+            event.preventDefault()
+            void saveName(item)
+          }}>
+            <input autoFocus aria-label="工作流名称" maxLength={160} value={rename.value}
+              disabled={renaming} onFocus={event => event.currentTarget.select()}
+              onChange={event => setRename({ id: item.id, value: event.target.value })}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setRename(undefined)
+                }
+              }} />
+            {rename.error && <span role="alert" className="error-line">{rename.error}</span>}
+            <div className="row">
+              <button type="submit" className="btn small primary" disabled={renaming || !rename.value.trim()}>保存</button>
+              <button type="button" className="btn small" disabled={renaming} onClick={() => setRename(undefined)}>取消</button>
+            </div>
+          </form> : <button type="button" className="comfy-workflow-title" title="重命名"
+            aria-label={`重命名「${item.title}」`} disabled={renaming}
+            onClick={() => {
+              if (editingForm && active?.id === item.id) {
+                formName.current?.select()
+                return
+              }
+              setRename({ id: item.id, value: item.title })
+            }}>
+            <strong>{item.title}</strong><IconEdit size={14} />
+          </button>}
           <small>{Object.keys(item.graph).length} 个节点 · 本地工作流</small>
-          <div className="row">
+          {rename?.id !== item.id && <div className="row">
             <button type="button" className="btn small" aria-pressed={active?.id === item.id} onClick={() => {
               setActive(item)
               setEditingForm(false)
             }}>打开</button>
             <button type="button" className="btn small" onClick={() => sendWorkflowToCanvas(item)}>送到画布</button>
             <button type="button" className="btn small danger" onClick={() => void remove(item)}>移除</button>
-          </div>
+          </div>}
         </article>)}
       </div>
     </aside>
@@ -129,9 +184,15 @@ export function ComfyWorkflowLibrary({ url, connected, hidden, importSignal, onA
       {active ? <>
         <div hidden={editingForm}>
           <WorkflowRunner key={active.id} item={active} url={url} connected={connected} onAdvanced={onAdvanced}
-            onEditForm={() => setEditingForm(true)} onRemove={() => void remove(active)} />
+            onEditForm={() => {
+              if (rename?.id === active.id) {
+                if (renaming) return
+                setRename(undefined)
+              }
+              setEditingForm(true)
+            }} onRemove={() => void remove(active)} />
         </div>
-        {editingForm && <WorkflowFormEditor key={active.id} item={active}
+        {editingForm && <WorkflowFormEditor key={active.id} item={active} nameRef={formName}
           onSave={saved => {
             setItems(items => items.map(item => item.id === saved.id ? saved : item))
             setActive(saved)
@@ -144,7 +205,8 @@ export function ComfyWorkflowLibrary({ url, connected, hidden, importSignal, onA
   </div>
 }
 
-function WorkflowFormEditor({ item, onSave }: {
+function WorkflowFormEditor({ item, onSave, nameRef }: {
+  nameRef: React.RefObject<HTMLInputElement | null>
   item: ComfyWorkflow
   onSave: (saved: ComfyWorkflow) => void
 }) {
@@ -180,7 +242,7 @@ function WorkflowFormEditor({ item, onSave }: {
     if (!saving && title.trim()) void save()
   }}>
     <h2>应用名称与输入项</h2>
-    <input aria-label="应用名称" value={title} maxLength={160} required disabled={saving}
+    <input ref={nameRef} aria-label="应用名称" value={title} maxLength={160} required disabled={saving}
       onChange={event => setTitle(event.target.value)} />
     {fields.map((field, index) => <div key={JSON.stringify([field.nodeId, field.input])} className="comfy-form-field">
       <input aria-label={`输入项 ${index + 1} 名称`} title={`#${field.nodeId} · ${field.input}`}

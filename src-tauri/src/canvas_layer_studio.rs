@@ -863,6 +863,7 @@ pub async fn canvas_layer_studio(
                     &state.0.data_dir.join("canvas-favorites"),
                     &path,
                     "图片分层".into(),
+                    None,
                 );
                 let _ = fs::remove_file(&path);
                 result?;

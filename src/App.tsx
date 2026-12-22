@@ -114,6 +114,7 @@ export function App() {
     pushToast,
     refreshProviders,
     refreshTasks,
+    pollActiveTasks,
     refreshPrompts,
     refreshAssets,
     refreshSkills,
@@ -197,10 +198,10 @@ export function App() {
   useEffect(() => {
     if (!hasActiveTasks) return
     const timer = window.setInterval(() => {
-      void refreshTasks()
+      void pollActiveTasks()
     }, 1200)
     return () => window.clearInterval(timer)
-  }, [hasActiveTasks, refreshTasks])
+  }, [hasActiveTasks, pollActiveTasks])
 
   const runningCount = tasks.filter(
     (t) => t.status === 'queued' || t.status === 'running',

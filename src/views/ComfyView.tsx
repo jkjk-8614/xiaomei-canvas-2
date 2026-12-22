@@ -1,3 +1,6 @@
+import { ComfyEditor } from './ComfyEditor'
+import { ComfyModelsDialog } from './ComfyModelsDialog'
+import { startComfyService, useComfyStartup } from './comfyStartup'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useWorkbench } from '../store'
@@ -21,9 +24,11 @@ export function ComfyView() {
   const [detail, setDetail] = useState('')
   const [installs, setInstalls] = useState<ComfyInstall[]>([])
   const [scanning, setScanning] = useState(false)
-  const [launching, setLaunching] = useState<string | null>(null)
+  const { pending, seconds } = useComfyStartup()
   const [reloadKey, setReloadKey] = useState(0)
-  const [advanced, setAdvanced] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [modelsOpen, setModelsOpen] = useState(false)
+  const [advanced, setAdvanced] = useState(true)
   const [showConnection, setShowConnection] = useState(false)
   const [importSignal, setImportSignal] = useState(0)
   const [watchingInstall, setWatchingInstall] = useState(false)
@@ -106,14 +111,16 @@ export function ComfyView() {
       } catch {
         // 浏览器预览环境下忽略
       }
-      void check(target)
+      const active = useComfyStartup.getState().pending
+      if (active) finishStartup(await active)
+      else void check(target)
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // 官方安装程序拉起后，温和轮询 8188 / 8000 端口，安装并打开 ComfyUI 后自动连接
   useEffect(() => {
-    if (!watchingInstall || conn === 'ok') return
+    if (!watchingInstall || pending || conn === 'ok') return
     let attempts = 0
     const timer = window.setInterval(() => {
       attempts += 1
@@ -144,7 +151,7 @@ export function ComfyView() {
       })()
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [watchingInstall, conn, url, pushToast])
+  }, [watchingInstall, pending, conn, url, pushToast])
 
   async function applyUrl(next: string) {
     const trimmed = next.trim()
@@ -181,36 +188,15 @@ export function ComfyView() {
     }
   }
 
+  function finishStartup(result: { ok: boolean; detail: string }) {
+    setConn(result.ok ? 'ok' : 'fail')
+    setDetail(result.detail)
+    if (result.ok) setReloadKey(k => k + 1)
+  }
+
   async function launch(dir: string) {
-    setLaunching(dir)
-    try {
-      const message = await api.launchComfy(dir)
-      pushToast({ title: '正在启动 ComfyUI', body: message, tone: 'success' })
-      let attempts = 0
-      const timer = window.setInterval(async () => {
-        attempts += 1
-        const probe = await api.probeComfy(url)
-        if (probe.ok) {
-          window.clearInterval(timer)
-          setConn('ok')
-          setDetail(probe.detail)
-          setReloadKey((k) => k + 1)
-          setLaunching(null)
-        } else if (attempts >= 30) {
-          window.clearInterval(timer)
-          setConn('fail')
-          setDetail('启动超时，请查看 ComfyUI 控制台输出')
-          setLaunching(null)
-        }
-      }, 4000)
-    } catch (err) {
-      setLaunching(null)
-      pushToast({
-        title: '启动失败',
-        body: err instanceof Error ? err.message : String(err),
-        tone: 'error',
-      })
-    }
+    setWatchingInstall(false)
+    finishStartup(await startComfyService(() => api.launchComfy(dir), () => api.probeComfy(url)))
   }
 
   return (
@@ -218,18 +204,18 @@ export function ComfyView() {
       <header className="comfy-toolbar">
         <div>
           <h1>ComfyUI 工作台</h1>
-          <span className={`comfy-state ${conn}`} role="status">
+          {!pending && <span className={`comfy-state ${conn}`} role="status">
             <i aria-hidden="true" />{conn === 'ok' ? '本地服务已连接' : conn === 'checking' ? '正在检查服务' : '本地服务未连接'}
-          </span>
+          </span>}
         </div>
 
         <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
           <button type="button" className={`btn small ${!advanced ? 'primary' : ''}`} aria-pressed={!advanced} onClick={() => setAdvanced(false)}>简化操作</button>
-          <button type="button" className="btn small" onClick={() => void scanInstalls()}
-            disabled={scanning}>{scanning ? '正在检测…' : '本地模型'}</button>
-          <button type="button" className="btn small" onClick={() => { setAdvanced(false); setImportSignal((n) => n + 1) }}>导入工作流</button>
+          <button type="button" className="btn small" aria-haspopup="dialog"
+            onClick={() => setModelsOpen(true)} disabled={!!pending}>本地模型</button>
+          <button type="button" className="btn small" disabled={!!pending} onClick={() => { setAdvanced(false); setImportSignal((n) => n + 1) }}>导入工作流</button>
           <button type="button" className={`btn small ${advanced ? 'primary' : ''}`} aria-pressed={advanced} onClick={() => setAdvanced(true)}>高级编辑</button>
-          <details className="comfy-manage">
+          <details className="comfy-manage" onToggle={event => setMenuOpen(event.currentTarget.open)}>
             <summary className="btn small">更多 ▾</summary>
             <div className="comfy-manage-actions">
               <button type="button" className="btn small" onClick={(e) => {
@@ -238,7 +224,7 @@ export function ComfyView() {
               }}>
                 {showConnection ? '收起连接地址' : '连接地址'}
               </button>
-              <button type="button" className="btn small" onClick={(e) => {
+              <button type="button" className="btn small" disabled={!!pending} onClick={(e) => {
                 e.currentTarget.closest('details')?.removeAttribute('open')
                 void check(url)
               }}>
@@ -254,10 +240,10 @@ export function ComfyView() {
           </details>
         </div>
       </header>
-      <div className="comfy-progress" aria-label="工作流步骤">
+      {!advanced && <div className="comfy-progress" aria-label="工作流步骤">
         <strong>选择工作流</strong><span>→</span><span>载入图片</span><span>→</span><span>开始生成</span><span>→</span><span>查看结果</span>
-      </div>
-      {showConnection && (
+      </div>}
+      {showConnection && !pending && (
         <form className="comfy-connect row" onSubmit={(event) => { event.preventDefault(); void applyUrl(draftUrl) }}>
           <input
             className="comfy-url-input"
@@ -271,21 +257,23 @@ export function ComfyView() {
           <button type="submit" className="btn small primary">连接</button>
         </form>
       )}
-      {advanced && conn === 'ok' && (
-        <div className="comfy-frame-wrap">
-          <iframe
-            key={`${url}-${reloadKey}`}
-            className="comfy-frame"
-            src={url}
-            title="ComfyUI 工作台"
-            allow="clipboard-read; clipboard-write; fullscreen"
-          />
+      {conn === 'ok' && (
+        <ComfyEditor key={reloadKey} url={url} visible={advanced && !menuOpen && !modelsOpen} />
+      )}
+      {modelsOpen && <ComfyModelsDialog url={url} onClose={() => setModelsOpen(false)} />}
+      {pending && (
+        <div className="comfy-offline">
+          <div className="comfy-offline-card">
+            <h2 role="status">正在启动 ComfyUI…</h2>
+            <progress aria-label="等待 ComfyUI 服务就绪" style={{ width: '100%', accentColor: 'var(--desktop-accent)' }} />
+            <p className="muted">已等待 {seconds} 秒 · 首次加载通常需要 30–60 秒，服务就绪后将自动连接。</p>
+          </div>
         </div>
       )}
       <ComfyWorkflowLibrary
         url={url}
         connected={conn === 'ok'}
-        hidden={advanced && conn === 'ok'}
+        hidden={!!pending || (advanced && conn === 'ok')}
         importSignal={importSignal}
         onAdvanced={() => setAdvanced(true)}
         offline={(
@@ -326,7 +314,7 @@ export function ComfyView() {
               <button
                 type="button"
                 className="btn"
-                disabled={scanning || launching !== null}
+                disabled={scanning}
                 onClick={() => void scanInstalls()}
               >
                 {scanning ? '正在扫描本机…' : '扫描本机 ComfyUI 安装'}
@@ -352,10 +340,10 @@ export function ComfyView() {
                     <button
                       type="button"
                       className="btn small primary"
-                      disabled={!item.hasLauncher || launching !== null}
+                      disabled={!item.hasLauncher || conn === 'checking' || conn === 'idle'}
                       onClick={() => void launch(item.path)}
                     >
-                      {launching === item.path ? '启动中…' : '启动'}
+                      启动
                     </button>
                   </div>
                 ))}

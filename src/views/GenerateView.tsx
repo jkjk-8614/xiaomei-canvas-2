@@ -1,5 +1,5 @@
 import { DoubaoDispatchPicker } from './DoubaoDispatchPicker'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { modelDisplayName, FLOW_IMAGE_RATIOS, canvasImageOptions, imageModelsForProvider, providerDisplayName, supportsNanoBanana3Output } from '../providerCapabilities'
 import { ProviderSelectOptions } from '../components/ProviderSelectOptions'
@@ -50,15 +50,18 @@ export function GenerateView() {
   const [refInput, setRefInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const activeProvider = providers.find((p) => p.id === imageOptions.selection.providerId) ?? providers[0]
+  // A typed model is a selection, not a new catalog entry. Keep the input editable.
+  const activeProvider = allProviders.find((p) => p.id === imageOptions.selection.providerId)
   const availableModels = activeProvider ? imageModelsForProvider(activeProvider) : []
   const selectedModel = imageOptions.selection.model
+  const sizes = activeProvider?.transport === 'flow' ? [...FLOW_RATIOS.keys()] : SIZE_OPTIONS
 
   function handleProviderChange(providerId: string) {
-    const next = providers.find((p) => p.id === providerId)
+    const next = allProviders.find((p) => p.id === providerId)
+    const compatibleSize = next?.transport === 'flow' ? FLOW_RATIOS.has(draft.size) : SIZE_OPTIONS.includes(draft.size)
     patchDraft({
       providerId,
-      ...(next?.transport === 'flow' && !FLOW_RATIOS.has(draft.size) ? { size: '1024x1024' } : {}),
+      ...(!compatibleSize ? { size: '1024x1024' } : {}),
       model: canvasImageOptions(next ? [next] : []).selection.model,
     })
   }
@@ -85,7 +88,7 @@ export function GenerateView() {
     setSubmitting(false)
   }
 
-  const recentTasks = tasks.filter(t => t.kind !== 'video').slice(0, 8)
+  const recentTasks = useMemo(() => tasks.filter(t => t.kind !== 'video').slice(0, 8), [tasks])
 
   useEffect(() => {
     for (const task of recentTasks) {
@@ -216,7 +219,8 @@ export function GenerateView() {
                   value={draft.size}
                   onChange={(e) => patchDraft({ size: e.target.value })}
                 >
-                  {(activeProvider?.transport === 'flow' ? [...FLOW_RATIOS.keys()] : SIZE_OPTIONS).map((s) => (
+                  {!sizes.includes(draft.size) && <option value={draft.size}>{draft.size}</option>}
+                  {sizes.map((s) => (
                     <option key={s} value={s}>
                       {activeProvider?.transport === 'flow' ? FLOW_RATIOS.get(s) : s}
                     </option>

@@ -459,46 +459,6 @@ export function IconDownload({ size = 15 }: IconProps) {
   )
 }
 
-export function IconMove({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
-    </svg>
-  )
-}
-
-export function IconSelectBox({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="M4 7V5a1 1 0 0 1 1-1h2M11 4h2M17 4h2a1 1 0 0 1 1 1v2M20 11v2M20 17v2a1 1 0 0 1-1 1h-2M13 20h-2M7 20H5a1 1 0 0 1-1-1v-2M4 13v-2" />
-    </svg>
-  )
-}
-
-export function IconEyedropper({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="m14.5 5.5 4 4M13 7l4 4-8.5 8.5H5v-3.5L13 7Zm2.5-2.5 1.8-1.8a2 2 0 0 1 2.8 2.8l-1.8 1.8" />
-    </svg>
-  )
-}
-
-export function IconBucket({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="m3 12 7-7 8 8-7 7a2 2 0 0 1-2.8 0L3 14.8A2 2 0 0 1 3 12Zm7-7 4-2m5 11.5c1.5 1.5 2 2.7 2 3.5a2 2 0 1 1-4 0c0-.8.5-2 2-3.5Z" />
-    </svg>
-  )
-}
-
-export function IconHand({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)}>
-      <path d="M8 12V6a1.5 1.5 0 0 1 3 0v4m0-5a1.5 1.5 0 0 1 3 0v5m0-4a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L4.5 13a1.5 1.5 0 0 1 2.4-1.8L8 12Z" />
-    </svg>
-  )
-}
-
 export function IconZoomIn({ size = 16 }: IconProps) {
   return (
     <svg {...base(size)}>

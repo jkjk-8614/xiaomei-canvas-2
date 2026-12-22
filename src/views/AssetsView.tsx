@@ -30,10 +30,14 @@ import {
 } from '../components/NavIcons'
 import { canvasChatOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
+import { useAssetRefreshOnFocus } from './useAssetRefreshOnFocus'
 import type { Asset, CanvasWorkspace } from '../types'
 import {
   buildCanvasWorkspaceIndex,
+  buildFolderTree,
   indexSliceProjects,
+  isInternalAssetFolder,
+  LIBRARY_IDS_KEY,
   classifyAssetBucket,
   copyImageDataUrlToClipboard,
   detectMediaKind,
@@ -43,6 +47,7 @@ import {
   normalizeFsPath,
   stripBucketFolderPrefix,
   type AssetBucket,
+  type FolderTreeNode,
   type MediaKind,
   type OrientationKind,
 } from './assetWorkspaceIndex'
@@ -52,7 +57,6 @@ import './AssetHubPanels.css'
 const ASSETS_PER_PAGE = 48
 const COLLECTIONS_KEY = 'xiaomei-asset-smart-collections-v2'
 const META_KEY = 'xiaomei-asset-extra-meta-v1'
-const LIBRARY_IDS_KEY = 'xiaomei-asset-image-library-v1'
 const GRID_DENSITY_KEY = 'xiaomei-asset-grid-density-v1'
 
 type GridDensity = 'small' | 'medium' | 'large'
@@ -348,12 +352,14 @@ function AssetCardGrid({
 }
 
 export function AssetsView() {
+  useAssetRefreshOnFocus()
   const {
     assets,
     assetScan,
     providers,
     importAsset,
     updateAsset,
+    refreshAssets,
     trashAsset,
     restoreAsset,
     purgeAsset,
@@ -372,7 +378,7 @@ export function AssetsView() {
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState('')
   const [manageMode, setManageMode] = useState(false)
-  const [checkedIds, setCheckedIds] = useState<string[]>([])
+  const [selection, setCheckedIds] = useState<string[]>([])
   const [gridDensity, setGridDensity] = useState<GridDensity>(() => {
     try {
       const raw = localStorage.getItem(GRID_DENSITY_KEY)
@@ -396,6 +402,9 @@ export function AssetsView() {
   const [typeTreeOpen, setTypeTreeOpen] = useState(true)
   const [projectTreeOpen, setProjectTreeOpen] = useState(true)
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
+  const [folderTreeOpen, setFolderTreeOpen] = useState(true)
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set())
+  const [savedFolders, setSavedFolders] = useState<string[]>([])
 
   // 筛选展开栏
   const [filterOpen, setFilterOpen] = useState(false)
@@ -511,6 +520,32 @@ export function AssetsView() {
     () => activeAssets.filter((a) => classifyAssetBucket(a) === bucket),
     [activeAssets, bucket],
   )
+
+  const [folderRevision, setFolderRevision] = useState(0)
+  useEffect(() => {
+    if (bucket !== 'local') return
+    let active = true
+    void api.listAssetFolders().then(names => {
+      if (active) setSavedFolders(names)
+    }, error => {
+      if (active) pushToast({ title: '读取文件夹失败', body: String(error), tone: 'error' })
+    })
+    return () => { active = false }
+  }, [bucket, assets, folderRevision, pushToast])
+
+  const folders = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (bucket === 'local') {
+      for (const name of savedFolders) {
+        if (/^(本地素材|local)[\\/]/.test(name)) counts.set(name, 0)
+      }
+    }
+    for (const { folder, path } of bucketAssets) {
+      if (!folder || /^(?:[a-z]:|[\\/])/i.test(folder) || isInternalAssetFolder(folder, path)) continue
+      counts.set(folder, (counts.get(folder) ?? 0) + 1)
+    }
+    return buildFolderTree(counts, bucket)
+  }, [bucket, bucketAssets, savedFolders])
 
   const bucketCounts = useMemo(() => {
     const counts = { image: 0, video: 0, audio: 0, favorites: 0, library: 0 }
@@ -645,6 +680,11 @@ export function AssetsView() {
     extraMeta,
   ])
 
+  const checkedAssets = useMemo(() => {
+    const ids = new Set(selection)
+    return visible.filter((asset) => ids.has(asset.id))
+  }, [visible, selection])
+  const checkedIds = useMemo(() => checkedAssets.map((asset) => asset.id), [checkedAssets])
   const totalPages = Math.max(1, Math.ceil(visible.length / ASSETS_PER_PAGE))
   const currentPage = Math.min(page, totalPages)
   const pageAssets = useMemo(() => {
@@ -801,35 +841,47 @@ export function AssetsView() {
     setPage(1)
   }
 
-  async function createAssetFolder() {
-    const name = window.prompt(`在「${BUCKET_META[bucket].label}」下输入新文件夹名称`)
-    if (!name?.trim()) return
-    const full = `${BUCKET_META[bucket].label}\\${name.trim().replace(/^\\+|\\+$/g, '')}`
-    await api.saveAssetFolder(full).catch(() => {})
-    pushToast({ title: '已新建文件夹', body: name.trim(), tone: 'success' })
-  }
-
-  async function renameCurrentFolder() {
-    if (navScope.kind !== 'folder') return
-    const nextLabel = window.prompt('重命名当前文件夹', navScope.folderKey)
-    if (!nextLabel?.trim() || nextLabel.trim() === navScope.folderKey) return
-    const nextFull = `${BUCKET_META[bucket].label}\\${nextLabel.trim().replace(/^\\+|\\+$/g, '')}`
-    await api.saveAssetFolder(nextFull, navScope.folderFull).catch(() => {})
-    setNavScope({ kind: 'folder', folderKey: nextLabel.trim(), folderFull: nextFull })
-    pushToast({ title: '已重命名文件夹', body: nextLabel.trim(), tone: 'success' })
+  async function saveFolder(previous?: Extract<NavScope, { kind: 'folder' }>) {
+    const input = previous
+      ? window.prompt('重命名当前文件夹', previous.folderKey)
+      : window.prompt('在「本地素材」下输入新文件夹名称')
+    if (!input?.trim()) return
+    const folderKey = input.replaceAll('/', '\\').split('\\').map(part => part.trim()).filter(Boolean).join('\\')
+    if (!folderKey || folderKey === previous?.folderKey) return
+    const folderFull = `本地素材\\${folderKey}`
+    try {
+      await api.saveAssetFolder(folderFull, previous?.folderFull)
+      if (previous) await refreshAssets()
+      else setFolderRevision(revision => revision + 1)
+      setNavScope({ kind: 'folder', folderKey, folderFull })
+      setPage(1)
+      setFolderTreeOpen(true)
+      setCollapsedFolders(new Set())
+      pushToast({ title: previous ? '已重命名文件夹' : '已新建文件夹', body: folderKey, tone: 'success' })
+    } catch (error) {
+      pushToast({ title: '保存文件夹失败', body: String(error), tone: 'error' })
+    }
   }
 
   async function deleteCurrentFolder() {
     if (navScope.kind !== 'folder') return
-    const targetAssets = bucketAssets.filter((a) => {
-      const rel = stripBucketFolderPrefix(a.folder, bucket)
-      return rel === navScope.folderKey || rel.startsWith(`${navScope.folderKey}\\`)
-    })
-    if (!window.confirm(`将文件夹「${navScope.folderKey}」内的 ${targetAssets.length} 项素材移入回收站吗？`)) return
-    for (const a of targetAssets) {
-      await trashAsset(a.id)
+    const full = navScope.folderFull.replaceAll('/', '\\')
+    const ids = bucketAssets.filter(asset => {
+      const folder = asset.folder.replaceAll('/', '\\')
+      return folder === full || folder.startsWith(full + '\\')
+    }).map(asset => asset.id)
+    const question = ids.length
+      ? `移除文件夹「${navScope.folderKey}」和子文件夹，并将其中 ${ids.length} 项素材移入回收站吗？`
+      : `移除空文件夹「${navScope.folderKey}」和子文件夹吗？`
+    if (!window.confirm(question)) return
+    try {
+      await api.trashAssetFolder(full, ids)
+      setNavScope({ kind: 'all' })
+      setPage(1)
+      await refreshAssets()
+    } catch (error) {
+      pushToast({ title: '移除文件夹失败', body: String(error), tone: 'error' })
     }
-    setNavScope({ kind: 'all' })
   }
 
   async function uploadFiles() {
@@ -976,7 +1028,6 @@ export function AssetsView() {
       await trashAsset(id)
     }
     setCheckedIds([])
-    setManageMode(false)
   }
 
   async function runReversePrompt(targetAssets: Asset[], customHint?: string) {
@@ -1094,10 +1145,6 @@ export function AssetsView() {
     setLightboxAsset(asset)
   }
 
-  const checkedAssets = useMemo(
-    () => visible.filter((a) => checkedIds.includes(a.id)),
-    [visible, checkedIds],
-  )
   const checkedImageCount = useMemo(
     () => checkedAssets.filter((a) => detectMediaKind(a.path || a.name) === 'image').length,
     [checkedAssets],
@@ -1129,6 +1176,41 @@ export function AssetsView() {
   const selectedKind = selected ? detectMediaKind(selected.path || selected.name) : 'image'
   const scanning = assetScan.state === 'scanning'
   const bucketMeta = BUCKET_META[bucket]
+  const editableFolder = navScope.kind === 'folder' && /^(本地素材|local)[\\/]/.test(navScope.folderFull)
+    ? navScope : undefined
+
+  function renderFolder(folder: FolderTreeNode) {
+    const active = navScope.kind === 'folder' && navScope.folderKey === folder.key
+    const expanded = !collapsedFolders.has(folder.key)
+    return (
+      <div key={folder.key} className="am-tree-branch">
+        <div className={'am-tree-row' + (active ? ' is-active' : '')}>
+          {folder.children.length ? (
+            <button type="button" className="am-tree-caret" aria-expanded={expanded}
+              aria-label={(expanded ? '收起文件夹 ' : '展开文件夹 ') + folder.label}
+              onClick={() => setCollapsedFolders(current => {
+                const next = new Set(current)
+                if (expanded) next.add(folder.key)
+                else next.delete(folder.key)
+                return next
+              })}>
+              {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+            </button>
+          ) : <span className="am-tree-caret-spacer" />}
+          <button type="button" className="am-tree-item-btn" title={folder.key}
+            onClick={() => {
+              setNavScope({ kind: 'folder', folderKey: folder.key, folderFull: folder.fullPath })
+              setPage(1)
+            }}>
+            <IconFolder size={13} />
+            <span className="am-tree-label">{folder.label}</span>
+            <span className={'am-tree-badge' + (active ? ' is-active' : '')}>{folder.totalCount}</span>
+          </button>
+        </div>
+        {expanded && folder.children.length > 0 && <div className="am-tree-children">{folder.children.map(renderFolder)}</div>}
+      </div>
+    )
+  }
 
   const sectionTabs = (
       <div className="am-sub-bucket-bar" role="tablist" aria-label="素材分区">
@@ -1191,15 +1273,15 @@ export function AssetsView() {
             </div>
             {bucket === 'local' && (
               <div className="am-sidebar-folder-ops">
-                <button type="button" className="am-icon-sq-btn" title="新建文件夹" onClick={() => void createAssetFolder()}>
+                <button type="button" className="am-icon-sq-btn" title="新建文件夹" onClick={() => void saveFolder()}>
                   <IconFolderAdd size={13} />
                 </button>
                 <button
                   type="button"
                   className="am-icon-sq-btn"
                   title="重命名当前文件夹"
-                  disabled={navScope.kind !== 'folder'}
-                  onClick={() => void renameCurrentFolder()}
+                  disabled={!editableFolder}
+                  onClick={() => void saveFolder(editableFolder)}
                 >
                   <IconEdit size={13} />
                 </button>
@@ -1207,7 +1289,7 @@ export function AssetsView() {
                   type="button"
                   className="am-icon-sq-btn"
                   title="将当前文件夹移入回收站"
-                  disabled={navScope.kind !== 'folder'}
+                  disabled={!editableFolder}
                   onClick={() => void deleteCurrentFolder()}
                 >
                   <IconTrash size={13} />
@@ -1431,6 +1513,17 @@ export function AssetsView() {
                 </div>
               )}
             </div>
+
+            {folders.length > 0 && (
+              <div className="am-tree-section">
+                <button type="button" className="am-tree-section-head" aria-expanded={folderTreeOpen}
+                  onClick={() => setFolderTreeOpen(open => !open)}>
+                  <span>按文件夹</span>
+                  {folderTreeOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+                </button>
+                {folderTreeOpen && <div className="am-tree-group">{folders.map(renderFolder)}</div>}
+              </div>
+            )}
 
             {/* 智能合集 */}
             <div className="am-tree-section">

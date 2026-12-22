@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import {
-  IconCheck,
   IconDownload,
   IconEdit,
   IconLink,
@@ -47,8 +46,6 @@ import './CanvasExtraPanels.css'
 export { CanvasBotDrawer as CanvasAgentDrawer }
 
 type PromptDisplayItem = UnifiedPromptTemplate
-
-const COLLAB_NAME_KEY = 'xm_canvas_collab_display_name'
 
 export function CanvasPromptQuickPanel({
   onInsertPromptNode,
@@ -528,62 +525,6 @@ export function CanvasPromptQuickPanel({
   )
 }
 
-export function CanvasCollabPopover({
-  onOpenShareModal,
-  onClose,
-}: {
-  onOpenShareModal: () => void
-  onClose: () => void
-}) {
-  const [memberName, setMemberName] = useState(() => {
-    try {
-      return localStorage.getItem(COLLAB_NAME_KEY) || '我'
-    } catch {
-      return '我'
-    }
-  })
-
-  function updateName(next: string) {
-    setMemberName(next)
-    try {
-      localStorage.setItem(COLLAB_NAME_KEY, next)
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  return (
-    <section className="canvas-collab-popover canvas-toolbar-surface" aria-label="在线成员">
-      <header className="canvas-collab-pop-head">
-        <strong>在线成员</strong>
-        <button type="button" className="canvas-collab-pop-close" aria-label="关闭在线成员" onClick={onClose}>
-          <IconX size={13} />
-        </button>
-      </header>
-      <label className="canvas-collab-name-row">
-        <span>你的名称</span>
-        <input
-          value={memberName}
-          onChange={(e) => updateName(e.target.value)}
-          placeholder="我"
-        />
-      </label>
-      <div className="canvas-collab-member">
-        <span className="canvas-collab-online-dot" aria-hidden="true" />
-        <div>
-          <strong>{memberName.trim() || '我'}（你）</strong>
-          <small>主持人</small>
-        </div>
-      </div>
-      <div className="canvas-collab-pop-foot">
-        <button type="button" className="btn small" onClick={onOpenShareModal}>
-          <IconShare size={12} /> 分享 / 加入协同
-        </button>
-      </div>
-    </section>
-  )
-}
-
 export function CanvasCollabDialog({
   open,
   mode,
@@ -844,8 +785,4 @@ export function CanvasNetworkPopover({
       </div>
     </section>
   )
-}
-
-export function CanvasCollabBadgeCheck() {
-  return <IconCheck size={12} />
 }

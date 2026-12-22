@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::db::now;
 use crate::error::{AppError, AppResult};
 
+pub mod cleanup;
 mod png_preview;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -29,6 +30,7 @@ pub struct Asset {
     pub height: Option<i64>,
     pub size: i64,
     pub favorite: bool,
+    pub collection_project_id: Option<String>,
     pub imported_at: i64,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
@@ -63,6 +65,7 @@ fn row_to_asset(row: &Row) -> rusqlite::Result<Asset> {
         height: row.get("height")?,
         size: row.get("size")?,
         favorite: row.get::<_, Option<bool>>("favorite")?.unwrap_or(false),
+        collection_project_id: row.get("collection_project_id")?,
         imported_at: row.get("imported_at")?,
         updated_at: row.get::<_, Option<i64>>("updated_at")?.unwrap_or(row.get("imported_at")?),
         deleted_at: row.get("deleted_at")?,
@@ -660,6 +663,13 @@ pub fn register_discovered(conn: &Connection, images: Vec<DiscoveredAsset>) -> A
     Ok(added)
 }
 
+// Keep metadata for files restored in place. Access errors do not prove deletion.
+pub fn retain_available(items: &mut Vec<Asset>) {
+    items.retain(|asset| {
+        asset.deleted_at.is_some() || !matches!(Path::new(&asset.path).try_exists(), Ok(false))
+    });
+}
+
 pub fn list(conn: &Connection, include_deleted: bool) -> AppResult<Vec<Asset>> {
     let sql = if include_deleted {
         "SELECT * FROM assets ORDER BY imported_at DESC, name ASC"
@@ -682,6 +692,10 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Asset> {
 }
 
 pub fn import(conn: &Connection, id: &str, input: AssetImportInput) -> AppResult<Asset> {
+    import_with_project(conn, id, input, None)
+}
+
+fn import_with_project(conn: &Connection, id: &str, input: AssetImportInput, project_id: Option<&str>) -> AppResult<Asset> {
     let trimmed_path = input.path.trim();
     if trimmed_path.is_empty() {
         return Err(AppError::Invalid("素材路径不能为空".into()));
@@ -722,9 +736,9 @@ pub fn import(conn: &Connection, id: &str, input: AssetImportInput) -> AppResult
 
     let transaction = if conn.is_autocommit() { Some(conn.unchecked_transaction()?) } else { None };
     conn.execute(
-        "INSERT INTO assets (id, path, name, folder, width, height, size, imported_at, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
-        params![id, trimmed_path, name, folder, width, height, size, now()],
+        "INSERT INTO assets (id, path, name, folder, width, height, size, imported_at, deleted_at, collection_project_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9)",
+        params![id, trimmed_path, name, folder, width, height, size, now(), project_id],
     )?;
     conn.execute(
         "DELETE FROM asset_index_exclusions WHERE path = ?1",
@@ -757,48 +771,62 @@ pub fn list_folders(conn: &Connection) -> AppResult<Vec<String>> {
 }
 
 pub fn save_folder(conn: &Connection, name: &str, previous: Option<&str>) -> AppResult<()> {
-    let name = name.trim();
-    if name.is_empty() {
+    let name = name.trim().replace('/', "\\");
+    let previous = previous.map(|value| value.trim().replace('/', "\\"));
+    if name.split('\\').any(|part| part.trim().is_empty()) {
         return Err(AppError::Invalid("文件夹名称不能为空".into()));
     }
-    if previous == Some(name) {
+    if previous.as_ref() == Some(&name) {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    if list_folders(&tx)?.iter().any(|folder| folder == name) {
+    let destination = format!("{name}\\");
+    if list_folders(&tx)?.iter().any(|folder| {
+        let folder = folder.replace('/', "\\");
+        folder == name || folder.starts_with(&destination)
+    }) {
         return Err(AppError::Invalid("已有同名文件夹".into()));
     }
-    tx.execute("INSERT OR IGNORE INTO asset_folders (name) VALUES (?1)", [name])?;
     if let Some(previous) = previous {
-        let prev_norm = previous.trim().replace('/', "\\");
-        let next_norm = name.replace('/', "\\");
-        tx.execute("DELETE FROM asset_folders WHERE name = ?1 OR name = ?2", params![previous, prev_norm])?;
-        let now_ts = now();
-        tx.execute(
-            "UPDATE assets SET folder = ?2, updated_at = ?3 WHERE folder = ?1 OR folder = ?4",
-            params![previous, name, now_ts, prev_norm],
-        )?;
-        // 同步重命名嵌套子目录（例如 `本地素材\ps相框\图片` → `本地素材\新名称\图片`）
-        let prefix_bs = format!("{prev_norm}\\");
-        let prefix_fs = format!("{}/", prev_norm.replace('\\', "/"));
-        let mut stmt = tx.prepare("SELECT id, folder FROM assets WHERE folder LIKE ?1 OR folder LIKE ?2")?;
-        let children: Vec<(String, String)> = stmt
-            .query_map(params![format!("{prefix_bs}%"), format!("{prefix_fs}%")], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        drop(stmt);
-        for (asset_id, old_folder) in children {
-            let normalized_old = old_folder.replace('/', "\\");
-            if let Some(suffix) = normalized_old.strip_prefix(&prefix_bs) {
-                let updated_folder = format!("{next_norm}\\{suffix}");
-                tx.execute(
-                    "UPDATE assets SET folder = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![asset_id, updated_folder, now_ts],
-                )?;
-            }
+        if previous.is_empty() || name.starts_with(&format!("{previous}\\")) {
+            return Err(AppError::Invalid("请选择有效的目标文件夹".into()));
         }
+        // Match complete path components, including literal % and _ in folder names.
+        tx.execute(
+            r"UPDATE assets SET folder = ?2 || substr(replace(folder, '/', '\'), length(?1) + 1), updated_at = ?3
+              WHERE instr(replace(folder, '/', '\') || '\', ?1 || '\') = 1",
+            params![previous, name, now()],
+        )?;
+        tx.execute(
+            r"UPDATE asset_folders SET name = ?2 || substr(replace(name, '/', '\'), length(?1) + 1)
+              WHERE instr(replace(name, '/', '\') || '\', ?1 || '\') = 1",
+            params![previous, name],
+        )?;
     }
+    tx.execute("INSERT OR IGNORE INTO asset_folders (name) VALUES (?1)", [name])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn trash_folder(conn: &Connection, name: &str, ids: &[String]) -> AppResult<()> {
+    let name = name.trim().replace('/', "\\");
+    if !matches!(name.split_once('\\'), Some(("本地素材" | "local", sub)) if !sub.trim().is_empty()) {
+        return Err(AppError::Invalid("请选择本地素材子文件夹".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
+        r"UPDATE assets SET deleted_at = ?1 WHERE deleted_at IS NULL
+          AND instr(replace(folder, '/', '\') || '\', ?2 || '\') = 1
+          AND id IN (SELECT value FROM json_each(?3))",
+        params![now(), name, serde_json::json!(ids).to_string()],
+    )?;
+    if changed != ids.len() {
+        return Err(AppError::State("文件夹内容已变化，请刷新后重试".into()));
+    }
+    tx.execute(
+        r"DELETE FROM asset_folders WHERE instr(replace(name, '/', '\') || '\', ?1 || '\') = 1",
+        [name],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -808,6 +836,7 @@ pub fn save_canvas_image(
     directory: &Path,
     source: &Path,
     folder: String,
+    project_id: Option<&str>,
 ) -> AppResult<Asset> {
     let format = ImageReader::open(source)?.with_guessed_format()?.format();
     let extension = match format {
@@ -825,15 +854,27 @@ pub fn save_canvas_image(
     let id = uuid::Uuid::new_v4().to_string();
     let destination = directory.join(format!("{id}.{extension}"));
     fs::copy(source, &destination).inspect_err(|_| { let _ = fs::remove_file(&destination); })?;
-    let result = import(conn, &id, AssetImportInput {
+    let result = import_with_project(conn, &id, AssetImportInput {
         path: destination.to_string_lossy().into_owned(),
         name: source.file_name().map(|name| name.to_string_lossy().into_owned()),
         folder,
-    });
+    }, project_id);
     if result.is_err() {
         let _ = fs::remove_file(destination);
     }
     result
+}
+
+pub fn move_collection_asset(conn: &Connection, id: &str, project_id: &str) -> AppResult<Asset> {
+    // NULL follows canvas references. An empty ID explicitly selects the unassigned group.
+    let changed = conn.execute(
+        "UPDATE assets SET collection_project_id = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+        params![id, project_id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(format!("素材 {id}")));
+    }
+    get(conn, id)
 }
 
 pub fn trash(conn: &Connection, id: &str) -> AppResult<Asset> {
@@ -975,6 +1016,29 @@ mod tests {
     }
 
     #[test]
+    fn folder_actions_preserve_siblings_empty_subfolders_and_unconfirmed_assets() {
+        let conn = open_in_memory().unwrap();
+        conn.execute_batch(r"
+            INSERT INTO assets (id, name, path, folder, imported_at) VALUES
+                ('a','a','a.png','本地素材/图_%/商品',1),
+                ('b','b','b.png','本地素材\图_%备份',1),
+                ('c','c','c.png','本地素材\图12\商品',1);").unwrap();
+        save_folder(&conn, "本地素材/图_%/空", None).unwrap();
+        save_folder(&conn, "本地素材/商品集", Some(r"本地素材\图_%")).unwrap();
+        assert!(list_folders(&conn).unwrap().contains(&r"本地素材\商品集\空".to_string()));
+        assert_eq!(get(&conn, "a").unwrap().folder, r"本地素材\商品集\商品");
+        assert_eq!(get(&conn, "b").unwrap().folder, r"本地素材\图_%备份");
+        assert_eq!(get(&conn, "c").unwrap().folder, r"本地素材\图12\商品");
+        assert!(trash_folder(&conn, "本地素材", &[]).is_err());
+        assert!(trash_folder(&conn, "本地素材/商品集", &["a".into(), "b".into()]).is_err());
+        assert!(get(&conn, "a").unwrap().deleted_at.is_none());
+        trash_folder(&conn, "本地素材/商品集", &["a".into()]).unwrap();
+        assert!(!list_folders(&conn).unwrap().iter().any(|folder| folder.contains("商品集")));
+        restore(&conn, "a").unwrap();
+        assert!(list_folders(&conn).unwrap().contains(&r"本地素材\商品集\商品".to_string()));
+    }
+
+    #[test]
     fn canvas_assets_keep_a_copy_and_can_rename_the_folder() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&root).unwrap();
@@ -983,7 +1047,13 @@ mod tests {
         fs::write(&original, tiny_png()).unwrap();
         let conn = open_in_memory().unwrap();
         save_folder(&conn, "素材", None).unwrap();
-        let asset = save_canvas_image(&conn, &destination, &original, "素材".into()).unwrap();
+        let asset = save_canvas_image(&conn, &destination, &original, "素材".into(), Some("people")).unwrap();
+        assert_eq!(get(&conn, &asset.id).unwrap().collection_project_id.as_deref(), Some("people"));
+        let moved = move_collection_asset(&conn, &asset.id, "landscape").unwrap();
+        assert_eq!(moved.path, asset.path);
+        assert_eq!(get(&conn, &asset.id).unwrap().collection_project_id.as_deref(), Some("landscape"));
+        assert_eq!(move_collection_asset(&conn, &asset.id, "").unwrap().collection_project_id.as_deref(), Some(""));
+        assert!(move_collection_asset(&conn, "missing", "people").is_err());
         assert_eq!(fs::read(&asset.path).unwrap(), fs::read(&original).unwrap());
         assert_ne!(Path::new(&asset.path), original);
         save_folder(&conn, "精选", Some("素材")).unwrap();
@@ -1005,6 +1075,31 @@ mod tests {
         assert!(Path::new(&asset.path).is_file());
         fs::remove_file(&asset.path).unwrap();
         fs::remove_dir(destination).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn external_deletion_hides_only_live_files_and_preserves_the_index() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let path = root.join("商品.png");
+        fs::write(&path, tiny_png()).unwrap();
+        let conn = open_in_memory().unwrap();
+        let (images, _) = scan_directory(&root, &HashSet::new()).unwrap();
+        register_discovered(&conn, images).unwrap();
+        let visible = || {
+            let mut items = list(&conn, true).unwrap();
+            retain_available(&mut items);
+            items
+        };
+        let original = visible().pop().unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(visible().is_empty());
+        fs::write(&path, tiny_png()).unwrap();
+        assert_eq!(visible(), vec![original.clone()]);
+        trash(&conn, &original.id).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(visible()[0].deleted_at.is_some());
         fs::remove_dir(root).unwrap();
     }
 
