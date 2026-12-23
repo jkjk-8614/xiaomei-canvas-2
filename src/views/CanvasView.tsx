@@ -127,7 +127,7 @@ import { PaintProgressPanel } from './CanvasPaintProgress'
 import { isPaintBusy, usePaintProgress } from './paintProgressState'
 import { imageTaskFailureReason } from '../imageTaskFailure'
 import { is8KPaintSize, parsePaintSize, newCanvasPaintDefaults, paintCapabilities, pickDefaultImageModel, resolvePaintParams, smartEditDimensions, type PaintInputSize, type PaintRatioKey, type PaintResolution } from './canvasPaintParams'
-import { batchPaintPaths, batchPaintPending, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
+import { batchGalleryUpdate, batchPaintPaths, batchPaintPending, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
 import { CanvasTemplatePicker, ModelFields, NodeDialog, NodeError, NodeImage, NodeMedia, NodePorts, RegionPicker,
   type CanvasSelectionMedia, type ConnectedInputs, type ModelConfig, type PickCanvasImages } from './CanvasNodeTools'
 import type { CanvasExpansion, CanvasGridLayout, CanvasImageEdit, CanvasImageRotation, CanvasLayerJob, CanvasLayerSource, CanvasMaskStroke, CanvasPerspectiveRepair, CanvasRegion } from '../api'
@@ -176,7 +176,7 @@ function loadContextOriginal(path: string) {
   if (original) return Promise.resolve(original)
   const pending = pendingContextOriginals.get(path)
   if (pending) return pending
-  const task = api.readImageDataUrl(path).then(url => {
+  const task = api.canvasOriginalUrl(path).then(url => {
     contextOriginals.set(path, url)
     if (contextOriginals.size > 8) contextOriginals.delete(contextOriginals.keys().next().value!)
     return url
@@ -696,12 +696,14 @@ function useConnectionCandidates() {
     const direct = hit.closest<HTMLElement>('.react-flow__node')?.dataset.id
     function candidate(id: string) {
       const exact = hit?.closest<HTMLElement>('.react-flow__handle.target')?.dataset.handleid
-      if (exact || nodeLookup.get(id)?.data.kind !== 'batch_gen') return { id, preferred: exact }
+      const kind = nodeLookup.get(id)?.data.kind
+      if (exact || (kind !== 'batch_gen' && kind !== 'one_click_clone')) return { id, preferred: exact }
       // The image rows can wrap. Use their rendered bounds, including at low zoom.
       const card = domNode?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
       let preferred: string | undefined
       let distance = 12
-      for (const row of card?.querySelectorAll('.canvas-batch-slot-row') ?? []) {
+      const rows = kind === 'one_click_clone' ? '.canvas-image-slots.is-clone > .canvas-image-slot' : '.canvas-batch-slot-row'
+      for (const row of card?.querySelectorAll(rows) ?? []) {
         const rect = row.getBoundingClientRect()
         if (!rect.height || clientX > rect.right + 12) continue
         const gap = Math.max(0, rect.top - clientY, clientY - rect.bottom)
@@ -3335,6 +3337,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
     (Boolean(submissionError) || linkedTask?.status === 'failed' || linkedTask?.status === 'cancelled')
   const resultTask = linkedTask?.resultPaths.length ? linkedTask : keepPreviousResult ? fallbackCompletedTask : undefined
   const taskResultPaths = resultTask?.resultPaths
+  const requestedImages = linkedTask?.params.n ?? 1
   const activeTaskPaths = taskResultPaths
     ? typeof data.resultTaskIndex === 'number'
       ? (taskResultPaths[data.resultTaskIndex] ? [taskResultPaths[data.resultTaskIndex]] : [])
@@ -3514,7 +3517,7 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
                   if (!busy) setPreviewResultPath(result)
                 }}>
                 <CanvasZoomImage key={result} path={result} preview={resultPreview} src={resultUrl} alt={fileName(result)}
-                  className={'paint-result-img' + (data.canDragImage ? ' nodrag nopan' : '')} draggable={false} decoding="async"
+                  className="paint-result-img" draggable={false} decoding="async"
                   data-canvas-image={data.canDragImage ? result : undefined}
                   style={{ aspectRatio: dimensions && !inGroup ? ratio : undefined,
                     ...imageRotationStyle(result, ratio, focused ? rotationPreview : undefined) }}
@@ -3546,12 +3549,16 @@ const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging
               <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
             </>
           )}
-          {busy && <PaintProgressPanel progress={paintProgress} count={linkedTask?.params.n} />}
+          {busy && <PaintProgressPanel progress={paintProgress}
+            count={paintProgress.taskId ? linkedTask?.params.n : data.n} />}
         </div>
+        {!busy && !inGroup && !comfyOutcome && linkedTask?.status === 'succeeded' &&
+          activeTaskPaths === linkedTask.resultPaths && linkedTask.resultPaths.length < requestedImages &&
+          <div className="paint-partial-result" role="status">请求 {requestedImages} 张，仅返回 {linkedTask.resultPaths.length} 张</div>}
         {!busy && results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
           {results.map((path, index) => <button type="button" key={originals[index]}
             title={fileName(path)} aria-pressed={index === resultIndex} aria-label={'选择绘画结果 ' + (index + 1)}
-            onClick={() => setActiveResult(index)}>{index + 1}</button>)}
+            onClick={() => setActiveResult(index)}><PaintResultThumbnail path={path} number={index + 1} /></button>)}
         </div>}
         {!busy && !focused && result && !linkedTask && importedMedia.length > archivedResults.length &&
           <details className="canvas-imported-details nodrag nopan">
@@ -3694,9 +3701,7 @@ const SpecialistNodeCard = memo(function SpecialistNodeCard({ id, data, selected
   )
 }, areCanvasNodePropsEqual)
 
-const StoryboardScreenPreviewImage = memo(function StoryboardScreenPreviewImage({ path, headline, subline, canDrag }: {
-  path?: string; headline: string; subline: string; canDrag?: boolean
-}) {
+function useCanvasThumbnail(path?: string) {
   const preview = useWorkbench(state => path ? state.canvasPreviewCache[path] : undefined)
   const fallback = useWorkbench(state => path ? state.imageCache[path] : undefined)
   const ensureCanvasPreview = useWorkbench(state => state.ensureCanvasPreview)
@@ -3706,6 +3711,21 @@ const StoryboardScreenPreviewImage = memo(function StoryboardScreenPreviewImage(
       void ensureCanvasPreview(path, 'image', { maxEdge: CANVAS_PREVIEW_THUMB_EDGE })
     }
   }, [path, preview, ensureCanvasPreview])
+  return url
+}
+
+function PaintResultThumbnail({ path, number }: { path: string; number: number }) {
+  const url = useCanvasThumbnail(path)
+  return <>
+    {url && <img src={url} alt="" draggable={false} decoding="async" />}
+    <span>{number}</span>
+  </>
+}
+
+const StoryboardScreenPreviewImage = memo(function StoryboardScreenPreviewImage({ path, headline, subline, canDrag }: {
+  path?: string; headline: string; subline: string; canDrag?: boolean
+}) {
+  const url = useCanvasThumbnail(path)
   if (path && url) {
     return <img src={url} alt={headline} draggable={false} decoding="async" data-original-image={path} data-canvas-image={canDrag ? path : undefined} />
   }
@@ -4439,30 +4459,32 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }))
   }, [contentNodes, setNodes, taskById])
   useEffect(() => {
-    // Materialize once so later gallery edits survive task refreshes and reopening.
-    const completed = new Map<string, { ids: string[]; items: CanvasUploadItem[] }>()
+    const updates = new Map<string, { data: Node['data']; update: NonNullable<ReturnType<typeof batchGalleryUpdate>> }>()
     for (const node of contentNodes) {
-      if (!isBatchLoopTarget(node) || node.data.running) continue
+      if (!isBatchLoopTarget(node)) continue
       const { activeTaskIds: ids, resultReplacements } = node.data as PaintNodeData
-      if (!ids?.length || batchPaintPending(ids, taskById)) continue
-      const paths = batchPaintPaths(ids, taskById, resultReplacements)
-      if (paths.length) completed.set(node.id, { ids, items: paths.map(path => ({ path, label: fileName(path) })) })
+      if (!ids?.length) continue
+      const displayed = node.type === 'uploadNode' ? canvasUploadItems(node.data).map(item => item.path) : []
+      const update = batchGalleryUpdate(ids, taskById, Boolean(node.data.running), displayed, resultReplacements)
+      if (update) updates.set(node.id, { data: node.data, update })
     }
-    if (!completed.size) return
+    if (!updates.size) return
     setNodes(current => current.map(node => {
-      const output = completed.get(node.id)
-      if (!output || node.data.activeTaskIds !== output.ids || node.data.running) return node
-      const { items } = output
+      const output = updates.get(node.id)
+      if (!output || node.data !== output.data) return node
+      const { paths, unchanged, activeTaskIds } = output.update
+      if (unchanged) return { ...node, data: { ...node.data, activeTaskIds, resultReplacements: undefined } }
+      const items = paths.map(path => ({ path, label: fileName(path) }))
       return {
         ...node, type: 'uploadNode', width: undefined, height: undefined, measured: undefined,
         data: {
-          ...node.data, ...items[0], batchLoopOutput: true, activeTaskIds: undefined,
+          ...node.data, ...items[0], batchLoopOutput: true, activeTaskIds,
           uploadImages: items.length > 1 ? items : undefined, uploadSelection: [], uploadFolded: false,
-          resultReplacements: undefined,
+          resultReplacements: activeTaskIds ? node.data.resultReplacements : undefined,
         },
       }
     }))
-    setEdges(current => current.map(edge => completed.has(edge.target) && edge.targetHandle === 'paint-input'
+    setEdges(current => current.map(edge => updates.has(edge.target) && edge.targetHandle === 'paint-input'
       ? { ...edge, targetHandle: 'image' } : edge))
   }, [contentNodes, taskById, setNodes, setEdges])
   const imagePathsByNode = useMemo(() => new Map(contentNodes.map((node) => {
@@ -4955,6 +4977,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         .filter((e) => e.source !== excludeSource)
       const target = nodeById ? nodeById.get(targetId) : sourceNodes.find(node => node.id === targetId)
       const renderResult = target?.data.renderResult
+      const comparisonInputs: string[] | undefined = target?.data.kind === 'compare_slider' ? [] : undefined
       const promptParts: string[] = []
       const imagePaths: string[] = []
       const connected: ConnectedInputs = {}
@@ -4994,6 +5017,13 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             ? (target.data.videoKeyframes as string[] ?? [])
             : linkedGalleryPaths(src, target) ?? collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
           imagePaths.push(...forwarded)
+          if (comparisonInputs && forwarded.length) {
+            comparisonInputs.push(forwarded[0])
+            // Keep the selected image first, then allow a single gallery to supply both slots.
+            if (src.type === 'uploadNode' || src.type === 'assetNode') {
+              imagePaths.push(...canvasUploadImages(src.data).map(item => item.path))
+            }
+          }
           if (target?.data.kind === 'local_fusion' && edge.targetHandle === 'fusion-input') {
             if (src.data.fusionCropOrigin) {
               append('image:patch', forwarded)
@@ -5052,7 +5082,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           connected['image:patch'] = allImages.slice(1)
         }
       }
-      return { promptParts: [...new Set(promptParts)], imagePaths: [...new Set(imagePaths)], connected, linkedCrops }
+      const paths = comparisonInputs && comparisonInputs.length >= 2
+        ? comparisonInputs.slice(0, 2) : [...new Set(imagePaths)]
+      return { promptParts: [...new Set(promptParts)], imagePaths: paths, connected, linkedCrops }
     },
     [],
   )
@@ -5692,7 +5724,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
               if (!current) throw new Error('上游批量生成节点已删除')
               batch = current.data as PaintNodeData
             }
-            const paths = batchPaintPaths(batch.activeTaskIds ?? ids ?? [], taskByIdRef.current, batch.resultReplacements)
+            const paths = batch.batchLoopOutput && !batch.activeTaskIds
+              ? canvasUploadImages(batch).map(item => item.path)
+              : batchPaintPaths(batch.activeTaskIds ?? ids ?? [], taskByIdRef.current, batch.resultReplacements)
             if (!paths.length) throw new Error('上游批量生成没有可用图片，请先重新生成')
             freshPathsByNode.set(ancestor.id, paths)
             continue
@@ -6089,7 +6123,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         let input = job.input
         if (template && job.followTemplate) {
           const [width, height] = await api.canvasImageSize(template)
-          input = { ...input, params: { ...input.params, size: sizedRatio(width / height, '1K') } }
+          // Older saved batches used 1K for template-based jobs.
+          input = { ...input, params: { ...input.params, size: sizedRatio(width / height, job.resolution ?? '1K') } }
         }
         task = await api.createTask(input)
       }
@@ -6592,7 +6627,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     const offsetY = Math.max(0, (sourceHeight - EXPANSION_TASK_HEIGHT) / 2)
     const position = canvasResultPosition(original, current, IMPORTED_IMAGE_EDGE, 86, RENDER_RESULT_WIDTH, offsetY)
     const paintId = crypto.randomUUID()
-    const linked = canvasPorts(original).outputs.includes('image')
+    const outputs = imagePathsByNodeRef.current.get(id)
+    const linked = outputs?.length === 1 && outputs[0] === source && canvasPorts(original).outputs.includes('image')
     const { providerId, model, size, quality, count, margins, resolution } = input
     const extraPrompt = [input.prompt.trim(), `将图片扩展到 ${size}，沿原图边缘自然延续背景、结构和光线。保留原图的位置和主体。`]
       .filter(Boolean).join('\n\n')
@@ -9251,6 +9287,25 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
   }, [])
 
+  function codexImages(node: Node) {
+    if (node.type === 'group') {
+      const paths = decoratedSpecsById.get(node.id)?.data.groupImages as string[] | undefined
+      return { paths: (paths ?? []).filter(path => canvasFileKind(path) === 'image') }
+    }
+    if (node.type === 'uploadNode' || node.type === 'assetNode') {
+      const data = node.data as UploadNodeData
+      const batch = data.cloneBatch?.finishedAt === undefined && cloneRuns.batches.get(node.id)
+      const paths = batch
+        ? batch.rows.flatMap(row => row.paths).filter(path => canvasFileKind(path) === 'image')
+        : canvasUploadImages(node.data).map(item => item.path)
+      if (paths.length > 1) {
+        const picked = (data.uploadSelection ?? paths.slice(0, 1)).filter(path => paths.includes(path))
+        return { paths, picked }
+      }
+    }
+    return { paths: (imagePathsByNode.get(node.id) ?? []).filter(path => canvasFileKind(path) === 'image') }
+  }
+
   return (
     <div className="canvas-fullscreen" ref={stageRef} inert={returning} tabIndex={0} aria-label="画布编辑器"
       data-erasing={eraserTrail ? 'true' : undefined}
@@ -9348,11 +9403,14 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         <div className="canvas-top-right-stack">
           <div className="row canvas-toolbar-actions" role="group" aria-label="画布工具">
             {visible && !returning && <CanvasCodex id={canvas.id} title={canvas.title}
+              selectedImages={directlySelected.map(node => ({ nodeId: node.id, ...codexImages(node) }))}
               handle={(request, confirm) => {
                 const stage = stageRef.current
                 if (!stage || stage.closest('[hidden]') || useWorkbench.getState().tab !== 'canvas') throw Error('画布已切换')
                 return handleCanvasRequest(request, {
                   id: canvas.id, title: canvas.title, providers, graph: graphRef.current, confirm,
+                  catalog: NODE_CATALOG,
+                  images: node => codexImages(node).paths,
                   status: id => useWorkbench.getState().tasksById[id]?.status,
                   place: () => {
                     const rect = stage.getBoundingClientRect()

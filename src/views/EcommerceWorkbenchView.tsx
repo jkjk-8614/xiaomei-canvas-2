@@ -548,7 +548,7 @@ export function EcommerceWorkbenchView() {
         systemPrompt,
         userPrompt,
         imagePaths: [...products, ...refs].slice(0, 6),
-      })
+      }, { batchPlanning: true })
       if (!res || !res.reply.trim()) {
         setError('模型未返回有效策划方案，请检查平台配置后重试')
         return

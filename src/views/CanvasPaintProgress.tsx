@@ -21,6 +21,10 @@ export function PaintProgressPanel({ progress, count = 1 }: { progress: PaintPro
 
   return (
     <div className="canvas-paint-progress" data-paint-progress-phase={progress.phase}>
+      {count > 1 && <div className="paint-pending-images" aria-hidden="true"
+        style={{ gridTemplateColumns: `repeat(${Math.min(count, 4)}, minmax(0, 1fr))` }}>
+        {Array.from({ length: Math.min(count, 16) }, (_, index) => <span key={index}>{index + 1}</span>)}
+      </div>}
       <div className="canvas-paint-progress-time" role="timer" aria-label="已用时间">
         <time dateTime={`PT${progress.elapsedSec}S`}>{progress.elapsedLabel}</time>
       </div>

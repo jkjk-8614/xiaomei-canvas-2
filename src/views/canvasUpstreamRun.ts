@@ -180,6 +180,9 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
 
 /** 判断某个上游节点是否需要先运行（或正在运行需要等待） */
 export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext): boolean {
+  if (node.type === 'uploadNode' && node.data.batchLoopOutput && Array.isArray(node.data.activeTaskIds)) {
+    return Boolean(node.data.running) || batchPaintPending(node.data.activeTaskIds, ctx.taskById)
+  }
   if (node.type === 'chatNode') {
     const output = chatReplyText(String(node.data.outputText ?? '')).trim()
     if (!output) return nodeHasExecutableInput(node, ctx)

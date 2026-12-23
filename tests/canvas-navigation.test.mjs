@@ -314,6 +314,36 @@ test('canvas keeps image nodes stable through pan and zoom and updates resolutio
   assert.equal(await page.locator('.react-flow__minimap-node').count(), 81)
 })
 
+test('generated image moves with favorites open and returns after a library drop', async t => {
+  const page = await openCanvas(t, { nodes: [
+    { id: 'result', type: 'paintNode', data: { resultPath: 'sample.png' }, position: { x: 140, y: 100 } },
+  ] })
+  await page.evaluate(() => {
+    window.api.getCanvasWorkspace = async () => ({ folders: [], canvases: [] })
+    window.workbench.setState({ scanAssets: async () => {} })
+    window.saves = []
+    window.api.saveCanvasAsset = async path => {
+      window.saves.push(path)
+      return { name: path }
+    }
+  })
+  await page.getByRole('button', { name: '收藏库', exact: true }).click()
+  const image = page.locator('.paint-result-img[data-canvas-image]')
+  await image.hover()
+  const before = await image.boundingBox()
+  await page.mouse.down()
+  await page.mouse.move(before.x + before.width / 2 + 110, before.y + before.height / 2 + 60, { steps: 10 })
+  await page.mouse.up()
+  const moved = await image.boundingBox()
+  assert.ok(moved.x - before.x > 90 && moved.y - before.y > 40)
+  assert.deepEqual(await page.evaluate(() => window.saves), [])
+  await image.dragTo(page.locator('.canvas-assets-drop'))
+  await page.waitForFunction(() => window.saves.length > 0)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await image.boundingBox(), moved)
+  assert.deepEqual(await page.evaluate(() => window.saves), ['sample.png'])
+})
+
 test('library drag moves the asset between categories without inserting a node', async t => {
   const page = await openCanvas(t, { nodes: [] })
   await page.evaluate(() => {
@@ -346,6 +376,42 @@ test('library drag moves the asset between categories without inserting a node',
   assert.equal(await page.evaluate(() => window.workbench.getState().assets.length), 1)
 })
 
+test('comparison takes one image per link before extra results from the first link', async t => {
+  const page = await openCanvas(t, {
+    nodes: [
+      { id: 'output', type: 'paintNode', data: { gridSlices: ['sample.png', 'extra.png'] }, position: { x: 10, y: 0 } },
+      { id: 'original', type: 'uploadNode', data: { path: 'second.png' }, position: { x: 10, y: 350 } },
+      { id: 'compare', type: 'specialistNode', data: { kind: 'compare_slider' }, position: { x: 500, y: 100 } },
+    ],
+    edges: ['output', 'original'].map(source => ({ id: source, source, sourceHandle: 'image', target: 'compare', targetHandle: 'image' })),
+  })
+  const labels = page.locator('.canvas-compare-sources small')
+  await labels.first().waitFor()
+  assert.deepEqual(await labels.allTextContents(), ['sample.png', 'second.png'])
+})
+
+test('comparison keeps gallery selection first and falls back to previews if originals fail', async t => {
+  const page = await openCanvas(t, {
+    nodes: [
+      { id: 'gallery', type: 'uploadNode', data: {
+        uploadImages: ['sample.png', 'second.png'].map(path => ({ path, label: path })),
+        uploadSelection: ['second.png'],
+      }, position: { x: 10, y: 0 } },
+      { id: 'compare', type: 'specialistNode', data: { kind: 'compare_slider' }, position: { x: 500, y: 100 } },
+    ],
+    edges: [{ id: 'link', source: 'gallery', sourceHandle: 'image', target: 'compare', targetHandle: 'image' }],
+  })
+  await page.evaluate(() => {
+    window.reads = []
+    window.api.readImageDataUrl = async path => { window.reads.push(path); throw new Error('missing') }
+  })
+  await page.locator('.canvas-compare-enlarge').click()
+  await page.waitForFunction(() => window.reads.length === 2)
+  assert.deepEqual(await page.evaluate(() => window.reads), ['second.png', 'sample.png'])
+  assert.deepEqual(await page.locator('.canvas-compare-dialog .canvas-compare img').evaluateAll(images =>
+    images.map(img => img.naturalWidth)), [600, 600])
+})
+
 test('comparison divider can be dragged repeatedly in a node and zoomed preview', async t => {
   const sources = ['sample.png', 'second.png']
   const page = await openCanvas(t, {
@@ -367,7 +433,17 @@ test('comparison divider can be dragged repeatedly in a node and zoomed preview'
   }
   await comparison.waitFor()
   await drag(.7)
+  await page.evaluate(() => {
+    window.api.readImageDataUrl = async path => {
+      const canvas = document.createElement('canvas')
+      canvas.width = path === 'sample.png' ? 800 : 900
+      canvas.height = canvas.width * 2
+      return canvas.toDataURL()
+    }
+  })
   await page.locator('.canvas-compare-enlarge').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('.canvas-compare-dialog .canvas-compare img')]
+    .map(img => img.naturalWidth).join() === '800,900')
   await comparison.locator('.canvas-compare-line i').dblclick()
   await drag(.25)
   await comparison.hover()
@@ -381,4 +457,17 @@ test('comparison divider can be dragged repeatedly in a node and zoomed preview'
   await page.mouse.up()
   assert.equal((await comparison.boundingBox()).x, box.x + 40)
   assert.equal(await comparison.locator('input').inputValue(), '75')
+  const before = await comparison.boundingBox()
+  const x = Math.round(before.x + before.width * .18)
+  const y = Math.round(before.y + before.height * .8)
+  await page.mouse.move(x, y)
+  for (const [delta, percent] of [[-100, 125], [-100, 140], [100, 125], [100, 112]]) {
+    await page.mouse.wheel(0, delta)
+    await page.waitForFunction(p => document.querySelector('.canvas-compare-dialog footer button').textContent === p + '%', percent)
+    const after = await comparison.boundingBox()
+    for (const [coord, axis, dimension] of [[x, 'x', 'width'], [y, 'y', 'height']]) {
+      const fraction = (coord - before[axis]) / before[dimension]
+      assert.ok(Math.abs(after[axis] + fraction * after[dimension] - coord) < 1)
+    }
+  }
 })

@@ -148,7 +148,9 @@ export function WebProviders({
             </span>
           </div>
         </div>
-        <p>请在网页中登录并完成验证。各平台的登录数据分别保存在本机，实际登录状态以网页为准。</p>
+        <p>{current.flowChallenge
+          ? '手机已确认但网页仍在转圈时，点「已验证，返回 Flow」。还没确认时，请返回内置窗口继续验证。'
+          : '请在网页中登录并完成验证。各平台的登录数据分别保存在本机，实际登录状态以网页为准。'}</p>
         {current.queueKinds.length === 0 && (
           <p>当前支持手动生成和下载。请在网页中填写提示词、选择参考图并确认提交。</p>
         )}
@@ -166,6 +168,16 @@ export function WebProviders({
           >
             {current.open ? '返回内置窗口' : '打开内置窗口'}
           </button>
+          {current.id === 'flow' && current.flowChallenge && (
+            <button type="button" className="api-button" disabled={busy} onClick={() =>
+              void run(async () => {
+                await api.resumeFlowLogin()
+                return ''
+              })
+            }>
+              已验证，返回 Flow
+            </button>
+          )}
           {current.id === 'flow' && onFlow && (
             <button type="button" className="api-button" onClick={onFlow}>
               Flow 生成设置

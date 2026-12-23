@@ -78,7 +78,7 @@ type Props = ComponentPropsWithoutRef<'img'> & {
 }
 
 async function loadDetail(path: string, level: 'original' | number) {
-  if (level === 'original') return useWorkbench.getState().imageCache[path] ?? api.readImageDataUrl(path)
+  if (level === 'original') return useWorkbench.getState().imageCache[path] ?? api.canvasOriginalUrl(path)
   const { previewToken, dataUrl } = await api.readCanvasImagePreview(path, level)
   return previewToken ? convertCanvasPreviewToken(previewToken) : dataUrl
 }
@@ -226,7 +226,7 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
   }, [detailLevel, path])
 
   const activeSrc = detail ?? thumbnail ?? src
-  return <img loading="lazy" {...props}
+  return <img loading="lazy" decoding="async" {...props}
     crossOrigin={isCanvasPreviewProtocolUrl(activeSrc) ? 'anonymous' : props.crossOrigin}
     data-original-image={path} ref={image} src={activeSrc}
     onLoad={event => {

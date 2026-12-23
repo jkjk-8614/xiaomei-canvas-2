@@ -23,6 +23,28 @@ const context = {
 const signature = data => chatNodeInputSignature(data, context.promptParts, [], [])
 const needsRun = (data, inputs = context) => shouldRunUpstreamNode({ id: 'chat', type: 'chatNode', data }, inputs)
 
+test('a loop displays both completed images while the third is running', async () => {
+  const { batchGalleryUpdate } = await import('../src/views/batchLoopPlan.ts')
+  const tasks = new Map([
+    ['a', { status: 'succeeded', resultPaths: ['1.jpg'] }],
+    ['b', { status: 'succeeded', resultPaths: ['2.jpg'] }],
+    ['c', { status: 'running', resultPaths: [] }],
+  ])
+  const ids = ['a', 'b', 'c']
+  const pair = ['1.jpg', '2.jpg']
+  assert.deepEqual(batchGalleryUpdate(ids.slice(0, 2), tasks, true, ['1.jpg']).activeTaskIds, ['a', 'b'])
+  const update = batchGalleryUpdate(ids, tasks, false, ['1.jpg'])
+  assert.deepEqual(update.paths, pair)
+  assert.equal(update.activeTaskIds, ids)
+  assert.equal(batchGalleryUpdate(ids, tasks, true, pair), undefined)
+  const output = { type: 'uploadNode', data: { batchLoopOutput: true, activeTaskIds: ids } }
+  assert.equal(shouldRunUpstreamNode(output, { ...context, taskById: tasks }), true)
+  tasks.set('c', { status: 'failed', resultPaths: [] })
+  assert.deepEqual(batchGalleryUpdate(ids, tasks, false, pair), { paths: pair, unchanged: true, activeTaskIds: undefined })
+  tasks.set('c', { status: 'succeeded', resultPaths: ['3.jpg'] })
+  assert.deepEqual(batchGalleryUpdate(ids, tasks, false, pair).paths, [...pair, '3.jpg'])
+})
+
 test('a loop waits for earlier tasks and never replays the last job over the collection', async () => {
   const { batchPaintPaths } = await import('../src/views/batchLoopPlan.ts')
   const ids = ['a', 'b', 'c', 'd', 'e']

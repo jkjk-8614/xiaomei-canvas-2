@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { previewAnchor, zoomPreview } from './canvasImagePreview'
 import { api } from '../api'
 import { IconImageTool, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
@@ -53,8 +54,17 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
   const description = useId()
   const action = useNodeAction()
   const [split, setSplit] = useState(50)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [open, setOpen] = useState(false)
+  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
+  const { zoom } = view
+  const firstUrl = useWorkbench(state => open && state.imageCache[first.path] || first.url)
+  const secondUrl = useWorkbench(state => open && state.imageCache[second.path] || second.url)
+  useEffect(() => {
+    if (!open) return
+    const { ensureImageUrl } = useWorkbench.getState()
+    void ensureImageUrl(first.path)
+    void ensureImageUrl(second.path)
+  }, [open, first.path, second.path])
   const [size, setSize] = useState<{ width: number; height: number }>()
   const [copied, setCopied] = useState(false)
   const sources = [first, second]
@@ -62,20 +72,20 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
   const imageStyle = size ? {
     width: `min(${size.width * zoom}px, calc((100cqw - 26px) * ${zoom}), calc((100cqh - 26px) * ${ratio * zoom}))`,
     aspectRatio: ratio,
-    translate: `${pan.x}px ${pan.y}px`,
+    translate: `${view.x}px ${view.y}px`,
   } : undefined
   function resetPosition() {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+    setView({ zoom: 1, x: 0, y: 0 })
   }
   return <>
     <button type="button" className="canvas-compare-enlarge" aria-haspopup="dialog" onClick={() => {
       setSplit(50)
       resetPosition()
       setCopied(false)
+      setOpen(true)
       dialog.current?.showModal()
     }}><span aria-hidden="true">↗</span>放大查看</button>
-    <dialog ref={dialog} aria-labelledby={title} aria-describedby={description}
+    <dialog ref={dialog} aria-labelledby={title} aria-describedby={description} onClose={() => setOpen(false)}
       className="canvas-node-edit-dialog canvas-compare-dialog nodrag nopan nowheel"
       onKeyDown={event => event.stopPropagation()}>
       <header>
@@ -83,11 +93,15 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
         <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><IconX size={16} /></button>
       </header>
       <div className="canvas-compare-preview-stage" onWheel={event => {
-        if (event.deltaY) setZoom(value => Math.max(.1, Math.min(8, event.deltaY < 0 ? value * 1.12 : value / 1.12)))
+        if (!event.deltaY) return
+        const picture = event.currentTarget.querySelector<HTMLElement>('.canvas-compare')
+        const anchor = previewAnchor(picture, event.clientX, event.clientY, true)
+        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
+        setView(current => zoomPreview(current, factor, 8, anchor, .1))
       }}>
-        <CanvasImageComparison first={first.url} second={second.url} value={split} onChange={setSplit}
+        <CanvasImageComparison first={firstUrl} second={secondUrl} value={split} onChange={setSplit}
           style={imageStyle}
-          onPan={(x, y) => setPan(previous => ({ x: previous.x + x, y: previous.y + y }))}
+          onPan={(x, y) => setView(previous => ({ ...previous, x: previous.x + x, y: previous.y + y }))}
           onSecondLoaded={(width, height) => setSize({ width, height })} />
         <div className="canvas-compare-preview-actions">
           <button type="button" onClick={() => {
@@ -96,7 +110,7 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
             useWorkbench.getState().setTab('ps')
           }}>PS 编辑</button>
           <button type="button" disabled={action.busy} aria-label="复制图片" onClick={() => void action.run(async () => {
-            await copyCanvasImage(second.url)
+            await copyCanvasImage(secondUrl)
             setCopied(true)
           })}><IconImageTool tool="copy" size={13} />{copied ? '已复制' : '复制图片'}</button>
           <button type="button" disabled={action.busy} onClick={() => void action.run(async () => {

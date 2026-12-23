@@ -710,6 +710,19 @@ pub async fn read_image_data_url(path: String) -> AppResult<String> {
 }
 
 #[tauri::command]
+pub async fn register_canvas_original(
+    registry: State<'_, Arc<assets::PreviewRegistry>>,
+    path: String,
+) -> AppResult<String> {
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::register_canvas_original(Path::new(&path), &registry)
+    })
+    .await
+    .map_err(|err| AppError::State(err.to_string()))?
+}
+
+#[tauri::command]
 pub async fn read_canvas_image_preview(
     state: State<'_, AppState>,
     registry: State<'_, Arc<assets::PreviewRegistry>>,
@@ -1135,6 +1148,7 @@ pub async fn run_multimodal_chat(
     input: ChatRequest,
     preview_large_images: Option<bool>,
     reverse_prompt: Option<bool>,
+    batch_planning: Option<bool>,
 ) -> AppResult<ChatResponse> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1146,7 +1160,8 @@ pub async fn run_multimodal_chat(
         } else {
             None
         };
-        request_chat(&state, input, images, chat_client::DEFAULT_CHAT_TIMEOUT)
+        let timeout = chat_client::multimodal_timeout(batch_planning.unwrap_or_default());
+        request_chat(&state, input, images, timeout)
     })
     .await
     .map_err(|err| AppError::State(err.to_string()))?

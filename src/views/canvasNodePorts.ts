@@ -32,7 +32,8 @@ export function canvasUploadImages(data: Record<string, unknown>) {
 export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?: Pick<Node, 'type' | 'data'>) {
   if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
   if (target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
-      target?.data.kind !== 'product_retouch' && target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen') return
+      target?.data.kind !== 'one_click_clone' && target?.data.kind !== 'product_retouch' &&
+      target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen') return
   const images = canvasUploadImages(source.data)
   return images.length ? images.map(item => item.path) : undefined
 }

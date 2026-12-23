@@ -1,54 +1,7 @@
 use super::*;
 
 const AGY: &str = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
-static INSTALL: Mutex<()> = Mutex::new(());
-
-#[cfg(windows)]
-fn npm_command(dir: &Path) -> Option<Command> {
-    let node = dir.join("node.exe");
-    let npm = dir.join("node_modules/npm/bin/npm-cli.js");
-    if !dir.is_absolute() || !node.is_file() || !npm.is_file() {
-        return None;
-    }
-    let mut cmd = Command::new(node);
-    cmd.arg(npm);
-    Some(cmd)
-}
-
-fn doubao_installer() -> Result<Command, String> {
-    #[cfg(windows)]
-    let mut cmd = {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let standard = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("nodejs"));
-        let mut cmd = std::env::split_paths(&path)
-            .chain(standard)
-            .find_map(|dir| npm_command(&dir))
-            .ok_or("未找到 Node.js 和 npm，请安装 Node.js LTS 后重试")?;
-        let dir = Path::new(cmd.get_program()).parent().unwrap();
-        let paths = std::env::join_paths(std::iter::once(dir.to_owned()).chain(std::env::split_paths(&path)))
-            .map_err(|_| "无法设置 Node.js 路径")?;
-        cmd.env("PATH", paths);
-        cmd
-    };
-    #[cfg(not(windows))]
-    let mut cmd = Command::new("npm");
-    cmd.args(["install", "--global", "@bytedance/doubao-cli", "--registry=https://registry.npmjs.org"]);
-    Ok(cmd)
-}
-
-#[tauri::command]
-pub async fn install_doubao_cli() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let _lock = INSTALL.try_lock().map_err(|_| "已有 CLI 正在安装或更新，请稍后重试")?;
-        if version(Transport::DoubaoCli, Backend::Native).is_ok() {
-            return Ok(());
-        }
-        checked(doubao_installer()?, 600).map_err(|e| format!("豆包 CLI 安装失败：{e}"))?;
-        version(Transport::DoubaoCli, Backend::Native)
-            .map(|_| ())
-            .map_err(|e| format!("安装后未能启动豆包 CLI，请重新检测：{e}"))
-    }).await.map_err(|e| e.to_string())?
-}
+pub(super) static INSTALL: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -226,21 +179,6 @@ pub struct UpdateTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    #[test]
-    fn npm_requires_node_and_bundled_npm() {
-        let dir = std::env::temp_dir().join(format!("canvas-node-test-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("node.exe"), []).unwrap();
-        assert!(npm_command(&dir).is_none());
-        let npm = dir.join("node_modules/npm/bin/npm-cli.js");
-        std::fs::create_dir_all(npm.parent().unwrap()).unwrap();
-        std::fs::write(&npm, []).unwrap();
-        let cmd = npm_command(&dir).unwrap();
-        assert_eq!(cmd.get_program(), dir.join("node.exe"));
-        assert_eq!(cmd.get_args().next(), Some(npm.as_os_str()));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
     #[test]
     fn compares_stable_versions() {
         assert!(stable("1.5.30").unwrap() > stable("1.5.9").unwrap());

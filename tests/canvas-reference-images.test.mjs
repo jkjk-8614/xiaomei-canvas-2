@@ -20,6 +20,18 @@ test('painting receives all product views alongside a separate scene reference',
   }
 })
 
+test('one-click clone receives both gallery images in order even when only one is selected', () => {
+  const target = { type: 'specialistNode', data: { kind: 'one_click_clone' } }
+  const data = {
+    uploadImages: ['main.jpg', 'video.mp4', 'detail.jpg'].map(path => ({ path, label: path })),
+    uploadSelection: ['detail.jpg'],
+  }
+  for (const type of ['uploadNode', 'assetNode']) {
+    assert.deepEqual(linkedGalleryPaths({ type, data }, target), ['main.jpg', 'detail.jpg'])
+    assert.equal(linkedGalleryPaths({ type, data: {} }, target), undefined)
+  }
+})
+
 test('empty uploads and single-image tools retain their normal output lookup', () => {
   assert.equal(linkedGalleryPaths({ type: 'uploadNode', data: {} }, { type: 'paintNode', data: {} }), undefined)
   assert.equal(linkedGalleryPaths({ type: 'assetNode', data: { path: 'front.png' } },

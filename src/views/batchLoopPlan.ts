@@ -27,6 +27,17 @@ export function batchPaintPending(ids: string[] | undefined, tasks: ReadonlyMap<
   }) ?? false
 }
 
+export function batchGalleryUpdate(ids: string[], tasks: ReadonlyMap<string, Task>, submitting: boolean,
+  displayed: string[], replacements?: Record<string, string>) {
+  const paths = batchPaintPaths(ids, tasks, replacements)
+  if (!paths.length) return
+  // Sequential runs can have no pending task between two submissions.
+  const pending = submitting || batchPaintPending(ids, tasks)
+  const unchanged = paths.length === displayed.length && paths.every((path, i) => path === displayed[i])
+  if (pending && unchanged) return
+  return { paths, unchanged, activeTaskIds: pending ? ids : undefined }
+}
+
 export type BatchLoopJob = { prompt: string; paths: string[] }
 export type SubmitBatchLoopTask = (job: BatchLoopJob, concurrentBatch: boolean) => Promise<Task>
 export type RunBatchLoop = (run: (

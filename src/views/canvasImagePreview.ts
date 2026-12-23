@@ -28,8 +28,8 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
-export function zoomPreview(view: View, factor: number, maxZoom: number, [dx, dy]: Size): View {
-  const zoom = clamp(view.zoom * factor, .25, maxZoom)
+export function zoomPreview(view: View, factor: number, maxZoom: number, [dx, dy]: Size, minZoom = .25): View {
+  const zoom = clamp(view.zoom * factor, minZoom, maxZoom)
   const offset = 1 - zoom / view.zoom
   return { zoom, x: view.x + offset * dx, y: view.y + offset * dy }
 }

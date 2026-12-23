@@ -130,9 +130,9 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   saveBrush: (path: string) => void
   cancel: () => void
 }) {
-  const url = useWorkbench(state => state.imageCache[path])
-  const originalUrl = useWorkbench(state => originalPath && state.imageCache[originalPath])
-  const ensure = useWorkbench(state => state.ensureImageUrl)
+  const [url, setUrl] = useState(() => useWorkbench.getState().imageCache[path])
+  const [originalUrl, setOriginalUrl] = useState<string>()
+  const placeholder = useWorkbench(state => state.canvasPreviewCache[path]?.url)
   const stage = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const panoramaButton = useRef<HTMLButtonElement>(null)
@@ -163,8 +163,8 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const heading = useId()
   const preview = mode === 'preview'
   const showPanorama = preview && panorama && !!url && !!dimensions && !failed
-  const compareAvailable = !!originalUrl && !missingOriginal && !!dimensions && !failed
-  const showComparison = preview && comparing && compareAvailable
+  const compareAvailable = !!originalPath && !missingOriginal && !!dimensions && !failed
+  const showComparison = preview && comparing && compareAvailable && !!originalUrl
   const expanding = mode === 'expand'
   const grid = mode === 'grid'
   const annotating = mode === 'brush'
@@ -200,15 +200,20 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   }, [grid, expanding])
 
   useEffect(() => {
+    if (url) return
     let current = true
-    void ensure(path).then(() => { if (current && !useWorkbench.getState().imageCache[path]) setFailed(true) },
+    void api.canvasOriginalUrl(path).then(value => { if (current) setUrl(value) },
       () => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [path, ensure])
+  }, [path, url])
 
   useEffect(() => {
-    if (preview && originalPath) void ensure(originalPath).catch(() => {})
-  }, [preview, originalPath, ensure])
+    if (!preview || !comparing || !originalPath || originalUrl) return
+    let current = true
+    void api.canvasOriginalUrl(originalPath).then(value => { if (current) setOriginalUrl(value) },
+      () => { if (current) setMissingOriginal(true) })
+    return () => { current = false }
+  }, [preview, comparing, originalPath, originalUrl])
 
   useEffect(() => {
     const element = stage.current
@@ -459,7 +464,8 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
         {showComparison && originalUrl ? <CanvasImageComparison first={originalUrl} second={url}
           value={splitPosition} onChange={setSplitPosition} compareOriginal
           onPan={(x, y) => setView(current => ({ ...current, x: current.x + x, y: current.y + y }))} /> :
-        <img ref={sourceImage} src={url} alt={editing ? '待裁剪原图' : '原图'} draggable={false}
+        <img ref={sourceImage} crossOrigin="anonymous" decoding="async" src={url} alt={editing ? '待裁剪原图' : '原图'} draggable={false}
+          hidden={!dimensions}
           onLoad={event => {
             setDimensions([event.currentTarget.naturalWidth, event.currentTarget.naturalHeight])
             if (pendingExpand.current) { pendingExpand.current = false; setMode('expand') }
@@ -491,16 +497,19 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
             {repairing && <PerspectiveCorners corners={corners} onChange={setCorners} disabled={action.busy} />}
           </div>
         </>}
-      </div> : <div className="canvas-image-crop-loading" role="status">{failed ? '无法读取原图' : '正在读取原图…'}</div>}
+      </div> : null}
+      {(!dimensions || failed) && (preview && placeholder && !failed
+        ? <img className="canvas-preview-placeholder" src={placeholder} alt="正在读取原图…" draggable={false} />
+        : <div className="canvas-image-crop-loading" role="status">{failed ? '无法读取原图' : '正在读取原图…'}</div>)}
       {preview && <>{previewTools}
       {originalUrl && !missingOriginal && <img className="canvas-preview-original-thumb" src={originalUrl}
         hidden={!showComparison} alt="原图缩略图" onError={() => setMissingOriginal(true)} />}
       <div className="canvas-image-preview-actions canvas-panorama-actions" role="group" aria-label="预览操作">
         <button ref={panoramaButton} type="button" aria-pressed="false" disabled={!url || !dimensions || failed || action.busy}
           onClick={() => setPanorama(true)}><IconGlobe size={14} />360全景</button>
-        <button type="button" aria-pressed={showComparison} disabled={!compareAvailable || action.busy}
+        <button type="button" aria-pressed={comparing && compareAvailable} disabled={!compareAvailable || action.busy}
           title={compareAvailable ? undefined : '无原图可对比'} onClick={() => setComparing(value => !value)}>
-          <IconImageTool tool="compare" size={14} />对比原图</button>
+          <IconImageTool tool="compare" size={14} />{comparing && compareAvailable && !originalUrl ? '读取中…' : '对比原图'}</button>
       </div></>}
     </div>}
     <footer>

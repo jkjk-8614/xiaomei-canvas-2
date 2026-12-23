@@ -65,6 +65,7 @@ export function sameCanvasRegion(first?: CanvasRegion, second?: CanvasRegion) {
 export type CloneJob = {
   input: TaskInput
   followTemplate: boolean
+  resolution?: string
   taskId?: string
   submissionError?: string
 }

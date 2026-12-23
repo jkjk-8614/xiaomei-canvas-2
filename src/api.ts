@@ -360,6 +360,7 @@ export interface DoubaoOptions {
   current: string | null
 }
 export interface WebPlatform {
+  flowChallenge?: boolean
   id: WebSite
   name: string
   home: string
@@ -384,6 +385,7 @@ export const api = {
   webPlatforms: () => call<WebPlatform[]>('web_platforms'),
   clearWebSession: (site: WebSite) => call<void>('clear_web_session', { site }),
   openWebPlatform: (site: WebSite) => call<void>('open_web_platform', { site }),
+  resumeFlowLogin: () => call<void>('resume_flow_login'),
   webMedia: (site: WebSite) => call<Asset[]>('web_media', { site }),
   importWebMedia: (site: WebSite) => call<Asset | null>('import_web_media', { site }),
   sendWebMedia: (site: WebSite, assetId: string, canvasId: string) =>
@@ -417,7 +419,7 @@ export const api = {
   discoverProviderModels: (id: string) =>
     call<DiscoveredModel[]>('discover_provider_models', { id }),
   enableCliProvider: (transport: CliTransport) => call<Provider>('enable_cli_provider', { transport }),
-  installDoubaoCli: () => call<void>('install_doubao_cli'),
+  installLocalCli: (transport: Exclude<CliTransport, 'flow'>) => call<void>('install_local_cli', { transport }),
   checkCliUpdate: (transport: Exclude<CliTransport, 'flow'>) => call<CliUpdate>('check_cli_update', { transport }),
   installCliUpdate: (transport: Exclude<CliTransport, 'flow'>, expected: CliUpdate) =>
     call<void>('install_cli_update', { transport, expected }),
@@ -445,6 +447,10 @@ export const api = {
     call<void>('remove_canvas_log', { id, cleanMedia }),
 
   readImageDataUrl: (path: string) => call<string>('read_image_data_url', { path }),
+  async canvasOriginalUrl(path: string): Promise<string> {
+    if (!isTauri()) return api.readImageDataUrl(path)
+    return convertCanvasPreviewToken(await call<string>('register_canvas_original', { path }))
+  },
   readCanvasImagePreview: (path: string, maxEdge?: number) =>
     call<AssetPreview>('read_canvas_image_preview', maxEdge ? { path, maxEdge } : { path }),
   readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
@@ -557,7 +563,7 @@ export const api = {
   updateSkill: (id: string, input: SkillUpdate) => call<Skill>('update_skill', { id, input }),
   deleteSkill: (id: string) => call<void>('delete_skill', { id }),
 
-  runMultimodalChat: (input: ChatRequest, options?: { previewLargeImages?: boolean; reversePrompt?: boolean }) =>
+  runMultimodalChat: (input: ChatRequest, options?: { batchPlanning?: boolean; previewLargeImages?: boolean; reversePrompt?: boolean }) =>
     call<ChatResponse>('run_multimodal_chat', { input, ...options }),
   runCanvasChatStream: (input: ChatRequest) =>
     call<ChatResponse>('run_canvas_chat_stream', { input }),

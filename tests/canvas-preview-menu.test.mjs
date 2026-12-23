@@ -94,6 +94,84 @@ test('Log preview keeps the image point under the cursor and resets on navigatio
   assert.deepEqual(errors,[])
 })
 
+test('A slow original never blocks closing, zooming a new preview or lazy comparison', {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t)
+  await page.evaluate(dataUrl=>{
+    const {react,dom,useWorkbench,api,CanvasImageCrop}=window.fixture
+    const root=dom.createRoot(document.getElementById('root'))
+    useWorkbench.setState({canvasPreviewCache:{slow:{url:dataUrl}}})
+    window.reads=[]
+    api.canvasOriginalUrl=async path=>{
+      window.reads.push(path)
+      if(path==='slow') return new Promise(resolve=>{window.finish=()=>resolve(dataUrl)})
+      return dataUrl
+    }
+    window.openPreview=path=>root.render(react.createElement(CanvasImageCrop,{
+      key:path,path,originalPath:'before',references:[],
+      galleryPreview:{paths:[path],onSelect:()=>{},onClose:()=>{}},
+    }))
+    window.openPreview('slow')
+  },dataUrl)
+  await page.locator('.canvas-preview-placeholder').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('dialog').waitFor({state:'hidden'})
+  await page.evaluate(()=>window.openPreview('fast'))
+  const image=page.locator('.canvas-image-crop-picture img')
+  await image.waitFor()
+  await page.evaluate(()=>window.finish())
+  const width=(await image.boundingBox()).width
+  await image.hover()
+  await page.mouse.wheel(0,-100)
+  await page.waitForFunction(w=>document.querySelector('.canvas-image-crop-picture img').width>w,width)
+  assert.deepEqual(await page.evaluate(()=>window.reads),['slow','fast'])
+  await page.getByRole('button',{name:'对比原图'}).click()
+  await page.locator('.canvas-preview-compare').waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.reads),['slow','fast','before'])
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.fixture.useWorkbench.getState().imageCache)),[])
+  assert.deepEqual(errors,[])
+})
+
+test('Desktop previews reopen 4K images through xmpreview and preserve canvas pixel access', {timeout:30000}, async t=>{
+  const {page,errors}=await previewPage(t)
+  const png=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=3072
+    canvas.height=4096
+    canvas.getContext('2d').fillRect(0,0,3072,4096)
+    return canvas.toDataURL().split(',')[1]
+  })
+  await page.route('http://xmpreview.localhost/**',route=>route.fulfill({
+    contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from(png,'base64'),
+  }))
+  await page.evaluate(()=>{
+    const {react,dom,CanvasImageCrop}=window.fixture
+    const root=dom.createRoot(document.getElementById('root'))
+    window.isTauri=true
+    window.commands=[]
+    window.__TAURI_INTERNALS__={
+      invoke:async(cmd,{path})=>{window.commands.push(cmd);return 'original-'+path},
+      convertFileSrc:(token,protocol)=>'http://'+protocol+'.localhost/'+token,
+    }
+    window.openPreview=path=>root.render(react.createElement(CanvasImageCrop,{
+      key:path,path,references:[],galleryPreview:{paths:[path],onSelect:()=>{},onClose:()=>{}},
+    }))
+  })
+  for(let i=0;i<4;i++){
+    await page.evaluate(i=>window.openPreview(i+'.png'),i)
+    const image=page.locator('.canvas-image-crop-picture img')
+    await image.waitFor()
+    assert.deepEqual(await image.evaluate(img=>{
+      const ctx=document.createElement('canvas').getContext('2d')
+      ctx.drawImage(img,0,0)
+      return [img.naturalWidth,img.naturalHeight,ctx.getImageData(0,0,1,1).data[3]]
+    }),[3072,4096,255])
+    await page.keyboard.press('Escape')
+    await page.locator('dialog').waitFor({state:'hidden'})
+  }
+  assert.deepEqual(await page.evaluate(()=>window.commands),Array(4).fill('register_canvas_original'))
+  assert.deepEqual(errors,[])
+})
+
 test('Image preview keeps the native image context menu on the picture', { timeout:30000 }, async t => {
   const {page,dataUrl,errors}=await previewPage(t)
   const path='F:\\图片空间\\preview.png'

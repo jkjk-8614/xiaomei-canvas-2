@@ -13,6 +13,31 @@ fn history(
     create: bool,
 ) -> AppResult<Value> {
     let tx = conn.unchecked_transaction()?;
+    let result = load_history(&tx, canvas, select, create)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn delete_chat(conn: &Connection, canvas: &str, id: &str, active: String) -> AppResult<Value> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "DELETE FROM canvas_codex_chats WHERE canvas_id=?1 AND id=?2",
+        params![canvas, id],
+    )? != 1 {
+        return Err(AppError::NotFound("当前画布的对话".into()));
+    }
+    let select = (active != id).then_some(active);
+    let result = load_history(&tx, canvas, select, false)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn load_history(
+    conn: &Connection,
+    canvas: &str,
+    select: Option<String>,
+    create: bool,
+) -> AppResult<Value> {
     let now = chrono::Utc::now().timestamp_millis();
     let recent: Option<(String,i64)> = conn.query_row(
         "SELECT id,opened FROM canvas_codex_chats WHERE canvas_id=?1 ORDER BY opened DESC LIMIT 1",
@@ -51,7 +76,6 @@ fn history(
     let chats=conn.prepare("SELECT id,title,updated FROM canvas_codex_chats WHERE canvas_id=?1 AND (id=?2 OR messages!='[]' OR draft!='') ORDER BY updated DESC, opened DESC")?
         .query_map(params![canvas,active], |r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"updated":r.get::<_,i64>(2)?})))?
         .collect::<Result<Vec<_>,_>>()?;
-    tx.commit()?;
     Ok(json!({"active":active,"messages":items,"draft":draft,"chats":chats}))
 }
 
@@ -91,6 +115,17 @@ pub fn canvas_codex_history(
 }
 
 #[tauri::command]
+pub fn canvas_codex_delete_chat(
+    state: tauri::State<AppState>,
+    canvas_id: String,
+    chat_id: String,
+    active: String,
+) -> AppResult<Value> {
+    let conn = lock(&state)?;
+    delete_chat(&conn, &canvas_id, &chat_id, active)
+}
+
+#[tauri::command]
 pub fn canvas_codex_save(
     state: tauri::State<AppState>,
     canvas_id: String,
@@ -105,6 +140,35 @@ pub fn canvas_codex_save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delete_is_scoped_and_restores_or_replaces_the_active_chat() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO canvases(id,title,graph_json,created_at,updated_at) VALUES('a','test','{}',0,0)", []).unwrap();
+        let create = |draft: &str| {
+            let chat = history(&conn, "a", None, true).unwrap();
+            let id = chat["active"].as_str().unwrap().to_owned();
+            save(&conn, "a", &id, vec![], draft.into()).unwrap();
+            id
+        };
+        let first = create("保留");
+        let second = create("旧对话");
+        let third = create("当前");
+        assert!(delete_chat(&conn, "b", &second, third.clone()).is_err());
+        assert!(delete_chat(&conn, "a", &second, "missing".into()).is_err());
+        let kept = delete_chat(&conn, "a", &second, third.clone()).unwrap();
+        assert_eq!(kept["active"], third);
+        assert_eq!(kept["chats"].as_array().unwrap().len(), 2);
+        let restored = delete_chat(&conn, "a", &third, third.clone()).unwrap();
+        assert_eq!(restored["active"], first);
+        assert_eq!(restored["draft"], "保留");
+        let blank = delete_chat(&conn, "a", &first, first.clone()).unwrap();
+        assert_ne!(blank["active"], first);
+        assert_eq!(blank["draft"], "");
+        assert_eq!(blank["messages"], json!([]));
+        assert!(save(&conn, "a", &first, vec![], "迟到".into()).is_err());
+        assert_eq!(history(&conn, "a", None, false).unwrap(), blank);
+    }
+
     #[test]
     fn restores_last_selected_per_canvas_and_cascades_delete() {
         let conn = crate::db::open_in_memory().unwrap();

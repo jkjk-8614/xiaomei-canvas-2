@@ -14,6 +14,7 @@ use crate::providers::Transport;
 use crate::tasks::{Task, TaskKind};
 
 pub mod updates;
+pub mod installer;
 pub mod dreamina_canvas;
 pub mod doubao;
 pub mod agent_image;
@@ -42,6 +43,12 @@ enum Backend {
 }
 
 fn command(transport: Transport, backend: Backend) -> Command {
+    #[cfg(windows)]
+    if matches!(backend, Backend::Native) {
+        if let Some(exe) = installer::installed(transport) {
+            return Command::new(exe);
+        }
+    }
     if transport == Transport::DoubaoCli {
         #[cfg(windows)]
         if let Some(root) = std::env::var_os("LOCALAPPDATA") {
@@ -346,7 +353,7 @@ pub fn open_login(kind: Transport) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         let login = match (kind, backend) {
-            (Transport::DoubaoCli, _) => {
+            (Transport::DoubaoCli | Transport::Codex | Transport::Antigravity, Backend::Native) => {
                 command(kind, backend).arg("login").creation_flags(0x00000010)
                     .spawn().map_err(|err| format!("无法打开登录窗口：{err}"))?;
                 return Ok(());
@@ -360,8 +367,6 @@ pub fn open_login(kind: Transport) -> Result<(), String> {
             }
             (Transport::Codex, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec codex login""#,
             (Transport::Antigravity, Backend::Wsl) => r#"wsl.exe -d Ubuntu --exec sh -c "PATH=$HOME/.local/bin:$HOME/bin:$PATH exec agy login""#,
-            (Transport::Codex, _) => "codex.exe login",
-            (Transport::Antigravity, _) => "agy.exe login",
             _ => unreachable!(),
         };
         let root = std::env::var_os("SystemRoot").ok_or("找不到 Windows 系统目录")?;

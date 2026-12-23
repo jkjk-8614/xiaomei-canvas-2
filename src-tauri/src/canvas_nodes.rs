@@ -401,8 +401,18 @@ pub struct GridLayout {
     white_canvas: bool,
 }
 
+fn canvas_reader(path: &str) -> image::ImageResult<ImageReader<BufReader<fs::File>>> {
+    Ok(ImageReader::open(path)?.with_guessed_format()?)
+}
+
+fn canvas_dimensions(path: &str) -> image::ImageResult<(u32, u32)> {
+    canvas_reader(path)?.into_dimensions()
+}
+
 fn open_image(path: &str) -> AppResult<DynamicImage> {
-    image::open(path).map_err(|err| failed(format!("无法读取图片 {path}：{err}")))
+    canvas_reader(path)
+        .and_then(ImageReader::decode)
+        .map_err(|err| failed(format!("无法读取图片 {path}：{err}")))
 }
 
 fn rotate_canvas_image(image: DynamicImage, quarter_turns: i8, flip_horizontal: bool, flip_vertical: bool) -> DynamicImage {
@@ -598,7 +608,7 @@ fn protect_image(source: DynamicImage, strokes: &[MaskStroke]) -> AppResult<Dyna
 }
 
 fn protection_mask(source: &str, strokes: &[MaskStroke]) -> AppResult<DynamicImage> {
-    let (width, height) = image::image_dimensions(source)
+    let (width, height) = canvas_dimensions(source)
         .map_err(|err| failed(format!("无法读取原图：{err}")))?;
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 64_000_000 {
         return Err(failed("图片尺寸过大，无法生成蒙版"));
@@ -613,7 +623,7 @@ fn protection_mask(source: &str, strokes: &[MaskStroke]) -> AppResult<DynamicIma
 #[tauri::command]
 pub async fn canvas_image_size(path: String) -> AppResult<(u32, u32)> {
     worker(move || {
-        image::image_dimensions(&path)
+        canvas_dimensions(&path)
             .map_err(|error| failed(format!("无法读取图片尺寸 {path}：{error}")))
     })
     .await
@@ -1023,7 +1033,7 @@ fn image_grid(sources: Vec<String>, layout: GridLayout) -> AppResult<RgbaImage> 
         }
         let mut size = (1, 1);
         for path in &sources {
-            let (width, height) = image::image_dimensions(path)
+            let (width, height) = canvas_dimensions(path)
                 .map_err(|err| failed(format!("无法读取图片 {path}：{err}")))?;
             size = (size.0.max(width), size.1.max(height));
         }
@@ -1104,7 +1114,7 @@ fn stitch_vertical_strip(sources: &[String]) -> AppResult<RgbaImage> {
         return Err(failed("请选择 2–100 屏成图拼接"));
     }
     let dimensions: Vec<_> = sources.iter().enumerate().map(|(index, path)| {
-        image::image_dimensions(path)
+        canvas_dimensions(path)
             .map_err(|err| failed(format!("无法读取第 {} 屏成图：{err}", index + 1)))
     }).collect::<AppResult<_>>()?;
     let (width, heights) = vertical_strip_size(&dimensions)?;
@@ -1740,11 +1750,11 @@ fn save_canvas_edit(result: &DynamicImage, output: &Path, job: Option<&FusionJob
 }
 
 #[tauri::command]
-pub async fn save_canvas_files(paths: Vec<String>) -> AppResult<usize> {
+pub async fn save_canvas_files(window: tauri::WebviewWindow, paths: Vec<String>) -> AppResult<usize> {
     if paths.is_empty() {
         return Ok(0);
     }
-    let dialog = rfd::AsyncFileDialog::new();
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
     if paths.len() == 1 {
         let source = PathBuf::from(&paths[0]);
         let suffix = extension(&source);
@@ -2527,6 +2537,22 @@ pub async fn canvas_video_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas_reads_image_content_even_with_a_png_suffix() {
+        let file = std::env::temp_dir().join(format!("canvas-{}.png", uuid::Uuid::new_v4()));
+        let path = file.to_str().unwrap();
+        let image = image::RgbImage::new(9, 5);
+        for format in [ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Png] {
+            image.save_with_format(&file, format).unwrap();
+            assert_eq!(canvas_dimensions(path).unwrap(), (9, 5));
+            assert_eq!(open_image(path).unwrap().dimensions(), (9, 5));
+        }
+        fs::write(&file, b"invalid image").unwrap();
+        assert!(canvas_dimensions(path).is_err());
+        assert!(open_image(path).unwrap_err().to_string().contains(path));
+        fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn expansion_leaves_source_coordinates_opaque_in_the_upload_mask() {

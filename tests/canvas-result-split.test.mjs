@@ -116,6 +116,12 @@ test('five sequential jobs produce one editable upload gallery and rerun in plac
     api.createTask = async input => {
       const id = String(window.currentTasks.length + 1)
       const task = { ...input, id, status: 'succeeded', resultPaths: ['out-' + id + '.png'] }
+      if (id === '3') {
+        window.finishThird = () => { window.currentTasks = [task, ...window.currentTasks.slice(1)] }
+        const pending = { ...task, status: 'running', resultPaths: [] }
+        window.currentTasks = [pending, ...window.currentTasks]
+        return pending
+      }
       window.currentTasks = [task, ...window.currentTasks]
       return task
     }
@@ -123,6 +129,10 @@ test('five sequential jobs produce one editable upload gallery and rerun in plac
   await page.locator('[data-id="batch"] button.primary').click()
   const output = page.locator('.react-flow__node-uploadNode[data-id="paint-1"]')
   const gallery = output.locator('[data-upload-tile-path]')
+  await page.waitForFunction(() => window.currentTasks[0]?.status === 'running')
+  await gallery.nth(1).waitFor()
+  assert.deepEqual(await gallery.evaluateAll(items => items.map(el => el.dataset.uploadTilePath)), ['out-1.png', 'out-2.png'])
+  await page.evaluate(() => window.finishThird())
   await gallery.nth(4).waitFor()
   const batch = page.locator('.react-flow__node[data-id="batch"]')
   assert.equal(await batch.locator('.canvas-loop-results').count(), 0)
@@ -253,6 +263,29 @@ test('connect selected sources to a card, disconnect a curve and undo', async t 
   assert.equal(await edges.count(), 2)
 })
 
+test('a running two-image edit shows two side-by-side slots with one cancel button', async t => {
+  const task = {
+    id: 'pair', kind: 'image2image', status: 'running', providerId: 'flow', model: 'Nano Banana 3',
+    prompt: 'edit', params: { n: 2 }, referencePaths: ['ref.jpg'], resultPaths: [],
+    error: null, attempts: 1, createdAt: 1, updatedAt: 2, startedAt: 1,
+  }
+  const page = await setup(t, paintGraph({ lastTaskId: task.id }), [task])
+  await page.evaluate(() => import('/src/index.css').then(() => true))
+  const slots = page.locator('.paint-pending-images span')
+  await slots.nth(1).waitFor()
+  assert.deepEqual(await slots.allTextContents(), ['1', '2'])
+  const [a, b] = await slots.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()))
+  assert.ok(a.width > 80 && a.right < b.left && a.top === b.top)
+  assert.equal(await page.locator('.canvas-paint-progress-cancel').count(), 1)
+  await page.evaluate(async () => {
+    const { useWorkbench, tasksStatePatch } = await import('/src/store.ts')
+    window.currentTasks = [{ ...window.currentTasks[0], status: 'succeeded', resultPaths: ['only.jpg'] }]
+    useWorkbench.setState(tasksStatePatch(window.currentTasks))
+  })
+  await page.getByText('请求 2 张，仅返回 1 张').waitFor()
+  assert.equal(await page.locator('.paint-pending-images').count(), 0)
+})
+
 test('reopening a two-result task shows both images on the original card', async t => {
   const task = {
     id: 'task-2', kind: 'image2image', status: 'succeeded', providerId: 'flow', model: 'Nano Banana 3',
@@ -261,6 +294,12 @@ test('reopening a two-result task shows both images on the original card', async
   }
   const page = await setup(t, paintGraph({ lastTaskId: task.id }), [task])
   await page.locator('[data-paint-result="a.jpg"]').waitFor()
+  await page.evaluate(async () => {
+    const { useWorkbench } = await import('/src/store.ts')
+    const url = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="12" height="16"/>'
+    useWorkbench.setState({ imageCache: { 'a.jpg': url, 'b.jpg': url } })
+  })
+  await page.locator('.paint-result-pages img').nth(1).waitFor()
   assert.equal(await page.locator('.react-flow__node').count(), 1)
   await page.getByRole('button', { name: '选择绘画结果 2' }).click()
   await page.locator('[data-paint-result="b.jpg"]').waitFor()

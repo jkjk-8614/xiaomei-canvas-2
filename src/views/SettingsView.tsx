@@ -1862,7 +1862,7 @@ type UpdateKind = typeof updateKinds[number]
 type UpdateRow = { info?: CliUpdate; error?: string; busy?: 'checking' | 'installing'; installed?: boolean }
 
 function useCliUpdates() {
-  const [installingDoubao, setInstallingDoubao] = useState(false)
+  const [installingKind, setInstallingKind] = useState<Exclude<CliTransport, 'flow'>>()
   const [rows, setRows] = useState<Partial<Record<UpdateKind, UpdateRow>>>({})
   const [revisions, setRevisions] = useState<Partial<Record<UpdateKind, number>>>({})
   function put(kind: UpdateKind, row: UpdateRow) {
@@ -1887,15 +1887,15 @@ function useCliUpdates() {
       put(kind, { error: failure || (expected ? '更新后复查失败，请重新检查。' : '') + String(err) })
     }
   }
-  async function installDoubao() {
-    setInstallingDoubao(true)
+  async function install(kind: Exclude<CliTransport, 'flow'>) {
+    setInstallingKind(kind)
     try {
-      await api.installDoubaoCli()
+      await api.installLocalCli(kind)
     } finally {
-      setInstallingDoubao(false)
+      setInstallingKind(undefined)
     }
   }
-  return { rows, revisions, check, installingDoubao, installDoubao, busy: installingDoubao || Object.values(rows).some(row => row.busy) }
+  return { rows, revisions, check, installingKind, install, busy: !!installingKind || Object.values(rows).some(row => row.busy) }
 }
 
 function CliUpdates({ kind, updates }: { kind: UpdateKind; updates: ReturnType<typeof useCliUpdates> }) {
@@ -1962,7 +1962,7 @@ function CliSettings({
   const [check, setCheck] = useState(0)
   const [completeCheck, setCompleteCheck] = useState(-1)
   const [error, setError] = useState('')
-  const installing = kind === 'doubao_cli' && updates.installingDoubao
+  const installing = kind === updates.installingKind
   const [actionError, setActionError] = useState('')
   function openGuide(url: string) {
     setActionError('')
@@ -2031,14 +2031,14 @@ function CliSettings({
       {kind === 'doubao_cli' && (
         <div className="api-cli-note">
           <p>
-            下载安装会通过 npm 全局安装 <code>@bytedance/doubao-cli</code>，需要 Node.js 18 或更高版本。安装后打开登录窗口，用手机豆包扫码，再点「重新检测」。生成会使用账号额度，视频仅请求免费额度。CLI 可执行本机命令，请只提交可信内容。
+            安装后打开登录窗口，用手机豆包扫码，再点「重新检测」。生成会使用账号额度，视频仅请求免费额度。CLI 可执行本机命令，请只提交可信内容。
           </p>
         </div>
       )}
       <section className="api-cli-status">
         <div className="row between">
-          <strong>
-            {installing ? '正在下载安装豆包 CLI…' : checking ? '正在检测…' : status ? (flow ? '内置窗口可用' : '已安装') : '检测失败'}
+          <strong aria-live="polite">
+            {installing ? `正在下载安装${profile.shortName}…` : checking ? '正在检测…' : status ? (flow ? '内置窗口可用' : '已安装') : flow ? '检测失败' : '未检测到可用的 CLI'}
           </strong>
           <button
             type="button"
@@ -2065,16 +2065,13 @@ function CliSettings({
         )}
         {actionError ? <p role="alert">{actionError}</p> : !installing && !checking && error && <p role="alert">{error}</p>}
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          {!status && kind === 'doubao_cli' && (
-            <>
-              <button type="button" className="api-button api-button-primary" disabled={updates.busy || checking}
-                onClick={() => {
-                  setActionError('')
-                  setCompleteCheck(-1)
-                  void updates.installDoubao().catch(err => setActionError(String(err)))
-                }}>下载安装豆包 CLI</button>
-              <button type="button" className="api-button" onClick={() => openGuide('https://nodejs.org/zh-cn/download')}>下载 Node.js ↗</button>
-            </>
+          {!status && kind !== 'flow' && !checking && !installing && (
+            <button type="button" className="api-button api-button-primary" disabled={updates.busy || checking}
+              onClick={() => {
+                setActionError('')
+                setCompleteCheck(-1)
+                void updates.install(kind).catch(err => setActionError(String(err)))
+              }}>一键安装{profile.shortName}</button>
           )}
           {(status || flow) && (
             <button
@@ -2089,12 +2086,12 @@ function CliSettings({
               {flow ? '打开内置窗口' : '打开登录窗口'}
             </button>
           )}
-          <button type="button" className={status || flow || kind === 'doubao_cli' ? 'api-button' : 'api-button api-button-primary'}
+          <button type="button" className="api-button"
             onClick={() => openGuide(profile.docs)}>
-            {flow ? 'Flow 帮助' : status || kind === 'doubao_cli' ? '安装与更新说明' : '前往官网下载与安装'} ↗
+            {flow ? 'Flow 帮助' : '安装与更新说明'} ↗
           </button>
         </div>
-        {flow ? <p>画布生成会在内置 Flow 新建项目，上传提示词和参考图，按所选参数生成并回传结果。提交会使用当前账号额度，遇到登录或验证请在内置窗口完成。</p> : <p>终端登录命令 <code>{login}</code></p>}
+        {flow ? <p>画布生成会在内置 Flow 新建项目，上传提示词和参考图，按所选参数生成并回传结果。提交会使用当前账号额度，遇到登录或验证请在内置窗口完成。</p> : status ? <p>点击「打开登录窗口」完成授权。已配置系统路径时也可在终端运行 <code>{login}</code></p> : !checking && !installing && <p>从官方源下载并校验，仅安装到当前用户的小美画布目录（Windows x64）。</p>}
       </section>
       {kind !== 'flow' && kind !== 'doubao_cli' && kind !== 'dreamina_canvas' && <CliUpdates kind={kind} updates={updates} />}
     </div>

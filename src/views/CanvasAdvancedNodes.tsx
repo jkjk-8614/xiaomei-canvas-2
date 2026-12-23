@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
 import { api, type CanvasFusionAdjustment, type CanvasFusionBlend, type CanvasFusionOverlap, type CanvasMaskStroke, type CanvasRegion,
   type CanvasTimelineAudioSettings } from '../api'
@@ -26,6 +26,7 @@ import './CanvasBatchNode.css'
 import { CanvasCloneSlots, type CloneExcluded, type CloneProductRoles } from './CanvasCloneSlots'
 import { CanvasCloneCopy, type CloneCopyByTemplate } from './CanvasCloneCopy'
 import { CloneRunBadge, CloneRunDetails } from './CanvasCloneRun'
+import { CanvasNodeImageEditor } from './CanvasImageCrop'
 import { CanvasNodeResize, type CanvasNodeResizeData } from './CanvasNodeResize'
 import { CanvasReversePromptNode, type ReversePromptNodeData } from './CanvasReversePromptNode'
 import { CanvasStoryboard } from './CanvasStoryboard'
@@ -55,7 +56,7 @@ export type BatchPaintDraft = {
   model?: ModelConfig
 }
 
-export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
+export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & ComponentProps<typeof CanvasNodeImageEditor>['data'] & {
   kind: string
   title: string
   connected: ConnectedInputs
@@ -185,6 +186,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & {
   productName?: string
   screenCount?: number
   detailCategory?: string
+  analyzeReferences?: boolean
   detailStudies?: ReferenceStudy[]
   market?: string
   generationType?: string
@@ -329,7 +331,11 @@ function RetouchPresetEditor({ preset, onCancel, onApply }: {
   </div>
 }
 
-function ColorTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
+function ColorTool({ data, patch, onPreview }: {
+  data: AdvancedData
+  patch: NodePatch
+  onPreview?: (preview: { path: string; originalPath?: string }) => void
+}) {
   const action = useNodeAction()
   const patchRef = useRef(patch)
   useEffect(() => { patchRef.current = patch }, [patch])
@@ -372,10 +378,33 @@ function ColorTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
   const status = data.colorCycle ? '断开循环连线后可开始还原' : result ? '已完成，已保存到本地' : key ? '正在还原…'
     : source ? '还需连接参考图片' : reference ? '还需连接待修复图片' : '连接两张图片后开始还原'
   const preview = result || source
+  const openPreview = () => {
+    if (!preview || !onPreview) return
+    onPreview({ path: preview, originalPath: result ? source : undefined })
+  }
   return <>
     <div className={`canvas-color-preview${source ? ' has-source' : ''}${result ? ' has-result' : ''}`}>
-      {preview ? <><NodeImage path={preview} label={result ? '调色预览' : '待修复图'} canDrag={data.canDragImage} />
-        <span className="canvas-color-preview-label">{result ? '输出' : '待修复'}</span></>
+      {preview ? <>
+        <button
+          type="button"
+          className="canvas-color-preview-button"
+          title="双击放大预览"
+          aria-label={result ? '放大预览色彩还原结果' : '放大预览待修复图片'}
+          aria-haspopup="dialog"
+          onClick={event => {
+            if (event.detail !== 0) return
+            event.stopPropagation()
+            openPreview()
+          }}
+          onDoubleClick={event => {
+            event.stopPropagation()
+            openPreview()
+          }}
+        >
+          <NodeImage path={preview} label={result ? '调色预览' : '待修复图'} canDrag={data.canDragImage} />
+        </button>
+        <span className="canvas-color-preview-label">{result ? '输出' : '待修复'}</span>
+      </>
         : <div className="canvas-color-empty"><IconImageTool tool="replace" size={23} /><strong>连接待修复图片</strong>
           <small>从左侧第一个输入端口接入</small></div>}
       <Handle type="target" position={Position.Left} id="image" title="输入待修复图"
@@ -444,6 +473,7 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
   const renderRatios = data.renderRatio && !RENDER_RATIOS.includes(data.renderRatio)
     ? [...RENDER_RATIOS, data.renderRatio] : RENDER_RATIOS
   const clone = data.kind === 'one_click_clone'
+  const cloneResolution = data.renderResolution ?? '4K'
   const retouchName = data.preset ?? RETOUCH_PRESETS[0]
   const retouchPlan = data.retouchOverride ?? data.retouchPresets?.find(preset => preset.name === retouchName)
   const selectedClonePaths = (slot: 'image' | 'image:template' | 'image:other') =>
@@ -527,9 +557,13 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
     })
     if (clone && data.onRunClone) {
       setCloneDetails(undefined)
+      // Saved ratio options use pixel pairs, independent of the requested output tier.
+      const [width, height] = (data.size ?? '1024x1024').split('x').map(Number)
+      const size = sizedRatio(width > 0 && height > 0 ? width / height : 1, cloneResolution)
       await data.onRunClone(references.map(referencePaths => ({
-        input: taskInput(referencePaths, data.size ?? '1024x1024'),
+        input: taskInput(referencePaths, size),
         followTemplate: data.templateSize !== false,
+        resolution: cloneResolution,
       })))
       return
     }
@@ -1130,6 +1164,7 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
             {CLONE_RATIOS.map(([size, label]) => <option key={size} value={size}>{label}</option>)}
             {data.size && !CLONE_RATIOS.some(([size]) => size === data.size) && <option value={data.size}>{data.size}</option>}
           </select></label>
+          {options('分辨率', RESOLUTIONS, cloneResolution, renderResolution => patch({ renderResolution }))}
           {options('搭配方式', data.pairing === '逐一配对' ? [...CLONE_PAIRINGS, data.pairing] : CLONE_PAIRINGS,
             data.pairing ?? '一款多版', pairing => patch({ pairing }))}
         </fieldset>
@@ -1596,6 +1631,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
   const activeTextModelKey = chat.selection.providerId && chat.selection.model
     ? `${chat.selection.providerId}\0${chat.selection.model}`
     : ''
+  const analyzeReferences = data.analyzeReferences ?? true
   const forceAnalysis = Boolean(activeTextModelKey && forceAnalysisKey === activeTextModelKey)
   const refPlan = summarizeReferencePlan({
     references,
@@ -1723,13 +1759,14 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     const request = [data.productName, data.request, upstreamText].filter(Boolean).join('\n').trim()
     if (!request && !products.length) throw new Error('请提供商品资料或连接提示词节点')
     const settings = detailOptions(products.length, references.length)
+    const useReferences = analyzeReferences && references.length > 0
     const model = selectedTextModel(providers, data.textModel)
     const userPrompt = [request, market, generationType,
         `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}${localFont ? '' : '，字体：' + (data.typography ?? '自动判断（跟首屏）')}。`,
         `画面信息量：${data.styling ?? '中等'}。`,
-        data.modelStyle && `人物模特：${data.modelStyle}。`, !references.length && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
+        data.modelStyle && `人物模特：${data.modelStyle}。`, !useReferences && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
         data.visual].filter(Boolean).join('\n')
-    if (references.length) {
+    if (useReferences) {
       const shouldForce = forceAnalysis
       const workingCache = new Map(studyCache)
       setForceAnalysisKey(null)
@@ -1746,14 +1783,15 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
         setStudyCache(workingCache)
       }
     }
+    const customSettings = { ...settings, refs: 0, studies: [] }
     const reply = await api.runMultimodalChat({
       ...model,
-      systemPrompt: planningBrief(settings),
+      systemPrompt: planningBrief(customSettings),
       userPrompt, imagePaths: products,
-    }, { previewLargeImages: true })
-    const rows = parseDetailPlan(reply.reply, { ...settings, studies: [] }).map(({ title, focus, detail, prompt }) =>
+    }, { batchPlanning: true, previewLargeImages: true })
+    const rows = parseDetailPlan(reply.reply, customSettings).map(({ title, focus, detail, prompt }) =>
       ({ headline: title, focus, detail, prompt }))
-    patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
+    patch({ screens: composeScreens(rows, { ...settings, studies: [] }), detailStudies: [], batchOverviewOpen: true })
   }
 
   async function planSkuCopy() {
@@ -1774,7 +1812,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
         ...gifts,
         ...(activeSkuTemplate ? [activeSkuTemplate] : []),
       ])],
-    }, { previewLargeImages: true })
+    }, { batchPlanning: true, previewLargeImages: true })
     const raw = reply.reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
     const arrayMatch = raw.match(/\[[\s\S]*\]/)
     const json = arrayMatch ? arrayMatch[0] : raw
@@ -2568,7 +2606,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
                     modelStyle => patch({ modelStyle }),
                   )}
                   {options('丰富度', ['精简', '中等', '丰富'], stylingValue, styling => patch({ styling }))}
-                  {references.length ? <label>色彩节奏<select disabled><option>跟随参考图</option></select></label> : options(
+                  {analyzeReferences && references.length ? <label>色彩节奏<select disabled><option>跟随参考图</option></select></label> : options(
                     '色彩节奏',
                     data.colorRhythm && !BATCH_COLOR_RHYTHMS.includes(data.colorRhythm) ? [...BATCH_COLOR_RHYTHMS, data.colorRhythm] : BATCH_COLOR_RHYTHMS,
                     colorRhythmValue,
@@ -2588,6 +2626,21 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
                     />
                   </div>
                   {refPlan.totalRefs > 0 && (
+                    <label className="canvas-batch-ref-toggle">
+                      <input
+                        type="checkbox"
+                        checked={analyzeReferences}
+                        disabled={locked}
+                        onChange={e => {
+                          setForceAnalysisKey(null)
+                          patch({ analyzeReferences: e.target.checked })
+                        }}
+                      />
+                      <span>分析参考图</span>
+                      {!analyzeReferences && <small>自定义策划，仅用商品图和文字要求</small>}
+                    </label>
+                  )}
+                  {analyzeReferences && refPlan.totalRefs > 0 && (
                     <div
                       className={`canvas-batch-ref-plan${refPlan.hasCache ? ' is-cached' : ''}${refPlan.effectiveForce ? ' is-force' : ''}`}
                       title={refPlan.detail}
@@ -2831,6 +2884,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const tasksById = useWorkbench(state => state.tasksById)
   const cardRef = useRef<HTMLDivElement>(null)
   const [guardFull, setGuardFull] = useState(false)
+  const [colorPreview, setColorPreview] = useState<{ path: string; originalPath?: string }>()
   const batchAction = useNodeAction()
   const batchAdvanced = data.kind === 'batch_gen' && Boolean(data.batchLoop?.active)
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
@@ -2916,7 +2970,13 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     return Boolean(t?.resultPaths.length)
   })
   const minimum = canvasNodeMinimumSize(data.kind)
-  return <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
+  const colorSource = color ? (connected.image?.[0] ?? data.slotPaths?.image?.[0]) : undefined
+  const activeColorPreview = color && colorPreview
+    && (colorPreview.path === data.resultPath || colorPreview.path === colorSource)
+    ? colorPreview
+    : undefined
+  return <>
+    <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
     <ArchivedConnectionPorts data={batch ? { ...data, hasArchivedOutput: batchAdvanced } : data} />
@@ -3016,12 +3076,26 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
           onAddOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
         : data.kind === 'batch_gen' ? <BatchTool action={batchAction} id={id} data={data} patch={patch} />
         : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
-        : color ? <ColorTool data={data} patch={patch} />
+        : color ? <ColorTool data={data} patch={patch} onPreview={setColorPreview} />
           : <ImageOperation id={id} data={data} patch={patch} guardFull={guardFull} />}
     </div>
     {data.kind === 'multi_table' && <div className="nx-node-foot">可接收文本或表格数据</div>}
     {data.kind === 'video_timeline' && <div className="nx-node-foot">连接图片、视频和音频后导出成片</div>}
     {minimum && selected && data.onFirstResize && data.onSizeChange &&
       <CanvasNodeResize id={id} minimum={minimum} onFirstChange={data.onFirstResize} onSizeChange={data.onSizeChange} />}
-  </div>
+    </div>
+    {activeColorPreview && (
+      <CanvasNodeImageEditor
+        id={id}
+        data={data}
+        path={activeColorPreview.path}
+        originalPath={activeColorPreview.originalPath}
+        galleryPreview={{
+          paths: [activeColorPreview.path],
+          onSelect: nextPath => setColorPreview(current => current ? { ...current, path: nextPath } : undefined),
+          onClose: () => setColorPreview(undefined),
+        }}
+      />
+    )}
+  </>
 }

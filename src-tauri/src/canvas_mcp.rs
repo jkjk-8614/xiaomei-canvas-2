@@ -87,7 +87,7 @@ fn serve(
 #[tauri::command]
 pub fn canvas_mcp_start(
     app: tauri::AppHandle,
-    bridge: tauri::State<Bridge>,
+    bridge: tauri::State<'_, Bridge>,
     id: String,
     channel: Channel<Value>,
 ) -> Result<String, String> {
@@ -126,7 +126,7 @@ pub fn canvas_mcp_start(
 }
 
 #[tauri::command]
-pub fn canvas_mcp_stop(app: tauri::AppHandle, bridge: tauri::State<Bridge>, id: String) {
+pub fn canvas_mcp_stop(app: tauri::AppHandle, bridge: tauri::State<'_, Bridge>, id: String) {
     let mut guard = bridge.0.lock().unwrap();
     if guard.as_ref().is_some_and(|s| s.id == id) {
         *guard = None;
@@ -137,7 +137,7 @@ pub fn canvas_mcp_stop(app: tauri::AppHandle, bridge: tauri::State<Bridge>, id: 
 }
 
 #[tauri::command]
-pub fn canvas_mcp_reply(bridge: tauri::State<Bridge>, request_id: String, result: Value) {
+pub fn canvas_mcp_reply(bridge: tauri::State<'_, Bridge>, request_id: String, result: Value) {
     reply(&bridge, request_id, result);
 }
 
@@ -154,6 +154,13 @@ fn hidden(name: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        if let Some(exe) = crate::local_cli::installer::installed(crate::providers::Transport::Codex) {
+            if name == "codex" {
+                cmd = Command::new(exe);
+            } else if name == "node" {
+                cmd.env("XIAOMEI_CODEX_EXE", exe);
+            }
+        }
         cmd.creation_flags(0x08000000);
     }
     cmd
@@ -191,33 +198,38 @@ pub async fn canvas_mcp_install(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn canvas_codex_models(app: tauri::AppHandle) -> Result<Value, String> {
-    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("codex");
-    tauri::async_runtime::spawn_blocking(move || {
-        let output = hidden("node")
-            .current_dir(dir)
-            .args(["panel.mjs", "--models"])
-            .output()
-            .map_err(|e| e.to_string())?;
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn canvas_codex_send(
+pub async fn canvas_codex_send(
     app: tauri::AppHandle,
-    bridge: tauri::State<Bridge>,
+    bridge: tauri::State<'_, Bridge>,
     id: String,
     canvas_id: String,
+    chat_id: String,
+    action: String,
+    prediction_id: Option<String>,
+    refresh: bool,
+    images: Vec<String>,
     text: String,
     history: Vec<Value>,
     model: Option<String>,
     effort: Option<String>,
     channel: Channel<Value>,
 ) -> Result<(), String> {
-    if text.trim().is_empty() || text.len() > 64000 {
+    if !matches!(action.as_str(), "warm" | "models" | "send" | "predict" | "cancelPrediction") {
+        return Err("未知的面板请求".into());
+    }
+    if matches!(action.as_str(), "predict" | "cancelPrediction")
+        && (prediction_id.as_deref().is_none_or(str::is_empty)
+            || images.iter().any(|url| url.len() > 128 * 1024)
+            || text.len() > 2048 || history.len() > 12)
+    {
+        return Err("无效的预测请求".into());
+    }
+    if images.iter().any(|url| {
+        !url.starts_with("data:image/jpeg;base64,") || url.len() > 6 * 1024 * 1024
+    }) {
+        return Err("图片过大或格式不支持".into());
+    }
+    if action == "send" && (text.trim().is_empty() || text.len() > 64000) {
         return Err("请输入有效内容（最多 16000 字）".into());
     }
     let mut guard = bridge.0.lock().unwrap();
@@ -225,6 +237,9 @@ pub fn canvas_codex_send(
         .as_mut()
         .filter(|s| s.id == id)
         .ok_or("画布连接已关闭")?;
+    if action == "cancelPrediction" && session.chat.is_none() {
+        return Ok(());
+    }
     if session.chat.is_none() {
         let dir = app
             .path()
@@ -259,14 +274,14 @@ pub fn canvas_codex_send(
             }
         });
     }
-    let message = json!({"text":text,"canvasId":canvas_id,"token":session.token,"history":history,
-        "model":model,"effort":effort});
+    let message = json!({"action":action,"refresh":refresh,"images":images,"chatId":chat_id,"text":text,"canvasId":canvas_id,"token":session.token,"history":history,
+        "model":model,"effort":effort,"predictionId":prediction_id});
     writeln!(session.chat.as_mut().unwrap(), "{message}")
         .map_err(|_| "Codex 连接中断，请重试。".into())
 }
 
 #[tauri::command]
-pub fn canvas_codex_interrupt(bridge: tauri::State<Bridge>, id: String) -> Result<(), String> {
+pub fn canvas_codex_interrupt(bridge: tauri::State<'_, Bridge>, id: String) -> Result<(), String> {
     let mut guard = bridge.0.lock().unwrap();
     let input = guard
         .as_mut()
@@ -356,7 +371,7 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(results[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(results[1]["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(results[1]["result"]["tools"].as_array().unwrap().len(), 6);
         assert_eq!(
             results[2]["result"]["content"][0]["text"],
             r#"{"title":"测试画布"}"#

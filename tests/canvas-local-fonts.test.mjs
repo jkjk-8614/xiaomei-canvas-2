@@ -62,6 +62,7 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
   await page.addStyleTag({content:'.canvas-view-host,.canvas-fullscreen,.canvas-stage-full{height:100vh}'})
   await page.evaluate(({font, plan}) => {
     window.requests = []
+    window.chats = []
     window.api.listCanvasFonts = async () => [font,{family:'Arial',label:'Arial'}]
     window.api.checkCanvasFonts = async () => { if (window.invalidFont) throw new Error('本地字体缺少字符') }
     window.api.createTask = async input => {
@@ -69,6 +70,7 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
       return { id:String(window.requests.length), status:'succeeded', resultPaths:[], ...input }
     }
     window.api.runMultimodalChat = async input => {
+      window.chats.push(input)
       const data = input.systemPrompt.includes('逐张观察')
         ? {images:[{number:1,composition:'居中',lighting:'侧光',palette:'金红',typography:'原图字体'}]}
         : input.systemPrompt.includes('独立展示的商品主图')
@@ -93,6 +95,8 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
   await page.getByTitle('只看已确认商用授权的字体').click()
   assert.equal(await list.getByRole('option').count(),1)
   await button('应用到整批').click()
+  const analysis = page.getByRole('checkbox',{name:/分析参考图/})
+  assert.equal(await analysis.isChecked(),true)
   await button('生成分屏提示词').click()
   await button('编辑提示词').click()
   await page.getByLabel('本地排版位置').selectOption('右下')
@@ -105,9 +109,16 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
   await page.evaluate(() => { window.invalidFont = false })
   await run.click()
   await page.waitForFunction(()=>window.requests.length === 1)
+  assert.equal(await page.evaluate(()=>window.chats.length),2)
   await button('主图').click()
+  await analysis.uncheck()
+  assert.equal(await page.getByText('重新分析全部参考图').count(),0)
   await button('生成分屏提示词').click()
   await page.waitForFunction(()=>document.querySelector('.canvas-batch-overview-headline')?.value === '商品标题')
+  const chats = await page.evaluate(()=>window.chats)
+  assert.equal(chats.length,3)
+  assert.deepEqual(chats[2].imagePaths,['sample.png'])
+  assert.doesNotMatch(chats[2].systemPrompt,/金红|逐张观察/)
   await button('生成').click()
   await page.waitForFunction(()=>window.requests.length === 2)
   await button('批量 SKU').click()

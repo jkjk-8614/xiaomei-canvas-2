@@ -367,11 +367,7 @@ fn decode_preview_source(
     decode_image_with_limits(path)
 }
 
-fn canvas_preview_outcome(
-    path: &Path,
-    cache_dir: &Path,
-    max_edge: u32,
-) -> AppResult<CanvasPreviewOutcome> {
+fn preview_file_version(path: &Path) -> AppResult<(u64, u128)> {
     let metadata = fs::metadata(path)?;
     let file_size = metadata.len();
     let mtime_nanos = metadata
@@ -381,6 +377,25 @@ fn canvas_preview_outcome(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
 
+    Ok((file_size, mtime_nanos))
+}
+
+pub fn register_canvas_original(path: &Path, registry: &PreviewRegistry) -> AppResult<String> {
+    let (size, modified) = preview_file_version(path)?;
+    let format = ImageReader::open(path)?.with_guessed_format()?.format();
+    let mime = image_mime_for_path(path, format);
+    let key = preview_cache_key(path, size, modified, 0);
+    let token = format!("original-{key}.{}", extension_for_mime(mime));
+    registry.register(token.clone(), PreviewFileEntry { path: path.to_owned(), mime });
+    Ok(token)
+}
+
+fn canvas_preview_outcome(
+    path: &Path,
+    cache_dir: &Path,
+    max_edge: u32,
+) -> AppResult<CanvasPreviewOutcome> {
+    let (file_size, mtime_nanos) = preview_file_version(path)?;
     let reader = ImageReader::open(path)?.with_guessed_format()?;
     let format = reader.format();
     let render_error =
@@ -1287,6 +1302,10 @@ mod tests {
         assert!(large.data_url.is_empty());
         assert_eq!((large.width, large.height), (1800, 1200));
         let large_token = large.preview_token.as_deref().unwrap();
+        let original = register_canvas_original(&large_path, &registry).unwrap();
+        assert_ne!(original, large_token);
+        assert_eq!(registry.resolve(&original).unwrap().path, large_path);
+        assert_eq!(register_canvas_original(&large_path, &registry).unwrap(), original);
         assert!(large_token.ends_with(".jpg"));
         let resolved_large = registry.resolve(large_token).unwrap();
         assert!(resolved_large.path.starts_with(&cache));

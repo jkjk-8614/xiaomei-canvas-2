@@ -13,7 +13,10 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::{
     AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder,
@@ -35,6 +38,7 @@ pub struct Platform {
     name: &'static str,
     home: &'static str,
     open: bool,
+    flow_challenge: bool,
     queue_kinds: &'static [crate::tasks::TaskKind],
 }
 
@@ -123,7 +127,7 @@ impl Site {
     }
 }
 #[tauri::command]
-pub fn web_platforms(app: AppHandle) -> Vec<Platform> {
+pub async fn web_platforms(app: AppHandle) -> Vec<Platform> {
     [Site::Flow]
         .into_iter()
         .map(|site| Platform {
@@ -131,6 +135,7 @@ pub fn web_platforms(app: AppHandle) -> Vec<Platform> {
             name: site.name(),
             home: site.home(),
             open: app.get_webview_window(&site.label()).is_some(),
+            flow_challenge: site == Site::Flow && flow_challenge_window(&app).is_some(),
             queue_kinds: site.queue_kinds(),
         })
         .collect()
@@ -251,6 +256,37 @@ pub(crate) async fn ensure_web_platform(app: AppHandle, site: Site) -> AppResult
     build_web_platform_window(&app, site, false)
 }
 
+fn is_flow_challenge(url: &Url) -> bool {
+    Site::Flow.allowed(url, None)
+        && url.domain() == Some("accounts.google.com")
+        && url.path().trim_end_matches('/').ends_with("/challenge/dp")
+}
+
+fn flow_challenge_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window(&Site::Flow.label())
+        .filter(|window| window.url().is_ok_and(|url| is_flow_challenge(&url)))
+}
+
+#[tauri::command]
+pub async fn resume_flow_login(app: AppHandle) -> AppResult<()> {
+    if let Some(window) = flow_challenge_window(&app) {
+        window
+            .navigate(Url::parse(Site::Flow.home()).unwrap())
+            .map_err(window_error)?;
+    }
+    open_web_platform(app, Site::Flow).await
+}
+
+// A Google cross-domain sign-in redirect may be denied after the session
+// has been saved. Never follow that URL or forward any of its parameters.
+fn blocked_login_redirect(site: Site, url: &Url) -> bool {
+    site == Site::Flow
+        && browser::remote_page(url, None)
+        && url.scheme() == "https"
+        && url.port().is_none()
+        && matches!(url.domain(), Some("accounts.youtube.com" | "accounts.google.cn"))
+}
+
 fn build_web_platform_window(app: &AppHandle, site: Site, reveal: bool) -> AppResult<()> {
     let label = site.label();
     let root = browser::profile(app, site.directory())?;
@@ -258,6 +294,9 @@ fn build_web_platform_window(app: &AppHandle, site: Site, reveal: bool) -> AppRe
     fs::create_dir_all(&staging)?;
     let dev = app.config().build.dev_url.clone();
     let navigation = app.clone();
+    let recovery_used = AtomicBool::new(false);
+    let destroyed = Arc::new(AtomicBool::new(false));
+    let closed = destroyed.clone();
     let popup = app.clone();
     let pending = Mutex::new(std::collections::HashMap::<PathBuf, ([u8; 32], Option<flow::Ticket>)>::new());
     // Keep background provider pages alive without disturbing the user: a
@@ -281,7 +320,25 @@ fn build_web_platform_window(app: &AppHandle, site: Site, reveal: bool) -> AppRe
     .data_directory(root.join("webview-profile"))
     .on_navigation(move |url| {
         let ok = site.allowed(url, dev.as_ref());
-        if !ok {
+        if !ok && blocked_login_redirect(site, url) && !recovery_used.swap(true, Ordering::Relaxed) {
+            let app = navigation.clone();
+            let closed = closed.clone();
+            // Let normal navigation finish first. Only retry once per window,
+            // and never start a timer just because a challenge was displayed.
+            tauri::async_runtime::spawn_blocking(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                if closed.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(window) = flow_challenge_window(&app) {
+                    if window.navigate(Url::parse(site.home()).unwrap()).is_err() {
+                        notice(&app, site, "验证后若仍在转圈，请在设置中点「已验证，返回 Flow」");
+                    }
+                } else {
+                    notice(&app, site, "已阻止跳转到未授权网址，请使用系统浏览器完成操作");
+                }
+            });
+        } else if !ok {
             notice(
                 &navigation,
                 site,
@@ -425,6 +482,7 @@ fn build_web_platform_window(app: &AppHandle, site: Site, reveal: bool) -> AppRe
     let window_app = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
+            destroyed.store(true, Ordering::Release);
             notice(&window_app, site, "已关闭窗口，网站登录数据保留在本机");
         }
     });

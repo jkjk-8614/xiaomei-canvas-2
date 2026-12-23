@@ -48,6 +48,7 @@ export function CanvasPromptEditor({
       return
     }
     if (event.key === 'Escape' && longPrompt && !forceExpanded) {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return
       event.stopPropagation()
       event.currentTarget.blur()
       onCollapse()
@@ -89,24 +90,27 @@ export function CanvasPromptEditor({
   }
 
   return (
-    <div className={'composer-textarea-wrap' + (longPrompt ? ' is-expanded' : '')}>
-      <textarea
-        ref={textareaRef}
-        className={longPrompt ? 'is-prompt-expanded' : undefined}
-        aria-label={ariaLabel}
-        rows={longPrompt ? 8 : 4}
-        value={value}
-        onFocus={() => {
-          if (longPrompt) onExpand()
-        }}
-        onChange={event => {
-          const next = event.target.value
-          if (isLongCanvasPrompt(next)) onExpand()
-          onChange(next)
-        }}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder}
-      />
+    <div className="composer-textarea-wrap">
+      <div className="composer-textarea-sizer" data-replicated-value={value}>
+        <textarea
+          ref={textareaRef}
+          aria-label={ariaLabel}
+          rows={4}
+          value={value}
+          onFocus={onExpand}
+          onInput={event => {
+            const sizer = event.currentTarget.parentElement
+            if (sizer) sizer.dataset.replicatedValue = event.currentTarget.value
+          }}
+          onChange={event => {
+            const next = event.target.value
+            if (isLongCanvasPrompt(next)) onExpand()
+            onChange(next)
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+        />
+      </div>
       {actions}
     </div>
   )

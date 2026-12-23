@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
 
-test('豆包 CLI 未安装时能打开说明、重试安装并自动检测后登录', async t => {
+for (const [kind, label] of [['doubao_cli', '豆包 CLI'], ['codex', 'GPT CLI'], ['antigravity', 'Antigravity CLI'], ['dreamina_canvas', '即梦画布 CLI']])
+test(label + ' 未安装时能打开说明、重试安装并自动检测后登录', async t => {
   const bundle = await build({
     configFile: false, define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'error',
     build: { write: false, lib: { entry: 'tests/web-provider-fixture.js', name: 'fixtureApp', formats: ['iife'] } },
@@ -28,21 +29,20 @@ test('豆包 CLI 未安装时能打开说明、重试安装并自动检测后登
         return { version: '2.41.1', environment: '本机', loggedIn: false }
       },
       openExternalUrl: async url => { window.openedUrl = url },
-      installDoubaoCli: async () => { if (++attempts === 1) throw '缺少 Node.js' },
+      installLocalCli: async transport => { window.installKind = transport; if (++attempts === 1) throw '下载中断' },
       openCliLogin: async kind => { window.loginKind = kind },
     })
     dom.createRoot(document.querySelector('main')).render(react.createElement(SettingsView))
   })
-  await page.locator('.api-provider-nav').filter({ hasText: '豆包 CLI' }).click()
+  await page.locator('.api-provider-nav').filter({ hasText: label }).click()
   await page.getByText('安装与更新说明 ↗').click()
-  assert.equal(await page.evaluate(() => window.openedUrl), 'https://www.npmjs.com/package/@bytedance/doubao-cli')
-  const install = page.getByRole('button', { name: '下载安装豆包 CLI' })
+  assert.match(await page.evaluate(() => window.openedUrl), /^https:\/\//)
+  const install = page.getByRole('button', { name: '一键安装' + label })
   await install.click()
-  await page.getByText('缺少 Node.js').waitFor()
-  await page.getByText('下载 Node.js ↗').click()
-  assert.equal(await page.evaluate(() => window.openedUrl), 'https://nodejs.org/zh-cn/download')
+  await page.getByText('下载中断').waitFor()
+  assert.equal(await page.evaluate(() => window.installKind), kind)
   await install.click()
   await page.getByRole('button', { name: '打开登录窗口' }).click()
-  assert.equal(await page.evaluate(() => window.loginKind), 'doubao_cli')
+  assert.equal(await page.evaluate(() => window.loginKind), kind)
   assert.equal(await install.count(), 0)
 })

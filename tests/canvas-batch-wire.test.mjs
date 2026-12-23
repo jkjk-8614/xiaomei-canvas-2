@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {build} from 'vite'
 import {chromium} from 'playwright-core'
 
-test('batch reference wiring, prompt alignment and independent overview dragging', async t => {
+test('clone and batch reference wiring, prompt alignment and independent overview dragging', async t => {
   const bundle = await build({configFile:false, define:{'process.env.NODE_ENV':'"production"'}, logLevel:'error',
     plugins:[{name:'stage-fixture',enforce:'pre',transform(code,id){
       if(id.endsWith('/CanvasView.tsx')) return code + `
@@ -21,7 +21,7 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     }}],build:{write:false,lib:{entry:'src/views/CanvasView.tsx',name:'stage',formats:['iife']}}})
   const browser=await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())
-  for (const [dx,dy] of [[-14,12],[0,0],[22,0],[null,null]]) {
+  async function openStage() {
     const page=await browser.newPage({viewport:{width:2200,height:900}})
 
     await page.route('https://preview.local/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root" class="canvas-view-host" style="height:100vh;width:100vw;position:relative"></div>'}))
@@ -31,6 +31,34 @@ test('batch reference wiring, prompt alignment and independent overview dragging
       else if(item.fileName.endsWith('.css')) await page.addStyleTag({content:item.source})
     }
     await page.addStyleTag({content:'.canvas-fullscreen{height:100vh}' })
+    return page
+  }
+  for (const [dx,slot] of [[-14,1],[-3,1],[0,1],[28,1],[-12,2],[-14,0]]) {
+      const page=await openStage()
+      page.setDefaultTimeout(4000)
+      await page.evaluate(index => {
+        localStorage.setItem('xiaomei-canvas-viewport:test',JSON.stringify({x:100,y:100,zoom:index === 2 ? 0.36 : 0.72}))
+        window.renderStage({nodes:[
+          {id:'source',type:'uploadNode',position:{x:0,y:0},data:{path:'source.png'}},
+          {id:'clone',type:'specialistNode',position:{x:800,y:0},data:{kind:'one_click_clone',title:'一键复刻',pairing:index === 2 ? '多款同版' : '一款多版'}}
+        ],edges:[]})
+      },slot)
+      const rows=page.locator('.canvas-image-slots.is-clone .canvas-image-slot')
+      const end=await rows.nth(slot).locator('.target').boundingBox()
+      const source=page.locator('.react-flow__node[data-id="source"]')
+      await source.hover()
+      const start=await source.locator('.source[data-handleid="image"]').boundingBox()
+      await page.mouse.move(start.x+start.width/2,start.y+start.height/2)
+      await page.mouse.down()
+      await page.mouse.move(end.x+end.width/2+dx,end.y+end.height/2,{steps:15})
+      await page.mouse.up()
+      await page.locator('.react-flow__edge').first().waitFor()
+      assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>!!row.querySelector('.canvas-clone-image'))),
+        Array.from({length:slot===2?3:2},(_,i)=>i===slot),`clone slot ${slot}, offset ${dx}`)
+      await page.close()
+  }
+  for (const [dx,dy] of [[-14,12],[0,0],[22,0],[null,null]]) {
+    const page=await openStage()
     if (dx === null) {
       await page.evaluate(()=>window.renderStage({nodes:[
         {id:'batch',type:'specialistNode',position:{x:0,y:0},data:{kind:'batch_gen',title:'Batch'}},
@@ -72,6 +100,16 @@ test('batch reference wiring, prompt alignment and independent overview dragging
     await page.mouse.up()
     await page.locator('.react-flow__edge').nth(1).waitFor()
     assert.equal(await page.locator('.react-flow__edge').count(),2)
+    await page.locator('.react-flow__node[data-id="product"]').click()
+    await page.locator('.canvas-group-card .canvas-output-add').waitFor({state:'detached'})
+    const groupGap = await page.locator('.react-flow__edge-path').evaluateAll(paths => {
+      const group = document.querySelector('.canvas-group-card').getBoundingClientRect()
+      return Math.min(...paths.map(path => {
+        const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM())
+        return Math.hypot(start.x - group.right, start.y - (group.top + group.height / 2))
+      }))
+    })
+    assert.ok(groupGap < 1, `Group wire starts ${groupGap}px from the card`)
     assert.match(await rows.first().innerText(),/已连 1\b/)
     assert.match(await rows.nth(1).innerText(),/已连 11\b/)
     if (dx === 0) {

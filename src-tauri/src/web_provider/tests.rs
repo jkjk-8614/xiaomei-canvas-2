@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn flow_login_recovery_is_scoped_to_google_challenges() {
+    let url = |s| Url::parse(s).unwrap();
+    assert!(is_flow_challenge(&url("https://accounts.google.com/v3/signin/challenge/dp")));
+    for other in [
+        "https://accounts.google.com/v3/signin/challenge/pwd",
+        "https://accounts.google.com/signin?next=/challenge/dp",
+        "https://accounts.google.com.example/challenge/dp",
+        "https://flow.google.com/challenge/dp",
+        "http://accounts.google.com/challenge/dp",
+    ] {
+        assert!(!is_flow_challenge(&url(other)));
+    }
+    let redirect = url("https://accounts.youtube.com/accounts/SetSID");
+    assert!(!Site::Flow.allowed(&redirect, None));
+    assert!(blocked_login_redirect(Site::Flow, &redirect));
+    assert!(!blocked_login_redirect(Site::Doubao, &redirect));
+    assert!(!blocked_login_redirect(Site::Flow, &url("https://example.org/")));
+}
+
+#[test]
 fn platform_boundaries() {
     assert_ne!(Site::Flow.directory(), Site::Doubao.directory());
     assert!(!browser::main_page(

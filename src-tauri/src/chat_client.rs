@@ -297,6 +297,14 @@ fn preview_image_url(path: &str, cache: &Path, edges: &[u32], budget: usize) -> 
 
 pub(crate) const DEFAULT_CHAT_TIMEOUT: Duration = Duration::from_secs(180);
 
+pub(crate) fn multimodal_timeout(batch_planning: bool) -> Duration {
+    if batch_planning {
+        Duration::from_secs(600)
+    } else {
+        DEFAULT_CHAT_TIMEOUT
+    }
+}
+
 pub(crate) fn complete_with_timeout(
     base_url: &str,
     api_key: &str,
@@ -440,6 +448,12 @@ mod tests {
         assert!(stream_analysis("https://6789api.top", images));
         assert!(!stream_analysis("https://other.example/v1", images));
         assert!(!stream_analysis("https://6789api.top", None));
+    }
+
+    #[test]
+    fn batch_planning_gets_ten_minutes_per_request() {
+        assert_eq!(multimodal_timeout(true), Duration::from_secs(600));
+        assert_eq!(multimodal_timeout(false), DEFAULT_CHAT_TIMEOUT);
     }
 
     #[test]

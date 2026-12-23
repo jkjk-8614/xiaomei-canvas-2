@@ -18,6 +18,7 @@ function fixture(numbers = [1, 2, 3, 4, 5, 0]) {
     cache: new Map(), userPrompt: '磨砂玻璃瓶', progress: () => {},
     chat: async (input, options) => {
       calls.push(input)
+      assert.equal(options.batchPlanning, true)
       assert.equal(options.previewLargeImages, true)
       const study = input.imagePaths.map((path, i) => ({
         number: i + 1, composition: '分镜-' + path, lighting: '光线-' + path,
