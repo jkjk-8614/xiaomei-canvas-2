@@ -33,7 +33,7 @@ export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?:
   if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
   if (target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
       target?.data.kind !== 'one_click_clone' && target?.data.kind !== 'product_retouch' &&
-      target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen') return
+      target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen' && target?.data.kind !== 'batch_loop') return
   const images = canvasUploadImages(source.data)
   return images.length ? images.map(item => item.path) : undefined
 }
@@ -64,7 +64,7 @@ export function canvasPortMatches(source: string | null | undefined, target: str
   return (input === 'media' && (output === 'image' || output === 'video' || output === 'audio')) ||
     (input === 'paint-input' && (output === 'image' || output === 'prompt')) ||
     (input === 'prompt-input' && (output === 'prompt' || output === 'image')) ||
-    (input === 'chat-input' && (output === 'prompt' || output === 'image' || output === 'file')) ||
+    (input === 'chat-input' && (output === 'video' || output === 'prompt' || output === 'image' || output === 'file')) ||
     (input === 'fusion-input' && output === 'image') ||
     (input === 'video-input' && (output === 'image' || output === 'video' || output === 'audio' || output === 'prompt')) ||
     (input === 'table' && (output === 'prompt' || output === 'file'))
@@ -97,7 +97,7 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
       const items = canvasUploadItems(node.data)
       const outputs = items.length ? [...new Set(items.map(item => canvasFileKind(item.path)))] : []
       const imported = Array.isArray(node.data.importedMedia) && node.data.importedMedia.length > 0
-      const pendingOutput = Boolean(node.data.cloneBatch || node.data.retouchRunId || node.data.retouchTask)
+      const pendingOutput = Boolean(node.data.cloneBatch || node.data.retouchRunId || node.data.retouchTask || node.data.videoFrameSlot)
       const hasInput = !items.length || pendingOutput || (outputs.includes('image') && !imported)
       return { inputs: hasInput ? ['image'] : [], outputs: outputs.length ? outputs : pendingOutput ? ['image'] : [] }
     }
@@ -128,12 +128,12 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
         case 'local_fusion': return { inputs: ['fusion-input'], outputs: ['image'] }
         case 'product_retouch': return { inputs: ['image'], outputs: ['image'] }
         case 'smart_storyboard': return { inputs: [...slots, 'prompt'], outputs: ['prompt', 'image'] }
+        case 'batch_loop': return { inputs: ['paint-input'], outputs: ['image'] }
         case 'batch_gen': {
-          const loopActive = Boolean((node.data.batchLoop as { active?: boolean } | undefined)?.active)
           const isSku = node.data.generationType === 'SKU' || node.data.generationType === '批量 SKU'
           const skuSlots = canvasImageSlots('batch_gen_sku').map(([id]) => id)
           return {
-            inputs: loopActive ? ['paint-input'] : isSku ? [...skuSlots, 'prompt'] : [...slots, 'prompt'],
+            inputs: isSku ? [...skuSlots, 'prompt'] : [...slots, 'prompt'],
             outputs: ['image'],
           }
         }

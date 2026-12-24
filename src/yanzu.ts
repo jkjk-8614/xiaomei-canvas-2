@@ -24,9 +24,41 @@ export function yanzuVideoOptions(address: string, model: string, seconds: numbe
   if (happy) aspects.push('21:9')
   if (personal && model !== 'yanzu-minimax-h3') aspects.push('auto')
   const resolutions = model === 'yanzu-minimax-h3' ? ['768P', '2K']
-    : happy || personal ? ['720P', '480P', '1080P']
+    : happy || personal ? ['480P', '720P', '1080P']
     : h3 ? [duration > 15 ? '672P' : '768P']
-    : [model.match(/(480|720|1080)p/)?.[0].toUpperCase() ?? '720P']
-  const frames = !personal && !model.startsWith('seedance-2.6-') && (!h3 || duration <= 8)
-  return { personal, durations, duration, aspects, resolutions, frames }
+    : [model.match(/(480|720|1080)p/i)?.[0].toUpperCase() ?? '720P']
+  const defaultResolution = resolutions.includes('720P') ? '720P' : resolutions[0]
+  const frames = personal ? model === 'yanzu-minimax-h3'
+    : happy || model.startsWith('M-Seedance-2.5-') || (h3 && duration <= 8)
+  const noFramesReason = frames ? undefined : personal
+    ? '彦祖专用直传接口暂不支持首尾帧'
+    : model.startsWith('seedance-2.6-')
+      ? '彦祖 Seedance 2.6 特惠通道暂不支持首尾帧'
+      : h3 && duration > 8
+        ? 'M-MiniMax-H3 超过 8 秒时不支持首尾帧'
+        : undefined
+  const limits = personal
+    ? model === 'yanzu-minimax-h3'
+      ? { maxImages: 9, maxVideos: 3, maxAudio: 3, maxTotalReferences: 12, audioRequiresImage: false }
+      : { maxImages: 30, maxVideos: 10, maxAudio: 10, maxTotalReferences: 30, audioRequiresImage: false }
+    : happy
+      ? { maxImages: 50, maxVideos: 0, maxAudio: 10, maxTotalReferences: 50, audioRequiresImage: true }
+      : h3
+        ? {
+            maxImages: duration <= 8 ? 8 : duration <= 15 ? 7 : 9,
+            maxVideos: 3,
+            maxAudio: 3,
+            maxTotalReferences: 12,
+            audioRequiresImage: false,
+          }
+        : model === 'M-Seedance-2.5-Flash-480p-Full'
+          ? { maxImages: 10, maxVideos: 5, maxAudio: 5, maxTotalReferences: 20, audioRequiresImage: false }
+          : model === 'seedance-2.6-deal'
+            ? { maxImages: 30, maxVideos: 0, maxAudio: 10, maxTotalReferences: 40, audioRequiresImage: false }
+            : model === 'seedance-2.6-flash-deal-T'
+              ? { maxImages: 10, maxVideos: 0, maxAudio: 5, maxTotalReferences: 15, audioRequiresImage: false }
+              : model.endsWith('-Full')
+                ? { maxImages: 30, maxVideos: 10, maxAudio: 10, maxTotalReferences: 30, audioRequiresImage: false }
+                : { maxImages: 30, maxVideos: 0, maxAudio: 10, maxTotalReferences: 30, audioRequiresImage: false }
+  return { personal, durations, duration, aspects, resolutions, defaultResolution, frames, noFramesReason, ...limits }
 }

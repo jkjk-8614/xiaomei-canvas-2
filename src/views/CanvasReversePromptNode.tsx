@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useStore } from '@xyflow/react'
 import { api } from '../api'
 import { IconGear, IconImage, IconImageTool, IconRefresh, IconTrash } from '../components/NavIcons'
@@ -39,8 +39,14 @@ export function CanvasReversePromptNode({ id, data, selected }: {
   const providers = useWorkbench(state => state.providers)
   const pushToast = useWorkbench(state => state.pushToast)
   const action = useNodeAction()
+  const surfaceRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
+  const editIntentRef = useRef<'select' | 'caret' | null>(null)
+  const scrollTopRef = useRef(0)
+  const prevSelectedRef = useRef(selected)
+  const [editing, setEditing] = useState(false)
+  const [hasOverflow, setHasOverflow] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [defaultFromPrefs, setDefaultFromPrefs] = useState('')
 
@@ -114,11 +120,83 @@ export function CanvasReversePromptNode({ id, data, selected }: {
     }
   }
 
+  useEffect(() => {
+    const wasSelected = prevSelectedRef.current
+    prevSelectedRef.current = selected
+    if (wasSelected && !selected) {
+      if (textareaRef.current) scrollTopRef.current = textareaRef.current.scrollTop
+      setEditing(false)
+    }
+  }, [selected])
+
+  useEffect(() => {
+    if (editing) {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus({ preventScroll: true })
+      if (editIntentRef.current === 'select') {
+        el.select()
+      } else {
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      }
+      el.scrollTop = scrollTopRef.current
+      editIntentRef.current = null
+      return
+    }
+    const surface = surfaceRef.current
+    if (surface) surface.scrollTop = scrollTopRef.current
+  }, [editing])
+
+  useEffect(() => {
+    if (editing) return
+    const el = surfaceRef.current
+    if (!el) return
+    let raf = 0
+    const update = () => {
+      const overflow = el.scrollHeight > el.clientHeight + 1
+      setHasOverflow(prev => (prev === overflow ? prev : overflow))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(update)
+    })
+    observer.observe(el)
+    return () => {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+    }
+  }, [editing, text])
+
+  function enterEditing(mode: 'select' | 'caret') {
+    if (surfaceRef.current) scrollTopRef.current = surfaceRef.current.scrollTop
+    editIntentRef.current = mode
+    setSettingsOpen(false)
+    setEditing(true)
+  }
+
+  function exitEditing() {
+    if (textareaRef.current) scrollTopRef.current = textareaRef.current.scrollTop
+    editIntentRef.current = null
+    setEditing(false)
+  }
+
+  function stopIfScrollbarHit(event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>) {
+    const el = event.currentTarget
+    if (el.scrollHeight <= el.clientHeight + 1) return
+    const rect = el.getBoundingClientRect()
+    const scale = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1
+    const innerRight = rect.left + el.clientWidth * scale
+    if (event.clientX >= innerRight) event.stopPropagation()
+  }
+
   const zoom = useStore(state => selected && !settingsOpen ? state.transform[2] : 1)
   const safeZoom = Math.max(0.25, zoom)
 
   return (
-    <div className={`nx-node specialist-node-card canvas-reverse-prompt-card${selected ? ' is-selected' : ''}`}
+    <div className={`nx-node specialist-node-card canvas-reverse-prompt-card${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}`}
       aria-label="反推提示词节点">
       <ArchivedConnectionPorts data={data} />
       <NodePorts
@@ -128,7 +206,9 @@ export function CanvasReversePromptNode({ id, data, selected }: {
         onAddImageOutput={selected && data.onAddFromResult ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       />
 
-      <span className="canvas-reverse-top-label">{data.title || '反推提示词'}</span>
+      <div className="canvas-reverse-top-label" title="按住拖动移动节点">
+        <span>{data.title || '反推提示词'}</span>
+      </div>
 
       {selected && !settingsOpen && (
         <div
@@ -137,13 +217,22 @@ export function CanvasReversePromptNode({ id, data, selected }: {
           aria-label="反推提示词操作"
           style={{
             left: '50%',
-            bottom: `calc(100% + ${26 / safeZoom}px)`,
+            bottom: `calc(100% + ${20 + 6 / safeZoom}px)`,
             transform: `translateX(-50%) scale(${1 / safeZoom})`,
             transformOrigin: 'bottom center',
           }}
         >
-          <button type="button" onClick={() => { textareaRef.current?.focus(); textareaRef.current?.select() }}>
-            <IconImageTool tool="promptCursor" size={13} />编辑文本
+          <button
+            type="button"
+            className={editing ? 'is-active' : undefined}
+            aria-pressed={editing}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              if (editing) exitEditing()
+              else enterEditing('select')
+            }}
+          >
+            <IconImageTool tool="promptCursor" size={13} />{editing ? '完成编辑' : '编辑文本'}
           </button>
           <button
             type="button"
@@ -163,14 +252,38 @@ export function CanvasReversePromptNode({ id, data, selected }: {
         </div>
       )}
 
-      <textarea
-        ref={textareaRef}
-        className="canvas-reverse-textarea nodrag nopan nowheel"
-        aria-label="反推提示词"
-        placeholder="连接一张图片，点下方「反推」"
-        value={text}
-        onChange={event => patch({ outputText: event.target.value, reverseRunSignature: undefined })}
-      />
+      {editing ? (
+        <textarea
+          ref={textareaRef}
+          className="canvas-reverse-textarea nodrag nopan nowheel"
+          aria-label="反推提示词"
+          placeholder="连接一张图片，点下方「反推」"
+          value={text}
+          onChange={event => patch({ outputText: event.target.value, reverseRunSignature: undefined })}
+          onBlur={exitEditing}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              event.stopPropagation()
+              exitEditing()
+            }
+          }}
+        />
+      ) : (
+        <div
+          ref={surfaceRef}
+          className={`canvas-reverse-surface${selected && hasOverflow ? ' nowheel' : ''}${text ? '' : ' is-placeholder'}`}
+          aria-label="反推提示词内容"
+          onPointerDown={stopIfScrollbarHit}
+          onMouseDown={stopIfScrollbarHit}
+          onDoubleClick={event => {
+            event.stopPropagation()
+            enterEditing('caret')
+          }}
+        >
+          {text || '连接一张图片，点下方「反推」'}
+        </div>
+      )}
 
       {action.error && <div className="canvas-reverse-error nodrag"><NodeError error={action.error} /></div>}
 
@@ -255,7 +368,11 @@ export function CanvasReversePromptNode({ id, data, selected }: {
           aria-label="反推设置"
           aria-expanded={settingsOpen}
           title="反推指令设置"
-          onClick={() => setSettingsOpen(open => !open)}
+          onClick={() => setSettingsOpen(open => {
+            const next = !open
+            if (next) exitEditing()
+            return next
+          })}
         >
           <IconGear size={15} />
         </button>

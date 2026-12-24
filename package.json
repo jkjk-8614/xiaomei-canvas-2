@@ -1,11 +1,12 @@
 {
   "name": "xiaomei-canvas-next",
   "private": true,
-  "version": "2.0.23",
+  "version": "2.0.24",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1 -Rebuild",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri"

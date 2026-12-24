@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, type MediaStorageImage, type MediaStorageImagePage } from '../api'
-import { IconCheck, IconExternal, IconImage, IconLink, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
+import { IconCheck, IconExternal, IconImage, IconLink, IconRefresh, IconTrash, IconUpload, IconX } from '../components/NavIcons'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { formatAssetSize } from './assetWorkspaceIndex'
 
@@ -51,7 +51,9 @@ export function MediaStorageGallery() {
   const checkedKeys = page?.provider === 'r2' && selection?.storageId === page.storageId
     ? selection.keys
     : undefined
-  const busy = loading || deleting
+  const [uploadProgress, setUploadProgress] = useState('')
+  const [uploadFeedback, setUploadFeedback] = useState('')
+  const busy = loading || deleting || Boolean(uploadProgress)
 
   useEffect(() => {
     let active = true
@@ -80,11 +82,43 @@ export function MediaStorageGallery() {
   }, [selected])
 
   function load(cursor?: string) {
+    setUploadFeedback('')
     setError('')
     setDeleteFeedback('')
     if (!cursor) setSelection(undefined)
     setLoading(true)
     setRequest({ cursor })
+  }
+
+  async function uploadImages() {
+    if (!page || busy || checkedKeys) return
+    setUploadProgress('选择图片…')
+    try {
+      const paths = await api.pickImageFiles(true)
+      if (!paths.length) return
+      setError('')
+      setDeleteFeedback('')
+      setUploadFeedback('')
+      const failures: string[] = []
+      for (const [index, path] of paths.entries()) {
+        setUploadProgress(`上传中 ${index + 1}/${paths.length}`)
+        try {
+          const image = await api.uploadMediaStorageImage(page.storageId, path)
+          setPage(previous => previous?.storageId === page.storageId
+            ? { ...previous, images: [image, ...previous.images.filter(item => item.key !== image.key)] }
+            : previous)
+        } catch (err: unknown) {
+          failures.push(`${path.split(/[\\/]/).pop()}：${String(err)}`)
+        }
+      }
+      const count = paths.length - failures.length
+      if (count) setUploadFeedback(`已上传 ${count} 张图片`)
+      if (failures.length) setError(`${failures.length} 张上传失败。${failures[0]}`)
+    } catch (err: unknown) {
+      setError(String(err))
+    } finally {
+      setUploadProgress('')
+    }
   }
 
   function toggleChecked(key: string) {
@@ -101,6 +135,7 @@ export function MediaStorageGallery() {
     if (!page || !checkedKeys?.size || busy) return
     deleteDialog.current?.close()
     setDeleting(true)
+    setUploadFeedback('')
     setError('')
     setDeleteFeedback('')
     try {
@@ -139,13 +174,19 @@ export function MediaStorageGallery() {
 
   return (
     <section id="am-cloud-gallery-panel" className="card am-main-pane am-cloud-gallery"
-      role="tabpanel" aria-labelledby="am-cloud-gallery-tab" aria-busy={loading}>
+      role="tabpanel" aria-labelledby="am-cloud-gallery-tab" aria-busy={busy}>
       <header className="am-main-header">
         <div className="am-main-title-block">
           <h2 id="am-cloud-gallery-title">图床素材</h2>
           {page && <small>{page.providerName} / {page.location}</small>}
         </div>
         <div className="am-main-controls">
+          {!checkedKeys && (
+            <button type="button" className="btn small primary" disabled={!page || busy}
+              onClick={() => void uploadImages()}>
+              <IconUpload size={14} /> {uploadProgress || '上传图片'}
+            </button>
+          )}
           {page?.provider === 'r2' && (
             <button type="button" className="btn small" aria-expanded={Boolean(checkedKeys)}
               aria-controls={checkedKeys ? selectionPanelId : undefined}
@@ -182,7 +223,7 @@ export function MediaStorageGallery() {
         </div>
       )}
 
-      {deleteFeedback && <p className="am-cloud-gallery-message" role="status">{deleteFeedback}</p>}
+      {(uploadFeedback || deleteFeedback) && <p className="am-cloud-gallery-message" role="status">{uploadFeedback || deleteFeedback}</p>}
       {error && <p className="am-cloud-gallery-message" role="alert">{error}</p>}
       <div className="am-main-scroll">
         {page && page.images.length > 0 ? (

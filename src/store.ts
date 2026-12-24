@@ -42,7 +42,6 @@ const NAV_PAGES = [
   'assets',
   'prompts',
   'ps',
-  'video_workbench',
   'generate',
   'settings',
   'asset_settings',

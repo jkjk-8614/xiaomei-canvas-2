@@ -50,6 +50,7 @@ type CompareSource = { path: string; url: string }
 
 export function CanvasComparisonPreview({ first, second }: { first: CompareSource; second: CompareSource }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const previewStage = useRef<HTMLDivElement>(null)
   const title = useId()
   const description = useId()
   const action = useNodeAction()
@@ -74,6 +75,21 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
     aspectRatio: ratio,
     translate: `${view.x}px ${view.y}px`,
   } : undefined
+  useEffect(() => {
+    const stage = previewStage.current
+    if (!stage || !open) return
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return
+      event.preventDefault()
+      const picture = stage.querySelector<HTMLElement>('.canvas-compare')
+      const anchor = previewAnchor(picture, event.clientX, event.clientY, true)
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
+      setView(current => zoomPreview(current, factor, 8, anchor, .1))
+    }
+    stage.addEventListener('wheel', wheel, { passive: false })
+    return () => stage.removeEventListener('wheel', wheel)
+  }, [open])
+
   function resetPosition() {
     setView({ zoom: 1, x: 0, y: 0 })
   }
@@ -92,13 +108,7 @@ export function CanvasComparisonPreview({ first, second }: { first: CompareSourc
         <div><h2 id={title}>对比预览</h2><p id={description}>拖动中间滑块调整对比位置</p></div>
         <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><IconX size={16} /></button>
       </header>
-      <div className="canvas-compare-preview-stage" onWheel={event => {
-        if (!event.deltaY) return
-        const picture = event.currentTarget.querySelector<HTMLElement>('.canvas-compare')
-        const anchor = previewAnchor(picture, event.clientX, event.clientY, true)
-        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
-        setView(current => zoomPreview(current, factor, 8, anchor, .1))
-      }}>
+      <div ref={previewStage} className="canvas-compare-preview-stage">
         <CanvasImageComparison first={firstUrl} second={secondUrl} value={split} onChange={setSplit}
           style={imageStyle}
           onPan={(x, y) => setView(previous => ({ ...previous, x: previous.x + x, y: previous.y + y }))}

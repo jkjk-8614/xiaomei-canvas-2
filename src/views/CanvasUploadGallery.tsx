@@ -17,6 +17,7 @@ import type { UploadNodeData } from './CanvasView'
 import { GROUP_IMAGE_SIZE } from './canvasGraph'
 import { useNodeAction } from './canvasNodeData'
 import { canvasFileKind, canvasPorts, fileName, type CanvasUploadItem } from './canvasNodePorts'
+import { computeKeyboardReorderTarget, moveUploadItemByIndex } from './canvasUploadReorder'
 
 const GALLERY_LAYOUTS = { grid: '宫格排列', horizontal: '水平排列', vertical: '垂直排列' } as const
 const GALLERY_MINIMUM = [160, 120] as const
@@ -24,9 +25,10 @@ const MIXED_TILE_SIZE = { width: 179, height: 179 }
 const CLONE_STACK_SIZE = { width: 546, height: 368 }
 const OUTPUT_LABELS: Record<string, string> = { image: '图片', file: '文档', audio: '音频', video: '视频' }
 
-const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, onSelect, onRemove, onReplace, onPreview, showSize }: {
-  item: CanvasUploadItem; index: number; count: number
-  onSelect: (extend: boolean) => void; onRemove?: () => void; onReplace?: () => void; onPreview?: () => void; showSize?: boolean
+const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, canReorder, onSelect, onRemove, onReplace, onPreview, onKeyboardMove, showSize }: {
+  item: CanvasUploadItem; index: number; count: number; canReorder?: boolean
+  onSelect: (extend: boolean) => void; onRemove?: () => void; onReplace?: () => void; onPreview?: () => void
+  onKeyboardMove?: (key: string) => void; showSize?: boolean
 }) {
   const kind = canvasFileKind(item.path)
   const preview = useWorkbench(state => state.canvasPreviewCache[item.path])
@@ -71,7 +73,10 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
     data-upload-tile-path={item.path}
     data-media-kind={kind} data-canvas-media={kind === 'video' || kind === 'audio' ? item.path : undefined}>
     <button type="button" className="canvas-upload-tile-pick nodrag nopan"
-      title={`${item.label}（拖出容器移出为独立节点 · 按住 Alt 拖动复制）`} aria-label={item.label}
+      title={canReorder
+        ? `${item.label}（拖动可调整顺序，拖出容器移为独立节点 · Alt+方向键微调 · Alt+拖动复制）`
+        : `${item.label}（拖出容器移出为独立节点 · 按住 Alt 拖动复制）`}
+      aria-label={item.label}
       data-canvas-image={kind === 'image' ? item.path : undefined} aria-pressed={index > 0}
       aria-haspopup={onPreview && !canPlay ? 'dialog' : undefined}
       tabIndex={showVideo ? -1 : undefined}
@@ -81,13 +86,20 @@ const UploadGalleryTile = memo(function UploadGalleryTile({ item, index, count, 
       }} onDoubleClick={open ? event => {
         event.stopPropagation()
         open()
-      } : undefined} onKeyDown={open ? event => {
-        if (event.key !== 'Enter') return
-        event.preventDefault()
-        event.stopPropagation()
-        onSelect(false)
-        open()
-      } : undefined}>
+      } : undefined} onKeyDown={event => {
+        if (event.altKey && canReorder && onKeyboardMove && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+          event.preventDefault()
+          event.stopPropagation()
+          onKeyboardMove(event.key)
+          return
+        }
+        if (open && event.key === 'Enter') {
+          event.preventDefault()
+          event.stopPropagation()
+          onSelect(false)
+          open()
+        }
+      }}>
       {url ? <CanvasZoomImage key={item.path} path={item.path} preview={kind === 'image' ? preview : undefined}
         src={url} alt={item.label} draggable={false} decoding="async" onLoad={event => {
         if (kind !== 'image' || (preview?.width && preview?.height)) return
@@ -216,12 +228,20 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
   NodeProps<Node<UploadNodeData>> & { items: CanvasUploadItem[]; onPreviewImage?: (path: string) => void }) {
   const action = useNodeAction()
   const previewDialog = useRef<HTMLDialogElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const prevPositionsRef = useRef<Map<string, { left: number; top: number }>>(new Map())
+  const prevOrderRef = useRef('')
+  const prevLayoutRef = useRef<'grid' | 'horizontal' | 'vertical'>('grid')
+  const restoreFocusPathRef = useRef<string | null>(null)
   const [preview, setPreview] = useState<CanvasUploadItem>()
+  const [reorderAnnouncement, setReorderAnnouncement] = useState('')
   const updateNodeInternals = useUpdateNodeInternals()
   const safeZoom = useStore(state => data.uploadFolded && !data.cloneResult ? Math.max(0.25, state.transform[2]) : 1)
   const paths = items.map(item => item.path)
+  const orderKey = paths.join('\0')
   const selection = (data.uploadSelection ?? [items[0].path]).filter(path => paths.includes(path))
   const folded = !!data.uploadFolded
+  const canReorder = !folded && items.length > 1 && !(data.cloneBatch && data.cloneBatch.finishedAt === undefined)
   const { inputs, outputs } = canvasPorts({ type: 'uploadNode', data })
   const portKey = [...inputs, '/', ...outputs].join(',')
   const mixed = outputs.some(output => output !== 'image')
@@ -244,6 +264,92 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
 
   useEffect(() => { updateNodeInternals(id) }, [id, folded, selected, portKey, defaultWidth, defaultHeight, updateNodeInternals])
   useLayoutEffect(() => { if (preview) previewDialog.current?.showModal() }, [preview])
+
+  // 组内排序/撤销/删图后对位置发生变化的卡片执行局部 FLIP 平滑位移动画（基于局部坐标，免疫画布缩放与滚动）
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    if (folded || !grid) {
+      prevPositionsRef.current.clear()
+      prevOrderRef.current = ''
+      prevLayoutRef.current = layout
+      return
+    }
+    const tileEls = Array.from(grid.querySelectorAll<HTMLElement>('.canvas-upload-tile[data-upload-tile-path]'))
+    const nextPositions = new Map<string, { left: number; top: number }>()
+    for (const el of tileEls) {
+      const path = el.dataset.uploadTilePath
+      if (path) nextPositions.set(path, { left: el.offsetLeft, top: el.offsetTop })
+    }
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (
+      prevOrderRef.current
+      && prevOrderRef.current !== orderKey
+      && prevLayoutRef.current === layout
+      && !reducedMotion
+      && tileEls.length <= 80
+    ) {
+      for (const el of tileEls) {
+        const path = el.dataset.uploadTilePath
+        if (!path) continue
+        const prev = prevPositionsRef.current.get(path)
+        const next = nextPositions.get(path)
+        if (!prev || !next) continue
+        const dx = prev.left - next.left
+        const dy = prev.top - next.top
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+        el.getAnimations?.().forEach(animation => animation.finish())
+        el.animate?.(
+          [{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }],
+          { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        )
+      }
+    }
+    prevPositionsRef.current = nextPositions
+    prevOrderRef.current = orderKey
+    prevLayoutRef.current = layout
+  }, [folded, layout, orderKey])
+
+  // 键盘 Alt+方向键重排后保持焦点并滚入可视区域
+  useEffect(() => {
+    const path = restoreFocusPathRef.current
+    if (!path) return
+    restoreFocusPathRef.current = null
+    const grid = gridRef.current
+    if (!grid) return
+    const tile = Array.from(grid.querySelectorAll<HTMLElement>('.canvas-upload-tile[data-upload-tile-path]'))
+      .find(el => el.dataset.uploadTilePath === path)
+    if (!tile) return
+    tile.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    tile.querySelector<HTMLElement>('.canvas-upload-tile-pick')?.focus({ preventScroll: true })
+  }, [orderKey])
+
+  function handleKeyboardMove(path: string, key: string) {
+    if (!canReorder) return
+    const fromIndex = items.findIndex(item => item.path === path)
+    if (fromIndex < 0) return
+    let effectiveColumns = columns
+    if (layout === 'grid' && gridRef.current) {
+      const template = window.getComputedStyle(gridRef.current).gridTemplateColumns.trim()
+      if (template) {
+        const count = template.split(/\s+/).filter(Boolean).length
+        if (count > 0) effectiveColumns = count
+      }
+    }
+    const toIndex = computeKeyboardReorderTarget(fromIndex, items.length, effectiveColumns, layout, key)
+    if (toIndex === null) return
+    const nextItems = moveUploadItemByIndex(items, fromIndex, toIndex)
+    if (!nextItems) return
+    const moved = items[fromIndex]
+    restoreFocusPathRef.current = path
+    const nextSelection = selection.includes(path)
+      ? nextItems.filter(item => selection.includes(item.path)).map(item => item.path)
+      : [path]
+    updateItems(nextItems, nextSelection)
+    setReorderAnnouncement('')
+    window.requestAnimationFrame(() => {
+      setReorderAnnouncement(`已将「${moved.label}」移至第 ${toIndex + 1} 位`)
+    })
+  }
 
   function openPreview(item: CanvasUploadItem) {
     setPreview({ ...item })
@@ -328,19 +434,24 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
         <button type="button" aria-label="删除上传节点" onClick={() => data.onDelete?.(id)}><IconTrash size={13} /></button>
       </div>}
     </div> :
-      <div className={`canvas-upload-grid nowheel is-${layout}`}
+      <div ref={gridRef} className={`canvas-upload-grid nowheel is-${layout}`}
+        data-upload-layout={layout}
+        data-upload-reorderable={canReorder ? 'true' : undefined}
         style={{ gridTemplateColumns,
           gridAutoRows: mixed ? `${tile.height}px` : `minmax(90px, ${tile.height}px)` }}>
         {items.map((item, position) => <UploadGalleryTile key={item.path} item={item}
           index={selected && selection.includes(item.path) ? (clone ? position : selection.indexOf(item.path)) + 1 : 0}
           count={selection.length}
+          canReorder={canReorder}
           onSelect={extend => data.onManageUploads?.(id, { uploadSelection: extend
             ? selection.includes(item.path) ? selection.filter(path => path !== item.path) : [...selection, item.path]
             : [item.path] })}
+          onKeyboardMove={canReorder ? key => handleKeyboardMove(item.path, key) : undefined}
           onRemove={selected ? () => remove(item.path) : undefined}
           onReplace={selected && clone && canvasFileKind(item.path) === 'image' ? () => replace(item) : undefined}
           onPreview={canvasFileKind(item.path) === 'image' ? onPreviewImage && (() => onPreviewImage(item.path)) : () => openPreview(item)} />)}
       </div>}
+    <p className="canvas-upload-sr-only" role="status" aria-live="polite">{reorderAnnouncement}</p>
     {(selected && !folded || Boolean(clone) && folded) && <GalleryToolbarOverlay id={id} data={data}
       layout={layout} paths={paths} action={action} mixed={mixed} hasImages={outputs.includes('image')}
       onAppend={append} onReplace={() => replace(active)} onPreview={activeKind === 'file' || activeKind === 'audio' ? () => openPreview(active) : undefined} />}

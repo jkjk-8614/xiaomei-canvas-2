@@ -33,6 +33,10 @@ test('彦祖视频参数随型号和秒数切换', () => {
   assert.deepEqual(yanzuVideoOptions(YANZU_API, 'M-Seedance-2.5-480p-Full', 10).resolutions, ['480P'])
   assert.equal(yanzuVideoOptions(YANZU_VIDEO, 'yanzu-seedance-2.0', 30).duration, 15)
   assert.equal(yanzuVideoOptions(YANZU_VIDEO, 'yanzu-seedance-2.5', 30).duration, 30)
+  const personalH3 = yanzuVideoOptions(YANZU_VIDEO, 'yanzu-minimax-h3', 10)
+  assert.equal(personalH3.frames, true)
+  assert.deepEqual([personalH3.maxImages, personalH3.maxVideos, personalH3.maxAudio, personalH3.maxTotalReferences], [9, 3, 3, 12])
+  assert.deepEqual(personalH3.resolutions, ['768P', '2K'])
 })
 
 async function settingsPage(t) {

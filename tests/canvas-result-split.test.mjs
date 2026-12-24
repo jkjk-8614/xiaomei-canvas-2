@@ -126,7 +126,7 @@ test('five sequential jobs produce one editable upload gallery and rerun in plac
       return task
     }
   })
-  await page.locator('[data-id="batch"] button.primary').click()
+  await page.locator('[data-id="batch"] button.canvas-loop-submit-btn').click()
   const output = page.locator('.react-flow__node-uploadNode[data-id="paint-1"]')
   const gallery = output.locator('[data-upload-tile-path]')
   await page.waitForFunction(() => window.currentTasks[0]?.status === 'running')
@@ -146,7 +146,7 @@ test('five sequential jobs produce one editable upload gallery and rerun in plac
   for (const label of ['整理', '折叠', '产品精修', '批量去背景', '下载']) {
     assert.ok((await toolbar.innerText()).includes(label))
   }
-  await page.locator('[data-id="batch"] button.primary').click()
+  await page.locator('[data-id="batch"] button.canvas-loop-submit-btn').click()
   await output.locator('[data-upload-tile-path="out-10.png"]').waitFor()
   assert.equal(await gallery.count(), 5)
 })
@@ -478,4 +478,24 @@ test('canvas remains interactive with two linked references and two pending pain
   await clickBlank()
   await panel.waitFor({ state: 'hidden' })
   assert.deepEqual(errors, [])
+})
+
+test('一键详情和批量执行可独立创建，卡片不再切换模式', async t => {
+  const page = await setup(t, { nodes: [], edges: [] }, [], { x: 0, y: 0, zoom: 0.6 })
+  await page.evaluate(async () => {
+    await import('/src/App.css')
+    await import('/src/index.css')
+  })
+  for (const [title, kind, x] of [['一键详情', 'batch_gen', 200], ['批量执行', 'batch_loop', 990]]) {
+    await page.locator('.react-flow__pane').dblclick({ position: { x, y: 300 } })
+    const catalog = page.locator('.catalog-card strong')
+    await catalog.first().waitFor()
+    assert.equal(await catalog.getByText('批量生成', { exact: true }).count(), 0)
+    await catalog.getByText(title, { exact: true }).click()
+    const card = page.locator('.canvas-kind-' + kind)
+    await card.getByText(title, { exact: true }).waitFor()
+    assert.doesNotMatch(await card.innerText(), /简洁模式|^循环$/m)
+  }
+  assert.equal(await page.locator('.canvas-kind-batch_gen').count(), 1)
+  assert.equal(await page.locator('.canvas-kind-batch_loop .canvas-batch-loop').count(), 1)
 })

@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { api, type CanvasLongSliceInput } from '../api'
 import { IconImageTool, IconPlus, IconTrash, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, type ScrollZoomAnchor } from './canvasImagePreview'
 import { useNodeAction } from './canvasNodeData'
 import { fileName } from './canvasNodePorts'
 import './CanvasLongSlices.css'
@@ -30,6 +31,8 @@ export function CanvasLongSlices({ path, onClose, onOutput }: {
   const modal = useRef<HTMLDialogElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
   const artwork = useRef<HTMLDivElement>(null)
+  const scrollAnchor = useRef<ScrollZoomAnchor | null>(null)
+  const widthZoomMeta = useRef({ displayWidth: defaultMaxPreviewWidth, maxPreviewWidth: 760 })
   const lastHoverClientY = useRef<number | null>(null)
   const dragPointer = useRef<{ index: number; clientY: number; shiftKey: boolean } | null>(null)
   const dragScrollRaf = useRef<number | null>(null)
@@ -90,6 +93,31 @@ export function CanvasLongSlices({ path, onClose, onOutput }: {
     observer.observe(container)
     return () => observer.disconnect()
   }, [])
+
+  useLayoutEffect(() => {
+    widthZoomMeta.current = { displayWidth, maxPreviewWidth }
+  }, [displayWidth, maxPreviewWidth])
+
+  useEffect(() => {
+    const container = scrollArea.current
+    if (!container) return
+    function wheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return
+      event.preventDefault()
+      scrollAnchor.current = captureScrollZoomAnchor(container, artwork.current, event.clientX, event.clientY)
+      const step = event.deltaY < 0 ? 24 : -24
+      const { displayWidth: currentWidth, maxPreviewWidth: maxWidth } = widthZoomMeta.current
+      setPreviewWidth(clamp(currentWidth + step, minPreviewWidth, maxWidth))
+    }
+    container.addEventListener('wheel', wheel, { passive: false })
+    return () => container.removeEventListener('wheel', wheel)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!scrollAnchor.current) return
+    applyScrollZoomAnchor(scrollArea.current, artwork.current, scrollAnchor.current)
+    scrollAnchor.current = null
+  }, [displayWidth])
 
   useEffect(() => {
     let mounted = true
@@ -339,13 +367,7 @@ export function CanvasLongSlices({ path, onClose, onOutput }: {
           <label>预览宽度 <input type="range" min={minPreviewWidth} max={maxPreviewWidth} step={2} value={displayWidth}
             onChange={event => setPreviewWidth(event.target.valueAsNumber)} /> <span>{displayWidth}px</span></label>
         </div>
-        <div ref={scrollArea} className="canvas-long-scroll"
-          onWheel={event => {
-            if (!(event.ctrlKey || event.metaKey)) return
-            event.preventDefault()
-            const step = event.deltaY < 0 ? 24 : -24
-            setPreviewWidth(clamp(displayWidth + step, minPreviewWidth, maxPreviewWidth))
-          }}>
+        <div ref={scrollArea} className="canvas-long-scroll">
           {url && !loadFailed ? <div ref={artwork} className="canvas-long-artwork" data-click-to-cut={clickToCut} style={{ width: displayWidth }}
             onPointerMove={event => {
               lastHoverClientY.current = event.clientY

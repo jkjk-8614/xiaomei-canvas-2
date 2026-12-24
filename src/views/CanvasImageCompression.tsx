@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { api, type CanvasCompressionInfo } from '../api'
 import { IconImageTool, IconX } from '../components/NavIcons'
 import { useWorkbench } from '../store'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, type ScrollZoomAnchor } from './canvasImagePreview'
 import { useNodeAction } from './canvasNodeData'
 import './CanvasImageCompression.css'
 
@@ -46,6 +47,7 @@ export function CanvasImageCompression({ path, onClose, onSave }: {
 }) {
   const modal = useRef<HTMLDialogElement>(null)
   const previewPane = useRef<HTMLDivElement>(null)
+  const scrollAnchor = useRef<ScrollZoomAnchor | null>(null)
   const panState = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null)
   const heading = useId()
   const action = useNodeAction()
@@ -122,6 +124,27 @@ export function CanvasImageCompression({ path, onClose, onSave }: {
     setPanning(false)
   }
 
+  useEffect(() => {
+    const pane = previewPane.current
+    if (!pane) return
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return
+      event.preventDefault()
+      const picture = pane.querySelector<HTMLElement>('img')
+      scrollAnchor.current = captureScrollZoomAnchor(pane, picture, event.clientX, event.clientY)
+      setZoom(current => Math.max(25, Math.min(300, current + (event.deltaY < 0 ? 25 : -25))))
+    }
+    pane.addEventListener('wheel', wheel, { passive: false })
+    return () => pane.removeEventListener('wheel', wheel)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!scrollAnchor.current || !previewPane.current) return
+    const picture = previewPane.current.querySelector<HTMLElement>('img')
+    applyScrollZoomAnchor(previewPane.current, picture, scrollAnchor.current)
+    scrollAnchor.current = null
+  }, [zoom])
+
   function handleClose() {
     if (modal.current) modal.current.returnValue = ''
     onClose()
@@ -142,12 +165,7 @@ export function CanvasImageCompression({ path, onClose, onSave }: {
       <section className="canvas-compression-preview" aria-label="原图预览">
         <div ref={previewPane} className="canvas-compression-image" data-pannable={zoom > 100} data-panning={panning}
           onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan}
-          onPointerCancel={endPan} onLostPointerCapture={endPan}
-          onWheel={event => {
-            if (!(event.ctrlKey || event.metaKey)) return
-            event.preventDefault()
-            setZoom(current => Math.max(25, Math.min(300, current + (event.deltaY < 0 ? 25 : -25))))
-          }}>
+          onPointerCancel={endPan} onLostPointerCapture={endPan}>
           {preview && source && <img src={preview} alt="待压缩原图" draggable={false}
             style={{ '--image-aspect': source.width / source.height, '--image-zoom': zoom / 100 } as CSSProperties} />}
         </div>

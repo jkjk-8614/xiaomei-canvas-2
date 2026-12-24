@@ -2793,7 +2793,6 @@
   object-fit: contain;
   border-radius: 0.85rem;
   box-shadow: 0 24px 72px rgb(0 0 0 / 50%);
-  transition: transform 80ms ease-out;
 }
 
 .hm-lightbox-loading {

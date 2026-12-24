@@ -1,0 +1,391 @@
+{
+  "source": "LibTV 画布视频节点，用户截图及页面可见控件",
+  "current": {
+    "model": "HappyWan",
+    "label": "HW",
+    "mode": "首尾帧",
+    "ratio": "16:9",
+    "resolution": "1080P",
+    "seconds": 30,
+    "audio": true,
+    "count": 1,
+    "autoLink": true
+  },
+  "optionsForCurrentMode": {
+    "ratios": [
+      "自适应",
+      "21:9",
+      "16:9",
+      "9:16",
+      "4:3",
+      "1:1",
+      "3:4"
+    ],
+    "resolutions": [
+      "480P",
+      "720P",
+      "1080P"
+    ],
+    "dynamicRangeControl": false,
+    "seconds": {
+      "min": 2,
+      "max": 45,
+      "step": 1
+    },
+    "audio": [
+      true,
+      false
+    ],
+    "counts": [
+      1,
+      2,
+      4
+    ]
+  },
+  "happyWan": {
+    "observedSelection": {
+      "model": "HappyWan",
+      "label": "HW",
+      "mode": "首尾帧",
+      "ratio": "16:9",
+      "resolution": "1080P",
+      "seconds": 30,
+      "audio": true,
+      "count": 1,
+      "autoLink": true
+    },
+    "modes": {
+      "文生视频": {
+        "enabled": true,
+        "frameSlots": [],
+        "emptyHint": "请输入提示词或添加参考素材",
+        "options": {
+          "ratios": [
+            "自适应",
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4"
+          ],
+          "resolutions": [
+            "480P",
+            "720P",
+            "1080P"
+          ],
+          "dynamicRangeControl": false,
+          "seconds": {
+            "min": 2,
+            "max": 45,
+            "step": 1
+          },
+          "audio": [
+            true,
+            false
+          ],
+          "counts": [
+            1,
+            2,
+            4
+          ]
+        }
+      },
+      "首尾帧": {
+        "enabled": true,
+        "frameSlots": [
+          "首帧",
+          "尾帧"
+        ],
+        "emptyHint": "请添加首帧或尾帧",
+        "options": {
+          "ratios": [
+            "自适应",
+            "21:9",
+            "16:9",
+            "9:16",
+            "4:3",
+            "1:1",
+            "3:4"
+          ],
+          "resolutions": [
+            "480P",
+            "720P",
+            "1080P"
+          ],
+          "dynamicRangeControl": false,
+          "seconds": {
+            "min": 2,
+            "max": 45,
+            "step": 1
+          },
+          "audio": [
+            true,
+            false
+          ],
+          "counts": [
+            1,
+            2,
+            4
+          ]
+        }
+      },
+      "全能参考": {
+        "enabled": false
+      },
+      "视频编辑": {
+        "enabled": false
+      },
+      "视频续写": {
+        "enabled": false
+      }
+    }
+  },
+  "primeSnapshot": {
+    "current": {
+      "model": "HappyWan-Prime",
+      "label": "HW-Prime",
+      "mode": "首尾帧",
+      "ratio": "16:9",
+      "resolution": "1080P",
+      "dynamicRange": "SDR",
+      "seconds": 30,
+      "audio": true,
+      "count": 1,
+      "autoLink": true
+    },
+    "modeMenuFromScreenshot": {
+      "enabled": [
+        "文生视频",
+        "首尾帧"
+      ],
+      "disabled": [
+        "全能参考",
+        "视频编辑",
+        "视频续写"
+      ]
+    },
+    "optionsForCurrentMode": {
+      "ratios": [
+        "自适应",
+        "21:9",
+        "16:9",
+        "9:16",
+        "4:3",
+        "1:1",
+        "3:4"
+      ],
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P",
+        "4K"
+      ],
+      "dynamicRange": [
+        "SDR",
+        "HDR"
+      ],
+      "hdrRequires": "4K",
+      "seconds": {
+        "min": 2,
+        "max": 45,
+        "step": 1
+      },
+      "audio": [
+        true,
+        false
+      ],
+      "counts": [
+        1,
+        2,
+        4
+      ]
+    }
+  },
+  "modelMenu": [
+    {
+      "name": "H3-Highspeed",
+      "time": "30秒"
+    },
+    {
+      "name": "Minimax H3 Max",
+      "time": "30秒"
+    },
+    {
+      "name": "Wan 3.0 Prime",
+      "time": "1分钟"
+    },
+    {
+      "name": "Hailuo 2.3 Fast",
+      "time": "1分钟"
+    },
+    {
+      "name": "Seedance 2.6 Flash",
+      "time": "2分钟"
+    },
+    {
+      "name": "Seedance 2.5 Flash",
+      "time": "2分钟"
+    },
+    {
+      "name": "PixVerse V7",
+      "time": "2分钟"
+    },
+    {
+      "name": "Seedance 2.5（样片模式）",
+      "time": "2分钟"
+    },
+    {
+      "name": "Minimax H3",
+      "time": "2分钟"
+    },
+    {
+      "name": "Seedance 2.0 Fast VIP",
+      "time": "2分钟"
+    },
+    {
+      "name": "Seedance 2.0 Mini",
+      "time": "2分钟"
+    },
+    {
+      "name": "Hailuo 2.3",
+      "time": "2分钟"
+    },
+    {
+      "name": "Kling 2.6",
+      "time": "2分钟"
+    },
+    {
+      "name": "Hailuo 02",
+      "time": "2分钟"
+    },
+    {
+      "name": "Vidu Q3 Pro",
+      "time": "2分钟"
+    },
+    {
+      "name": "Kling 2.5",
+      "time": "2分钟"
+    },
+    {
+      "name": "Style Video",
+      "time": "2分钟"
+    },
+    {
+      "name": "Seedance 2.6",
+      "time": "3分钟"
+    },
+    {
+      "name": "Seedance 2.5",
+      "time": "3分钟"
+    },
+    {
+      "name": "Seedance 2.0 VIP",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling 4.0",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling 4.0 Flash",
+      "time": "3分钟"
+    },
+    {
+      "name": "Happy Horse 1.1",
+      "time": "3分钟"
+    },
+    {
+      "name": "Happy Horse 1.0",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling O3",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling 3.0 Turbo",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling 3.0",
+      "time": "3分钟"
+    },
+    {
+      "name": "Wan 2.7",
+      "time": "3分钟"
+    },
+    {
+      "name": "Kling O1",
+      "time": "3分钟"
+    },
+    {
+      "name": "Wan 2.6",
+      "time": "3分钟"
+    },
+    {
+      "name": "Vidu Q2",
+      "time": "3分钟"
+    },
+    {
+      "name": "OmniHuman 1.5",
+      "time": "3分钟"
+    },
+    {
+      "name": "Wan 2.2",
+      "time": "3分钟"
+    },
+    {
+      "name": "Wan 2.5",
+      "time": "3分钟"
+    },
+    {
+      "name": "Pixverse V5.5",
+      "time": "3分钟"
+    },
+    {
+      "name": "Pixverse V5",
+      "time": "3分钟"
+    },
+    {
+      "name": "Vidu Q4 Preview",
+      "time": "3分钟"
+    },
+    {
+      "name": "Wan 3.0",
+      "time": "4分钟"
+    },
+    {
+      "name": "HappyWan-Prime",
+      "time": "5分钟"
+    },
+    {
+      "name": "MAGI-2",
+      "time": "5分钟"
+    },
+    {
+      "name": "Kling 4.5 Preview",
+      "time": "6分钟"
+    },
+    {
+      "name": "HappyWan",
+      "time": "8分钟"
+    },
+    {
+      "name": "Lib Video M2",
+      "time": "8分钟"
+    },
+    {
+      "name": "Kling3.0 动作迁移",
+      "time": "8分钟"
+    },
+    {
+      "name": "Vidu Q2 Pro",
+      "time": "未单列耗时"
+    },
+    {
+      "name": "Vidu Q2 Turbo",
+      "time": "未单列耗时"
+    }
+  ]
+}

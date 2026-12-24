@@ -1,6 +1,8 @@
+use std::error::Error as StdError;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -28,10 +30,42 @@ pub struct StreamOptions {
 }
 
 /// 把会话历史转换为 OpenAI 兼容的 messages 数组；用户消息带图片时使用多模态 parts。
+#[cfg(test)]
 pub fn build_messages(
     system_prompt: &str,
     history: &[crate::chat_sessions::HistoryMessage],
 ) -> Result<Vec<Value>, String> {
+    build_messages_with_cache(system_prompt, history, None)
+}
+
+/// 把会话历史转换为 OpenAI 兼容的 messages 数组；提供预览缓存目录时按整次请求预算压缩附图。
+pub fn build_messages_with_cache(
+    system_prompt: &str,
+    history: &[crate::chat_sessions::HistoryMessage],
+    cache_dir: Option<&Path>,
+) -> Result<Vec<Value>, String> {
+    let attachment_paths: Vec<String> = history
+        .iter()
+        .filter(|turn| turn.role == "user")
+        .flat_map(|turn| turn.attachments.iter())
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let encoded_attachments = if let Some(cache) = cache_dir {
+        crate::chat_client::bounded_chat_image_data_urls(
+            &attachment_paths,
+            cache,
+            crate::chat_client::STREAM_CHAT_IMAGES_BUDGET,
+        )?
+    } else {
+        attachment_paths
+            .iter()
+            .map(|p| crate::chat_client::file_to_data_url(p))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut encoded_iter = encoded_attachments.into_iter();
+
     let mut messages = Vec::new();
     if !system_prompt.trim().is_empty() {
         messages.push(json!({ "role": "system", "content": system_prompt.trim() }));
@@ -43,12 +77,12 @@ pub fn build_messages(
         if turn.role == "user" && !turn.attachments.is_empty() {
             let mut parts = vec![json!({ "type": "text", "text": turn.content.trim() })];
             for path in &turn.attachments {
-                let trimmed = path.trim();
-                if trimmed.is_empty() {
+                if path.trim().is_empty() {
                     continue;
                 }
-                let data_url = crate::chat_client::file_to_data_url(trimmed)?;
-                parts.push(json!({ "type": "image_url", "image_url": { "url": data_url } }));
+                if let Some(data_url) = encoded_iter.next() {
+                    parts.push(json!({ "type": "image_url", "image_url": { "url": data_url } }));
+                }
             }
             messages.push(json!({ "role": "user", "content": parts }));
         } else {
@@ -67,16 +101,56 @@ fn error_message(body: &str, status: u16) -> String {
     struct Detail {
         message: Option<String>,
     }
+    if status == 413 {
+        return "文本模型接口拒绝了过大的请求（413），请减少参考图数量或压缩图片后重试。".into();
+    }
     if let Ok(env) = serde_json::from_str::<Envelope>(body)
         && let Some(msg) = env.error.and_then(|d| d.message)
     {
         return format!("对话接口返回 {status}：{msg}");
+    }
+    let trimmed = body.trim_start();
+    if trimmed.starts_with('<') {
+        return format!("对话接口返回了网页（HTTP {status}），请检查平台服务状态、API 地址或网络代理。");
     }
     let snippet: String = body.trim().chars().take(200).collect();
     if snippet.is_empty() {
         format!("对话接口返回 {status}")
     } else {
         format!("对话接口返回 {status}：{snippet}")
+    }
+}
+
+fn reqwest_root_cause(err: &reqwest::Error) -> String {
+    let mut detail = String::new();
+    let mut source = err.source();
+    while let Some(s) = source {
+        let text = s.to_string();
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            detail = trimmed.to_owned();
+        }
+        source = s.source();
+    }
+    if detail.is_empty() {
+        let raw = err.to_string();
+        raw.split(" for url (").next().unwrap_or(&raw).trim().to_owned()
+    } else {
+        detail
+    }
+}
+
+fn format_send_error(err: &reqwest::Error) -> String {
+    let detail = reqwest_root_cause(err);
+    log::warn!("对话流式请求发送失败：{detail}");
+    if err.is_timeout() {
+        format!("对话请求超时（{detail}），请稍后重试或减少附图数量。")
+    } else if err.is_connect() {
+        format!("无法连接对话服务（{detail}），请检查网络连接、系统代理或 API 地址。")
+    } else if err.is_builder() {
+        format!("对话请求配置无效（{detail}），请检查 API 请求地址和密钥格式。")
+    } else {
+        format!("对话请求发送中断（{detail}），请稍后重试或减少附图数量。")
     }
 }
 
@@ -267,20 +341,52 @@ pub fn stream_completion_with_options(
         }
     }
     let client = crate::network::blocking()
-        .connect_timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(45))
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
-    let send = |payload: &Value| {
-        client
-            .post(crate::chat_client::chat_endpoint(base_url))
-            .bearer_auth(api_key)
-            .json(payload)
-            .send()
-            .map_err(|e| format!("对话请求失败：{e}"))
+    let endpoint = crate::chat_client::chat_endpoint(base_url);
+    let send = |payload: &Value| -> Result<Option<reqwest::blocking::Response>, String> {
+        const FAST_RETRY_WINDOW: Duration = Duration::from_secs(25);
+        for attempt in 0..2 {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let started = Instant::now();
+            match client
+                .post(&endpoint)
+                .bearer_auth(api_key)
+                .json(payload)
+                .send()
+            {
+                Ok(resp) => return Ok(Some(resp)),
+                Err(err) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    let transient =
+                        !err.is_builder() && (err.is_connect() || started.elapsed() < FAST_RETRY_WINDOW);
+                    if attempt == 0 && transient {
+                        log::warn!(
+                            "对话请求首次发送中断，准备重试一次：{}",
+                            reqwest_root_cause(&err)
+                        );
+                        std::thread::sleep(Duration::from_millis(300));
+                        continue;
+                    }
+                    return Err(format_send_error(&err));
+                }
+            }
+        }
+        unreachable!()
     };
 
-    let mut resp = send(&payload)?;
+    let Some(mut resp) = send(&payload)? else {
+        return Ok(StreamOutcome {
+            cancelled: true,
+            ..Default::default()
+        });
+    };
     let mut status = resp.status();
     if status.as_u16() == 400 {
         let text = resp.text().unwrap_or_default();
@@ -290,7 +396,13 @@ pub fn stream_completion_with_options(
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
             }
-            resp = send(&payload)?;
+            let Some(retry_resp) = send(&payload)? else {
+                return Ok(StreamOutcome {
+                    cancelled: true,
+                    ..Default::default()
+                });
+            };
+            resp = retry_resp;
             status = resp.status();
             if !status.is_success() {
                 let text = resp.text().unwrap_or_default();
@@ -699,5 +811,109 @@ mod tests {
             assert!(outcome.content.is_empty());
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn formats_413_html_and_transport_errors_clearly() {
+        assert!(error_message("", 413).contains("413"));
+        assert!(error_message("<html><body>502 Bad Gateway</body></html>", 502).contains("返回了网页（HTTP 502）"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let err = stream_completion(
+            &format!("http://{addr}"),
+            "test-key",
+            "m1",
+            vec![json!({ "role": "user", "content": "你好" })],
+            &AtomicBool::new(false),
+            &mut |_| true,
+        )
+        .unwrap_err();
+        assert!(!err.contains("error sending request for url"), "unexpected raw reqwest error: {err}");
+        assert!(
+            err.contains("无法连接对话服务") || err.contains("对话请求发送中断"),
+            "unexpected formatted error: {err}"
+        );
+    }
+
+    #[test]
+    fn retries_once_on_transient_disconnect_before_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            // First attempt: accept and immediately drop to simulate gateway disconnect.
+            let (first, _) = listener.accept().unwrap();
+            drop(first);
+
+            // Second attempt: serve a valid SSE response.
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; content_length];
+            reader.read_exact(&mut body).unwrap();
+            let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"重试成功\"}}]}\n\ndata: [DONE]\n\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{payload}",
+                payload.len()
+            )
+            .unwrap();
+        });
+
+        let outcome = stream_completion(
+            &format!("http://{addr}"),
+            "test-key",
+            "m1",
+            vec![json!({ "role": "user", "content": "重试测试" })],
+            &AtomicBool::new(false),
+            &mut |_| true,
+        )
+        .unwrap();
+        assert_eq!(outcome.content, "重试成功");
+        assert!(outcome.error.is_none());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn build_messages_with_cache_bounds_large_attachments() {
+        let root = std::env::temp_dir().join(format!("xm-msg-cache-{}", uuid::Uuid::new_v4()));
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let path = root.join("big.png");
+        image::RgbImage::from_pixel(2400, 1600, image::Rgb([100, 140, 200]))
+            .save(&path)
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(10 * 1024 * 1024)
+            .unwrap();
+
+        let messages = build_messages_with_cache(
+            "系统",
+            &[crate::chat_sessions::HistoryMessage {
+                role: "user".into(),
+                content: "看图".into(),
+                attachments: vec![path.to_string_lossy().into_owned()],
+            }],
+            Some(&cache),
+        )
+        .unwrap();
+        let url = messages[1]["content"][1]["image_url"]["url"].as_str().unwrap();
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+        assert!(url.len() <= crate::chat_client::STREAM_CHAT_IMAGES_BUDGET);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

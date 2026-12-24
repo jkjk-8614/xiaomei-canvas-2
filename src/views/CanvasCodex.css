@@ -1433,3 +1433,18 @@ html[data-theme='dark'] .xm-codex-panel input[type='range'].xm-codex-slider-inpu
   font-size: 14px;
   line-height: 16px;
 }
+
+.xm-workflow-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--codex-line);
+  border-radius: var(--codex-radius-sm);
+  background: var(--codex-soft);
+  font-size: 12px;
+}
+.xm-workflow-progress span { flex: 1; overflow-wrap: anywhere; max-height: 96px; overflow: auto; }
+.xm-workflow-progress[data-status="failed"] { color: var(--codex-danger); }
+.xm-workflow-progress button { color: var(--codex-accent); }

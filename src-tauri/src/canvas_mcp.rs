@@ -371,7 +371,10 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(results[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(results[1]["result"]["tools"].as_array().unwrap().len(), 6);
+        let tools = results[1]["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+        assert!(tools.iter().any(|tool| tool["name"] == "plan_video"));
+        assert!(tools.iter().any(|tool| tool["name"] == "plan_commerce"));
         assert_eq!(
             results[2]["result"]["content"][0]["text"],
             r#"{"title":"测试画布"}"#

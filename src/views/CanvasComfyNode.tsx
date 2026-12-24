@@ -1,3 +1,4 @@
+import { useWorkflowRunner } from './useWorkflowRunner'
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../components/NavIcons'
@@ -99,7 +100,7 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
     setWatching(false)
   })
 
-  async function submit(startedAt: number, reuseId?: string) {
+  async function submit(startedAt: number, reuseId?: string, signal?:AbortSignal) {
     if (!workflow || busy || submission.current) return
     submission.current = true
     setSubmitting(true)
@@ -120,6 +121,7 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
       const graph = Object.fromEntries(Object.entries(workflow.graph).map(([nodeId, node]) => [
         nodeId, { ...node, inputs: { ...node.inputs, ...data.comfyFields?.[nodeId] } },
       ]))
+      signal?.throwIfAborted()
       const id = await api.queueComfyWorkflow(url, graph, inputs)
       const task = { id, url, deadline: deadlineAfter(prefs.comfyTimeoutSecs) }
       if (resultId) onUpdateComfyResult?.(resultId, { ...details, phase: 'waiting', run: task })
@@ -127,6 +129,7 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
         onChange({ workflowId: workflow.id, comfyRun: task })
         setWatching(true)
       }
+      return resultId
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason)
       if (resultId) onUpdateComfyResult?.(resultId, { ...details, phase: 'failed', message })
@@ -136,6 +139,16 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
       setSubmitting(false)
     }
   }
+  useWorkflowRunner(loading ? undefined : async job=>{
+    if (!workflow || busy || submission.current) throw Error('ComfyUI 工作流不可用或正在运行')
+    const output = await submit(job.startedAt, undefined, job.signal)
+    if (!output) throw Error('未能提交 ComfyUI 工作流')
+    await job.wait(()=>{
+      const state = job.read(output).data.comfyOutcome as ComfyOutcome | undefined
+      if (state?.phase === 'failed' || state?.phase === 'paused') throw Error(state.message)
+      return state?.phase === 'finished' && !!state.paths.length
+    })
+  })
 
   const submitRef = useRef<typeof submit | undefined>(undefined)
   useEffect(() => { submitRef.current = submit })

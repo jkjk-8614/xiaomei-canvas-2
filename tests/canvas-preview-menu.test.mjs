@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import {build} from 'vite'
 import {chromium} from 'playwright-core'
 
-async function previewPage(t) {
+async function previewPage(t, deviceScaleFactor=1) {
   const bundle=await build({configFile:false,define:{'process.env.NODE_ENV':'"production"'},logLevel:'error',build:{
     write:false,lib:{entry:'tests/canvas-preview-fixture.js',name:'fixtureApp',formats:['iife']}
   }})
   const browser=await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())
-  const page=await browser.newPage({viewport:{width:1200,height:800}})
+  const page=await browser.newPage({deviceScaleFactor,viewport:{width:1200,height:800}})
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('http://preview.local/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}))
@@ -226,5 +226,37 @@ test('Image preview keeps the native image context menu on the picture', { timeo
   await page.waitForFunction(()=>window.__contextMenu.length)
   assert.deepEqual(await page.evaluate(()=>window.__contextMenu),[{target:'IMG',prevented:false}])
   assert.equal(await page.locator('.canvas-image-preview-menu').count(),0)
+  assert.deepEqual(errors,[])
+})
+
+test('Preview clears old image edges after fractional zoom and pan', {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t,1.25)
+  await page.evaluate(url=>{
+    const {react,dom,api,CanvasImageCrop}=window.fixture
+    api.canvasOriginalUrl=async()=>url
+    dom.createRoot(document.getElementById('root')).render(react.createElement(CanvasImageCrop,{
+      path:'portrait',references:[],galleryPreview:{paths:['portrait'],onSelect:()=>{},onClose:()=>{}},
+    }))
+  },dataUrl)
+  const image=page.locator('.canvas-image-crop-picture img')
+  await image.waitFor()
+  const {x,y,width,height}=await image.boundingBox()
+  const cx=Math.round(x+width/2), cy=Math.round(y+height/2)
+  const clip={x:Math.ceil(x+width)+6,y:cy-140,width:140,height:280}
+  const blank=await page.screenshot({clip,animations:'disabled'})
+  await page.mouse.move(cx,cy)
+  await page.mouse.down()
+  await page.mouse.move(cx+124,cy,{steps:8})
+  await page.mouse.up()
+  assert.ok(!(await page.screenshot({clip})).equals(blank))
+  for(const delta of [-100,-100,100,100,100]){
+    const before=await image.boundingBox()
+    await page.mouse.wheel(0,delta)
+    await page.waitForFunction(w=>document.querySelector('.canvas-image-crop-picture img').width!==w,Math.round(before.width))
+  }
+  await page.mouse.down()
+  await page.mouse.move(cx-120,cy+25,{steps:12})
+  await page.mouse.up()
+  assert.ok((await page.screenshot({clip})).equals(blank),'old image edges remain visible')
   assert.deepEqual(errors,[])
 })

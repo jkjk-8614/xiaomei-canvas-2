@@ -1,4 +1,4 @@
-use super::{Channel, VideoWorkbenchJob, remote_video_error, remote_video_status, save_video_response};
+use super::{Channel, VideoWorkbenchJob, remote_video_error, remote_video_status};
 use crate::{
     canvas_nodes::video_reference,
     image_client::api_prefix,
@@ -10,7 +10,7 @@ use crate::{
 };
 use reqwest::blocking::{Client, RequestBuilder, multipart};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{path::Path};
 
 // A running job stays with the submitting credential even if the active key changes.
 pub(crate) fn bind_key(
@@ -42,14 +42,6 @@ pub(crate) fn poll_key(provider: &Provider, job: &VideoWorkbenchJob) -> AppResul
     .ok_or_else(|| AppError::Invalid("无法读取提交视频时使用的彦祖密钥".into()))
 }
 
-fn client() -> Result<Client, String> {
-    crate::network::blocking()
-        .timeout(Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("创建视频请求失败：{e}"))
-}
-
 fn request_id(job: &VideoWorkbenchJob) -> Result<&str, String> {
     job.params["yanzuRequestId"]
         .as_str()
@@ -61,7 +53,7 @@ fn video_id(value: &Value) -> Option<String> {
     value["id"]
         .as_str()
         .or_else(|| value["data"]["id"].as_str())
-        .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)))
+        .filter(|s| super::valid_video_id(s))
         .map(str::to_owned)
 }
 
@@ -69,6 +61,7 @@ fn reference_urls(
     job: &VideoWorkbenchJob,
     prefix: &str,
     uploader: Option<&MediaUploader>,
+    check: super::ImageCheck<'_>,
 ) -> Result<Vec<Value>, String> {
     let mut refs = Vec::new();
     let (mut images, mut videos, mut audio) = (0, 0, 0);
@@ -115,6 +108,7 @@ fn reference_urls(
     if job.model == "M-HappyWan" && audio > 0 && images == 0 {
         return Err("HappyWan 使用音频时需要同时提供参考图".into());
     }
+    let mut image_index = 0;
     refs.into_iter()
         .map(|(path, mime, kind)| {
             let url = match uploader {
@@ -131,6 +125,10 @@ fn reference_urls(
             if !reqwest::Url::parse(&url).is_ok_and(|url| url.scheme() == "https") {
                 return Err("彦祖视频参考素材必须使用 HTTPS 链接".into());
             }
+            if kind == "image" {
+                check(&url, image_index)?;
+                image_index += 1;
+            }
             Ok(json!({ "type": kind, "url": url }))
         })
         .collect()
@@ -144,6 +142,7 @@ fn request(
     job: &VideoWorkbenchJob,
     prefix: &str,
     uploader: Option<&MediaUploader>,
+    check: super::ImageCheck<'_>,
 ) -> Result<RequestBuilder, String> {
     let personal = channel == Channel::Personal;
     if personal != job.model.starts_with("yanzu-") {
@@ -156,38 +155,15 @@ fn request(
     let seconds = job.params["duration"].as_u64().unwrap_or(5);
     let ratio = job.params["ratio"].as_str().unwrap_or("16:9");
     let resolution = job.params["resolution"].as_str().unwrap_or("720P");
-    if personal {
-        let res = if job.model == "yanzu-minimax-h3" {
-            resolution.to_ascii_uppercase()
-        } else {
-            resolution.to_ascii_lowercase()
+    let frame_mode = job.params["frameMode"].as_str();
+    if let Some(frame) = frame_mode {
+        let allowed = match job.model.as_str() {
+            "yanzu-minimax-h3" => (4..=15).contains(&seconds) && matches!(frame, "first" | "last" | "both"),
+            "M-MiniMax-H3" => (2..=8).contains(&seconds) && matches!(frame, "last" | "both"),
+            m if m == "M-HappyWan" || m.starts_with("M-Seedance-2.5-") => matches!(frame, "first" | "both"),
+            _ => false,
         };
-        let seconds = seconds.to_string();
-        if job.image_paths.is_empty() {
-            return Ok(post.json(&json!({"model": job.model, "prompt": job.prompt,
-                "seconds": seconds, "resolution": res, "ratio": ratio})));
-        }
-        let mut form = multipart::Form::new()
-            .text("model", job.model.clone())
-            .text("prompt", job.prompt.clone())
-            .text("seconds", seconds)
-            .text("resolution", res)
-            .text("ratio", ratio.to_owned());
-        for path in &job.image_paths {
-            let mime = video_reference(Path::new(path)).map_err(|e| e.to_string())?.mime;
-            let file = multipart::Part::file(path)
-                .map_err(|e| format!("无法读取视频素材：{e}"))?
-                .mime_str(mime)
-                .map_err(|e| e.to_string())?;
-            form = form.part("input_reference", file);
-        }
-        return Ok(post.multipart(form));
-    }
-    let mut body = json!({"model": job.model, "prompt": job.prompt, "seconds": seconds,
-        "resolution": resolution.to_ascii_lowercase(), "aspect_ratio": ratio});
-    if let Some(frame) = job.params["frameMode"].as_str() {
-        if !matches!(frame, "first" | "last" | "both")
-            || job.model.starts_with("seedance-2.6-")
+        if !allowed
             || job.image_paths.len() != if frame == "both" { 2 } else { 1 }
             || job
                 .image_paths
@@ -196,10 +172,120 @@ fn request(
         {
             return Err("请检查视频型号与首尾帧参考图".into());
         }
+    }
+    if personal {
+        let max_seconds = if job.model == "yanzu-seedance-2.5" { 30 } else { 15 };
+        if !(4..=max_seconds).contains(&seconds) {
+            return Err(format!("{} 仅支持 4–{max_seconds} 秒时长", job.model));
+        }
+        let res = if job.model == "yanzu-minimax-h3" {
+            let up = resolution.to_ascii_uppercase();
+            if !matches!(up.as_str(), "768P" | "2K") {
+                return Err("yanzu-minimax-h3 仅支持 768P 或 2K 清晰度".into());
+            }
+            up
+        } else {
+            let low = resolution.to_ascii_lowercase();
+            if !matches!(low.as_str(), "480p" | "720p" | "1080p") {
+                return Err(format!("{} 仅支持 480P、720P 或 1080P 清晰度", job.model));
+            }
+            low
+        };
+        let valid_ratio = if job.model == "yanzu-minimax-h3" {
+            matches!(ratio, "16:9" | "9:16")
+        } else {
+            matches!(ratio, "16:9" | "9:16" | "auto")
+        };
+        if !valid_ratio {
+            return Err(format!("{} 不支持画幅 {ratio}", job.model));
+        }
+        let seconds = seconds.to_string();
+        if job.image_paths.is_empty() {
+            return Ok(post.json(&json!({"model": job.model, "prompt": job.prompt,
+                "seconds": seconds, "resolution": res, "ratio": ratio})));
+        }
+        let (max_images, max_videos, max_audio, total) = if job.model == "yanzu-minimax-h3" {
+            (9, 3, 3, 12)
+        } else {
+            (30, 10, 10, 30)
+        };
+        let (mut images, mut videos, mut audio) = (0usize, 0usize, 0usize);
+        let mut prepared = Vec::with_capacity(job.image_paths.len());
+        for path in &job.image_paths {
+            let mime = video_reference(Path::new(path)).map_err(|e| e.to_string())?.mime;
+            match mime.split('/').next().unwrap_or_default() {
+                "image" => images += 1,
+                "video" => videos += 1,
+                _ => audio += 1,
+            }
+            prepared.push((path, mime));
+        }
+        if images > max_images || videos > max_videos || audio > max_audio || prepared.len() > total {
+            return Err(format!(
+                "{} 最多支持 {max_images} 张图片、{max_videos} 段视频和 {max_audio} 段音频，合计不超过 {total} 项",
+                job.model
+            ));
+        }
+        let mut form = multipart::Form::new()
+            .text("model", job.model.clone())
+            .text("prompt", job.prompt.clone())
+            .text("seconds", seconds)
+            .text("resolution", res)
+            .text("ratio", ratio.to_owned());
+        for (index, (path, mime)) in prepared.into_iter().enumerate() {
+            let file = multipart::Part::file(path)
+                .map_err(|e| format!("无法读取视频素材：{e}"))?
+                .mime_str(mime)
+                .map_err(|e| e.to_string())?;
+            let field = match (frame_mode, index) {
+                (Some("first" | "both"), 0) => "first_frame",
+                (Some("last" | "both"), _) => "last_frame",
+                _ => "input_reference",
+            };
+            form = form.part(field, file);
+        }
+        return Ok(post.multipart(form));
+    }
+    let valid_standard_duration = match job.model.as_str() {
+        "M-HappyWan" => (4..=45).contains(&seconds),
+        "M-MiniMax-H3" => (2..=15).contains(&seconds) || matches!(seconds, 20 | 30),
+        _ => (4..=30).contains(&seconds),
+    };
+    if !valid_standard_duration {
+        return Err(format!("{} 不支持 {seconds} 秒时长，请调整后重试", job.model));
+    }
+    let valid_standard_ratio = match job.model.as_str() {
+        "M-HappyWan" => matches!(ratio, "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9"),
+        "M-MiniMax-H3" if seconds > 8 => matches!(ratio, "16:9" | "9:16"),
+        _ => matches!(ratio, "16:9" | "9:16" | "1:1" | "4:3" | "3:4"),
+    };
+    if !valid_standard_ratio {
+        return Err(format!("{} 在 {seconds} 秒下不支持画幅 {ratio}", job.model));
+    }
+    let res_lower = resolution.to_ascii_lowercase();
+    let valid_standard_res = match job.model.as_str() {
+        "M-HappyWan" => matches!(res_lower.as_str(), "480p" | "720p" | "1080p"),
+        "M-MiniMax-H3" => {
+            if seconds > 15 {
+                res_lower == "672p"
+            } else {
+                res_lower == "768p"
+            }
+        }
+        m if m.to_ascii_lowercase().contains("480p") => res_lower == "480p",
+        m if m.to_ascii_lowercase().contains("1080p") => res_lower == "1080p",
+        _ => res_lower == "720p",
+    };
+    if !valid_standard_res {
+        return Err(format!("{} 不支持 {resolution} 清晰度，请重新选择", job.model));
+    }
+    let mut body = json!({"model": job.model, "prompt": job.prompt, "seconds": seconds,
+        "resolution": res_lower, "aspect_ratio": ratio});
+    if let Some(frame) = frame_mode {
         body["frame_mode"] = frame.into();
     }
     if !job.image_paths.is_empty() {
-        body["references"] = reference_urls(job, prefix, uploader)?.into();
+        body["references"] = reference_urls(job, prefix, uploader, check)?.into();
     }
     Ok(post.json(&body))
 }
@@ -212,7 +298,9 @@ pub(super) fn submit(
     prefix: &str,
     uploader: Option<&MediaUploader>,
 ) -> Result<String, String> {
-    let post = request(channel, &client()?, base, key, job, prefix, uploader)?;
+    let client = super::video_client()?;
+    let post = request(channel, &client, base, key, job, prefix, uploader,
+        &|url, index| super::check_video_image(&client, url, index))?;
     // The server may have accepted the POST even if its response was lost.
     let response = match post.send() {
         Ok(response) => response,
@@ -247,7 +335,7 @@ pub(crate) fn receipt(
         "video-requests"
     };
     let url = format!("{}/{segment}/{}", api_prefix(base), request_id(job)?);
-    let response = client()?
+    let response = super::video_client()?
         .get(url)
         .bearer_auth(key)
         .send()
@@ -264,51 +352,6 @@ pub(crate) fn receipt(
     }
     let value = response.json().map_err(|_| "视频回执格式无效")?;
     Ok(video_id(&value))
-}
-
-pub(super) fn poll(
-    base: &str,
-    key: &str,
-    id: &str,
-    dir: &Path,
-    job: &VideoWorkbenchJob,
-) -> Result<(String, Option<String>, Option<String>), String> {
-    let client = client()?;
-    let endpoint = format!("{}/videos/{id}", api_prefix(base));
-    let value = client
-        .get(&endpoint)
-        .bearer_auth(key)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.json::<Value>())
-        .map_err(|e| format!("查询视频进度失败：{}", e.without_url()))?;
-    match remote_video_status(&value).as_str() {
-        "completed" => {
-            let resp = client
-                .get(format!("{endpoint}/content"))
-                .bearer_auth(key)
-                .send()
-                .map_err(|e| format!("下载视频失败：{}", e.without_url()))?;
-            if resp.status().as_u16() != 200
-                || resp.content_length() == Some(0)
-                || resp
-                    .headers()
-                    .get("content-type")
-                    .and_then(|h| h.to_str().ok())
-                    .is_some_and(|t| t.contains("json") || t.starts_with("text/"))
-            {
-                return Err(format!("成片暂不可用（HTTP {}），稍后继续查询", resp.status()));
-            }
-            Ok((
-                "succeeded".into(),
-                Some(save_video_response(resp, dir, job)?),
-                None,
-            ))
-        }
-        "failed" => Ok(("failed".into(), None, Some(remote_video_error(&value)))),
-        "cancelled" | "canceled" => Ok(("cancelled".into(), None, None)),
-        _ => Ok(("running".into(), None, None)),
-    }
 }
 
 #[cfg(test)]
@@ -364,12 +407,12 @@ mod tests {
 
     #[test]
     fn standard_requires_public_references_and_personal_uses_local_files() {
-        let client = client().unwrap();
+        let client = super::super::video_client().unwrap();
         let mut job = example("M-HappyWan");
         job.image_paths = vec!["one.png".into(), "two.jpg".into()];
         job.params["frameMode"] = "both".into();
         let base = "https://api.yanzuai.xyz/v1";
-        let standard = |prefix| request(Channel::Standard, &client, base, "test", &job, prefix, None);
+        let standard = |prefix| request(Channel::Standard, &client, base, "test", &job, prefix, None, &|_, _| Ok(()));
         assert!(standard("").is_err());
         assert!(standard("http://cdn.test").is_err());
         let req = standard("https://cdn.test").unwrap().build().unwrap();
@@ -387,9 +430,9 @@ mod tests {
         );
 
         let base = "https://api.yanzuai.xyz/personal/v1";
-        assert!(request(Channel::Personal, &client, base, "test", &job, "", None).is_err());
+        assert!(request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(())).is_err());
         let mut job = example("yanzu-seedance-2.5");
-        let req = request(Channel::Personal, &client, base, "test", &job, "", None)
+        let req = request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(()))
             .unwrap()
             .build()
             .unwrap();
@@ -400,7 +443,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("{}.jpg", job.id));
         std::fs::write(&file, b"file").unwrap();
         job.image_paths = vec![file.to_string_lossy().into_owned(); 2];
-        let mut req = request(Channel::Personal, &client, base, "test", &job, "", None)
+        let mut req = request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(()))
             .unwrap()
             .build()
             .unwrap();
@@ -408,7 +451,29 @@ mod tests {
             .unwrap()
             .to_owned();
         drop(req);
+        job.params["frameMode"] = "both".into();
+        assert!(request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(())).is_err());
+        job.model = "yanzu-minimax-h3".into();
+        job.params["resolution"] = "768P".into();
+        let mut frames = request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(())).unwrap().build().unwrap();
+        let parts = std::str::from_utf8(frames.body_mut().as_mut().unwrap().buffer().unwrap()).unwrap();
+        assert!(parts.contains("first_frame") && parts.contains("last_frame"));
+        assert!(!parts.contains("input_reference"));
+        drop(frames);
+        job.params["frameMode"] = serde_json::Value::Null;
+        job.image_paths = vec![file.to_string_lossy().into_owned(); 10];
+        assert!(request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(())).is_err());
+        job.image_paths = vec![file.to_string_lossy().into_owned(); 9];
+        assert!(request(Channel::Personal, &client, base, "test", &job, "", None, &|_, _| Ok(())).is_ok());
         std::fs::remove_file(file).unwrap();
+        // Standard channel rejects mismatched resolution or duration before sending.
+        let mut bad_std = example("M-MiniMax-H3");
+        bad_std.params["duration"] = 20.into();
+        bad_std.params["resolution"] = "768P".into();
+        bad_std.params["ratio"] = "16:9".into();
+        assert!(request(Channel::Standard, &client, "https://api.yanzuai.xyz/v1", "test", &bad_std, "", None, &|_, _| Ok(())).is_err());
+        bad_std.params["resolution"] = "672P".into();
+        assert!(request(Channel::Standard, &client, "https://api.yanzuai.xyz/v1", "test", &bad_std, "", None, &|_, _| Ok(())).is_ok());
         assert_eq!(body.matches("name=\"input_reference\"").count(), 2);
     }
 
@@ -430,7 +495,7 @@ mod tests {
                 (
                     "GET /v1/videos/v_123".to_owned(),
                     200,
-                    r#"{"status":"unknown","url":"https://invalid.test/a"}"#,
+                    r#"{"status":"completed","video_available":false}"#,
                 ),
                 (
                     "GET /v1/videos/v_123".to_owned(),
@@ -457,8 +522,8 @@ mod tests {
         );
         let remote = receipt(Channel::Standard, &base, "test", &job).unwrap().unwrap();
         assert_eq!(remote, "v_123");
-        assert_eq!(poll(&base, "test", &remote, &dir, &job).unwrap().0, "running");
-        let (status, path, _) = poll(&base, "test", &remote, &dir, &job).unwrap();
+        assert_eq!(super::super::poll_video_content(&base, "test", &remote, &dir, &job).unwrap().0, "running");
+        let (status, path, _) = super::super::poll_video_content(&base, "test", &remote, &dir, &job).unwrap();
         assert_eq!(status, "succeeded");
         assert_eq!(std::fs::read(path.unwrap()).unwrap(), b"mp4");
         std::fs::remove_dir_all(dir).unwrap();

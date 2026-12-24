@@ -1,0 +1,8 @@
+---
+description: 小美画布 2.0 项目开发入口
+alwaysApply: true
+---
+
+Read and follow [AGENTS.md](../../AGENTS.md) in full before working, including its clean-room restrictions. Find code, specs and tests in [docs/README.md](../../docs/README.md).
+
+@AGENTS.md

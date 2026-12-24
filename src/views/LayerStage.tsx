@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { layerMedia as media, type LayerPlane } from '../api'
+import { zoomAroundOrigin } from './canvasImagePreview'
 import { measure } from './layerBounds'
 import { Glyph, RangeSlider } from './LayerControls'
 import {
@@ -289,6 +290,50 @@ export function LayerStage({
     offsetY -= ((Math.max(...ys) + Math.min(...ys)) * scale) / 2
   }
 
+  const wheelMeta = useRef({ w, h, scale, offsetX, offsetY, exploded })
+  useLayoutEffect(() => {
+    wheelMeta.current = { w, h, scale, offsetX, offsetY, exploded }
+  }, [w, h, scale, offsetX, offsetY, exploded])
+
+  useEffect(() => {
+    const element = frame.current
+    if (!element) return
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.deltaY) return
+      e.preventDefault()
+      e.stopPropagation()
+      const rect = element.getBoundingClientRect()
+      const px = e.clientX - rect.left
+      const py = e.clientY - rect.top
+      const { w: cw, h: ch, scale: baseScale, offsetX: ox, offsetY: oy, exploded: is3d } = wheelMeta.current
+      setView(v => {
+        const nextZoom = limit(v.zoom * Math.exp(-e.deltaY * 0.0012), 0.2, 3)
+        if (nextZoom === v.zoom) return v
+        let anchorX = px - cw / 2 - ox
+        let anchorY = py - ch / 2 - oy
+        if (is3d) {
+          const m0 = project({ ...v, x: v.x + ox, y: v.y + oy }, true, 0, cw, ch, baseScale)
+          if (m0.is2D || Math.abs(m0.m44) > 1e-6) {
+            try {
+              const world = point(m0.inverse(), px, py)
+              const clipW = m0.transformPoint({ x: world.x, y: world.y }).w
+              if (Number.isFinite(clipW) && clipW > 0.05) {
+                anchorX = clipW * (px - cw / 2) - ox
+                anchorY = clipW * (py - ch / 2) - oy
+              }
+            } catch {
+              // Fall back to 2D center offset if matrix inversion fails.
+            }
+          }
+        }
+        const zoomed = zoomAroundOrigin(v, nextZoom, anchorX, anchorY)
+        return { ...v, zoom: zoomed.zoom, x: zoomed.x, y: zoomed.y }
+      })
+    }
+    element.addEventListener('wheel', handleWheel, { passive: false })
+    return () => element.removeEventListener('wheel', handleWheel)
+  }, [])
+
   useEffect(() => {
     const observer = new ResizeObserver(([e]) => setBounds([e.contentRect.width, e.contentRect.height]))
     observer.observe(frame.current!)
@@ -463,11 +508,6 @@ export function LayerStage({
       <div
         ref={frame}
         className="ls-frame"
-        onWheel={e => {
-          e.preventDefault()
-          e.stopPropagation()
-          setView(v => ({ ...v, zoom: limit(v.zoom * Math.exp(-e.deltaY * 0.0012), 0.2, 3) }))
-        }}
       >
         <canvas
           key={String(exploded)}

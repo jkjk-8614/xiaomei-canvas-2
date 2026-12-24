@@ -69,9 +69,6 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
   function selectProvider(next: MediaStorageProvider) {
     if (!settings) return
     clearFeedback()
-    if (temporary || next === 'temp6789') {
-      setAutoUpload(next === settings.provider && settings.autoUpload)
-    }
     setDraft(makeDraft(next, settings, currentPrefix))
     setShowSecret(false)
   }
@@ -100,7 +97,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
         setSettings(saved)
         setDraft(makeDraft(saved.provider, saved, currentPrefix))
         setShowSecret(false)
-        setNotice('已保存图床配置')
+        setNotice(saved.autoUpload ? '已保存，所有生成任务都将上传参考素材' : '已保存，仅视频生成时上传参考素材')
       }
     } catch (err) {
       setError(String(err))
@@ -128,10 +125,8 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
           <h2 id="media-storage-heading">图床 / 媒体存储</h2>
           <label className="media-storage-routing">
             <div>
-              <strong>{temporary ? '自动上传视频参考图' : '全局素材上传'}</strong>
-              <small className="muted">{temporary
-                ? '开启后，视频工作台和画布视频节点提交时会上传参考原图。关闭后，仍可在视频节点单独勾选上传。'
-                : '开启后，新加入画布的图片、视频、音频和视频工作台提交的参考图会上传到图床。视频节点也可以单独选择上传。'}</small>
+              <strong>全局素材上传 · {autoUpload ? '全部生成' : '仅视频生成'}</strong>
+              <small className="muted">开启后，所有生成任务都会将参考素材上传到公网图床。关闭后，仅视频生成时上传。{temporary && '6789 临时图床仅支持图片。'}</small>
             </div>
             <input name="autoUpload" type="checkbox" role="switch" checked={autoUpload} disabled={Boolean(busy)}
               onChange={(event) => { clearFeedback(); setAutoUpload(event.target.checked) }} />

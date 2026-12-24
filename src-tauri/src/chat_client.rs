@@ -1,9 +1,10 @@
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use base64::Engine;
+use image::{ImageReader, codecs::jpeg::JpegEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -98,18 +99,211 @@ pub(crate) fn file_to_data_url(path: &str) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{b64}"))
 }
 
+pub(crate) const STREAM_CHAT_IMAGES_BUDGET: usize = 1800 * 1024;
+const SINGLE_CHAT_IMAGE_LARGE_BYTES: u64 = 8 * 1024 * 1024;
+const MIN_PER_IMAGE_B64_BUDGET: usize = 160 * 1024;
+
+#[cfg(test)]
 pub(crate) fn canvas_chat_image_data_url(path: &str, cache_dir: &Path) -> Result<String, String> {
-    const LARGE_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
     const MAX_IMAGE_EDGE: u32 = 2048;
 
     let source = Path::new(path);
     if let Ok(metadata) = source.metadata()
-        && metadata.len() > LARGE_IMAGE_BYTES
+        && metadata.len() > SINGLE_CHAT_IMAGE_LARGE_BYTES
         && let Ok(preview) = crate::assets::canvas_preview(source, cache_dir, MAX_IMAGE_EDGE)
     {
         return Ok(preview.data_url);
     }
     file_to_data_url(path)
+}
+
+fn estimated_data_url_len(file_bytes: u64) -> usize {
+    usize::try_from(file_bytes.div_ceil(3).saturating_mul(4))
+        .unwrap_or(usize::MAX)
+        .saturating_add(32)
+}
+
+fn flatten_rgba_to_white(image: &image::DynamicImage) -> image::RgbImage {
+    if !image.color().has_alpha() {
+        return image.to_rgb8();
+    }
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut rgb = image::RgbImage::new(width, height);
+    for (src, dst) in rgba.pixels().zip(rgb.pixels_mut()) {
+        let [r, g, b, a] = src.0;
+        if a == u8::MAX {
+            *dst = image::Rgb([r, g, b]);
+        } else {
+            let alpha = u16::from(a);
+            let inv = 255 - alpha;
+            *dst = image::Rgb([
+                ((u16::from(r) * alpha + 255 * inv + 127) / 255) as u8,
+                ((u16::from(g) * alpha + 255 * inv + 127) / 255) as u8,
+                ((u16::from(b) * alpha + 255 * inv + 127) / 255) as u8,
+            ]);
+        }
+    }
+    rgb
+}
+
+fn decode_compact_source(path: &Path, preview_data_url: Option<&str>) -> Option<image::DynamicImage> {
+    if let Some(url) = preview_data_url
+        && !url.starts_with("data:image/gif;")
+        && let Some((_, encoded)) = url.split_once(',')
+        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded)
+        && let Ok(decoded) = image::load_from_memory(&bytes)
+    {
+        return Some(decoded);
+    }
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+fn compact_jpeg_data_url(
+    path: &Path,
+    preview_data_url: Option<&str>,
+    budget: usize,
+) -> Option<String> {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let raw_budget = (budget.saturating_sub(PREFIX.len()) * 3 / 4).max(16 * 1024);
+    let source = decode_compact_source(path, preview_data_url)?;
+    let mut smallest: Option<Vec<u8>> = None;
+    let mut last_dims: Option<(u32, u32)> = None;
+
+    for &edge in &[1600_u32, 1280, 1024, 768, 512] {
+        let resized = if source.width() > edge || source.height() > edge {
+            source.resize(edge, edge, image::imageops::FilterType::Triangle)
+        } else {
+            source.clone()
+        };
+        let dims = (resized.width(), resized.height());
+        if last_dims == Some(dims) {
+            continue;
+        }
+        last_dims = Some(dims);
+        let rgb = flatten_rgba_to_white(&resized);
+        for &quality in &[85_u8, 76, 66] {
+            let mut bytes = Vec::new();
+            let mut encoder = JpegEncoder::new_with_quality(Cursor::new(&mut bytes), quality);
+            if encoder.encode_image(&rgb).is_err() {
+                continue;
+            }
+            if bytes.len() <= raw_budget {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                return Some(format!("{PREFIX}{b64}"));
+            }
+            if smallest.as_ref().is_none_or(|best| bytes.len() < best.len()) {
+                smallest = Some(bytes);
+            }
+        }
+    }
+    smallest.map(|bytes| {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        format!("{PREFIX}{b64}")
+    })
+}
+
+fn compact_chat_image_url(path: &str, cache_dir: &Path, budget: usize) -> Result<String, String> {
+    let source = Path::new(path);
+    let mut smallest: Option<String> = None;
+
+    if let Ok(first) = crate::assets::canvas_preview(source, cache_dir, 2048) {
+        if first.data_url.len() <= budget || first.data_url.starts_with("data:image/gif;") {
+            return Ok(first.data_url);
+        }
+        let is_png = first.data_url.starts_with("data:image/png;");
+        smallest = Some(first.data_url);
+        if is_png
+            && let Some(jpeg) = compact_jpeg_data_url(source, smallest.as_deref(), budget)
+            && smallest.as_ref().is_none_or(|best| jpeg.len() < best.len())
+        {
+            return Ok(jpeg);
+        }
+    }
+
+    for &edge in &[1200_u32, 1024, 768, 512] {
+        let Ok(preview) = crate::assets::canvas_preview(source, cache_dir, edge) else {
+            break;
+        };
+        if preview.data_url.len() <= budget || preview.data_url.starts_with("data:image/gif;") {
+            return Ok(preview.data_url);
+        }
+        if smallest.as_ref().is_none_or(|best| preview.data_url.len() < best.len()) {
+            smallest = Some(preview.data_url);
+        }
+    }
+
+    if let Some(jpeg) = compact_jpeg_data_url(source, smallest.as_deref(), budget)
+        && smallest.as_ref().is_none_or(|best| jpeg.len() < best.len())
+    {
+        return Ok(jpeg);
+    }
+    smallest.map_or_else(|| file_to_data_url(path), Ok)
+}
+
+/// 将整次对话/分镜请求携带的多张附图压缩到总 Base64 预算内（保持原顺序），
+/// 避免多张原图或带透明通道的大 PNG 撑爆网关请求体。
+pub(crate) fn bounded_chat_image_data_urls(
+    paths: &[String],
+    cache_dir: &Path,
+    total_budget: usize,
+) -> Result<Vec<String>, String> {
+    let entries: Vec<&str> = paths
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut sizes = Vec::with_capacity(entries.len());
+    let mut total_estimated = 0usize;
+    let mut any_large = false;
+    for path in &entries {
+        let meta = std::fs::metadata(path)
+            .map_err(|e| format!("无法读取参考图（{path}）：{e}"))?;
+        let file_len = meta.len();
+        if file_len > SINGLE_CHAT_IMAGE_LARGE_BYTES {
+            any_large = true;
+        }
+        let est = estimated_data_url_len(file_len);
+        total_estimated = total_estimated.saturating_add(est);
+        sizes.push((file_len, est));
+    }
+
+    if !any_large && total_estimated <= total_budget {
+        let mut urls = Vec::with_capacity(entries.len());
+        for path in &entries {
+            urls.push(file_to_data_url(path)?);
+        }
+        return Ok(urls);
+    }
+
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by_key(|&idx| (sizes[idx].1, idx));
+
+    let mut results = vec![String::new(); entries.len()];
+    let mut remaining_budget = total_budget;
+    let mut remaining_count = entries.len();
+    for idx in order {
+        let path = entries[idx];
+        let (file_len, est) = sizes[idx];
+        let per_image_budget = (remaining_budget / remaining_count).max(MIN_PER_IMAGE_B64_BUDGET);
+        let url = if file_len <= SINGLE_CHAT_IMAGE_LARGE_BYTES && est <= per_image_budget {
+            file_to_data_url(path)?
+        } else {
+            compact_chat_image_url(path, cache_dir, per_image_budget)?
+        };
+        remaining_budget = remaining_budget.saturating_sub(url.len());
+        remaining_count -= 1;
+        results[idx] = url;
+    }
+    Ok(results)
 }
 
 pub fn build_multimodal_messages(
@@ -271,7 +465,15 @@ fn stream_analysis(base_url: &str, images: Option<ChatImages<'_>>) -> bool {
 fn reverse_image_url(path: &str, cache: &Path, count: usize) -> Result<String, String> {
     // 按整次请求分摊约 2 MiB 的 Base64 预算，保留能满足预算的最大预览。
     let budget = 2 * 1024 * 1024 / count.max(1);
-    preview_image_url(path, cache, &[2048, 1536, 1024, 768, 512], budget)
+    let url = preview_image_url(path, cache, &[2048, 1536, 1024, 768, 512], budget)?;
+    if url.len() > budget
+        && !url.starts_with("data:image/gif;")
+        && let Some(jpeg) = compact_jpeg_data_url(Path::new(path), Some(&url), budget)
+        && jpeg.len() < url.len()
+    {
+        return Ok(jpeg);
+    }
+    Ok(url)
 }
 
 fn layer_plan_image_url(path: &str, cache: &Path) -> Result<String, String> {
@@ -319,25 +521,32 @@ pub(crate) fn complete_with_timeout(
         return Err("请选择对话模型".into());
     }
     let stream = stream_analysis(base_url, images);
-    let mut data_urls = Vec::with_capacity(input.image_paths.len());
-    for p in &input.image_paths {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            let data_url = match images {
-                Some(ChatImages::Reverse(cache)) => {
-                    reverse_image_url(trimmed, cache, input.image_paths.len())?
-                }
-                // Keep the original alpha channel for two-image layer checks.
-                Some(ChatImages::LayerAnalysis(cache)) if stream && input.image_paths.len() == 1 => {
-                    layer_plan_image_url(trimmed, cache)?
-                }
-                Some(ChatImages::LayerAnalysis(_)) => file_to_data_url(trimmed)?,
-                Some(ChatImages::Preview(cache_dir)) => canvas_chat_image_data_url(trimmed, cache_dir)?,
-                None => file_to_data_url(trimmed)?,
-            };
-            data_urls.push(data_url);
+    let data_urls = if let Some(ChatImages::Preview(cache_dir)) = images {
+        bounded_chat_image_data_urls(&input.image_paths, cache_dir, STREAM_CHAT_IMAGES_BUDGET)?
+    } else {
+        let mut urls = Vec::with_capacity(input.image_paths.len());
+        for p in &input.image_paths {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                let data_url = match images {
+                    Some(ChatImages::Reverse(cache)) => {
+                        reverse_image_url(trimmed, cache, input.image_paths.len())?
+                    }
+                    // Keep the original alpha channel for two-image layer checks.
+                    Some(ChatImages::LayerAnalysis(cache))
+                        if stream && input.image_paths.len() == 1 =>
+                    {
+                        layer_plan_image_url(trimmed, cache)?
+                    }
+                    Some(ChatImages::LayerAnalysis(_)) => file_to_data_url(trimmed)?,
+                    Some(ChatImages::Preview(_)) => unreachable!(),
+                    None => file_to_data_url(trimmed)?,
+                };
+                urls.push(data_url);
+            }
         }
-    }
+        urls
+    };
     let messages = build_multimodal_messages(
         &input.system_prompt,
         &input.history,
@@ -612,5 +821,76 @@ mod tests {
         let (thought, body) = split_think_blocks("<think>先分析图1光影</think>\n最终中文提示词");
         assert_eq!(thought, "先分析图1光影");
         assert_eq!(body, "最终中文提示词");
+    }
+
+    #[test]
+    fn bounded_chat_images_flattens_alpha_pngs_and_keeps_total_within_budget() {
+        let root = std::env::temp_dir().join(format!("xm-bounded-chat-{}", uuid::Uuid::new_v4()));
+        let cache_dir = root.join("cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let make_noisy_rgba_png = |name: &str, seed: u32| {
+            let path = root.join(name);
+            let mut img = image::RgbaImage::new(750, 1100);
+            for (x, y, pixel) in img.enumerate_pixels_mut() {
+                if x < 40 && y < 40 {
+                    *pixel = image::Rgba([20, 40, 60, 0]);
+                } else {
+                    let v = x
+                        .wrapping_mul(374_761_393)
+                        .wrapping_add(y.wrapping_mul(668_265_263))
+                        .wrapping_add(seed);
+                    *pixel = image::Rgba([(v & 0xff) as u8, ((v >> 8) & 0xff) as u8, ((v >> 16) & 0xff) as u8, 255]);
+                }
+            }
+            img.save(&path).unwrap();
+            path
+        };
+
+        let alpha_a = make_noisy_rgba_png("a.png", 11);
+        let small = root.join("small.png");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([180, 120, 90])).save(&small).unwrap();
+        let alpha_b = make_noisy_rgba_png("b.png", 29);
+
+        let a_orig_len = alpha_a.metadata().unwrap().len();
+        let b_orig_len = alpha_b.metadata().unwrap().len();
+        assert!(a_orig_len > 1024 * 1024, "fixture a should exceed 1 MiB, got {a_orig_len}");
+        assert!(b_orig_len > 1024 * 1024, "fixture b should exceed 1 MiB, got {b_orig_len}");
+
+        let paths = vec![
+            alpha_a.to_string_lossy().into_owned(),
+            small.to_string_lossy().into_owned(),
+            alpha_b.to_string_lossy().into_owned(),
+        ];
+        let small_original = file_to_data_url(&paths[1]).unwrap();
+
+        let urls = bounded_chat_image_data_urls(&paths, &cache_dir, STREAM_CHAT_IMAGES_BUDGET).unwrap();
+        assert_eq!(urls.len(), 3);
+        assert_eq!(urls[1], small_original, "small image should stay untouched and preserve order");
+        assert!(urls[0].starts_with("data:image/jpeg;base64,"), "alpha PNG should flatten to JPEG");
+        assert!(urls[2].starts_with("data:image/jpeg;base64,"), "alpha PNG should flatten to JPEG");
+        let total_len: usize = urls.iter().map(String::len).sum();
+        assert!(total_len <= STREAM_CHAT_IMAGES_BUDGET, "total b64 {total_len} exceeded budget");
+
+        // Transparent corner should flatten onto white rather than black.
+        let decoded = image::load_from_memory(
+            &base64::engine::general_purpose::STANDARD
+                .decode(urls[0].strip_prefix("data:image/jpeg;base64,").unwrap())
+                .unwrap(),
+        )
+        .unwrap()
+        .to_rgb8();
+        let corner = decoded.get_pixel(4, 4).0;
+        assert!(corner[0] > 240 && corner[1] > 240 && corner[2] > 240, "expected white corner, got {corner:?}");
+
+        // Source files remain untouched on disk.
+        assert_eq!(alpha_a.metadata().unwrap().len(), a_orig_len);
+        assert_eq!(alpha_b.metadata().unwrap().len(), b_orig_len);
+
+        // Missing file still reports a clear error.
+        let missing = vec![root.join("missing.png").to_string_lossy().into_owned()];
+        assert!(bounded_chat_image_data_urls(&missing, &cache_dir, STREAM_CHAT_IMAGES_BUDGET).is_err());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

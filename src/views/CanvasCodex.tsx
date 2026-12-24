@@ -1,7 +1,10 @@
+import { videoBrief } from './canvasVideoAnalysis'
+import { workflowLabel, type Progress, type RunWorkflow } from './canvasWorkflowRun'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Channel, invoke } from '@tauri-apps/api/core'
+import { api } from '../api'
 import { IconTrash } from '../components/NavIcons'
 import type { Node } from '@xyflow/react'
 import type { CanvasRequest, RequestNodeRun } from './canvasMcpTools'
@@ -42,6 +45,7 @@ interface Props {
   title: string
   handle: (request: CanvasRequest, confirm: RequestNodeRun) => unknown
   run: (node: Node) => void
+  runWorkflow: RunWorkflow
 }
 
 const modelCacheKey = 'xm.codex.models.v1'
@@ -92,6 +96,8 @@ function conversationContext(messages: Message[]) {
 const actions: Record<string, string> = {
   get_canvas: '读取画布',
   create_node: '创建节点',
+  plan_video: '编排视频工作流',
+  plan_commerce: '编排电商工作流',
   update_node: '编辑节点',
   connect_nodes: '连接节点',
   run_nodes: '请求批量运行',
@@ -220,7 +226,7 @@ function IconToolAlert() {
   )
 }
 
-export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
+export function CanvasCodex({ id, title, handle, run, runWorkflow, selectedImages }: Props) {
   const heading = useId()
   const panelId = useId()
   const pickerId = useId()
@@ -284,6 +290,23 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   const connected = useRef(false)
   const [pending, setPending] = useState<Node[]>()
   const sentImages = useRef<typeof attachments.origins>([])
+  const [whole,setWhole] = useState(false)
+  const [progress,setProgress] = useState<Progress>()
+  const workflowState = useRef<Progress | undefined>(undefined)
+  const execution = useRef<AbortController | undefined>(undefined)
+  function startWorkflow(batch: Node[]) {
+    if (execution.current) return
+    const controller = new AbortController()
+    execution.current = controller
+    const report = (value:Progress)=>{
+      if (execution.current !== controller) return
+      workflowState.current = value
+      setProgress(value)
+    }
+    void runWorkflow(batch,controller.signal,report)
+      .catch(error=>report({status:'failed',message:String(error),completed:[]}))
+      .finally(()=>{ if (execution.current===controller) execution.current=undefined })
+  }
   const runsApproved = useRef(false)
   const current = useRef({ handle, run, pending })
   useLayoutEffect(() => { current.current = { handle, run, pending } })
@@ -296,7 +319,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   const isPickerOpen = pickerOpen && !busy && !historyOpen && !!host
   const { thumbnails } = attachments
   const imageCount = thumbnails.length
-  const canPredict = predicting && ready && !attachments.blocked && (!draft || atEnd) && dismissed !== thumbnails && !composing && !busy && !historyOpen
+  const canPredict = predicting && !attachments.hasVideo && ready && !attachments.blocked && (!draft || atEnd) && dismissed !== thumbnails && !composing && !busy && !historyOpen
     && !isPickerOpen && !error && draft.length <= 256 && !/[\n\r\t]/.test(draft)
     && (draft ? !!draft.trim() : imageCount > 0 || messages.at(-1)?.from === 'assistant')
   const modelName = model?.model
@@ -432,6 +455,8 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     else if (firstChange) timer.current = window.setTimeout(persist, 400)
   }, [id, active, messages, draft, busy])
   function stop() {
+    execution.current?.abort()
+    workflowState.current = undefined
     sentImages.current = []
     runsApproved.current = false
     const sessionId = session.current
@@ -457,6 +482,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     setError('')
     setMessages([])
     setPending(undefined)
+    setProgress(undefined)
   }
 
   function restoreChat(data: History) {
@@ -512,13 +538,28 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     const key = reuse ? session.current : crypto.randomUUID()
     session.current = key
     setError('')
-    const channel = new Channel<CanvasRequest>(request => {
+    const channel = new Channel<CanvasRequest>(async request => {
       if (session.current !== key) return
       let result
       try {
+        if (request.args.includeWebImage || request.args.providerId === 'doubao_web') {
+          const web = await api.doubaoOptions('image')
+          if (web) request.webImage = {
+            models:web.models.filter(m => !m.locked && /^Seedream \d+\.\d+(?: (?:Flash|Mini|Fast|Pro))?$/.test(m.name)).map(m => m.name),
+            ratios:web.ratios.filter(r => /^(自动|\d{1,2}:\d{1,2})$/.test(r)),
+          }
+        }
+        const dispatch = request.args.dispatchModel
+        const query = request.name === 'get_canvas' && request.args.includeDispatchModels
+        const dispatchModels = query || (dispatch && dispatch !== 'auto') ? await api.doubaoDispatchModels() : undefined
+        if (session.current !== key) return
+        if (dispatch && dispatch !== 'auto' && !dispatchModels?.some(m => m.id === dispatch)) throw Error('当前账号没有该豆包调度模型')
+        if (execution.current && request.name !== 'get_canvas') throw Error('整套工作流正在执行，请等待完成或停止工作流')
         if (current.current.pending && request.name !== 'get_canvas') throw Error('请先处理画布上的运行请求')
-        const data = current.current.handle(request, batch => {
-          if (runsApproved.current) {
+        const data = current.current.handle(request, (batch,workflow=false) => {
+          if (workflow) runsApproved.current = false
+          setWhole(workflow)
+          if (!workflow && runsApproved.current) {
             batch.forEach(current.current.run)
             return 'dispatched'
           }
@@ -528,7 +569,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
           return 'awaiting_user_confirmation'
         })
         result = request.name === 'get_canvas'
-          ? { data: { ...(data as object), attachments: sentImages.current, awaitingConfirmation: current.current.pending?.map(n => n.id) ?? [] } }
+          ? { data: { ...(data as object), workflowRun:workflowState.current, dispatchModels, attachments: sentImages.current, awaitingConfirmation: current.current.pending?.map(n => n.id) ?? [] } }
           : { data }
       } catch (e) { result = { error: String(e) } }
       void invoke('canvas_mcp_reply', { requestId: request.requestId, result }).catch(e => setError(String(e)))
@@ -595,7 +636,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   }
   async function send() {
     const images = attachments.urls
-    const text = draft.trim() || (images.length ? '请描述图片内容。' : '')
+    const text = draft.trim() || (attachments.hasVideo ? videoBrief : images.length ? '请描述图片内容。' : '')
     if (!text || !ready || busy || attachments.blocked) return
     input.current?.focus()
     closePicker()
@@ -606,13 +647,13 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     setDismissed(undefined)
     setCandidates([])
     setDraft('')
-    const messageText = images.length ? '［图片 × ' + images.length + '］\n' + text : text
+    const messageText = images.length ? (attachments.hasVideo ? '［含视频采样图 × ' : '［图片 × ') + images.length + '］\n' + text : text
     setMessages(prev => [...prev, { from: 'user', id: crypto.randomUUID(), text: messageText }])
     const history = connected.current ? [] : conversationContext(messages)
     connected.current = true
     try {
       sentImages.current = attachments.origins
-      await panelRequest('send', active, text, history, false, images)
+      await panelRequest('send', active, [text,...attachments.notes].join('\n\n'), history, false, images)
       if (session.current === key) attachments.clear()
     }
     catch (e) {
@@ -682,11 +723,11 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
       </header>
 
       <nav className="xm-codex-nav" aria-label="管理对话">
-        <button type="button" disabled={busy || !ready || deleting} onClick={() => void start(undefined, true)}>
+        <button type="button" disabled={busy || !ready || deleting || progress?.status==='running'} onClick={() => void start(undefined, true)}>
           <IconPlus />
           <span>新建对话</span>
         </button>
-        <button type="button" disabled={busy || !ready || deleting} aria-expanded={historyOpen}
+        <button type="button" disabled={busy || !ready || deleting || progress?.status==='running'} aria-expanded={historyOpen}
           aria-controls={panelId + '-chats'} onClick={() => {
             if (!historyOpen) closePicker()
             setHistoryOpen(open => !open)
@@ -697,6 +738,12 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
         </button>
       </nav>
 
+      {progress && <div className="xm-workflow-progress" role="status" data-status={progress.status}>
+        <span>{progress.message}</span>
+        {progress.status==='running'
+          ? <button type="button" onClick={()=>execution.current?.abort()}>停止工作流</button>
+          : <button type="button" aria-label="收起工作流结果" onClick={()=>setProgress(undefined)}>×</button>}
+      </div>}
       {saveError && (
         <div className="xm-codex-banner-alert" role="alert">
           <span>{saveError}</span>
@@ -792,7 +839,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
               maxLength={16000}
               aria-label="发消息给 Codex"
               aria-describedby={suffix ? hintId : undefined}
-              placeholder={suffix ? '' : '输入消息、粘贴图片，或选中画布图片…'}
+              placeholder={suffix ? '' : '输入消息、粘贴图片，或选中画布图片和视频…'}
               onFocus={e => updateCaret(e.currentTarget)}
               onBlur={() => { setAtEnd(false); setComposing(false) }}
               onSelect={e => updateCaret(e.currentTarget)}
@@ -1073,18 +1120,21 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
 
       <dialog ref={dialog} className="canvas-codex" aria-labelledby={heading}
         onClose={() => { if (!dialog.current?.open) setPending(undefined) }}>
-        <h2 id={heading}>Codex 请求运行节点</h2>
+        <h2 id={heading}>{whole ? '确认运行整套工作流' : 'Codex 请求运行节点'}</h2>
         {pending && <>
-          <p>将运行{pending.length === 1 ? '「' + String(pending[0].data.title || pending[0].type) + '」' : pending.length + ' 个生图节点'}及所需的上游节点。确认后，本次对话中的后续节点将自动运行，可能产生费用。切换对话或断开连接后需重新确认。</p>
-          <pre>{pending.map((node, i) => (pending.length > 1 ? (i + 1) + '. ' : '') + String(node.data.userPrompt || node.data.extraPrompt || node.data.title || node.type)).join('\n\n')}</pre>
+          {whole ? <p>共 {pending.length} 个节点，按依赖顺序自动执行，可能产生费用。仅授权本次工作流，失败后停止后续步骤。缺少方案时会调用分析模型，专家协作与分镜将跳过逐项审阅。</p> :
+          <p>将运行{pending.length === 1 ? '「' + String(pending[0].data.title || pending[0].type) + '」' : pending.length + ' 个生图节点'}及所需的上游节点。确认后，本次对话中的后续节点将自动运行，可能产生费用。切换对话或断开连接后需重新确认。</p>}
+          <pre>{pending.map((node, i) => (pending.length > 1 ? (i + 1) + '. ' : '') + (whole ? workflowLabel(node) : String(node.data.userPrompt || node.data.extraPrompt || node.data.title || node.type))).join('\n\n')}</pre>
           <footer>
             <button type="button" className="btn" onClick={() => dialog.current?.close()}>取消</button>
             <button type="button" className="btn primary" onClick={() => {
-              runsApproved.current = true
+              if (!current.current.pending) return
+              runsApproved.current = !whole
               current.current.pending = undefined
               setPending(undefined)
               dialog.current?.close()
-              pending.forEach(run)
+              if (whole) startWorkflow(pending)
+              else pending.forEach(run)
             }}>确认运行</button>
           </footer>
         </>}

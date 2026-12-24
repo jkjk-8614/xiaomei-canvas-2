@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Handle, Position, useNodeConnections, useUpdateNodeInternals } from '@xyflow/react'
 import { api } from '../api'
 import {
@@ -29,6 +29,14 @@ import { useStoryboard } from './useStoryboard'
 import './CanvasStoryboard.css'
 
 type Option = string | { value: string; label: string }
+
+const MODE_PLACEHOLDERS: Record<M.StoryboardMode, string> = {
+  comic: '写下想画的漫画故事，比如：小猫第一次去超市买鱼，发生了一连串乌龙…',
+  film: '写下想拍的镜头故事，比如：女孩在雨夜街头撑伞回眸，路灯拉近特写…',
+  picture_book: '写下绘本故事，比如：怕黑的小熊和萤火虫一起寻找月亮的睡前故事…',
+  ecommerce: '写下商品和想拍的画面，比如：宝宝周岁成长纪念相框，展现温馨回忆与细节质感…',
+  grid9: '写下想拆成 9 格的连贯动作，比如：小猫蹲下蓄力、起跳、伸爪扑向蝴蝶的全过程…',
+}
 
 function ChoiceField({ label, value, choices, onChange, className }: {
   label: string
@@ -85,40 +93,20 @@ function toggle<T>(arr: T[], value: T) {
   return arr.includes(value) ? arr.filter(v => v !== value) : [...arr, value]
 }
 
-function formatModeSummary(s: M.StoryboardState): string {
-  const exec = M.EXECUTION_MODES.find(o => o.value === s.executionMode)?.label ?? '连贯'
-  if (s.mode === 'comic') {
-    const a = s.modes.comic.settings
-    return `${a.pageCount} 页 · ${a.defaultLayout} · ${s.ratio} · ${s.resolution} · ${exec}`
-  }
-  if (s.mode === 'film') {
-    const a = s.modes.film.settings
-    return `${a.shotCount} 镜 · ${a.targetDuration}s · ${s.ratio} · ${s.resolution} · ${exec}`
-  }
-  if (s.mode === 'picture_book') {
-    const a = s.modes.picture_book.settings
-    return `${a.pageCount} 页 · ${a.ageRange} · ${s.ratio} · ${s.resolution} · ${exec}`
-  }
-  if (s.mode === 'ecommerce') {
-    const a = s.modes.ecommerce.settings
-    const deliverable = M.ECOMMERCE_DELIVERABLES.find(o => o.value === a.deliverableType)?.label ?? '详情页'
-    return `${a.itemCount} 屏 · ${deliverable} · ${s.ratio} · ${s.resolution} · ${exec}`
-  }
-  const a = s.modes.grid9.settings
-  return `9 帧 · ${a.lockCameraAndBg ? '锁机位' : '自由机位'} · ${s.ratio} · ${s.resolution} · ${exec}`
-}
-
 export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
   id: string
   data: AdvancedData
   patch: NodePatch
   onAddOutput?: (x: number, y: number, sourceHandle?: string) => void
 }) {
-  const c = useStoryboard(data, patch)
+  const c = useStoryboard(id, data, patch)
   const updateNodeInternals = useUpdateNodeInternals()
   const targetConnections = useNodeConnections({ id, handleType: 'target' })
   const sourceConnections = useNodeConnections({ id, handleType: 'source' })
   const scriptInputId = useId()
+  const exportMenuId = useId()
+  const exportMenuRef = useRef<HTMLDivElement>(null)
+
   const { state: s, draft: d, change, save, update, progress } = c
   const { mode, modes } = s
   const meta = M.STORYBOARD_MODE_MAP[mode]
@@ -130,6 +118,8 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
   const [showSubjects, setShowSubjects] = useState(false)
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   const [manualGrid, setManualGrid] = useState(false)
+  const [videoSelectMode, setVideoSelectMode] = useState(false)
+  const [showExportMenu, setShowExportMenu] = useState(false)
 
   const linkedSubjects = data.connected?.image ?? []
   const linkedStyles = data.connected?.['image:style'] ?? []
@@ -138,29 +128,29 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
   const styleWired = targetConnections.some(conn => conn.targetHandle === 'image:style') || linkedStyles.length > 0
   const promptOutWired = sourceConnections.some(conn => conn.sourceHandle === 'prompt')
   const imageOutWired = sourceConnections.some(conn => conn.sourceHandle === 'image')
-  const boundSubjectPathSet = new Set(s.subjects.flatMap(sub => sub.imagePaths))
-  const unlinkedLinkedSubjects = linkedSubjects.filter(p => !boundSubjectPathSet.has(p))
-  const boundSubjectEntries = (() => {
-    const seen = new Set<string>()
-    const entries: { key: string; path: string; name: string; isLinked: boolean }[] = []
+
+  const subjectImages = [...new Set([...linkedSubjects, ...s.subjects.flatMap(sub => sub.imagePaths)])]
+  const localOnlySubjects = (() => {
+    const seen = new Set<string>(linkedSubjects)
+    const entries: { path: string; name: string }[] = []
     for (const sub of s.subjects) {
       for (const p of sub.imagePaths) {
         if (seen.has(p)) continue
         seen.add(p)
-        entries.push({ key: `${sub.id}-${p}`, path: p, name: sub.name, isLinked: linkedSubjects.includes(p) })
+        entries.push({ path: p, name: sub.name })
       }
     }
     return entries
   })()
-  const subjectImages = [...new Set([...linkedSubjects, ...s.subjects.flatMap(sub => sub.imagePaths)])]
   const styleImages = [...new Set([...linkedStyles, ...s.localStylePaths])]
   const localOnlyStyles = s.localStylePaths.filter(p => !linkedStyles.includes(p))
+  const hasCustomSubjectSpec = s.subjects.length > 1 || s.subjects.some(sub => Boolean(sub.description?.trim()))
 
   const hasPlanItems = grid
     ? Boolean(d.lastPlannedAt || manualGrid || d.items.some(i => i.prompt.trim() || i.imageHistory.length > 0))
     : d.items.length > 0
 
-  const editingItem = editingItemId ? d.items.find(i => i.id === editingItemId) : undefined
+  const editingItem = !videoSelectMode && editingItemId ? d.items.find(i => i.id === editingItemId) : undefined
   const editingIndex = editingItem ? d.items.findIndex(i => i.id === editingItem.id) : -1
   const editingPath = M.getActiveItemImagePath(editingItem)
 
@@ -171,21 +161,40 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
     const image = M.getActiveItemImagePath(selected)
     return image && selected ? [{ image, selected }] : []
   })
-  const pending = (scope: 'all' | 'selected' | 'stale') => M.computePendingItemIds(d, scope, s.skipExisting).targetIds
-  const allPending = pending('all')
-  const selectedPending = pending('selected')
-  const stalePending = pending('stale')
+
+  const selectedItems = d.items.filter(i => i.selected)
+  const selectedIds = selectedItems.map(i => i.id)
+  const selectedImageCount = selectedItems.filter(i => Boolean(M.getActiveItemImagePath(i))).length
+  const allPending = M.computePendingItemIds(d, 'all', s.skipExisting).targetIds
+  const stalePending = M.computePendingItemIds(d, 'stale', s.skipExisting).targetIds
   const gridPath = grid && d.gridPreviewSignature === M.getGrid9SlotSignature(d.items) ? d.gridPreviewPath : undefined
+  const activeVideoMode = videoSelectMode && totalImages >= 2
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => updateNodeInternals(id))
     return () => cancelAnimationFrame(raf)
-  }, [id, mode, showUpstream, showSubjects, editingItemId, hasPlanItems, d.items.length, totalImages, updateNodeInternals])
+  }, [id, mode, showUpstream, showSubjects, editingItemId, hasPlanItems, d.items.length, totalImages, activeVideoMode, showExportMenu, updateNodeInternals])
+
+  useEffect(() => {
+    if (!showExportMenu) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!exportMenuRef.current?.contains(event.target as Node)) setShowExportMenu(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowExportMenu(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [showExportMenu])
 
   const setSettings = (values: Partial<M.StoryboardModeSettings>) => update({ settings: { ...d.settings, ...values } })
 
   function addSubject(paths: string[]) {
-    const sub = M.createStoryboardSubject((product ? '商品' : '主体') + (s.subjects.length + 1), mode, paths)
+    const sub = M.createStoryboardSubject((product ? '商品' : '主角') + (s.subjects.length + 1), mode, paths)
     save({
       subjects: [...s.subjects, sub],
       modes: Object.fromEntries(M.STORYBOARD_MODES.map(({ id: key }) => [key, {
@@ -193,7 +202,13 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
         items: modes[key].items.map(i => ({ ...i, subjectIds: [...i.subjectIds, sub.id] })),
       }])) as M.StoryboardState['modes'],
     })
-    setShowSubjects(true)
+  }
+
+  function removeSubjectImage(path: string) {
+    const nextSubjects = s.subjects
+      .map(sub => ({ ...sub, imagePaths: sub.imagePaths.filter(p => p !== path) }))
+      .filter(sub => sub.imagePaths.length > 0 || Boolean(sub.description?.trim()))
+    save({ subjects: nextSubjects })
   }
 
   async function pickLocalFiles(onPicked: (files: string[]) => void) {
@@ -224,25 +239,85 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
       if (s.subjects.length === 0) {
         addSubject(result)
       } else {
-        save({ subjects: s.subjects.map((sub, idx) => idx === 0 ? { ...sub, imagePaths: result } : sub) })
+        const nextSubjects = s.subjects
+          .map((sub, idx) => idx === 0 ? { ...sub, imagePaths: result } : sub)
+          .filter(sub => sub.imagePaths.length > 0 || Boolean(sub.description?.trim()))
+        save({ subjects: nextSubjects })
       }
     })
   }
 
-  function renderModeSettings() {
+  function clearSelection() {
+    if (!selectedIds.length) return
+    update({ items: d.items.map(i => i.selected ? { ...i, selected: false } : i) }, false)
+  }
+
+  function renderCountControl() {
+    if (mode === 'comic') {
+      return (
+        <NumberField
+          label="做几页"
+          value={modes.comic.settings.pageCount}
+          min={1}
+          max={24}
+          onChange={pageCount => setSettings({ pageCount })}
+        />
+      )
+    }
+    if (mode === 'film') {
+      return (
+        <NumberField
+          label="镜头数"
+          value={modes.film.settings.shotCount}
+          min={1}
+          max={24}
+          onChange={shotCount => setSettings({ shotCount })}
+        />
+      )
+    }
+    if (mode === 'picture_book') {
+      return (
+        <NumberField
+          label="做几页"
+          value={modes.picture_book.settings.pageCount}
+          min={1}
+          max={24}
+          onChange={pageCount => setSettings({ pageCount })}
+        />
+      )
+    }
+    if (product) {
+      return (
+        <NumberField
+          label="做几屏"
+          value={modes.ecommerce.settings.itemCount}
+          min={1}
+          max={20}
+          onChange={itemCount => setSettings({ itemCount })}
+        />
+      )
+    }
+    return (
+      <div className="sb-fixed-count">
+        <span>画面数</span>
+        <div>固定 9 格连拍</div>
+      </div>
+    )
+  }
+
+  function renderModeExtraSettings() {
     if (mode === 'comic') {
       const a = modes.comic.settings
       return (
         <div className="sb-grid-2">
-          <NumberField label="页数" value={a.pageCount} min={1} max={24} onChange={pageCount => setSettings({ pageCount })} />
-          <ChoiceField label="分格布局" value={a.defaultLayout} choices={M.COMIC_LAYOUTS} onChange={defaultLayout => setSettings({ defaultLayout })} />
-          <ChoiceField label="阅读顺序" value={a.readingOrder} choices={M.COMIC_READING_ORDERS}
-            onChange={readingOrder => setSettings({ readingOrder } as M.ComicSettings)} className="sb-span-2" />
-          <CheckField label="接续上一话剧情" value={a.continuePrevious}
+          <ChoiceField label="每页格数" value={a.defaultLayout} choices={M.COMIC_LAYOUTS} onChange={defaultLayout => setSettings({ defaultLayout })} />
+          <ChoiceField label="阅读方向" value={a.readingOrder} choices={M.COMIC_READING_ORDERS}
+            onChange={readingOrder => setSettings({ readingOrder } as M.ComicSettings)} />
+          <CheckField label="接着上一话继续画" value={a.continuePrevious}
             onChange={continuePrevious => setSettings({ continuePrevious })} className="sb-span-2" />
           {a.continuePrevious && (
-            <TextField label="前情摘要" value={a.previousSummary} rows={2} className="sb-span-2"
-              placeholder="简述上一话结尾与人物状态"
+            <TextField label="上一话结尾" value={a.previousSummary} rows={2} className="sb-span-2"
+              placeholder="简单写一下上一话结尾发生了什么"
               onChange={previousSummary => setSettings({ previousSummary })} />
           )}
         </div>
@@ -252,8 +327,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
       const a = modes.film.settings
       return (
         <div className="sb-grid-2">
-          <NumberField label="镜头数" value={a.shotCount} min={1} max={24} onChange={shotCount => setSettings({ shotCount })} />
-          <NumberField label="目标时长（秒）" value={a.targetDuration} min={2} max={600} onChange={targetDuration => setSettings({ targetDuration })} />
+          <NumberField label="计划总时长（秒）" value={a.targetDuration} min={2} max={600} onChange={targetDuration => setSettings({ targetDuration })} />
         </div>
       )
     }
@@ -261,11 +335,10 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
       const a = modes.picture_book.settings
       return (
         <div className="sb-grid-2">
-          <NumberField label="页数" value={a.pageCount} min={1} max={24} onChange={pageCount => setSettings({ pageCount })} />
-          <ChoiceField label="阅读年龄" value={a.ageRange} choices={M.BOOK_AGE_RANGES} onChange={ageRange => setSettings({ ageRange })} />
-          <ChoiceField label="旁白长度" value={a.narrationLength} choices={M.BOOK_NARRATION_LENGTHS}
-            onChange={narrationLength => setSettings({ narrationLength } as M.PictureBookSettings)} className="sb-span-2" />
-          <CheckField label="生成无字插画" value={a.wordless} onChange={wordless => setSettings({ wordless })} className="sb-span-2" />
+          <ChoiceField label="适合年龄" value={a.ageRange} choices={M.BOOK_AGE_RANGES} onChange={ageRange => setSettings({ ageRange })} />
+          <ChoiceField label="每页文字量" value={a.narrationLength} choices={M.BOOK_NARRATION_LENGTHS}
+            onChange={narrationLength => setSettings({ narrationLength } as M.PictureBookSettings)} />
+          <CheckField label="纯图画（画面不留文字）" value={a.wordless} onChange={wordless => setSettings({ wordless })} className="sb-span-2" />
         </div>
       )
     }
@@ -273,12 +346,11 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
       const a = modes.ecommerce.settings
       return (
         <div className="sb-grid-2">
-          <NumberField label="画面数" value={a.itemCount} min={1} max={20} onChange={itemCount => setSettings({ itemCount })} />
-          <ChoiceField label="用途" value={a.deliverableType} choices={M.ECOMMERCE_DELIVERABLES}
+          <ChoiceField label="画面类型" value={a.deliverableType} choices={M.ECOMMERCE_DELIVERABLES} className="sb-span-2"
             onChange={deliverableType => setSettings({ deliverableType } as M.EcommerceSettings)} />
-          <TextField label="目标人群" value={a.targetAudience} placeholder="例如：25–35 岁通勤女性" className="sb-span-2"
+          <TextField label="目标买家（选填）" value={a.targetAudience} placeholder="例如：新手宝妈、25–35 岁上班族" className="sb-span-2"
             onChange={targetAudience => setSettings({ targetAudience })} />
-          <TextField label="已确认卖点" value={a.confirmedPoints} rows={2} placeholder="仅填写已核实的参数与卖点" className="sb-span-2"
+          <TextField label="真实卖点（选填）" value={a.confirmedPoints} rows={2} placeholder="只写已确认的材质、规格或卖点，AI 不会乱编" className="sb-span-2"
             onChange={confirmedPoints => setSettings({ confirmedPoints })} />
         </div>
       )
@@ -286,11 +358,11 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
     const a = modes.grid9.settings
     return (
       <div className="sb-grid-2">
-        <TextField label="起始状态" value={a.startState} placeholder="第 1 帧画面" onChange={startState => setSettings({ startState })} />
-        <TextField label="结束状态" value={a.endState} placeholder="第 9 帧画面" onChange={endState => setSettings({ endState })} />
-        <TextField label="动作变化" value={a.motionChange} placeholder="描述连贯变化过程" className="sb-span-2"
+        <TextField label="第 1 格动作" value={a.startState} placeholder="例如：小猫蹲在草地上" onChange={startState => setSettings({ startState })} />
+        <TextField label="第 9 格动作" value={a.endState} placeholder="例如：小猫扑到蝴蝶" onChange={endState => setSettings({ endState })} />
+        <TextField label="中间变化过程" value={a.motionChange} placeholder="简单描述中间几格怎么过渡" className="sb-span-2"
           onChange={motionChange => setSettings({ motionChange })} />
-        <CheckField label="固定机位与背景" value={a.lockCameraAndBg}
+        <CheckField label="保持背景和拍摄角度不变" value={a.lockCameraAndBg}
           onChange={lockCameraAndBg => setSettings({ lockCameraAndBg })} className="sb-span-2" />
       </div>
     )
@@ -300,17 +372,21 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
     const edit = (values: Partial<M.StoryboardItem>) => change(item.id, values)
     return (
       <div className="sb-subfold-body">
+        <TextField label="卡片名称" value={item.title} onChange={title => edit({ title })} />
         <div className="sb-chip-row">
-          <CheckField label="引用画风" value={item.useStyleRef} onChange={useStyleRef => edit({ useStyleRef })} />
+          <CheckField label="重新规划时保留这张" value={item.locked} onChange={locked => edit({ locked })} />
+          {styleImages.length > 0 && (
+            <CheckField label="参考画风图" value={item.useStyleRef} onChange={useStyleRef => edit({ useStyleRef })} />
+          )}
           {s.subjects.map(sub => (
-            <CheckField key={sub.id} label={sub.name} value={item.subjectIds.includes(sub.id)}
+            <CheckField key={sub.id} label={`含 ${sub.name}`} value={item.subjectIds.includes(sub.id)}
               onChange={() => edit({ subjectIds: toggle(item.subjectIds, sub.id) })} />
           ))}
         </div>
 
         {mode === 'comic' && (
           <div className="sb-stack-sm">
-            <ChoiceField label="本页布局" value={item.panelLayout} choices={M.COMIC_LAYOUTS}
+            <ChoiceField label="本页格数" value={item.panelLayout} choices={M.COMIC_LAYOUTS}
               onChange={panelLayout => edit({ panelLayout })} />
             {item.panels?.map((panel, n) => {
               const modify = (values: Partial<M.StoryboardComicPanel>) =>
@@ -324,17 +400,17 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                       <IconTrash size={12} />
                     </button>
                   </div>
-                  <TextField label="动作" value={panel.action} onChange={action => modify({ action })} />
+                  <TextField label="画面动作" value={panel.action} onChange={action => modify({ action })} />
                   <div className="sb-grid-2">
-                    <TextField label="说话人" value={panel.speaker} onChange={speaker => modify({ speaker })} />
-                    <TextField label="对白" value={panel.dialogue} onChange={dialogue => modify({ dialogue })} />
+                    <TextField label="谁说的" value={panel.speaker} onChange={speaker => modify({ speaker })} />
+                    <TextField label="台词" value={panel.dialogue} onChange={dialogue => modify({ dialogue })} />
                   </div>
                 </div>
               )
             })}
             <button type="button" className="sb-ghost-btn"
               onClick={() => edit({ panels: [...(item.panels ?? []), M.createComicPanel()] })}>
-              <IconPlus size={12} /><span>添加分格</span>
+              <IconPlus size={12} /><span>加一格</span>
             </button>
           </div>
         )}
@@ -343,35 +419,32 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
           <div className="sb-stack-sm">
             <div className="sb-grid-2">
               <ChoiceField label="景别" value={item.shotSize} choices={M.FILM_SHOT_SIZES} onChange={shotSize => edit({ shotSize })} />
-              <ChoiceField label="机位" value={item.cameraAngle} choices={M.FILM_CAMERA_ANGLES} onChange={cameraAngle => edit({ cameraAngle })} />
-              <ChoiceField label="运镜" value={item.cameraMove} choices={M.FILM_CAMERA_MOVES} onChange={cameraMove => edit({ cameraMove })} />
+              <ChoiceField label="拍摄角度" value={item.cameraAngle} choices={M.FILM_CAMERA_ANGLES} onChange={cameraAngle => edit({ cameraAngle })} />
+              <ChoiceField label="镜头运动" value={item.cameraMove} choices={M.FILM_CAMERA_MOVES} onChange={cameraMove => edit({ cameraMove })} />
               <NumberField label="时长（秒）" value={item.duration ?? 4} min={0.5} max={120} step={0.5}
                 onChange={duration => edit({ duration })} />
-              <TextField label="起始状态" value={item.startState} onChange={startState => edit({ startState })} />
-              <TextField label="结束状态" value={item.endState} onChange={endState => edit({ endState })} />
             </div>
             <TextField label="主体动作" value={item.subjectAction} onChange={subjectAction => edit({ subjectAction })} />
-            <TextField label="视频提示词" value={item.videoPrompt} rows={2} onChange={videoPrompt => edit({ videoPrompt })} />
+            <TextField label="动态视频描述" value={item.videoPrompt} rows={2} onChange={videoPrompt => edit({ videoPrompt })} />
           </div>
         )}
 
         {mode === 'picture_book' && (
           <div className="sb-stack-sm">
             <div className="sb-grid-2">
-              <ChoiceField label="排版留白" value={item.textMargin} choices={M.BOOK_MARGINS} onChange={textMargin => edit({ textMargin })} />
-              <CheckField label="跨页构图" value={item.isSpread} onChange={isSpread => edit({ isSpread })} className="sb-align-end" />
+              <ChoiceField label="文字放哪边" value={item.textMargin} choices={M.BOOK_MARGINS} onChange={textMargin => edit({ textMargin })} />
+              <CheckField label="跨页大图" value={item.isSpread} onChange={isSpread => edit({ isSpread })} className="sb-align-end" />
             </div>
-            <TextField label="旁白" value={item.narration} rows={2} onChange={narration => edit({ narration })} />
+            <TextField label="本页故事文字" value={item.narration} rows={2} onChange={narration => edit({ narration })} />
           </div>
         )}
 
         {product && (
           <div className="sb-grid-2">
             <TextField label="主标题" value={item.headline} onChange={headline => edit({ headline })} />
-            <TextField label="卖点" value={item.sellingPoint} onChange={sellingPoint => edit({ sellingPoint })} />
-            <TextField label="场景" value={item.scene} onChange={scene => edit({ scene })} />
-            <TextField label="证明画面" value={item.proofVisual} onChange={proofVisual => edit({ proofVisual })} />
-            <TextField label="待补充信息" value={item.missingInfo} className="sb-span-2" onChange={missingInfo => edit({ missingInfo })} />
+            <TextField label="核心卖点" value={item.sellingPoint} onChange={sellingPoint => edit({ sellingPoint })} />
+            <TextField label="使用场景" value={item.scene} onChange={scene => edit({ scene })} />
+            <TextField label="展示细节" value={item.proofVisual} onChange={proofVisual => edit({ proofVisual })} />
           </div>
         )}
 
@@ -382,7 +455,101 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
     )
   }
 
-  const subjectLabel = product ? '商品图' : '主体图'
+  function renderExportAndDeliver(compact = false) {
+    return (
+      <div className={`sb-deliver-bar${compact ? ' is-compact' : ''}`}>
+        <button
+          type="button"
+          className="sb-sub-btn"
+          disabled={busy}
+          title="把已画好的图片整齐铺到画布右侧"
+          onClick={() => data.onStoryOutput?.(id, s.mode, s.ratio, M.storyboardOutputs(d))}
+        >
+          铺到画布
+        </button>
+
+        <div className="sb-export-wrap" ref={exportMenuRef}>
+          <button
+            type="button"
+            className="sb-sub-btn"
+            aria-expanded={showExportMenu}
+            aria-controls={exportMenuId}
+            disabled={busy}
+            onClick={() => setShowExportMenu(v => !v)}
+          >
+            <IconDownload size={13} />
+            <span>保存</span>
+            <IconChevronDown size={11} />
+          </button>
+
+          {showExportMenu && (
+            <div id={exportMenuId} className="sb-export-menu" role="menu">
+              <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); void c.download('zip') }}>
+                打包下载（ZIP）
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); void c.download('long_image') }}>
+                拼成一张长图
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); void c.download('pdf') }}>
+                导出为 PDF
+              </button>
+              {grid && !gridPath && (
+                <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); void c.preview() }}>
+                  合成 3×3 九宫格图
+                </button>
+              )}
+              {gridPath && (
+                <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); data.onBatchStitched?.(id, gridPath, '九宫格.png') }}>
+                  九宫格拼图放到画布
+                </button>
+              )}
+              {!compact && (
+                <>
+                  <div className="sb-menu-sep" role="separator" />
+                  <button type="button" role="menuitem" onClick={() => { setShowExportMenu(false); void c.generate(d.items.map(i => i.id)) }}>
+                    全部重新画一遍
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {totalImages >= 2 && (
+          <button
+            type="button"
+            className="sb-sub-btn is-accent"
+            disabled={busy}
+            title="任选 2 张图作为开头和结尾，连去生成动态视频"
+            onClick={() => {
+              setEditingItemId(null)
+              setShowExportMenu(false)
+              setVideoSelectMode(true)
+            }}
+          >
+            <IconVideoCam size={13} />
+            <span>做视频</span>
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  const subjectLabel = product ? '商品图' : mode === 'film' ? '参考图' : '主角图'
+  const selectedActionLabel = selectedImageCount === selectedIds.length
+    ? `重画选中的 ${selectedIds.length} 张`
+    : selectedImageCount === 0
+      ? `画选中的 ${selectedIds.length} 张`
+      : `生成选中的 ${selectedIds.length} 张`
+
+  const boardHint = selectedIds.length > 0
+    ? `已勾 ${selectedIds.length} 张`
+    : totalImages === 0
+      ? `共 ${d.items.length} ${meta.unit} · 点卡片可修改`
+      : totalImages < d.items.length
+        ? `已画 ${totalImages}/${d.items.length} ${meta.unit} · 点卡片查看`
+        : '点图修改 · 按住图片可拖到画布'
+
   const statusBanner = progress ? (
     <div className="sb-status" role="status">
       <span className="sb-status-dot" aria-hidden="true" />
@@ -392,7 +559,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
   ) : c.error ? (
     <div className="sb-alert" role="alert">
       <span>{c.error}</span>
-      <button type="button" className="sb-icon-btn" aria-label="关闭错误提示" onClick={() => c.setError('')}>
+      <button type="button" className="sb-icon-btn" aria-label="关闭提示" onClick={() => c.setError('')}>
         <IconX size={12} />
       </button>
     </div>
@@ -400,9 +567,9 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
 
   return (
     <div className="sb-root">
-      {/* 五模式分段栏 */}
+      {/* 类型切换 */}
       <div className="sb-modes-wrap">
-        <div className="sb-modes" role="group" aria-label="分镜创作类型">
+        <div className="sb-modes" role="group" aria-label="选择分镜类型">
           {M.STORYBOARD_MODES.map(m => (
             <button
               key={m.id}
@@ -414,6 +581,8 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                 if (mode !== m.id) {
                   c.setError('')
                   setEditingItemId(null)
+                  setVideoSelectMode(false)
+                  setShowExportMenu(false)
                   save({ mode: m.id, ratio: m.defaultRatio })
                 }
               }}
@@ -424,21 +593,21 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
         </div>
       </div>
 
-      {/* 具名左侧输入区：3 个端口语义一目了然 */}
+      {/* 第一步：输入想法和参考图 */}
       <fieldset disabled={busy} className="sb-inputs">
-        {/* 端口 1：脚本输入 (prompt) */}
+        {/* 端口 1：想法描述 (prompt) */}
         <div className="sb-port-block">
           <div className="sb-port-head">
             <Handle
               id="prompt"
               type="target"
               position={Position.Left}
-              title="输入脚本或需求文本（可连接智能对话或提示词节点）"
+              title="可连线接入左侧的对话或文本节点"
               className={`xm-handle sb-port-handle${promptWired ? ' is-linked' : ''}`}
             />
             <label htmlFor={scriptInputId} className="sb-port-name">
               <IconDoc size={13} />
-              <span>脚本</span>
+              <span>写下想法</span>
             </label>
             {data.upstreamText ? (
               <button
@@ -448,7 +617,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                 onClick={() => setShowUpstream(v => !v)}
               >
                 <IconLink size={11} />
-                <span>上游已连</span>
+                <span>已连上游</span>
               </button>
             ) : promptWired ? (
               <span className="sb-pill-tag is-passive">
@@ -461,20 +630,20 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                 <button
                   type="button"
                   className={`sb-text-btn${s.usePolished ? ' is-accent' : ''}`}
-                  title="切换使用润色稿或原稿"
+                  title="在你的原话和 AI 扩写之间切换"
                   onClick={() => save({ usePolished: !s.usePolished })}
                 >
-                  {s.usePolished ? '用润色稿' : '用原稿'}
+                  {s.usePolished ? '用原话' : '看扩写'}
                 </button>
               )}
               <button
                 type="button"
                 className="sb-text-btn"
-                title="用分析模型润色当前脚本，保留原稿"
+                title="让 AI 把简单想法扩写成更具体的画面描述，不会覆盖你的原话"
                 onClick={() => void c.plan(true)}
               >
                 <IconSparkle size={12} />
-                <span>润色</span>
+                <span>帮我写细</span>
               </button>
             </div>
           </div>
@@ -489,10 +658,8 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
               className="sb-script-input nowheel"
               rows={hasPlanItems ? 2 : 3}
               placeholder={data.upstreamText
-                ? '已接入上游文本，可在此补充细节要求…'
-                : product
-                  ? '描述商品特点、场景和广告需求…'
-                  : '输入故事梗概，或从左侧「脚本」口接入智能对话…'}
+                ? '已连入上游内容，可在这里补充额外要求…'
+                : MODE_PLACEHOLDERS[mode]}
               value={s.usePolished && s.polishedDraft ? s.polishedDraft : s.rawDraft}
               onChange={e => {
                 if (s.usePolished && s.polishedDraft) save({ polishedDraft: e.target.value })
@@ -502,14 +669,14 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
           </div>
         </div>
 
-        {/* 端口 2：主体 / 商品参考图 (image) */}
+        {/* 端口 2：主角 / 商品参考图 (image) */}
         <div className="sb-port-block">
           <div className="sb-port-head">
             <Handle
               id="image"
               type="target"
               position={Position.Left}
-              title={`输入${subjectLabel}（连线或从画布/本地添加）`}
+              title={`连入或上传${subjectLabel}，保持每一张画面里的主体一致`}
               className={`xm-handle sb-port-handle${subjectWired ? ' is-linked' : ''}`}
             />
             <span className="sb-port-name">
@@ -517,69 +684,59 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
               <span>{subjectLabel}</span>
             </span>
             <span className="sb-port-meta">
-              {subjectImages.length > 0 ? `${subjectImages.length} 张` : '可选'}
+              {subjectImages.length > 0 ? `${subjectImages.length} 张` : '选填'}
             </span>
             <div className="sb-port-actions">
+              <button type="button" className="sb-text-btn" onClick={addSubjectFromLocal}>＋ 传图</button>
               {data.pickCanvasImages && (
-                <button type="button" className="sb-text-btn" onClick={addSubjectFromCanvas}>画布</button>
+                <button type="button" className="sb-text-btn" onClick={addSubjectFromCanvas}>选画布</button>
               )}
-              <button type="button" className="sb-text-btn" onClick={addSubjectFromLocal}>本地</button>
-              <button
-                type="button"
-                className={`sb-text-btn${showSubjects || s.subjects.length ? ' is-accent' : ''}`}
-                aria-expanded={showSubjects}
-                onClick={() => setShowSubjects(v => !v)}
-              >
-                锁定{s.subjects.length ? `·${s.subjects.length}` : ''}
-              </button>
             </div>
           </div>
 
-          {subjectImages.length > 0 && !showSubjects && (
+          {subjectImages.length > 0 && (
             <div className="sb-thumb-strip">
-              {unlinkedLinkedSubjects.map(p => (
+              {linkedSubjects.map(p => (
                 <button
                   key={`link-${p}`}
                   type="button"
                   className="sb-mini-thumb is-linked"
-                  title="连线图片：点击绑定为锁定主体"
-                  onClick={() => addSubject([p])}
+                  title="来自画布连线的参考图"
+                  onClick={() => setShowSubjects(v => !v)}
                 >
                   <NodeImage path={p} label={subjectLabel} />
-                  <span className="sb-mini-badge">连</span>
+                  <span className="sb-mini-badge">连线</span>
                 </button>
               ))}
-              {boundSubjectEntries.map(entry => (
+              {localOnlySubjects.map(entry => (
                 <button
-                  key={entry.key}
+                  key={`local-${entry.path}`}
                   type="button"
-                  className={`sb-mini-thumb${entry.isLinked ? ' is-linked' : ''}`}
-                  title={`${entry.name}${entry.isLinked ? '（已连线）' : ''}：点击编辑锁定设置`}
-                  onClick={() => setShowSubjects(true)}
+                  className="sb-mini-thumb is-removable"
+                  title="点击移除这张参考图"
+                  onClick={() => removeSubjectImage(entry.path)}
                 >
                   <NodeImage path={entry.path} label={entry.name} />
-                  {entry.isLinked && <span className="sb-mini-badge">连</span>}
+                  <span className="sb-mini-remove" aria-hidden="true">×</span>
                 </button>
               ))}
+              <button
+                type="button"
+                className={`sb-text-btn sb-inline-tune${showSubjects || hasCustomSubjectSpec ? ' is-accent' : ''}`}
+                aria-expanded={showSubjects}
+                title="可分别给多个角色或商品命名，并指定必须保持一致的外观细节"
+                onClick={() => setShowSubjects(v => !v)}
+              >
+                {showSubjects ? '收起设定' : '外观设定'}
+              </button>
             </div>
           )}
 
           {showSubjects && (
             <div className="sb-inline-drawer">
-              {linkedSubjects.length > 0 && (
-                <div className="sb-linked-bind">
-                  <span>已连线图片（点选绑为独立{product ? '商品' : '主体'}）：</span>
-                  <div className="sb-thumb-strip is-flush">
-                    {linkedSubjects.map(p => (
-                      <button key={p} type="button" className="sb-mini-thumb" title={`绑定为${product ? '商品' : '主体'}`}
-                        onClick={() => addSubject([p])}>
-                        <NodeImage path={p} label="连线参考图" />
-                        <span className="sb-mini-badge">＋</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <small className="sb-drawer-tip">
+                多角色或多商品时，可以分别起名并勾选要固定不变的细节。
+              </small>
 
               {s.subjects.map(sub => {
                 const modify = (values: Partial<M.StoryboardSubject>) =>
@@ -589,9 +746,9 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                     <div className="sb-inline-group-head">
                       <input
                         className="sb-inline-name"
-                        aria-label={`${product ? '商品' : '主体'}名称`}
+                        aria-label={`${product ? '商品' : '主角'}名称`}
                         value={sub.name}
-                        placeholder={product ? '商品名称' : '角色/主体名称'}
+                        placeholder={product ? '商品名称' : '角色名称'}
                         onChange={e => modify({ name: e.target.value })}
                       />
                       <button
@@ -604,9 +761,9 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                       </button>
                     </div>
                     <input
-                      aria-label={`${sub.name}特征描述`}
+                      aria-label={`${sub.name}外观特征`}
                       value={sub.description ?? ''}
-                      placeholder={product ? '外观材质、包装与不可变更细节…' : '发型、服饰、体型等外貌特征…'}
+                      placeholder={product ? '外观材质、包装等不要改变的细节（选填）' : '发型、衣服、五官等外貌特征（选填）'}
                       onChange={e => modify({ description: e.target.value })}
                     />
                     <div className="sb-thumb-strip is-flush">
@@ -614,30 +771,30 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                         <button
                           key={p}
                           type="button"
-                          className="sb-mini-thumb"
-                          title="点击移除此参考图"
+                          className="sb-mini-thumb is-removable"
+                          title="点击移除"
                           onClick={() => modify({ imagePaths: sub.imagePaths.filter(v => v !== p) })}
                         >
                           <NodeImage path={p} label={sub.name} />
-                          <span className="sb-mini-badge">×</span>
+                          <span className="sb-mini-remove" aria-hidden="true">×</span>
                         </button>
                       ))}
+                      <button type="button" className="sb-text-btn"
+                        onClick={() => void pickLocalFiles(files => modify({ imagePaths: [...new Set([...sub.imagePaths, ...files])] }))}>
+                        ＋ 传图
+                      </button>
                       {data.pickCanvasImages && (
                         <button type="button" className="sb-text-btn"
                           onClick={() => data.pickCanvasImages?.(sub.imagePaths, 20, imagePaths => modify({ imagePaths }))}>
-                          ＋画布
+                          选画布
                         </button>
                       )}
-                      <button type="button" className="sb-text-btn"
-                        onClick={() => void pickLocalFiles(files => modify({ imagePaths: [...new Set([...sub.imagePaths, ...files])] }))}>
-                        ＋本地
-                      </button>
                     </div>
                     <div className="sb-chip-row">
                       {(product ? M.ECOMMERCE_LOCK_OPTIONS : M.SUBJECT_LOCK_OPTIONS).map(o => (
                         <CheckField
                           key={o.value}
-                          label={`锁定${o.label}`}
+                          label={`固定${o.label}`}
                           value={sub.locks.includes(o.value)}
                           onChange={() => modify({ locks: toggle(sub.locks, o.value) })}
                         />
@@ -649,67 +806,67 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
 
               <button type="button" className="sb-ghost-btn" onClick={() => addSubject([])}>
                 <IconPlus size={12} />
-                <span>添加{product ? '商品' : '主体'}设定</span>
+                <span>新增一个{product ? '商品' : '角色'}</span>
               </button>
             </div>
           )}
         </div>
 
-        {/* 端口 3：画风参考 (image:style) */}
+        {/* 端口 3：画风参考图 (image:style) */}
         <div className="sb-port-block">
           <div className="sb-port-head">
             <Handle
               id="image:style"
               type="target"
               position={Position.Left}
-              title="输入画风参考图（统一色调、笔触与构图风格）"
+              title="连入或上传画风参考图，让整套图片色调和风格保持一致"
               className={`xm-handle sb-port-handle${styleWired ? ' is-linked' : ''}`}
             />
             <span className="sb-port-name">
               <IconPalette size={13} />
-              <span>画风</span>
+              <span>画风图</span>
             </span>
             <span className="sb-port-meta">
-              {styleImages.length > 0 ? `${styleImages.length} 张` : '可选'}
+              {styleImages.length > 0 ? `${styleImages.length} 张` : '选填'}
             </span>
             <div className="sb-port-actions">
+              <button
+                type="button"
+                className="sb-text-btn"
+                onClick={() => void pickLocalFiles(files => save({ localStylePaths: [...new Set([...s.localStylePaths, ...files])] }))}
+              >
+                ＋ 传图
+              </button>
               {data.pickCanvasImages && (
                 <button
                   type="button"
                   className="sb-text-btn"
                   onClick={() => data.pickCanvasImages?.(s.localStylePaths, 20, localStylePaths => save({ localStylePaths }))}
                 >
-                  画布
+                  选画布
                 </button>
               )}
-              <button
-                type="button"
-                className="sb-text-btn"
-                onClick={() => void pickLocalFiles(files => save({ localStylePaths: [...new Set([...s.localStylePaths, ...files])] }))}
-              >
-                本地
-              </button>
             </div>
           </div>
 
           {styleImages.length > 0 && (
             <div className="sb-thumb-strip">
               {linkedStyles.map(p => (
-                <span key={`ls-${p}`} className="sb-mini-thumb is-linked" title="来自画布连线的画风参考">
+                <span key={`ls-${p}`} className="sb-mini-thumb is-linked" title="来自画布连线的画风参考图">
                   <NodeImage path={p} label="连线画风图" />
-                  <span className="sb-mini-badge">连</span>
+                  <span className="sb-mini-badge">连线</span>
                 </span>
               ))}
               {localOnlyStyles.map(p => (
                 <button
                   key={`st-${p}`}
                   type="button"
-                  className="sb-mini-thumb"
-                  title="点击移除画风参考图"
+                  className="sb-mini-thumb is-removable"
+                  title="点击移除这张画风图"
                   onClick={() => save({ localStylePaths: s.localStylePaths.filter(v => v !== p) })}
                 >
                   <NodeImage path={p} label="画风参考图" />
-                  <span className="sb-mini-badge">×</span>
+                  <span className="sb-mini-remove" aria-hidden="true">×</span>
                 </button>
               ))}
             </div>
@@ -717,162 +874,193 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
         </div>
       </fieldset>
 
-      {/* 原地渐进披露：参数与模型（一行摘要，按需展开，绝无弹窗） */}
+      {/* 常用 2 项直出（张数 + 画面比例） + 其余低频项折叠 */}
       <div className="sb-section">
-        <details className="sb-fold">
-          <summary>
-            <IconSliders size={13} />
-            <span className="sb-fold-title">参数</span>
-            <span className="sb-fold-summary">{formatModeSummary(s)}</span>
-            <span className="sb-fold-chevron" aria-hidden="true">
-              <IconChevronDown size={13} />
-            </span>
-          </summary>
-          <fieldset disabled={busy} className="sb-fold-body">
-            {renderModeSettings()}
-
-            <div className="sb-divider" />
-
-            <ModelFields
-              label="分析"
-              providers={c.chat.providers}
-              value={c.chat.selection}
-              onChange={textModel => save({ textModel })}
+        <fieldset disabled={busy} className="sb-quick-area">
+          <div className="sb-quick-row">
+            {renderCountControl()}
+            <ChoiceField
+              label="画面比例"
+              value={s.ratio}
+              choices={M.STORYBOARD_RATIO_OPTIONS}
+              onChange={ratio => save({ ratio })}
             />
-            <ModelFields
-              label="生图"
-              providers={c.image.providers}
-              value={c.image.selection}
-              onChange={imageModel => save({ imageModel })}
-            />
-            <div className="sb-grid-2">
-              <ChoiceField label="画幅" value={s.ratio} choices={M.STORYBOARD_RATIOS} onChange={ratio => save({ ratio })} />
-              <ChoiceField label="分辨率" value={c.resolution} choices={c.resolutions}
-                onChange={resolution => save({ resolution: resolution as M.StoryboardState['resolution'] })} />
-              {c.caps.supportsQuality && (
+          </div>
+
+          <details className="sb-fold">
+            <summary>
+              <IconSliders size={13} />
+              <span className="sb-fold-title">更多设置</span>
+              <span className="sb-fold-summary">画质、模型与细节</span>
+              <span className="sb-fold-chevron" aria-hidden="true">
+                <IconChevronDown size={13} />
+              </span>
+            </summary>
+            <div className="sb-fold-body">
+              {renderModeExtraSettings()}
+
+              <div className="sb-divider" />
+
+              <div className="sb-grid-2">
+                <ChoiceField label="清晰度" value={c.resolution} choices={c.resolutions}
+                  onChange={resolution => save({ resolution: resolution as M.StoryboardState['resolution'] })} />
+                {c.caps.supportsQuality && (
+                  <ChoiceField
+                    label="画质"
+                    value={s.quality}
+                    choices={[
+                      { value: 'auto', label: '自动' },
+                      { value: 'low', label: '标准' },
+                      { value: 'medium', label: '清晰' },
+                      { value: 'high', label: '精细' },
+                    ]}
+                    onChange={quality => save({ quality: quality as M.StoryboardState['quality'] })}
+                  />
+                )}
                 <ChoiceField
-                  label="质量"
-                  value={s.quality}
-                  choices={[
-                    { value: 'auto', label: '自动' },
-                    { value: 'low', label: '低' },
-                    { value: 'medium', label: '中' },
-                    { value: 'high', label: '高' },
-                  ]}
-                  onChange={quality => save({ quality: quality as M.StoryboardState['quality'] })}
+                  label="出图方式"
+                  value={s.executionMode}
+                  choices={M.EXECUTION_MODES}
+                  className={c.caps.supportsQuality ? 'sb-span-2' : undefined}
+                  onChange={value => save({ executionMode: value as M.StoryboardExecutionMode })}
                 />
-              )}
-              <ChoiceField
-                label="生成方式"
-                value={s.executionMode}
-                choices={M.EXECUTION_MODES}
-                className={c.caps.supportsQuality ? undefined : 'sb-span-2'}
-                onChange={value => save({ executionMode: value as M.StoryboardExecutionMode })}
+              </div>
+
+              <div className="sb-fold-foot">
+                <small>{M.EXECUTION_MODES.find(o => o.value === s.executionMode)?.hint}</small>
+                <CheckField label="一键画图时跳过已画好的图" value={s.skipExisting} onChange={skipExisting => save({ skipExisting })} />
+              </div>
+
+              <div className="sb-divider" />
+
+              <ModelFields
+                label="写分镜"
+                providers={c.chat.providers}
+                value={c.chat.selection}
+                onChange={textModel => save({ textModel })}
+              />
+              <ModelFields
+                label="画图"
+                providers={c.image.providers}
+                value={c.image.selection}
+                onChange={imageModel => save({ imageModel })}
               />
             </div>
-            <div className="sb-fold-foot">
-              <small>{M.EXECUTION_MODES.find(o => o.value === s.executionMode)?.hint}</small>
-              <CheckField label="跳过已有成图" value={s.skipExisting} onChange={skipExisting => save({ skipExisting })} />
-            </div>
-          </fieldset>
-        </details>
+          </details>
+        </fieldset>
       </div>
 
       {/* 单一进度 / 错误反馈条 */}
       {statusBanner && <div className="sb-section sb-status-wrap">{statusBanner}</div>}
 
-      {/* 尚未有分镜时：单一主操作 */}
+      {/* 尚未有分镜时：清晰的第一步入口 */}
       {!hasPlanItems && (
-        <div className="sb-section sb-primary-bar">
-          <button
-            type="button"
-            className="primary sb-main-btn"
-            disabled={busy}
-            onClick={() => void c.plan()}
-          >
-            <IconImageTool tool="generate" size={14} />
-            <span>生成分镜</span>
-          </button>
-          <button
-            type="button"
-            className="sb-sub-btn"
-            disabled={busy}
-            title={grid ? '直接手动填写九帧分镜' : `跳过 AI 规划，手动添加一${meta.unit}`}
-            onClick={() => {
-              if (grid) {
-                setManualGrid(true)
-                setEditingItemId(d.items[0]?.id ?? null)
-              } else {
-                const next = M.createBlankItem(mode, d.items.length, s.subjects.map(sub => sub.id))
-                update({ items: [...d.items, next], activeItemId: next.id })
-                setEditingItemId(next.id)
-              }
-            }}
-          >
-            手动
-          </button>
+        <div className="sb-section sb-start-wrap">
+          <div className="sb-primary-bar">
+            <button
+              type="button"
+              className="primary sb-main-btn"
+              disabled={busy}
+              onClick={() => void c.plan()}
+            >
+              <IconImageTool tool="generate" size={14} />
+              <span>生成分镜方案</span>
+            </button>
+            <button
+              type="button"
+              className="sb-sub-btn"
+              disabled={busy}
+              title={grid ? '跳过 AI，直接自己填写 9 格画面描述' : `跳过 AI，自己手动添加第 1 ${meta.unit}`}
+              onClick={() => {
+                if (grid) {
+                  setManualGrid(true)
+                  setEditingItemId(d.items[0]?.id ?? null)
+                } else {
+                  const next = M.createBlankItem(mode, d.items.length, s.subjects.map(sub => sub.id))
+                  update({ items: [...d.items, next], activeItemId: next.id })
+                  setEditingItemId(next.id)
+                }
+              }}
+            >
+              自己写
+            </button>
+          </div>
+          <small className="sb-start-tip">先帮你拆好每张画什么，确认无误后再开始画图</small>
         </div>
       )}
 
-      {/* 已有分镜内容时：原地画廊 + 原地单镜编辑 + 批量出图 + 交付 */}
+      {/* 已有分镜内容时：清爽画廊 + 单张编辑 + 互斥的选图做视频模式 */}
       {hasPlanItems && (
         <div className="sb-section sb-board">
-          <div className="sb-board-head">
-            <div className="sb-board-title">
-              <strong>{meta.label}</strong>
-              <span>
-                {totalImages}/{d.items.length} {meta.unit}
-                {mode === 'film' ? ` · ${M.getModeTotalDuration(modes.film)}s` : ''}
-              </span>
+          {activeVideoMode ? (
+            <div className="sb-video-banner">
+              <span>请点选 2 张图：第 1 张作开头，第 2 张作结尾（{picks.length}/2）</span>
+              <button type="button" className="sb-text-btn" onClick={() => setVideoSelectMode(false)}>退出</button>
             </div>
-            <div className="sb-board-actions">
-              {!grid && (
+          ) : (
+            <div className="sb-board-head">
+              <div className="sb-board-hint">
+                <span>{boardHint}</span>
+              </div>
+              <div className="sb-board-actions">
+                {!grid && (
+                  <button
+                    type="button"
+                    className="sb-text-btn"
+                    disabled={busy || d.items.length >= (product ? 20 : 24)}
+                    onClick={() => {
+                      const next = M.createBlankItem(mode, d.items.length, s.subjects.map(sub => sub.id))
+                      update({ items: [...d.items, next], activeItemId: next.id })
+                      setEditingItemId(next.id)
+                    }}
+                  >
+                    <IconPlus size={12} />
+                    <span>加一张</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="sb-text-btn"
-                  disabled={busy || d.items.length >= (product ? 20 : 24)}
-                  onClick={() => {
-                    const next = M.createBlankItem(mode, d.items.length, s.subjects.map(sub => sub.id))
-                    update({ items: [...d.items, next], activeItemId: next.id })
-                    setEditingItemId(next.id)
-                  }}
+                  disabled={busy || !!d.awaitingConfirmItemId}
+                  title="重新生成文字分镜方案（已锁定的卡片会保留）"
+                  onClick={() => void c.plan()}
                 >
-                  <IconPlus size={12} />
-                  <span>加一{meta.unit}</span>
+                  <IconRefresh size={12} />
+                  <span>重新规划</span>
                 </button>
-              )}
-              <button
-                type="button"
-                className="sb-text-btn"
-                disabled={busy || !!d.awaitingConfirmItemId}
-                title="重新规划未锁定的分镜项"
-                onClick={() => void c.plan()}
-              >
-                <IconRefresh size={12} />
-                <span>重规划</span>
-              </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className={`sb-tiles nowheel${grid ? ' is-grid' : ''}`}>
+          {/* 缩略图 3 列画廊 */}
+          <div className={`sb-tiles nowheel${grid ? ' is-grid' : ''}${activeVideoMode ? ' is-video-pick' : ''}`}>
             {d.items.map((it, n) => {
               const src = M.getActiveItemImagePath(it)
               const isOpen = editingItem?.id === it.id
-              const pickIdx = d.videoPickIds.indexOf(it.id)
+              const pickIdx = activeVideoMode ? d.videoPickIds.indexOf(it.id) : -1
+              const videoDisabled = activeVideoMode && !src
               return (
                 <div
                   key={it.id}
-                  className={`sb-tile${isOpen ? ' is-editing' : ''}${it.selected ? ' is-selected' : ''}${it.stale || it.error ? ' has-warn' : ''}`}
-                  data-story-tile=""
-                  data-upload-tile-path={src}
+                  className={`sb-tile${isOpen ? ' is-editing' : ''}${!activeVideoMode && it.selected ? ' is-selected' : ''}${pickIdx >= 0 ? ' is-video-picked' : ''}${videoDisabled ? ' is-muted' : ''}${it.stale || it.error ? ' has-warn' : ''}`}
+                  data-story-tile={!activeVideoMode && src ? '' : undefined}
+                  data-upload-tile-path={!activeVideoMode ? src : undefined}
                 >
                   <button
                     type="button"
                     className="sb-tile-main"
-                    title={it.error || it.staleReason || `${it.title}（点击展开编辑）`}
-                    aria-expanded={isOpen}
-                    disabled={busy}
+                    title={activeVideoMode
+                      ? (src ? '点击选作视频开头或结尾' : '这张还没画图，无法选作视频帧')
+                      : (it.error || it.staleReason || `第 ${n + 1} ${meta.unit}（点击查看和修改）`)}
+                    aria-expanded={activeVideoMode ? undefined : isOpen}
+                    aria-pressed={activeVideoMode ? pickIdx >= 0 : undefined}
+                    disabled={busy || videoDisabled}
                     onClick={() => {
+                      if (activeVideoMode) {
+                        if (!src) return
+                        update({ videoPickIds: M.toggleVideoPick(d.videoPickIds, it.id) })
+                        return
+                      }
                       update({ activeItemId: it.id }, false)
                       setEditingItemId(curr => curr === it.id ? null : it.id)
                     }}
@@ -885,45 +1073,102 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                           {it.prompt.trim() && <small>{it.prompt.trim()}</small>}
                         </span>
                       )}
-                    <span className="sb-tile-index">
-                      {n + 1}
-                      {it.locked ? ' · 锁' : ''}
-                      {pickIdx === 0 ? ' · 首' : pickIdx === 1 ? ' · 尾' : ''}
-                      {it.error ? ' · 错' : it.stale ? ' · 改' : ''}
-                    </span>
+
+                    {pickIdx >= 0 ? (
+                      <span className="sb-tile-role">{pickIdx === 0 ? '开头' : '结尾'}</span>
+                    ) : (
+                      <span className="sb-tile-index">
+                        {n + 1}
+                        {it.locked ? ' · 锁' : ''}
+                        {it.error ? ' · 失败' : it.stale ? ' · 待更新' : ''}
+                      </span>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    className={`sb-tile-pick${it.selected ? ' is-checked' : ''}`}
-                    aria-label={it.selected ? `取消选中 ${it.title}` : `选中 ${it.title}`}
-                    aria-pressed={it.selected}
-                    disabled={busy}
-                    onClick={e => {
-                      e.stopPropagation()
-                      change(it.id, { selected: !it.selected })
-                    }}
-                  >
-                    <IconCheck size={10} />
-                  </button>
+
+                  {!activeVideoMode && (
+                    <button
+                      type="button"
+                      className={`sb-tile-pick${it.selected ? ' is-checked' : ''}`}
+                      aria-label={it.selected ? `取消勾选第 ${n + 1} ${meta.unit}` : `勾选第 ${n + 1} ${meta.unit}`}
+                      aria-pressed={it.selected}
+                      disabled={busy}
+                      onClick={e => {
+                        e.stopPropagation()
+                        change(it.id, { selected: !it.selected })
+                      }}
+                    >
+                      <IconCheck size={10} />
+                    </button>
+                  )}
                 </div>
               )
             })}
           </div>
 
-          {/* 原地单镜编辑抽屉（点击任意缩略图原地展开，绝不弹大窗） */}
+          {/* 视频首尾帧确认条（仅在主动点击「做视频」后出现） */}
+          {activeVideoMode && (
+            <div className="sb-video-panel">
+              <div className="sb-video-slots">
+                <div className="sb-video-slot-col">
+                  <div className="sb-video-slot">
+                    {picks[0]
+                      ? <NodeImage path={picks[0].image} label="开头图" />
+                      : <span>点选图</span>}
+                  </div>
+                  <small>开头</small>
+                </div>
+                <span className="sb-video-arrow" aria-hidden="true">→</span>
+                <div className="sb-video-slot-col">
+                  <div className="sb-video-slot">
+                    {picks[1]
+                      ? <NodeImage path={picks[1].image} label="结尾图" />
+                      : <span>点选图</span>}
+                  </div>
+                  <small>结尾</small>
+                </div>
+              </div>
+              <div className="sb-video-actions">
+                <button
+                  type="button"
+                  className="sb-sub-btn"
+                  disabled={busy || picks.length < 2}
+                  onClick={() => update({ videoPickIds: M.swapVideoPick(d.videoPickIds) })}
+                >
+                  互换
+                </button>
+                <button
+                  type="button"
+                  className="primary sb-main-btn"
+                  disabled={busy || picks.length < 2}
+                  onClick={() => {
+                    data.onFrameVideo?.(
+                      id,
+                      picks.map(p => p.image),
+                      picks.map(p => p.selected.videoPrompt || p.selected.prompt).join('\n'),
+                    )
+                    setVideoSelectMode(false)
+                  }}
+                >
+                  创建视频节点
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 原地单张编辑卡（点击缩略图展开，只露核心内容） */}
           {editingItem && (
             <fieldset disabled={busy} className="sb-item-editor">
               <div className="sb-item-editor-head">
                 <strong>
                   第 {editingIndex + 1} {meta.unit}
-                  {editingItem.locked && <em>已锁定</em>}
+                  {editingItem.locked && <em>已保留</em>}
                 </strong>
                 <div className="sb-item-editor-tools">
                   <button
                     type="button"
                     className="sb-icon-btn"
-                    aria-label="前移一项"
-                    title="前移"
+                    aria-label="前移一张"
+                    title="往前移"
                     disabled={editingIndex <= 0}
                     onClick={() => update(M.reorderDraftItems(d, editingIndex, editingIndex - 1))}
                   >
@@ -932,18 +1177,27 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                   <button
                     type="button"
                     className="sb-icon-btn"
-                    aria-label="后移一项"
-                    title="后移"
+                    aria-label="后移一张"
+                    title="往后移"
                     disabled={editingIndex < 0 || editingIndex >= d.items.length - 1}
                     onClick={() => update(M.reorderDraftItems(d, editingIndex, editingIndex + 1))}
                   >
                     <IconChevronRight size={13} />
                   </button>
-                  <CheckField
-                    label="锁规划"
-                    value={editingItem.locked}
-                    onChange={locked => change(editingItem.id, { locked })}
-                  />
+                  {!grid && d.items.length > 1 && (
+                    <button
+                      type="button"
+                      className="sb-icon-btn is-danger"
+                      aria-label={`删除第 ${editingIndex + 1} ${meta.unit}`}
+                      title="删除这张"
+                      onClick={() => {
+                        update(M.removeDraftItem(d, editingItem.id))
+                        setEditingItemId(null)
+                      }}
+                    >
+                      <IconTrash size={12} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="sb-text-btn"
@@ -961,35 +1215,39 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
               )}
 
               {editingItem.stale && (
-                <small className="sb-warn-note">{editingItem.staleReason || '前序图片已更新，可按需重绘'}</small>
+                <small className="sb-warn-note">{editingItem.staleReason || '前面的图已改动，可以按需重画这张'}</small>
               )}
               {editingItem.error && !c.error && (
                 <div className="sb-alert" role="alert"><span>{editingItem.error}</span></div>
               )}
 
               <TextField
-                label="标题"
-                value={editingItem.title}
-                onChange={title => change(editingItem.id, { title })}
-              />
-              <TextField
-                label="画面提示词"
+                label="画面内容"
                 value={editingItem.prompt}
                 rows={3}
-                placeholder="描述这一画面的构图、主体与光影细节…"
+                placeholder="描述这一张里的人物、场景、动作和光线…"
                 onChange={prompt => change(editingItem.id, { prompt })}
               />
-              <TextField
-                label="修改意见（选填）"
-                value={editingItem.revisionNote}
-                rows={2}
-                placeholder="重绘时的针对性调整，如：景别拉近、人物表情更开心"
-                onChange={revisionNote => change(editingItem.id, { revisionNote })}
-              />
+
+              {editingPath && (
+                <>
+                  <TextField
+                    label="想怎么改（选填）"
+                    value={editingItem.revisionNote}
+                    placeholder="例如：镜头拉近一点、光线更暖、笑得更开心"
+                    onChange={revisionNote => change(editingItem.id, { revisionNote })}
+                  />
+                  <CheckField
+                    label="参考当前这张图微调"
+                    value={editingItem.baseOnCurrent}
+                    onChange={baseOnCurrent => change(editingItem.id, { baseOnCurrent })}
+                  />
+                </>
+              )}
 
               <details className="sb-subfold">
                 <summary>
-                  <span>更多{meta.shortLabel}属性与引用</span>
+                  <span>更多细节（标题、专业字段、锁定）</span>
                   <span className="sb-fold-chevron" aria-hidden="true">
                     <IconChevronDown size={12} />
                   </span>
@@ -998,13 +1256,6 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
               </details>
 
               <div className="sb-item-editor-foot">
-                {editingPath && (
-                  <CheckField
-                    label="基于当前图"
-                    value={editingItem.baseOnCurrent}
-                    onChange={baseOnCurrent => change(editingItem.id, { baseOnCurrent })}
-                  />
-                )}
                 {editingItem.imageHistory.length > 1 && (
                   <select
                     aria-label="切换历史版本"
@@ -1013,171 +1264,111 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                     onChange={e => update(M.restoreItemVersion(d, editingItem.id, Number(e.target.value)))}
                   >
                     {editingItem.imageHistory.map((_, n) => (
-                      <option key={n} value={String(n)}>版本 {n + 1}</option>
+                      <option key={n} value={String(n)}>第 {n + 1} 版</option>
                     ))}
                   </select>
                 )}
-                {editingPath && (
-                  <button
-                    type="button"
-                    className={`sb-sub-btn${d.videoPickIds.includes(editingItem.id) ? ' is-accent' : ''}`}
-                    onClick={() => update({ videoPickIds: M.toggleVideoPick(d.videoPickIds, editingItem.id) })}
-                  >
-                    {d.videoPickIds.includes(editingItem.id) ? '取消首尾帧' : '选作首尾帧'}
-                  </button>
-                )}
                 <button
                   type="button"
-                  className="sb-sub-btn is-strong"
+                  className="primary sb-item-gen-btn"
                   disabled={!!d.awaitingConfirmItemId && d.awaitingConfirmItemId !== editingItem.id}
                   onClick={() => void c.generate([editingItem.id])}
                 >
-                  {editingPath ? `重绘此${meta.unit}` : `生成此${meta.unit}`}
+                  {editingPath ? '重画这一张' : '画这一张'}
                 </button>
               </div>
             </fieldset>
           )}
 
-          {/* 批量出图执行栏（保持单一主焦点） */}
-          <div className="sb-run-bar">
-            {!busy && d.items.some(i => i.status === 'running') ? (
-              <button type="button" className="sb-sub-btn sb-fill" onClick={() => void c.syncPending()}>
-                同步已有生图任务
-              </button>
-            ) : d.awaitingConfirmItemId ? (
-              <>
-                <button
-                  type="button"
-                  className="sb-sub-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    update({ activeItemId: d.awaitingConfirmItemId }, false)
-                    setEditingItemId(d.awaitingConfirmItemId ?? null)
-                  }}
-                >
-                  查看待确认
+          {/* 清晰自适应的主操作区（视频选图模式时不重复打扰） */}
+          {!activeVideoMode && (
+            <>
+              {!busy && d.items.some(i => i.status === 'running') ? (
+                <button type="button" className="sb-sub-btn sb-fill" onClick={() => void c.syncPending()}>
+                  同步上次画图结果
                 </button>
-                <button type="button" className="primary sb-main-btn" disabled={busy} onClick={c.confirm}>
-                  确认这张图
-                </button>
-              </>
-            ) : (
-              <>
-                {!!d.remainingQueueIds?.length && (
+              ) : d.awaitingConfirmItemId ? (
+                <div className="sb-run-bar">
                   <button
                     type="button"
                     className="sb-sub-btn"
                     disabled={busy}
-                    onClick={() => void c.generate(d.remainingQueueIds!, true)}
+                    onClick={() => {
+                      update({ activeItemId: d.awaitingConfirmItemId }, false)
+                      setEditingItemId(d.awaitingConfirmItemId ?? null)
+                    }}
                   >
-                    继续 {d.remainingQueueIds.length} 张
+                    查看这张
                   </button>
-                )}
-                {selectedPending.length > 0 && (
-                  <button
-                    type="button"
-                    className="sb-sub-btn"
-                    disabled={busy}
-                    onClick={() => void c.generate(selectedPending)}
-                  >
-                    生成选中 · {selectedPending.length}
+                  <button type="button" className="primary sb-main-btn" disabled={busy} onClick={c.confirm}>
+                    {d.remainingQueueIds?.length ? '满意，画下一张' : '确认完成'}
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="primary sb-main-btn"
-                  disabled={busy || !allPending.length || !hasOutputScript}
-                  onClick={() => void c.generate(allPending)}
-                >
-                  <IconImageTool tool="generate" size={14} />
-                  <span>{allPending.length ? `全部生成 · ${allPending.length} 张` : '全部已生成'}</span>
-                </button>
-              </>
-            )}
-          </div>
-
-          {!!stalePending.length && !d.awaitingConfirmItemId && (
-            <button
-              type="button"
-              className="sb-ghost-btn"
-              disabled={busy}
-              onClick={() => void c.generate(stalePending)}
-            >
-              更新待复核项 · {stalePending.length} 张
-            </button>
-          )}
-
-          {/* 成图交付栏（有成图才显现） */}
-          {totalImages > 0 && (
-            <div className="sb-deliver">
-              <div className="sb-deliver-row">
-                <span className="sb-deliver-label">
-                  <IconDownload size={12} />
-                  <span>导出</span>
-                </span>
-                <div className="sb-deliver-btns">
-                  <button type="button" disabled={busy} onClick={() => void c.download('zip')}>ZIP</button>
-                  <button type="button" disabled={busy} onClick={() => void c.download('long_image')}>长图</button>
-                  <button type="button" disabled={busy} onClick={() => void c.download('pdf')}>PDF</button>
-                  {grid && !gridPath && (
-                    <button type="button" disabled={busy} onClick={() => void c.preview()}>生成拼版</button>
-                  )}
-                  {gridPath && (
-                    <button
-                      type="button"
-                      className="is-accent"
-                      disabled={busy}
-                      onClick={() => data.onBatchStitched?.(id, gridPath, '九宫格.png')}
-                    >
-                      拼版入画布
-                    </button>
-                  )}
                 </div>
-              </div>
-
-              {totalImages >= 2 && (
-                <div className="sb-deliver-row">
-                  <span className="sb-deliver-label">
-                    <IconVideoCam size={12} />
-                    <span>首尾帧</span>
-                  </span>
-                  {picks.length === 2 ? (
-                    <div className="sb-deliver-btns">
-                      <span className="sb-frame-thumbs">
-                        <NodeImage path={picks[0].image} label="首帧" />
-                        <NodeImage path={picks[1].image} label="尾帧" />
-                      </span>
-                      <button type="button" disabled={busy} onClick={() => update({ videoPickIds: M.swapVideoPick(d.videoPickIds) })}>
-                        互换
-                      </button>
+              ) : selectedIds.length > 0 ? (
+                <div className="sb-run-bar">
+                  <button type="button" className="sb-sub-btn" disabled={busy} onClick={clearSelection}>
+                    取消勾选
+                  </button>
+                  <button
+                    type="button"
+                    className="primary sb-main-btn"
+                    disabled={busy || !hasOutputScript}
+                    onClick={() => void c.generate(selectedIds)}
+                  >
+                    <IconImageTool tool="generate" size={14} />
+                    <span>{selectedActionLabel}</span>
+                  </button>
+                </div>
+              ) : allPending.length > 0 ? (
+                <>
+                  <div className="sb-run-bar">
+                    {!!d.remainingQueueIds?.length && (
                       <button
                         type="button"
-                        className="is-accent"
+                        className="sb-sub-btn"
                         disabled={busy}
-                        onClick={() => data.onFrameVideo?.(
-                          id,
-                          picks.map(p => p.image),
-                          picks.map(p => p.selected.videoPrompt || p.selected.prompt).join('\n'),
-                        )}
+                        onClick={() => void c.generate(d.remainingQueueIds!, true)}
                       >
-                        连视频
+                        继续 {d.remainingQueueIds.length} 张
                       </button>
-                    </div>
-                  ) : (
-                    <small className="sb-deliver-hint">点开成图任选 2 张作首尾帧（已选 {picks.length}/2）</small>
+                    )}
+                    <button
+                      type="button"
+                      className="primary sb-main-btn"
+                      disabled={busy || !hasOutputScript}
+                      onClick={() => void c.generate(allPending)}
+                    >
+                      <IconImageTool tool="generate" size={14} />
+                      <span>{totalImages > 0 ? `画完剩下的 ${allPending.length} 张` : `开始画图（共 ${allPending.length} 张）`}</span>
+                    </button>
+                  </div>
+                  {totalImages > 0 && renderExportAndDeliver(true)}
+                </>
+              ) : totalImages > 0 ? (
+                <>
+                  {!!stalePending.length && (
+                    <button
+                      type="button"
+                      className="sb-ghost-btn is-warn"
+                      disabled={busy}
+                      onClick={() => void c.generate(stalePending)}
+                    >
+                      前序图有改动，更新受影响的 {stalePending.length} 张
+                    </button>
                   )}
-                </div>
-              )}
-            </div>
+                  {renderExportAndDeliver(false)}
+                </>
+              ) : null}
+            </>
           )}
         </div>
       )}
 
-      {/* 具名右侧输出接口带：彻底明确两个输出端口的含义 */}
+      {/* 极简右侧输出端口带（保留连线能力，不再重复数字） */}
       <div className="sb-outputs" aria-label="节点输出端口">
         <div className="sb-output-row">
-          <span className="sb-output-meta">{hasOutputScript ? `已输出 ${d.items.length} ${meta.unit}` : '规划后可连下游'}</span>
-          <span className="sb-output-name">分镜脚本</span>
+          <span className="sb-output-meta">可连下游对话或文本</span>
+          <span className="sb-output-name">分镜文字</span>
           <Handle
             id="prompt"
             type="source"
@@ -1187,8 +1378,8 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
           />
         </div>
         <div className="sb-output-row">
-          <span className="sb-output-meta">{totalImages > 0 ? `${totalImages} 张 · 可拖单图` : '生图后可连下游'}</span>
-          <span className="sb-output-name">成图合集</span>
+          <span className="sb-output-meta">可连下游或直接拖单图</span>
+          <span className="sb-output-name">生成图片</span>
           <Handle
             id="image"
             type="source"
@@ -1198,7 +1389,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
           >
             {onAddOutput && (
               <CanvasMagneticAddButton
-                ariaLabel="从成图合集添加下游节点"
+                ariaLabel="从生成图片添加下游节点"
                 zoneClassName="canvas-output-shortcut-zone"
                 onClick={event => {
                   event.stopPropagation()

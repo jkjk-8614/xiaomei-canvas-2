@@ -7,6 +7,16 @@ import '../src/theme.css'
 import '../src/App.css'
 import '../src/index.css'
 
+import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
+import { emit, TauriEvent } from '@tauri-apps/api/event'
+if (window.mockClose) {
+  window.isTauri = true
+  mockWindows('main')
+  mockIPC(command => {
+    if (command === 'plugin:window|destroy') window.destroyed = true
+  }, { shouldMockEvents: true })
+  window.requestClose = () => emit(TauriEvent.WINDOW_CLOSE_REQUESTED)
+}
 const canvas = document.createElement('canvas')
 canvas.width = 600
 canvas.height = 1200

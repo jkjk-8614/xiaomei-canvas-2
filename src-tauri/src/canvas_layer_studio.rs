@@ -416,6 +416,7 @@ fn generate(
                 .ok_or_else(|| invalid("请配置生图平台密钥"))?,
         )
     };
+    crate::media_storage::upload_generation_inputs(state, &[image], false)?;
     let bytes = image_client::edit_canvas_image_bytes(
         &url,
         &key,

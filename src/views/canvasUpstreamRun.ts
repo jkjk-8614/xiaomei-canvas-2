@@ -140,7 +140,6 @@ export function reversePromptInputSignature(
 }
 
 export interface UpstreamNeedCheckContext {
-  targetType?: string
   promptParts: string[]
   imagePaths: string[]
   connectedFiles: string[]
@@ -186,8 +185,6 @@ export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext)
   if (node.type === 'chatNode') {
     const output = chatReplyText(String(node.data.outputText ?? '')).trim()
     if (!output) return nodeHasExecutableInput(node, ctx)
-    // 生图沿用输出框里的文案，修改对话输入后仍由用户决定何时重写。
-    if (ctx.targetType === 'paintNode' || ctx.targetType === 'generatorNode') return false
     const savedSig = typeof node.data.chatRunSignature === 'string' ? node.data.chatRunSignature : undefined
     if (savedSig) {
       const currentSig = chatNodeInputSignature(node.data, ctx.promptParts, ctx.imagePaths, ctx.connectedFiles)
@@ -253,7 +250,6 @@ export function pendingUpstreamDisplayNames(
 ): string[] {
   const ancestors = collectTopologicalUpstream(targetId, nodes, edges)
   if (!ancestors.length) return []
-  const targetType = nodes.find(node => node.id === targetId)?.type
   const names: string[] = []
   const willProduceOutput = new Set<string>()
 
@@ -261,7 +257,6 @@ export function pendingUpstreamDisplayNames(
     const inputs = collectInputs(node.id)
     const ctx: UpstreamNeedCheckContext = {
       ...inputs,
-      targetType,
       pathsByNode,
       taskById,
       paintNeedsRefresh,

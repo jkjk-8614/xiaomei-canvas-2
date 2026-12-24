@@ -1,8 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useWorkflowRunner } from './useWorkflowRunner'
+import type { WorkflowJob } from './canvasWorkflowRun'
+import { BATCH_GENERATION_TYPES, BATCH_MARKETS, BATCH_COPY_MODES, BATCH_LANGUAGES, BATCH_TYPOGRAPHIES, BATCH_MODEL_STYLES, BATCH_COLOR_RHYTHMS, BATCH_RATIOS, BATCH_RESOLUTIONS, CLONE_PAIRINGS, RETOUCH_PRESETS, cloneMissing } from './canvasCommerceOptions'
+import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
 import { api, type CanvasFusionAdjustment, type CanvasFusionBlend, type CanvasFusionOverlap, type CanvasMaskStroke, type CanvasRegion,
   type CanvasTimelineAudioSettings } from '../api'
-import { IconArrowRight, IconCheck, IconImage, IconImageTool, IconPlus, IconRefresh, IconTrash, IconX } from '../components/NavIcons'
+import { IconArrowRight, IconCheck, IconImage, IconImageTool, IconPlus, IconTrash, IconX } from '../components/NavIcons'
 import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions } from '../providerCapabilities'
 import { useWorkbench } from '../store'
 import type { LocalFont, Provider, Task, TaskInput, TaskParams } from '../types'
@@ -36,7 +39,16 @@ import { getModeTotalDuration, getOrderedOutputImages, normalizeStoryboardState,
 import { CanvasVideoNode } from './CanvasVideoNode'
 import { formatChatElapsed } from './canvasChatUtils'
 import { canvasNodeMinimumSize } from './canvasGraph'
-import { planBatchLoop, type BatchLoopJob, type BatchLoopSettings, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
+import {
+  appendLoopExtraImages,
+  BATCH_LOOP_MAX_IMAGES,
+  planBatchLoop,
+  resolveBatchLoopImages,
+  type BatchLoopJob,
+  type BatchLoopSettings,
+  type BatchLoopTask,
+
+} from './batchLoopPlan'
 
 type Screen = BatchScreenItem
 type ArtworkJob = BatchLoopJob & Pick<TaskParams, 'localTypography'> & { size?: string }
@@ -66,6 +78,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   upstreamText?: string
   upstreamWaitingLabel?: string
   pendingUpstreamNames?: string[]
+  onStoryOutput?: (id: string, mode: string, ratio: string, images: import('./canvasStoryboardModel').StoryboardOutput[]) => void
   onFrameVideo?: (id: string, paths: string[], request: string) => void
   onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs; replacements?: Map<string, string> } | null>
   onChange?: (id: string, patch: Record<string, unknown>, undoable?: boolean) => void
@@ -107,7 +120,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   cloneProductRoles?: CloneProductRoles
   recognizedCopy?: CloneCopyByTemplate
   cloneRun?: CloneRunState
-  onRunClone?: (jobs: CloneJob[]) => Promise<void>
+  onRunClone?: (jobs: CloneJob[], workflow?: WorkflowJob) => Promise<void>
   onRetryClone?: (index: number) => Promise<void>
   onCancelClone?: () => Promise<void>
   activeTaskIds?: string[]
@@ -143,6 +156,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   croppedSource?: string
   audio?: string[]
   clips?: string[]
+  plannedClips?: {seconds?:number;start?:number}[]
   durations?: Record<string, number>
   clipStarts?: Record<string, number>
   audioOrder?: string[]
@@ -179,7 +193,11 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   batchOrder?: '同时生成' | '按顺序生成'
   batchLoop?: BatchLoopSettings
   batchLoopTasks?: BatchLoopTask[]
-  runBatchLoop?: RunBatchLoop
+  loopPositionImages?: string[]
+  loopRunning?: boolean
+
+  onTriggerBatchLoop?: (id: string, fromPaintId?:string, workflow?:WorkflowJob) => Promise<void>
+  onStopBatchLoop?: (id: string) => void
   hasLoopTarget?: boolean
   onDuplicateGroup?: (id: string) => void
   onSpawnBatchPaint?: (id: string, payload: BatchPaintDraft) => void
@@ -242,48 +260,15 @@ function move<T>(list: T[], index: number, delta: number) {
 
 const modelOutputRule = '直接输出可供下游使用的内容。'
 
-function cloneMissing(products: string[], templates: string[], others: string[], pairing?: string) {
-  if (!products.length || !templates.length) return '请选择产品图和版式模板'
-  if (pairing === '多款同版') {
-    if (!others.length) return '请选择其他产品参考，并标明次要产品或赠品'
-    if (templates.length !== 1) return '多款同版需选 1 张版式模板'
-  }
-  if (pairing === '逐一配对' && products.length !== templates.length) return '逐一配对需要相同数量的商品图和版式模板'
-  return templates.length > 20 ? '每次最多生成 20 张，请减少已选模板' : ''
-}
-
 function RequestField({ data, patch, label, placeholder }: { data: AdvancedData; patch: NodePatch; label: string; placeholder?: string }) {
   return <label>{label}<textarea rows={3} value={data.request ?? ''} placeholder={placeholder}
     onChange={event => patch({ request: event.target.value })} /></label>
 }
 
 const RENDER_RATIOS = ['1:1', '4:5', '9:16', '16:9', '3:4']
-const BATCH_GENERATION_TYPES = ['详情页', '主图', '批量 SKU']
-const BATCH_MARKETS = [
-  '淘宝 / 天猫', '京东', '拼多多', '抖音电商', '亚马逊 · 主图组', '亚马逊 · A+ 模块',
-  'Shopee', 'Lazada', 'TikTok Shop', 'Temu', 'eBay', 'Etsy', 'AliExpress', '独立站 / Shopify', '通用',
-]
-const BATCH_COPY_MODES = ['每屏可加短标题', '每屏只标参数', '全部无文字', '每屏需要文案', '预留文案区域', '文案跟随提示词']
-const BATCH_LANGUAGES = ['中文', '英语', '俄语', '日语', '韩语', '西班牙语', '法语', '德语', '葡萄牙语', '阿拉伯语', '意大利语']
-const BATCH_TYPOGRAPHIES = [
-  '自动判断（跟首屏）', '现代中性无衬线', '人文柔和无衬线', '圆润可爱字体', '典雅简约衬线',
-  '现代宋意字体', '新中式毛笔字', '几何科技字体', '工业力量字体', '潮流手写展示字体',
-  '现代无衬线 · 干净', '粗黑标题 · 有冲击力', '经典衬线 · 沉稳', '圆润黑体 · 亲和',
-  '手写书法 · 国风', '科技字体 · 硬朗',
-]
-const BATCH_MODEL_STYLES = ['自动判断', '无模特', '允许使用模特']
-const BATCH_COLOR_RHYTHMS = ['错落', '统一', '明暗交替']
-const BATCH_RATIOS = ['1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9', '自定义比例']
-const BATCH_RESOLUTIONS = ['1K', '2K', '4K', '自定义尺寸']
-const CLONE_PAIRINGS = ['单组复刻', '一款多版', '多款同版']
 const CLONE_RATIOS = [
   ['template', '跟随模板'], ['1024x1024', '1:1'], ['768x1024', '3:4'],
   ['768x960', '4:5'], ['576x1024', '9:16'], ['1024x576', '16:9'],
-]
-const RETOUCH_PRESETS = [
-  '通用 · 自然提质', '饰品', '金属 · 自然提质', '3C 数码 · 洁净提质', '服饰 · 熨平整形', '箱包 · 平整挺括',
-  '玻璃 · 保留透光', '包装袋', '毛绒玩具', '金属厨具 · 去污翻新', '旧物 · 保留包浆', '皮具 · 保留纹理',
-  '相框正视图 · 纯白内芯',
 ]
 const RENDER_LIMITS = { image: 1, 'image:style': 1, 'image:product': 4 }
 const SQUARE_SIZES = ['1024x1024', '2048x2048', '4096x4096']
@@ -339,6 +324,9 @@ function ColorTool({ data, patch, onPreview }: {
   onPreview?: (preview: { path: string; originalPath?: string }) => void
 }) {
   const action = useNodeAction()
+  const [failure, setFailure] = useState<{ key: string; message: string }>()
+  const colorFailure = useRef(failure)
+  useLayoutEffect(()=>{ colorFailure.current = failure },[failure])
   const patchRef = useRef(patch)
   useEffect(() => { patchRef.current = patch }, [patch])
   const source = data.connected.image?.[0] ?? data.slotPaths?.image?.[0]
@@ -346,8 +334,14 @@ function ColorTool({ data, patch, onPreview }: {
   const strength = data.strength ?? 80
   const preserveLight = data.preserveLight ?? true
   const key = source && reference && !data.colorCycle ? JSON.stringify(['lab-d65', source, reference, strength, preserveLight]) : undefined
+  useWorkflowRunner(async job=>{
+    if (!key) throw Error('请连接待恢复图和配色参考图')
+    await job.wait(()=>{
+      if (colorFailure.current?.key === key) throw Error(colorFailure.current.message)
+      return job.read().data.colorResultKey === key && !!job.read().data.resultPath
+    })
+  })
   const result = key && key === data.colorResultKey ? data.resultPath : undefined
-  const [failure, setFailure] = useState<{ key: string; message: string }>()
   const [retry, setRetry] = useState(0)
   const error = !result && key && failure?.key === key ? failure.message : ''
 
@@ -550,6 +544,7 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
   const generated = currentTasks.flatMap(task => task.resultPaths)
   const result = fusion || guard ? data.resultPath && (!guard || data.resultSource === main) ? [data.resultPath] : [] : generated
 
+  const workflow = useRef<WorkflowJob | undefined>(undefined)
   async function queue(references: string[][], makePrompt: (paths: string[]) => string, renderPrompt?: RenderResultPrompt) {
     if (pending) return
     const model = selectedModel(imageOptions.selection)
@@ -566,7 +561,7 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
         input: taskInput(referencePaths, size),
         followTemplate: data.templateSize !== false,
         resolution: cloneResolution,
-      })))
+      })),workflow.current)
       return
     }
     const ids: string[] = []
@@ -574,15 +569,20 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
       if (data.onRetouchQueued) {
         const inputs = references.map(paths => taskInput(paths, data.size ?? '4096x4096'))
         const record = data.onRetouchQueued(inputs)
-        if (!record) return
+        if (!record) throw Error('无法创建精修结果节点')
+        let failure: unknown
         for (const [index, input] of inputs.entries()) {
           try {
+            workflow.current?.signal.throwIfAborted()
             const task = await api.createTask(input)
+            workflow.current?.track(task)
             record(index, { lastTaskId: task.id })
           } catch (error) {
+            failure = error
             record(index, { retouchSubmissionError: error instanceof Error ? error.message : String(error) })
           }
         }
+        if (workflow.current && failure) throw failure
         return
       }
       for (const referencePaths of references) {
@@ -592,7 +592,9 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
             ? await api.canvasImageSize(referencePaths[0]) : (data.renderRatio ?? '1:1').split(':').map(Number)
           size = sizedRatio(width / height, data.renderResolution ?? '2K')
         }
+        workflow.current?.signal.throwIfAborted()
         const task = await api.createTask(taskInput(referencePaths, size))
+        workflow.current?.track(task)
         if (renderPrompt && data.onRenderQueued) {
           data.onRenderQueued(task, renderPrompt)
           continue
@@ -777,6 +779,12 @@ function ImageOperation({ id, data, patch, guardFull = false }: { id: string; da
     })
   }
 
+  useWorkflowRunner(camera ? undefined : async job=>{
+    if (pending || action.busy) throw Error('节点正在运行')
+    if (retouch && customRetouch) throw Error('请先完成精修预设编辑')
+    workflow.current = job
+    try { await action.run(run,true) } finally { workflow.current = undefined }
+  })
   if (camera) return <CameraTool path={main} camera={data.camera} view={data.cameraView} patch={patch}
     onPickReference={() => pickSingleImageSlot('image')} />
 
@@ -1307,7 +1315,7 @@ function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
       index === (data.expertReview?.next ?? 0) - 1 ? { ...result, text } : result) }, false)
   }
 
-  async function run(continueReviewed = false) {
+  async function run(continueReviewed = false, signal?:AbortSignal) {
     setRunId('')
     if (!experts.length) throw new Error('请打开编排并添加至少一位专家')
     const route = expertOrder(experts, links)
@@ -1333,6 +1341,7 @@ function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
     patch({ expertResults: [...results], ...(!continueReviewed && { expertReview: null }) }, false)
     try {
       for (let index = start; index < plan.length; index++) {
+        signal?.throwIfAborted()
         const { expert, model, systemPrompt } = plan[index]
         setRunningExpert(expert.id)
         const userPrompt = [task || '分析所连接的参考图。', ...results.map(item => `${item.name}\n${item.text}`)].join('\n\n')
@@ -1341,7 +1350,7 @@ function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
         if (!reply.reply.trim()) throw new Error(`${expert.name}未返回结果，请检查模型后重试`)
         results.push({ id: expert.id, name: expert.name, text: reply.reply, inputText: userPrompt, model: model.model })
         patch({ expertResults: [...results] }, false)
-        if (expert.review) {
+        if (expert.review && !signal) {
           patch({ expertReview: { next: index + 1, signature, startedAt } }, false)
           setSelectedId(expert.id)
           return
@@ -1364,6 +1373,10 @@ function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
       ?? (badges[expert.id] && canvasChatOptions(providers, data.textModel).selection.model)
     return [expert.id, [skill ?? '未选择 Skill', model || '未选择模型'].join(' · ')]
   }))
+  useWorkflowRunner(async job=>{
+    if (action.busy) throw Error('专家协作正在运行')
+    await action.run(()=>run(false,job.signal),true)
+  })
   const name = data.expertName ?? data.title
   const runAction = (label: string) => <button type="button" className="primary canvas-expert-run" disabled={action.busy}
     onClick={() => void action.run(() => run())}>
@@ -1592,6 +1605,97 @@ function addNewSkuProducts(items: Screen[], products: string[], excluded: string
   return additions.length ? [...items, ...additions] : items
 }
 
+function BatchLoopTool({ id, data, patch, action }: { id: string; data: AdvancedData; patch: NodePatch; action: ReturnType<typeof useNodeAction> }) {
+  const tasksById = useWorkbench(state => state.tasksById)
+  const { products, references, gifts } = useMemo(() => batchSources(data.connected, data.slotPaths), [data.connected, data.slotPaths])
+  const sequential = data.batchOrder === '按顺序生成'
+  const loop = data.batchLoop ?? {}
+  const loopTasks = data.batchLoopTasks ?? []
+  const connectedLoopImages = useMemo(
+    () => [...new Set([...products, ...references, ...gifts])],
+    [products, references, gifts],
+  )
+  const loopImages = useMemo(() => resolveBatchLoopImages({
+    connectedImages: connectedLoopImages,
+    positionImages: data.loopPositionImages,
+    extraImages: loop.extraImages,
+    sortByPosition: loop.sortByPosition,
+    reverseOrder: loop.reverseOrder,
+  }), [connectedLoopImages, data.loopPositionImages, loop.extraImages, loop.sortByPosition, loop.reverseOrder])
+  const loopJobs = planBatchLoop(loop, loopImages, [data.request, data.upstreamText].filter(Boolean).join('\n').trim())
+  const running = Boolean(data.loopRunning) || loopTasks.some(entry => {
+    const task = tasksById[entry.taskId]
+    return task?.status === 'queued' || task?.status === 'running'
+  })
+  const locked = action.busy || running
+  const stop = () => data.onStopBatchLoop?.(id)
+  async function generateLoop(job?: WorkflowJob) {
+    if (!data.onTriggerBatchLoop) throw Error('请把批量执行节点连接到下游绘画节点')
+    await data.onTriggerBatchLoop(id, undefined, job)
+  }
+  useWorkflowRunner(async job => {
+    if (locked) throw Error('批量任务正在运行')
+    job.signal.addEventListener('abort', stop, { once: true })
+    try {
+      await action.run(() => generateLoop(job), true)
+    } finally {
+      job.signal.removeEventListener('abort', stop)
+    }
+  })
+
+  function handleAddLoopLocalImages() {
+    if (locked) return
+    void action.run(async () => {
+      const picked = await api.pickImageFiles(true)
+      if (!picked.length) return
+      patch({ batchLoop: { ...loop, ...appendLoopExtraImages(loop, connectedLoopImages, picked) } })
+    })
+  }
+
+  function handlePickLoopCanvasImages() {
+    if (locked || !data.pickCanvasImages) return
+    const existingExtra = loop.extraImages ?? []
+    const maxManual = Math.max(1, BATCH_LOOP_MAX_IMAGES - connectedLoopImages.length)
+    data.pickCanvasImages(existingExtra, maxManual, picked => {
+      const connectedSet = new Set(connectedLoopImages)
+      const nextExtra = [...new Set(picked.filter(path => Boolean(path) && !connectedSet.has(path)))].slice(0, maxManual)
+      const addedSet = new Set(nextExtra)
+      patch({
+        batchLoop: {
+          ...loop,
+          extraImages: nextExtra,
+          selectionMode: 'check',
+          excludedImages: (loop.excludedImages ?? []).filter(path => !addedSet.has(path)),
+        },
+      })
+    })
+  }
+
+  return (
+    <CanvasBatchLoop
+      settings={loop}
+      imagePaths={loopImages}
+      connectedImagePaths={connectedLoopImages}
+      jobs={loopJobs}
+      tasksById={tasksById}
+      runs={loopTasks}
+      sequential={sequential}
+      locked={locked}
+      running={running}
+      waitingLabel={data.upstreamWaitingLabel}
+      error={action.error}
+      hasLoopTarget={data.hasLoopTarget}
+      onChange={change => patch({ batchLoop: { ...loop, ...change } })}
+      onOrderChange={batchOrder => patch({ batchOrder })}
+      onRun={() => void action.run(generateLoop)}
+      onStop={stop}
+      onEnsureLoopPaint={data.onEnsureLoopPaint ? () => data.onEnsureLoopPaint?.(id) : undefined}
+      onAddLocalImages={handleAddLoopLocalImages}
+      onPickCanvasImages={data.pickCanvasImages ? handlePickLoopCanvasImages : undefined}
+    />
+  )
+}
+
 function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData; patch: NodePatch; action: ReturnType<typeof useNodeAction> }) {
   const providers = useWorkbench(state => state.providers)
   const tasks = useWorkbench(state => state.tasks)
@@ -1735,11 +1839,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     }
   }, [savedSkuItems, skuItems])
 
-  const loop = data.batchLoop ?? {}
-  const loopTasks = data.batchLoopTasks ?? []
-  const loopImages = [...new Set([...products, ...references, ...gifts])]
-  const loopJobs = loop.active ? planBatchLoop(loop, loopImages, [data.request, data.upstreamText].filter(Boolean).join('\n').trim()) : []
-  const working = [...screens, ...skuItems, ...loopTasks].flatMap(entry => {
+  const working = [...screens, ...skuItems].flatMap(entry => {
     const task = entry.taskId ? tasksById[entry.taskId] : undefined
     return task && ['queued', 'running'].includes(task.status) ? [task.id] : []
   })
@@ -1803,8 +1903,9 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
           progress: label => setPlanning(current => current && { ...current, label }),
         })
         const rows = items.map(({ title, focus, detail, prompt }) => ({ headline: title, focus, detail, prompt }))
-        patch({ screens: composeScreens(rows, { ...settings, studies }), detailStudies: studies, batchOverviewOpen: true })
-        return
+        const planned = composeScreens(rows, { ...settings, studies })
+        patch({ screens: planned, detailStudies: studies, batchOverviewOpen: true })
+        return planned
       } finally {
         setStudyCache(workingCache)
       }
@@ -1817,10 +1918,12 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     }, { batchPlanning: true, previewLargeImages: true })
     const rows = parseDetailPlan(reply.reply, customSettings).map(({ title, focus, detail, prompt }) =>
       ({ headline: title, focus, detail, prompt }))
-    patch({ screens: composeScreens(rows, { ...settings, studies: [] }), detailStudies: [], batchOverviewOpen: true })
+    const planned = composeScreens(rows, { ...settings, studies: [] })
+    patch({ screens: planned, detailStudies: [], batchOverviewOpen: true })
+    return planned
   }
 
-  async function planSkuCopy() {
+  async function planSkuCopy(onlyMissing = false) {
     const { products, gifts, activeSkuTemplate, upstreamText, skuItems: targetList } = await refreshSkuInputs()
     if (!targetList.length) throw new Error('请先添加产品图或新建 SKU')
     const reply = await api.runMultimodalChat({
@@ -1846,6 +1949,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     try { parsed = JSON.parse(json) } catch { throw new Error('分析模型未返回可读的 SKU 方案，请重试或手动编辑') }
     if (!Array.isArray(parsed) || !parsed.length) throw new Error('分析结果为空，请重试')
     const updated = targetList.map((item, index) => {
+      if (onlyMissing && item.prompt.trim()) return item
       const candidate = parsed[index] as Partial<Screen> | undefined
       return {
         ...item,
@@ -1855,8 +1959,28 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
       }
     })
     patch({ skuItems: updated, batchOverviewOpen: true })
+    return updated
   }
 
+  const workflow = useRef<WorkflowJob | undefined>(undefined)
+  useWorkflowRunner(async job=>{
+    if (locked) throw Error('批量任务正在运行')
+    workflow.current = job
+    job.signal.addEventListener('abort',stop,{once:true})
+    try {
+      await action.run(async ()=>{
+        if (isSku) await generateSkus()
+        else {
+          const planned = screens.length ? screens : await planScreens()
+          job.signal.throwIfAborted()
+          await generateScreens(planned.map((_,i)=>i), planned)
+        }
+      },true)
+    } finally {
+      job.signal.removeEventListener('abort',stop)
+      workflow.current = undefined
+    }
+  })
   async function submitBatch(jobs: ArtworkJob[], submit: (job: ArtworkJob, concurrent: boolean) => Promise<Task>, record: (position: number, taskId: string) => Record<string, unknown>) {
     const copy = jobs.flatMap(job => job.localTypography ? [job.localTypography] : [])
     if (copy.length) await api.checkCanvasFonts(copy)
@@ -1867,7 +1991,9 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     try {
       for (const [position, job] of jobs.entries()) {
         if (stopBatch.current) break
+        workflow.current?.signal.throwIfAborted()
         const task = await submit(job, !sequential && jobs.length > 1)
+        workflow.current?.track(task)
         submittedBatchIds.current.push(task.id)
         ids.push(task.id)
         patch({ ...record(position, task.id), taskIds: [...ids] }, false)
@@ -1884,6 +2010,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
             status = current.status
             if (status === 'queued' || status === 'running') await new Promise(resolve => window.setTimeout(resolve, 700))
           }
+          if (workflow.current && status !== 'succeeded') throw Error('第 ' + (position+1) + ' 项未完成，已停止后续提交')
           if (status === 'cancelled') stopBatch.current = true
         }
       }
@@ -1964,7 +2091,8 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
   }
 
   async function generateSkus(selectedIndexes?: number[]) {
-    const { products, gifts, activeSkuTemplate, upstreamText, skuItems } = await refreshSkuInputs()
+    const { products, gifts, activeSkuTemplate, upstreamText, skuItems: existing } = await refreshSkuInputs()
+    const skuItems = workflow.current && existing.some(item=>!item.prompt.trim()) ? await planSkuCopy(true) : existing
     const indexes = selectedIndexes ?? skuItems.map((_, index) => index)
     if (!products.length && !activeSkuTemplate) throw new Error('请先接入产品图或风格参考图')
     if (!indexes.length || indexes.some(index => !skuItems[index]?.prompt.trim())) throw new Error('请先填写 SKU 提示词或点击 AI 分析生成文案')
@@ -1993,29 +2121,10 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     })
   }
 
-  async function generateLoop() {
-    if (!data.runBatchLoop) throw new Error('请把批量生成节点连接到下游绘画节点')
-    await data.runBatchLoop(async (submit, { connected, promptParts }) => {
-      const { products, references, gifts } = batchSources(connected, data.slotPaths)
-      const upstreamText = [...new Set(promptParts)].join('\n')
-      const images = [...new Set([...products, ...references, ...gifts])]
-      const jobs = planBatchLoop(loop, images, [data.request, upstreamText].filter(Boolean).join('\n').trim())
-      const product = products[0]
-      if (!jobs.length) throw new Error(loop.swapImages ?? true ? '请把图片连接到批量生成节点左侧' : '请选择每轮需要切换的内容')
-      const protection = jobs.some(job => job.paths.includes(product)) ? await productProtection(product) : undefined
-      const updated: BatchLoopTask[] = []
-      await submitBatch(jobs.map(job => protection && job.paths.includes(product) ? {
-        paths: [...job.paths, protection],
-        prompt: `${job.prompt}\n最后一张图是商品保护参考，保留标记区域的结构和细节。`,
-      } : job), submit, (position, taskId) => {
-        updated.push({ title: jobs[position].title, taskId })
-        return { batchLoopTasks: [...updated] }
-      })
-    })
-  }
 
   function stop() {
     stopBatch.current = true
+
     const currentTasksById = useWorkbench.getState().tasksById
     const activeIds = [...new Set([...working, ...submittedBatchIds.current])].filter(id => {
       const task = currentTasksById[id]
@@ -2137,28 +2246,6 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     })
   }
 
-  if (loop.active) {
-    return (
-      <CanvasBatchLoop
-        settings={loop}
-        imagePaths={loopImages}
-        jobs={loopJobs}
-        tasks={tasks}
-        runs={loopTasks}
-        sequential={sequential}
-        locked={locked}
-        running={runningBatch || !!working.length}
-        waitingLabel={data.upstreamWaitingLabel}
-        error={action.error}
-        hasLoopTarget={data.hasLoopTarget}
-        onChange={change => patch({ batchLoop: { ...loop, ...change } })}
-        onOrderChange={batchOrder => patch({ batchOrder })}
-        onRun={() => void action.run(generateLoop)}
-        onStop={stop}
-        onEnsureLoopPaint={data.onEnsureLoopPaint ? () => data.onEnsureLoopPaint?.(id) : undefined}
-      />
-    )
-  }
 
   const sourceCount = isSku
     ? new Set([...products, ...gifts, ...(activeSkuTemplate ? [activeSkuTemplate] : [])]).size
@@ -2228,16 +2315,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
           >
             {sequential ? '按顺序' : '并发'}
           </button>
-          <button
-            type="button"
-            className="canvas-batch-ghost-btn"
-            title="切换到高级循环模式"
-            disabled={locked}
-            onClick={() => patch({ batchLoop: { ...loop, active: true } })}
-          >
-            <IconRefresh size={11} />
-            <span>循环</span>
-          </button>
+
         </div>
       </div>
       <div className="canvas-batch-inline-row is-model">
@@ -2770,7 +2848,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
             )}
           >
             <IconImageTool tool="play" size={12} />
-            <span role="status">{(!planning && data.upstreamWaitingLabel) || (runningBatch ? '正在生成…' : isSku ? '批量生成 SKU' : '批量生成')}</span>
+            <span role="status">{(!planning && data.upstreamWaitingLabel) || (runningBatch ? '正在生成…' : isSku ? '生成全部 SKU' : '生成全部')}</span>
             <span className="canvas-batch-run-badge">{activeItems.length}</span>
           </button>
           {(runningBatch || !!working.length) && (
@@ -2821,7 +2899,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
           onDuplicateGroup={data.onDuplicateGroup ? () => data.onDuplicateGroup?.(id) : undefined}
           onSpawnPaint={data.onSpawnBatchPaint ? handleSpawnPaint : undefined}
           onStitched={data.onBatchStitched ? (path, placement) =>
-            data.onBatchStitched?.(id, path, `${data.productName?.trim() || '批量生图'}-详情长图.png`, placement) : undefined}
+            data.onBatchStitched?.(id, path, `${data.productName?.trim() || '一键详情'}-详情长图.png`, placement) : undefined}
           onSwitchToVerticalRatio={generationType === '详情页' && batchRatioValue !== '9:16'
             ? () => patch({ batchRatio: '9:16' }) : undefined}
         />
@@ -2848,6 +2926,18 @@ function TimelineOrderButtons({ label, index, count, disabled, onMove }: {
 function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch }) {
   const action = useNodeAction()
   const download = useNodeAction()
+  async function exportVideo() {
+    if (!clips.length) throw Error('没有可用的时间线素材')
+    if (data.plannedClips && clips.length < data.plannedClips.length) throw Error('部分时间线画面尚未就绪，已停止导出')
+    const resultPath = await api.exportCanvasTimeline({
+      clips: clips.map(path => ({ path, seconds: data.durations?.[path] ?? planned(path)?.seconds ?? (planned(path) && canvasFileKind(path)==='video' ? undefined : (canvasFileKind(path) === 'video' ? 5 : 3)),
+        sourceIn: data.clipStarts?.[path] ?? planned(path)?.start })),
+      audio, audioSettings: Object.fromEntries(audio.map(path => [path, audioSettings(path)])),
+      subtitle: data.timelineSubtitle ?? '', width, height,
+    })
+    patch({ resultPath }, false)
+  }
+  const planned = (path:string)=>data.plannedClips?.[(data.connected.visual ?? []).indexOf(path)]
   const clips = timelineOrder(data.connected.visual ?? [], data.clips)
   const audio = timelineOrder([...(data.connected.audio ?? []), ...(data.audio ?? [])], data.audioOrder)
   const width = data.width ?? 1080
@@ -2858,6 +2948,7 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
   const editAudio = (path: string, field: keyof CanvasTimelineAudioSettings, value: number) => patch({
     audioSettings: { ...data.audioSettings, [path]: { ...audioSettings(path), [field]: value } },
   })
+  useWorkflowRunner(async ()=>{await action.run(exportVideo,true)})
   return <div className="canvas-node-tools canvas-timeline-workspace" style={{ width: formWidth }}>
     <div className="canvas-timeline-heading"><strong>视频时间线</strong><span>{clips.length} 画面 · {audio.length} 音频</span></div>
     <fieldset className="canvas-node-tools canvas-timeline-content nowheel" disabled={action.busy} aria-label="时间线设置">
@@ -2866,7 +2957,7 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
         {!clips.length && <span>连接视频或图片节点，按顺序编排画面。</span>}
         <ol className="canvas-timeline-tracks">{clips.map((path, index) => {
           const video = canvasFileKind(path) === 'video'
-          const seconds = data.durations?.[path] ?? (video ? 5 : 3)
+          const seconds = data.durations?.[path] ?? planned(path)?.seconds ?? (video ? 5 : 3)
           return <li key={path} aria-label={fileName(path)}>
             <div className="canvas-timeline-track-head">
               <strong>{video ? '视频' : '图片'}</strong><span title={path}>{fileName(path)}</span>
@@ -2874,9 +2965,10 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
                 onMove={offset => patch({ clips: move(clips, index, offset) })} />
             </div>
             <div className="canvas-timeline-track-fields">
+              {video && planned(path) && !planned(path)?.seconds && data.durations?.[path]===undefined && <small>默认保留至片尾</small>}
               <NumberField label="时长" value={seconds} min={0.1} max={Math.max(120, seconds)} step={0.1}
                 onChange={value => patch({ durations: { ...data.durations, [path]: value } })} />
-              {video && <NumberField label="入点" value={data.clipStarts?.[path] ?? 0} min={0} step={0.1}
+              {video && <NumberField label="入点" value={data.clipStarts?.[path] ?? planned(path)?.start ?? 0} min={0} step={0.1}
                 onChange={sourceIn => patch({ clipStarts: { ...data.clipStarts, [path]: sourceIn } })} />}
             </div>
           </li>
@@ -2915,15 +3007,7 @@ function TimelineTool({ data, patch }: { data: AdvancedData; patch: NodePatch })
     <div className="canvas-timeline-export-row">
       {!action.busy && !action.error && resultPath && <span role="status">导出完成</span>}
       <button type="button" className="canvas-timeline-export" aria-busy={action.busy} disabled={action.busy || !clips.length}
-        onClick={() => void action.run(async () => {
-          const resultPath = await api.exportCanvasTimeline({
-            clips: clips.map(path => ({ path, seconds: data.durations?.[path] ?? (canvasFileKind(path) === 'video' ? 5 : 3),
-              sourceIn: data.clipStarts?.[path] })),
-            audio, audioSettings: Object.fromEntries(audio.map(path => [path, audioSettings(path)])),
-            subtitle: data.timelineSubtitle ?? '', width, height,
-          })
-          patch({ resultPath }, false)
-        })}>{action.busy ? '正在导出…' : '导出 MP4'}</button>
+        onClick={() => void action.run(exportVideo)}>{action.busy ? '正在导出…' : '导出 MP4'}</button>
     </div>
     {action.busy && <span className="sr-only" role="status">正在导出成片</span>}
     {resultPath && <>
@@ -2942,7 +3026,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const [guardFull, setGuardFull] = useState(false)
   const [colorPreview, setColorPreview] = useState<{ path: string; originalPath?: string }>()
   const batchAction = useNodeAction()
-  const batchAdvanced = data.kind === 'batch_gen' && Boolean(data.batchLoop?.active)
+  const batchLoop = data.kind === 'batch_loop'
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
   const storyboard = data.kind === 'smart_storyboard'
   const storySummary = useMemo(() => {
@@ -2951,10 +3035,14 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     const meta = STORYBOARD_MODE_MAP[state.mode]
     const draft = state.modes[state.mode]
     const done = getOrderedOutputImages(draft).length
-    const hasPlan = Boolean(draft.lastPlannedAt) || draft.items.some(item => item.prompt.trim() || item.imageHistory.length > 0)
+    const hasPlan = state.mode === 'grid9'
+      ? Boolean(draft.lastPlannedAt || draft.items.some(item => item.prompt.trim() || item.imageHistory.length > 0))
+      : draft.items.length > 0
     if (hasPlan) {
       const duration = state.mode === 'film' ? ` · ${getModeTotalDuration(state.modes.film)}s` : ''
-      return `${meta.label} · ${done}/${draft.items.length} ${meta.unit}${duration}`
+      if (done === 0) return `${meta.shortLabel} · 已规划 ${draft.items.length} ${meta.unit}${duration}`
+      if (done >= draft.items.length) return `${meta.shortLabel} · 已完成 ${done} ${meta.unit}${duration}`
+      return `${meta.shortLabel} · 已画 ${done}/${draft.items.length} ${meta.unit}${duration}`
     }
     const targetCount = state.mode === 'comic'
       ? `${state.modes.comic.settings.pageCount} 页`
@@ -2964,15 +3052,15 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
           ? `${state.modes.picture_book.settings.pageCount} 页`
           : state.mode === 'ecommerce'
             ? `${state.modes.ecommerce.settings.itemCount} 屏`
-            : '9 帧'
-    return `${meta.label} · ${targetCount} · ${state.ratio}`
+            : '9 格'
+    return `${meta.shortLabel} · 计划 ${targetCount}`
   }, [storyboard, data.story])
   useEffect(() => {
     if (data.kind === 'batch_gen' || storyboard) updateNodeInternals(id)
-  }, [id, data.kind, batchAdvanced, batchIsSku, storyboard, updateNodeInternals])
+  }, [id, data.kind, batchIsSku, storyboard, updateNodeInternals])
   useEffect(() => {
     const el = cardRef.current
-    if (!el || (!storyboard && (data.kind !== 'batch_gen' || batchAdvanced)) || typeof ResizeObserver === 'undefined') return
+    if (!el || (!storyboard && data.kind !== 'batch_gen') || typeof ResizeObserver === 'undefined') return
     let raf = 0
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(raf)
@@ -2985,7 +3073,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       cancelAnimationFrame(raf)
       observer.disconnect()
     }
-  }, [id, data.kind, batchAdvanced, batchIsSku, storyboard, updateNodeInternals])
+  }, [id, data.kind, batchIsSku, storyboard, updateNodeInternals])
   if (data.kind === 'video') return <CanvasVideoNode id={id} data={data} selected={selected} dragging={dragging} />
   if (data.kind === 'reverse_prompt') {
     return <CanvasReversePromptNode id={id} data={data as unknown as ReversePromptNodeData} selected={selected} />
@@ -3005,13 +3093,13 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
-    && (render || clone || color || camera || expert || batch || storyboard || fusion || data.kind === 'product_guard' || retouch)
+    && (render || clone || color || camera || expert || batch || batchLoop || storyboard || fusion || data.kind === 'product_guard' || retouch)
   const batchSlotKeys = batchIsSku ? ['image', 'image:gift', 'image:style'] : ['image', 'image:reference']
   const batchSourceCount = batch ? new Set([
     ...batchSlotKeys.flatMap(slot => connected[slot]?.length ? connected[slot] : data.slotPaths?.[slot] ?? []),
     ...(batchIsSku && data.skuTemplatePath ? [data.skuTemplatePath] : []),
   ]).size : 0
-  const batchEntries = batch ? [...(batchIsSku ? data.skuItems ?? [] : data.screens ?? []), ...(data.batchLoopTasks ?? [])] : []
+  const batchEntries = batch ? (batchIsSku ? data.skuItems ?? [] : data.screens ?? []) : []
   const batchWorking = batch && batchEntries.some(entry => {
     const t = entry.taskId ? tasksById[entry.taskId] : undefined
     return t && (t.status === 'queued' || t.status === 'running')
@@ -3032,16 +3120,16 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     ? colorPreview
     : undefined
   return <>
-    <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchAdvanced ? ' is-batch-loop' : ''}`}
+    <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchLoop ? ' is-batch-loop' : ''}`}
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
-    <ArchivedConnectionPorts data={batch ? { ...data, hasArchivedOutput: batchAdvanced } : data} />
+    <ArchivedConnectionPorts data={batch || batchLoop ? { ...data, hasArchivedOutput: batchLoop } : data} />
     {/* Keep existing wires anchored when the selected batch mode hides their controls. */}
     {batch && ['image', 'image:gift', 'image:style', 'image:reference', 'prompt', 'paint-input']
       .filter(port => !ports.inputs.includes(port))
       .map(port => <Handle key={port} type="target" id={port} position={Position.Left}
         isConnectable={false} style={{ visibility: 'hidden' }} />)}
-    <NodePorts inputs={storyboard || (batch && !batchAdvanced) ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
+    <NodePorts inputs={storyboard || batch ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
       outputs={storyboard ? [] : ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       imageOutputTop={clone ? 178 : retouch ? 148 : undefined}
@@ -3052,8 +3140,24 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         <IconTrash size={12} />
       </button>
     ) : <div className="nx-node-header">
-      {batchAdvanced ? <><span>高级设置</span><button type="button" className="canvas-loop-back nodrag"
-        onClick={() => patch({ batchLoop: { ...data.batchLoop, active: false } })}>← 返回简洁设置</button></> : render ? <div className="canvas-render-heading">
+      {batchLoop ? <>
+        <div className="canvas-loop-heading">
+          <span className="canvas-loop-heading-icon"><IconImageTool tool="batchQueue" size={14} /></span>
+          <strong>{data.title}</strong>
+        </div>
+        <div className="canvas-loop-header-actions nodrag nopan">
+
+          <button
+            type="button"
+            aria-label={`删除${data.title}节点`}
+            title={`删除${data.title}节点`}
+            className="canvas-batch-header-delete nodrag"
+            onClick={() => data.onDelete?.(id)}
+          >
+            <IconTrash size={12} />
+          </button>
+        </div>
+      </> : render ? <div className="canvas-render-heading">
         <IconImageTool tool="generate" size={17} />
         <span><strong>{data.title === 'AI 渲染' ? '商品视觉渲染' : data.title}</strong><small>白模决定成图中的商品及数量</small></span>
       </div> : retouch ? <div className="canvas-retouch-heading">
@@ -3067,7 +3171,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         : expert ? <div className="canvas-expert-heading"><span><IconImageTool tool="flow" size={19} /></span>
           <div><strong>{data.expertName?.trim() || data.title}</strong><small>{data.experts?.length ?? 0} 位专家 · {data.expertReview ? '待审阅' : data.outputText ? '已完成' : '未运行'}</small></div>
         </div> : batch ? <div className="canvas-batch-heading"><span><IconImageTool tool="copy" size={14} /></span>
-          <div><strong>{data.title === '批量生成' ? '批量生图' : data.title}</strong>
+          <div><strong>{data.title}</strong>
             <small>{batchIsSku ? `${data.skuItems?.length ?? 0} 款 SKU` : `${data.screens?.length ?? 0} 屏`} · {batchSourceCount} 张素材</small></div>
         </div> : storyboard ? <div className="canvas-storyboard-heading"><span><IconImageTool tool="grid" size={15} /></span>
           <div><strong>{data.title}</strong><small>{storySummary}</small></div>
@@ -3081,7 +3185,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
             onChange={value => setGuardFull(value === '全部设置')} />
         </div>
       )}
-      {batch && !batchAdvanced ? (
+      {batch ? (
         <>
           <div className="canvas-batch-mode-bar nodrag nopan">
             <NodeChoices
@@ -3121,7 +3225,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
           </span>
         </div>
         </>
-      ) : !batchAdvanced && <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`} className="node-close nodrag"
+      ) : !batchLoop && <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`} className="node-close nodrag"
         onClick={() => data.onDelete?.(id)}>{clone || render || color || storyboard || data.kind === 'multi_table' || data.kind === 'video_timeline'
           || data.kind === 'product_retouch' || data.kind === 'product_guard' || expert || fusion
           ? <IconTrash size={12} /> : '×'}</button>}</div>}
@@ -3130,6 +3234,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         : data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
         : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch}
           onAddOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
+        : batchLoop ? <BatchLoopTool action={batchAction} id={id} data={data} patch={patch} />
         : data.kind === 'batch_gen' ? <BatchTool action={batchAction} id={id} data={data} patch={patch} />
         : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
         : color ? <ColorTool data={data} patch={patch} onPreview={setColorPreview} />

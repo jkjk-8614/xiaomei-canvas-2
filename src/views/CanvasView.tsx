@@ -1,6 +1,11 @@
+import { videoBrief, videoSheet } from './canvasVideoAnalysis'
+import { WorkflowRunners } from './useWorkflowRunner'
+import { executeWorkflow, waitForWorkflow, type WorkflowJob, type Runner, type RunWorkflow } from './canvasWorkflowRun'
 import { useNavSettings, useSettings, toggleNavPref } from '../globalSettings'
 import { createPromptRuns } from './canvasPromptRuns'
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { listen } from '@tauri-apps/api/event'
 import {
@@ -125,15 +130,27 @@ import { PaintProgressPanel } from './CanvasPaintProgress'
 import { isPaintBusy, usePaintProgress } from './paintProgressState'
 import { imageTaskFailureReason } from '../imageTaskFailure'
 import { is8KPaintSize, parsePaintSize, newCanvasPaintDefaults, paintCapabilities, pickDefaultImageModel, resolvePaintParams, smartEditDimensions, type PaintInputSize, type PaintRatioKey, type PaintResolution } from './canvasPaintParams'
-import { batchGalleryUpdate, batchPaintPaths, batchPaintPending, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
+import {
+  batchGalleryUpdate,
+  batchPaintPaths,
+  batchPaintPending,
+  isBatchLoopRotatePromptsActive,
+  planBatchLoop,
+  resolveBatchLoopImages,
+  type BatchLoopSettings,
+  type BatchLoopSourceSummary,
+  type BatchLoopTask,
+  type RunBatchLoop,
+} from './batchLoopPlan'
 import { CanvasTemplatePicker, ModelFields, NodeDialog, NodeError, NodeImage, NodeMedia, NodePorts, RegionPicker,
   type CanvasSelectionMedia, type ConnectedInputs, type ModelConfig, type PickCanvasImages } from './CanvasNodeTools'
 import type { CanvasExpansion, CanvasGridLayout, CanvasImageEdit, CanvasImageRotation, CanvasLayerJob, CanvasLayerSource, CanvasMaskStroke, CanvasPerspectiveRepair, CanvasRegion } from '../api'
 import { areCanvasNodePropsEqual, cameraPrompt, cloneResultSize, cloneRunState, DEFAULT_COMPOSER_INSETS, sizedRatio, tableText, useFloatingNodeMetrics, useNodeAction, VIDEO_TIMELINE_DESCRIPTION,
   type Camera, type CanvasFusionCrop, type CloneJob, type CloneRun, type CloneRunState, type GuardSettings, type Table } from './canvasNodeData'
 import { canvasFileKind, canvasFilePattern, canvasPortMatches, canvasPorts, canvasUploadImages, canvasUploadItems, canvasUploadOutput, fileName, linkedGalleryPaths, portType, type CanvasUploadItem } from './canvasNodePorts'
+import { computeGalleryReorderPlan, isPointerOutsideGallery, type GalleryLayoutMode, type GalleryReorderPlan } from './canvasUploadReorder'
 import { ArchivedCanvasNode, ArchivedConnectionPorts, CanvasImportedGallery, CanvasImportedImage, type ImportedMedia } from './CanvasImportedMedia'
-import { canvasGroupColumns, canvasGroupGrid, canvasGroupImageSize, createCanvasGroupResize, canvasNodeFrameSize, canvasNodeMinimumSize, canvasNodePosition, canvasResultPositionBeside, canvasSelectionIds, canConnectCanvasNodes,
+import { planVideoFrameInputs, canvasGroupColumns, canvasGroupGrid, canvasGroupImageSize, createCanvasGroupResize, canvasNodeFrameSize, canvasNodeMinimumSize, canvasNodePosition, canvasResultPositionBeside, canvasSelectionIds, canConnectCanvasNodes,
   createCanvasGroup, findDropTargetContainer, fitCanvasGroups, GROUP_IMAGE_SIZE, isCanvasImageNode, isUploadGalleryNode, mergeNodesIntoUploadGallery, normalizeGroupedImageEdges, prepareAltDragNodes, prepareMemberForImageGroup, readCanvasGraph, restoreMemberFromGroup, selectedCanvasGraph,
   bindCanvasCopy, serializeCanvasCopy, serializeCanvasGraph, ungroupCanvasEdges, ungroupCanvasMembers, type CanvasGraph, type ScreenInputEdge } from './canvasGraph'
 import { useCanvasUndo } from './useCanvasUndo'
@@ -152,6 +169,12 @@ import './CanvasEditor.css'
 
 const GRAPH_CLIPBOARD_TYPE = 'application/x-xiaomei-canvas'
 const OPEN_CANVAS_KEY = 'xiaomei-open-canvas'
+const openCanvasWriters = new Set<() => Promise<void>>()
+
+async function flushCanvasEditors() {
+  await Promise.all([...pendingCanvasSaves.values(), ...Array.from(openCanvasWriters, write => write())])
+}
+
 const pendingCanvasSaves = new Map<string, Promise<void>>()
 let lastCopiedCanvasGraph: string | null = null
 let preferInternalGraphPaste = false
@@ -436,7 +459,7 @@ function guardPrompt(node: Node) {
 }
 
 function extractGhostPosition(x: number, y: number) {
-  const left = Math.max(0, Math.min(x + 14, window.innerWidth - 202))
+  const left = Math.max(0, Math.min(x + 14, window.innerWidth - 236))
   const top = Math.max(0, Math.min(y + 14, window.innerHeight - 68))
   return 'translate3d(' + left + 'px,' + top + 'px,0)'
 }
@@ -481,6 +504,61 @@ function collectOutputImages(
   const angles = kind === 'product_guard' && settings?.allowChanges !== false &&
     (settings?.angleEnabled ?? node.data.guardMode === '换拍摄角度') ? settings?.anglePaths ?? [] : []
   return [...new Set([...original, ...reference, ...details, ...angles])]
+}
+
+const EMPTY_LOOP_POSITION_MAP = new Map<string, string[]>()
+
+function sameStringListMap(a: Map<string, string[]>, b: Map<string, string[]>) {
+  if (a.size !== b.size) return false
+  for (const [key, listA] of a) {
+    const listB = b.get(key)
+    if (!listB || listA.length !== listB.length) return false
+    for (let i = 0; i < listA.length; i += 1) {
+      if (listA[i] !== listB[i]) return false
+    }
+  }
+  return true
+}
+
+function sortByCanvasReadingOrder<T extends { x: number; y: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (Math.abs(a.y - b.y) > 48 ? a.y - b.y : a.x - b.x))
+}
+
+function collectBatchLoopPositionImages(
+  batchId: string,
+  nodes: Node[],
+  edges: Edge[],
+  pathsByNode: Map<string, string[]>,
+  nodeById?: Map<string, Node>,
+  incomingByTarget?: Map<string, Edge[]>,
+): string[] {
+  const incoming = (incomingByTarget ? incomingByTarget.get(batchId) ?? [] : edges.filter(edge => edge.target === batchId))
+    .filter(edge => edge.sourceHandle !== 'archive' && edge.targetHandle !== 'archive')
+  const batch = nodeById ? nodeById.get(batchId) : nodes.find(node => node.id === batchId)
+  const entries: { x: number; y: number; paths: string[] }[] = []
+  for (const edge of incoming) {
+    const sourcePort = portType(edge.sourceHandle) ?? 'image'
+    if (sourcePort !== 'image' && sourcePort !== 'mixed') continue
+    const src = nodeById ? nodeById.get(edge.source) : nodes.find(node => node.id === edge.source)
+    if (!src) continue
+    if (src.type === 'group') {
+      const members = nodes.filter(child => child.parentId === src.id)
+      for (const child of members) {
+        const paths = child.type === 'uploadNode' || child.type === 'assetNode'
+          ? canvasUploadImages(child.data).map(item => item.path)
+          : collectOutputImages(child, nodes, edges, pathsByNode)
+        if (!paths.length) continue
+        const pos = canvasNodePosition(child, nodes)
+        entries.push({ x: pos.x, y: pos.y, paths })
+      }
+    } else {
+      const paths = linkedGalleryPaths(src, batch) ?? collectOutputImages(src, nodes, edges, pathsByNode)
+      if (!paths.length) continue
+      const pos = canvasNodePosition(src, nodes)
+      entries.push({ x: pos.x, y: pos.y, paths })
+    }
+  }
+  return [...new Set(sortByCanvasReadingOrder(entries).flatMap(entry => entry.paths))]
 }
 
 type ResizeGroup = (dx: number, dy: number) => void
@@ -1196,6 +1274,7 @@ export type BlueprintKind =
   | 'reverse_prompt'
   | 'smart_storyboard'
   | 'batch_gen'
+  | 'batch_loop'
   | 'smart_chat'
   | 'expert_team'
   | 'compare_slider'
@@ -1235,7 +1314,8 @@ function renderCatalogIcon(kind: BlueprintKind) {
     case 'prompt_text': return <IconImageTool tool="promptCursor" size={16} />
     case 'reverse_prompt': return <IconImageTool tool="scanText" size={16} />
     case 'smart_storyboard': return <IconImageTool tool="table" size={16} />
-    case 'batch_gen': return <IconImageTool tool="repeat" size={16} />
+    case 'batch_gen': return <IconImageTool tool="copy" size={16} />
+    case 'batch_loop': return <IconImageTool tool="batchQueue" size={16} />
     case 'smart_chat': return <IconImageTool tool="robot" size={16} />
     case 'expert_team': return <IconImageTool tool="flow" size={16} />
     case 'compare_slider': return <IconImageTool tool="compare" size={16} />
@@ -1331,8 +1411,15 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
   },
   {
     kind: 'batch_gen',
+    icon: '▤',
+    title: '一键详情',
+    subtitle: '规划并生成商品详情页、主图和 SKU 图',
+    engineType: 'specialistNode',
+  },
+  {
+    kind: 'batch_loop',
     icon: '⇄',
-    title: '批量生成',
+    title: '批量执行',
     subtitle: '循环执行绘画节点，生成多张图片',
     engineType: 'specialistNode',
   },
@@ -1417,6 +1504,7 @@ export interface RetouchUploadTask {
 }
 
 export interface UploadNodeData extends Record<string, unknown>, CanvasNodeResizeData {
+  videoFrameSlot?: 'first' | 'last'
   groupImageSize?: typeof GROUP_IMAGE_SIZE
   path: string
   label: string
@@ -1545,6 +1633,9 @@ export interface PaintNodeData extends Record<string, unknown> {
   lastTaskId?: string
   activeTaskIds?: string[]
   batchPending?: boolean
+  batchLoopSource?: BatchLoopSourceSummary
+  onRunBatchLoop?: (batchId: string) => void
+  onFocusNode?: (nodeId: string) => void
   // Only older saved canvases have separate result cards. Keep their positions and links.
   resultSplitTaskId?: string
   resultSplitNodeIds?: string[]
@@ -1850,7 +1941,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
     : (preview?.path === data.path ? preview.dimensions : undefined)
   const failed = preview?.path === data.path && preview.failed && preview.failedUrl === url
   const ratio = dimensions ? dimensions[0] / dimensions[1] : 4 / 3
-  const edge = data.cloneResult ? cloneResultSize(1).width : IMPORTED_IMAGE_EDGE
+  const edge = data.videoFrameSlot ? 280 : data.cloneResult ? cloneResultSize(1).width : IMPORTED_IMAGE_EDGE
   const { width: defaultWidth, height: defaultHeight } = baseSize ?? (parentId ? data.groupImageSize ?? GROUP_IMAGE_SIZE : uploadedImagePreviewSize(ratio, edge))
   const label = data.label || fileName(data.path)
   const replace = onReplaceImage ?? ((path: string) => data.onChange?.(id, { path, label: fileName(path), importedMedia: undefined }))
@@ -1887,6 +1978,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
     <ArchivedConnectionPorts data={data} />
     {!inGroup && <Handle id="image" type="target" position={Position.Left} title="输入图片" className="xm-handle" />}
     <div className="canvas-uploaded-surface">
+      {data.videoFrameSlot && <span className="video-input-caption">{data.videoFrameSlot === 'first' ? '首帧' : '尾帧'}</span>}
       {picture ? onPreviewImage ? <button type="button" className="canvas-uploaded-preview-button"
         aria-label={`预览 ${label}`} aria-haspopup="dialog" data-preview-path={data.path}
         onClick={event => { if (event.detail === 0) onPreviewImage(data.path) }}
@@ -2122,7 +2214,8 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
   const imported = data.importedMedia?.find((media) => media.path && media.path === data.path) ??
     (!data.path ? data.importedMedia?.[0] : undefined)
   const hasImage = kind === 'image' && Boolean(data.path || imported?.previewPath)
-  const uploadHint = '点击 / 拖入图片、影音或策划文件'
+  const frameLabel = data.videoFrameSlot === 'first' ? '首帧' : data.videoFrameSlot === 'last' ? '尾帧' : ''
+  const uploadHint = frameLabel ? '点击选择或拖入图片' : '点击 / 拖入图片、影音或策划文件'
 
   useEffect(() => {
     if (data.path && !imported && kind === 'image') {
@@ -2131,7 +2224,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
   }, [data.path, imported, ensureCanvasPreview, kind])
 
   async function handlePick() {
-    const [first, ...rest] = await api.pickCanvasFiles(!data.path && !imported)
+    const [first, ...rest] = frameLabel ? await api.pickImageFiles(false) : await api.pickCanvasFiles(!data.path && !imported)
     if (!first) return
     if (rest.length && data.onAppendUploads) data.onAppendUploads(id, [first, ...rest])
     else data.onChange?.(id, { path: first, label: fileName(first), importedMedia: undefined })
@@ -2144,7 +2237,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
         <Handle type="target" position={Position.Left} id="image" title="连接输入" className="xm-handle" />
       )}
       <div className="nx-node-header">
-        <span>上传节点</span>
+        <span>{frameLabel || '上传节点'}</span>
         <button
           type="button"
           className="node-close nodrag"
@@ -2166,7 +2259,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
         ) : hasImage ? <span>图片预览</span> : (
           <>
             <span className="upload-circle-icon"><IconUpload size={22} /></span>
-            <strong>上传节点</strong>
+            <strong>{frameLabel ? '添加' + frameLabel : '上传节点'}</strong>
             <span>{uploadHint}</span>
           </>
         )}
@@ -2410,6 +2503,7 @@ const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: NodeProp
   )
   const mode = data.downstreamMode ?? 'text_and_image'
   const files = data.connected?.file ?? []
+  const connectedVideos = data.connected?.video ?? []
   const minimum = canvasNodeMinimumSize('chatNode')
   const multiTurn = Boolean(data.multiTurn)
   const maxContextTurns = data.maxContextTurns ?? DEFAULT_CHAT_CONTEXT_TURNS
@@ -2570,8 +2664,13 @@ const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: NodeProp
             onRemove={handleRemoveImage}
           />
         )}
-        {!!files.length && (
-          <div className="canvas-tool-row chat-file-strip" aria-label="已连接文件">
+        {(files.length > 0 || connectedVideos.length > 0) && (
+          <div className="canvas-tool-row chat-file-strip" aria-label="已连接文件与视频">
+            {connectedVideos.map((path) => (
+              <span key={path} title={`视频（运行时按时间抽帧分析）：${path}`}>
+                视频 · {fileName(path)}
+              </span>
+            ))}
             {files.map((path) => (
               <span key={path} title={path}>
                 {fileName(path)}
@@ -3161,11 +3260,28 @@ function PaintNodeFloatingOverlays({
           transformOrigin: 'top left',
         }}>
         <div className="composer-top-row">
+          {data.batchLoopSource && (
+            <button
+              type="button"
+              className="composer-batch-source"
+              title={`来自上游「批量执行」· 已选 ${data.batchLoopSource.count} ${data.batchLoopSource.unit}（点击选中批量节点）`}
+              aria-label={`批量输入，共 ${data.batchLoopSource.count} ${data.batchLoopSource.unit}，点击定位上游批量执行节点`}
+              onClick={() => data.onFocusNode?.(data.batchLoopSource!.id)}
+            >
+              <IconImageTool tool="batchQueue" size={16} />
+              <span>批量</span>
+              <em aria-hidden="true">{data.batchLoopSource.count}</em>
+            </button>
+          )}
           <CanvasReferenceStrip variant="paint" images={references}
             onReorder={refsLocked ? undefined : imageOrder => data.onChange?.(id, { imageOrder })}
             onRemove={refsLocked ? undefined : removeReference} />
           <div className="composer-reference-actions">
-            {!!references.length && <span className="muted">{references.length} 输入图</span>}
+            {!!references.length && (
+              <span className="muted">
+                {data.batchLoopSource ? `+${references.length} 固定参考图` : `${references.length} 输入图`}
+              </span>
+            )}
             {!refsLocked && <button type="button" className="btn small" onClick={pickReferences}>从画布选择</button>}
           </div>
         </div>
@@ -3183,14 +3299,22 @@ function PaintNodeFloatingOverlays({
         <CanvasPromptEditor
           textareaRef={textareaRef}
           ariaLabel="绘画提示词"
-          placeholder="描述你想生成或编辑的图片..."
+          placeholder={data.batchLoopSource
+            ? (data.batchLoopSource.rotatePrompts
+              ? '输入公共提示词（将与上游批量轮换提示词合并）...'
+              : '描述你想生成的图片，将依次应用到批量队列的每一项...')
+            : '描述你想生成或编辑的图片...'}
           value={promptText}
           expanded={promptExpanded}
           forceExpanded={findOpen}
           onExpand={() => setExpandedPromptId(id)}
           onCollapse={() => setExpandedPromptId(null)}
           onChange={extraPrompt => data.onChange?.(id, { extraPrompt })}
-          onSubmit={!busy ? () => data.onRun?.(id) : undefined}
+          onSubmit={data.batchLoopSource
+            ? (!busy && !data.batchLoopSource.running && data.batchLoopSource.count > 0
+              ? () => data.onRunBatchLoop?.(data.batchLoopSource!.id)
+              : undefined)
+            : (!busy ? () => data.onRun?.(id) : undefined)}
           actions={
             <CanvasPromptActions mode="library" prompt={promptText} upstream={data.upstreamText}
               templates={prompts} onUse={extraPrompt => data.onChange?.(id, { extraPrompt })} />
@@ -3283,12 +3407,28 @@ function PaintNodeFloatingOverlays({
             </button>
             <CanvasPromptActions mode="optimize" prompt={promptText} upstream={data.upstreamText}
               templates={prompts} onUse={extraPrompt => data.onChange?.(id, { extraPrompt })} />
-            <button type="button" className="composer-go-btn"
-              aria-label={data.doubaoImage ? '使用豆包生成' : '运行（Ctrl/Cmd + Enter）'}
-              title={data.doubaoImage ? '使用豆包生成并回传原图' : '运行（Ctrl/Cmd + Enter）'}
-              disabled={busy} onClick={() => data.onRun?.(id)}>
-              <IconImageTool tool="generate" size={18} />
-            </button>
+            {data.batchLoopSource ? (
+              <button
+                type="button"
+                className="composer-go-btn is-batch-run"
+                aria-label={`批量执行 ${data.batchLoopSource.count} ${data.batchLoopSource.unit}（Ctrl/Cmd + Enter）`}
+                title={data.batchLoopSource.count === 0
+                  ? '请先在批量执行节点中勾选至少 1 张图片'
+                  : `批量执行 ${data.batchLoopSource.count} ${data.batchLoopSource.unit}（Ctrl/Cmd + Enter）`}
+                disabled={busy || data.batchLoopSource.running || data.batchLoopSource.count === 0}
+                onClick={() => data.onRunBatchLoop?.(data.batchLoopSource!.id)}
+              >
+                <IconImageTool tool="batchQueue" size={15} />
+                <span>{busy || data.batchLoopSource.running ? '执行中…' : `执行 ${data.batchLoopSource.count} ${data.batchLoopSource.unit}`}</span>
+              </button>
+            ) : (
+              <button type="button" className="composer-go-btn"
+                aria-label={data.doubaoImage ? '使用豆包生成' : '运行（Ctrl/Cmd + Enter）'}
+                title={data.doubaoImage ? '使用豆包生成并回传原图' : '运行（Ctrl/Cmd + Enter）'}
+                disabled={busy} onClick={() => data.onRun?.(id)}>
+                <IconImageTool tool="generate" size={18} />
+              </button>
+            )}
           </div>
         </div>
       </div>}
@@ -3907,12 +4047,20 @@ function sameStructuralNode(a: Node, b: Node): boolean {
     && a.className === b.className
 }
 
-function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
+function CanvasStageInner({ canvas, initialGraph: storedGraph, visible, onBack }: {
   canvas: CanvasProject
   initialGraph: CanvasGraph
   visible: boolean
   onBack: (pendingSave?: Promise<void>) => void
 }) {
+  const draftKey = 'xiaomei:reload-graph:' + canvas.id
+  const [initialGraph] = useState(() => {
+    try {
+      const draft = sessionStorage.getItem(draftKey)
+      if (draft) return readCanvasGraph(draft)
+    } catch (error) { console.error('Unable to restore canvas draft', error) }
+    return storedGraph
+  })
   const canvasGridStyle = useWorkbench((state) => state.canvasGridStyle)
   const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)
   const providers = useWorkbench((state) => state.providers)
@@ -4091,10 +4239,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
     function wheel(event: WheelEvent) {
       if (!(event.target instanceof Element) || !event.target.closest('.react-flow__renderer')) return
-      // React Flow already ignores nowheel regions. Let nested previews handle their own zoom.
-      if (event.target.closest('.nowheel')) return
+      if (event.target.closest('.nowheel, dialog')) return
       if (event.target.closest('textarea, input, select, [contenteditable=true], [role=listbox]')) {
-        event.stopPropagation()
+        if (!useSettings.getState().wheelPan) event.stopPropagation()
         return
       }
       const p = useSettings.getState()
@@ -4150,7 +4297,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   const lastCanvasPointer = useRef<XYPosition | null>(null)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialGraph.edges)
   const graphRef = useRef<CanvasGraph>({ nodes, edges })
-  useEffect(() => { graphRef.current = { nodes, edges } }, [nodes, edges])
+  useLayoutEffect(() => { graphRef.current = { nodes, edges } }, [nodes, edges])
   useEffect(() => trackOpenCanvas(() => graphRef.current), [])
   const { record, undo, redo } = useCanvasUndo({ nodes, edges }, (graph) => {
     setNodes(graph.nodes.map(({ dragging: _dragging, ...node }) => ({
@@ -4310,6 +4457,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [networkProbing, providers])
   const [returning, setReturning] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [workflowRunners] = useState(()=>new Map<string,Runner>())
+  const [mountWorkflow,setMountWorkflow] = useState(false)
+  const activeCodexRun = useRef<{done:Set<string>;targets:Set<string>;signal:AbortSignal}|null>(null)
   const runningNodes = useRef(new Set<string>())
   const runningNodePromises = useRef(new Map<string, Promise<boolean>>())
   const eraser = useRef<{
@@ -4338,20 +4488,32 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     sourceNodeId: string
     items: CanvasUploadItem[]
     hitPath: string
+    pointerId: number
     start: XYPosition
+    lastClient: XYPosition
     relX: number
     relY: number
     sourceRect: DOMRect
+    gridElement: HTMLElement | null
+    layout: GalleryLayoutMode
+    canReorder: boolean
     active: boolean
     outsideSource: boolean
+    reorderPlan: GalleryReorderPlan | null
     tileElements: HTMLElement[]
+    autoScrollRaf: number | null
+    lastScrollTime: number
   } | null>(null)
   const galleryGhostRef = useRef<HTMLDivElement>(null)
+  const galleryDropMarkerRef = useRef<HTMLDivElement>(null)
+  const [galleryAnnouncement, setGalleryAnnouncement] = useState('')
   const [galleryDragGhost, setGalleryDragGhost] = useState<{
     leadPath: string
     leadLabel: string
     count: number
+    canReorder: boolean
     outsideSource: boolean
+    reorderTarget: number | null
     x: number
     y: number
   } | null>(null)
@@ -4559,11 +4721,14 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const output = contentNodes.find(item => item.id === clone.id)
       return [node.id, paths.length || !output ? paths : canvasUploadImages(output.data).map(item => item.path)]
     }
+    if (node.data.kind === 'batch_loop') {
+      const runs = (node.data.batchLoopTasks as BatchLoopTask[] | undefined) ?? []
+      return [node.id, [...new Set(runs.flatMap(entry => taskById.get(entry.taskId)?.resultPaths ?? []))]]
+    }
     if (node.data.kind === 'batch_gen' || node.type === 'storyboardNode') {
       const screens = (node.data as StoryboardNodeData).screens ?? []
       const skuItems = (node.data.skuItems as { taskId?: string }[] | undefined) ?? []
-      const loop = (node.data.batchLoopTasks as BatchLoopTask[] | undefined) ?? []
-      return [node.id, [...new Set([...screens, ...skuItems, ...loop].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
+      return [node.id, [...new Set([...screens, ...skuItems].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
     }
     const aiFusion = node.data.kind === 'local_fusion' && node.data.fusionMode === '双图细节修复'
     const localFusion = node.data.kind === 'local_fusion' && !aiFusion
@@ -4646,15 +4811,23 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     return tasks.filter((task) => ids.has(task.id) && !task.canvasLogHidden)
   }, [contentNodes, tasks])
   const savedGraph = useRef<string | null>(null)
-  if (savedGraph.current === null) savedGraph.current = serializeCanvasGraph(initialGraph.nodes, initialGraph.edges)
+  if (savedGraph.current === null) savedGraph.current = serializeCanvasGraph(storedGraph.nodes, storedGraph.edges)
 
   const saveGraph = useCallback((json: string) => {
     const previous = pendingCanvasSaves.get(canvas.id) ?? Promise.resolve()
     const save = previous.then(async () => {
-      if (json === savedGraph.current) return
-      await api.updateCanvasGraph(canvas.id, json)
-      savedGraph.current = json
-      window.dispatchEvent(new Event('xiaomei:canvas-graph-saved'))
+      if (json !== savedGraph.current) {
+        await api.updateCanvasGraph(canvas.id, json)
+        savedGraph.current = json
+        window.dispatchEvent(new Event('xiaomei:canvas-graph-saved'))
+      }
+      try {
+        // A restored draft may have been normalized or edited before the first save.
+        if (sessionStorage.getItem(draftKey) !== null &&
+          json === serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)) {
+          sessionStorage.removeItem(draftKey)
+        }
+      } catch (error) { console.error('Unable to clear canvas draft', error) }
     })
     const settled = save.catch(() => {})
     pendingCanvasSaves.set(canvas.id, settled)
@@ -4662,10 +4835,42 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       if (pendingCanvasSaves.get(canvas.id) === settled) pendingCanvasSaves.delete(canvas.id)
     })
     return save
-  }, [canvas.id])
+  }, [canvas.id, draftKey])
+
+  useLayoutEffect(() => {
+    const snapshot = () => serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
+    const flush = async () => {
+      try {
+        let json
+        do {
+          json = snapshot()
+          await saveGraph(json)
+        } while (json !== snapshot())
+        setSaveError('')
+      } catch (error) {
+        setSaveError(String(error))
+        throw error
+      }
+    }
+    // A page reload can tear down IPC before a queued write starts.
+    const backup = () => {
+      const json = snapshot()
+      try {
+        if (json !== savedGraph.current || pendingCanvasSaves.has(canvas.id)) sessionStorage.setItem(draftKey, json)
+        else sessionStorage.removeItem(draftKey)
+      } catch (error) { console.error('Unable to back up canvas draft', error) }
+      void saveGraph(json).catch(console.error)
+    }
+    openCanvasWriters.add(flush)
+    window.addEventListener('pagehide', backup)
+    return () => {
+      openCanvasWriters.delete(flush)
+      window.removeEventListener('pagehide', backup)
+    }
+  }, [canvas.id, draftKey, saveGraph])
 
   const addCanvasFiles = useCallback((paths: string[], position: XYPosition, {
-    replaceId, groupId, labels, groupUploads, center, firstId, alignedSize, skipCloudUpload,
+    replaceId, groupId, labels, groupUploads, center, firstId, alignedSize,
   }: {
     replaceId?: string
     groupId?: string
@@ -4674,14 +4879,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     center?: boolean
     firstId?: string
     alignedSize?: { width: number; height: number }
-    skipCloudUpload?: boolean
   } = {}) => {
     if (!paths.length) return
-    if (!skipCloudUpload) {
-      void api.uploadCanvasAssets(paths).catch((error: unknown) => {
-        pushToast({ title: '画布素材上传失败', body: String(error), tone: 'error' })
-      })
-    }
     const picked = paths.map((path, i) => ({ path, label: labels?.[i] || fileName(path) }))
     const files = groupUploads ? [...new Map(picked.map(item => [item.path, item])).values()] : picked
     const galleryId = groupUploads && files.length > 1 ? crypto.randomUUID() : undefined
@@ -4758,7 +4957,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const ports = canvasPorts({ type: previous.type, data })
       setEdges(current => pruneUploadEdges(current, previous.id, ports))
     }
-  }, [pushToast, recordEdit, resolveAutoAvoid, setNodes, setEdges])
+  }, [recordEdit, resolveAutoAvoid, setNodes, setEdges])
 
   const appendCanvasUploads = useCallback((id: string, paths: string[]) => {
     const { nodes } = graphRef.current
@@ -4821,10 +5020,24 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         else pushToast({ title: '无法导入图片', body: '请选择 PNG、JPEG、WebP 或 GIF 图片', tone: 'error' })
         return
       }
-      if (!target.closest('.react-flow')) return
+      const codexPanel = target.closest('.xm-codex-panel')
+      if (!target.closest('.react-flow') && !codexPanel) return
       const paths = payload.paths.filter((path) => canvasFilePattern.test(path))
       if (!paths.length) {
         pushToast({ title: '无法导入素材', body: '请选择图片、影音、Office/WPS、PDF 或 XMind 文件', tone: 'error' })
+        return
+      }
+      if (codexPanel) {
+        const rect = stage.getBoundingClientRect()
+        const panelRect = codexPanel.getBoundingClientRect()
+        const leftPanel = panelRect.left - rect.left < rect.right - panelRect.right
+        const centerX = leftPanel ? (panelRect.right+rect.right)/2 : (rect.left+panelRect.left)/2
+        const dropPosition = reactFlow.screenToFlowPosition({
+          x: centerX,
+          y: rect.top + rect.height / 2,
+        })
+        addCanvasFiles(paths, dropPosition, { center:true, groupUploads: paths.length>1 && paths.every(p=>canvasFileKind(p)==='image') })
+        setPicker(null)
         return
       }
       const upload = target.closest('.upload-node-card, .canvas-uploaded-image, .canvas-document-card, .canvas-upload-gallery')?.closest<HTMLElement>('.react-flow__node')
@@ -4832,7 +5045,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const imagesOnly = paths.every(path => canvasFileKind(path) === 'image')
       const groupId = !upload && imagesOnly ? group?.dataset.id : undefined
       const replaces = upload && !upload.querySelector('.canvas-upload-gallery') && paths.length === 1
-      addCanvasFiles(paths, reactFlow.screenToFlowPosition(point), { replaceId: upload?.dataset.id, groupId, groupUploads: !replaces })
+      addCanvasFiles(paths, reactFlow.screenToFlowPosition(point), { replaceId: upload?.dataset.id, groupId, groupUploads: !replaces && !paths.some(p=>canvasFileKind(p)==='video') })
       setPicker(null)
       stage.focus({ preventScroll: true })
     })
@@ -4853,6 +5066,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [nodes, edges, isAnyNodeInteracting, saveGraph])
 
   useEffect(() => () => {
+    const raf = galleryExtractDrag.current?.autoScrollRaf
+    if (raf != null) window.cancelAnimationFrame(raf)
     const json = serializeCanvasGraph(graphRef.current.nodes, graphRef.current.edges)
     void saveGraph(json).catch(console.error)
   }, [saveGraph])
@@ -5026,9 +5241,10 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
 
       for (const edge of incoming) {
         const snapshot = (edge as ScreenInputEdge).screenInputPath
-        if (snapshot && target?.type === 'paintNode') {
+        if (snapshot && (target?.type === 'paintNode' || target?.type === 'chatNode' || (target?.type === 'specialistNode' &&
+            ['batch_gen','product_retouch','one_click_clone'].includes(String(target.data.kind)) && portType(edge.targetHandle) === 'image'))) {
           imagePaths.push(snapshot)
-          append('image', [snapshot])
+          append(target.type === 'specialistNode' ? edge.targetHandle! : 'image', [snapshot])
           append('visual', [snapshot])
           continue
         }
@@ -5054,6 +5270,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             ? (target.data.videoKeyframes as string[] ?? [])
             : linkedGalleryPaths(src, target) ?? collectOutputImages(src, sourceNodes, sourceEdges, pathsByNode)
           imagePaths.push(...forwarded)
+          if (target?.data.kind === 'video' && (src.data.videoFrameSlot === 'first' || src.data.videoFrameSlot === 'last')) {
+            append('frame:' + src.data.videoFrameSlot, forwarded.slice(0, 1))
+          }
           if (comparisonInputs && forwarded.length) {
             comparisonInputs.push(forwarded[0])
             // Keep the selected image first, then allow a single gallery to supply both slots.
@@ -5299,7 +5518,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           patchNodeData(chatId, { chatRun: outcome('failed') }, false)
           throw chatFailure('请在 API 设置中添加对话平台并选择模型')
         }
-        if (!combinedUserPrompt && !connected.file?.length && !orderedImages.length) {
+        if (!combinedUserPrompt && !connected.file?.length && !connected.video?.length && !orderedImages.length) {
           patchNodeData(chatId, { chatRun: outcome('failed') }, false)
           throw chatFailure('请输入要求或连接提示词节点')
         }
@@ -5329,6 +5548,15 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           false,
         )
         try {
+          const videos = connected.video ?? []
+          if (target.data.videoAnalysis && !videos.length) throw Error('请接入有可用视频的素材或视频节点')
+          if (videos.length && !combinedUserPrompt) combinedUserPrompt = videoBrief
+          for (const path of videos) {
+            const sheet = await videoSheet(path)
+            if (activeCodexRun.current?.targets.has(chatId)) activeCodexRun.current.signal.throwIfAborted()
+            orderedImages.push(sheet.path)
+            combinedUserPrompt += '\n附件 '+orderedImages.length+' 是视频采样图。'+sheet.note
+          }
           const files = await Promise.all(
             (connected.file ?? []).map(async (path) => {
               if (/\.(csv|tsv|txt)$/i.test(path)) return `${fileName(path)}\n${await api.readCanvasTableFile(path)}`
@@ -5360,6 +5588,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             reply: chatReplyText(response.reply),
             reasoning: response.reasoning && chatReplyText(response.reasoning),
           }
+          if (!res.cancelled && videos.length && !res.reply.trim()) throw Error('视频分析未返回文字，请检查识图模型')
           if (!res.cancelled && !res.reply.trim() && response.reply.trim()) throw new Error(CHAT_IMAGE_ONLY)
           const finalSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
           if (res.cancelled) {
@@ -5403,7 +5632,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
               thinkingActive: false,
               chatRun: { status: 'succeeded', seconds: finalSeconds },
               chatRunSignature: chatNodeInputSignature(
-                { ...cData, turns: nextTurns, userPrompt: completedPrompt }, promptParts, imagePaths, connected.file ?? [],
+                { ...cData, turns: nextTurns, userPrompt: completedPrompt }, promptParts, imagePaths, [...(connected.file ?? []), ...(connected.video ?? [])],
               ),
               turns: nextTurns,
               ...(cData.multiTurn && current.userPrompt === cData.userPrompt ? { userPrompt: completedPrompt } : {}),
@@ -5740,9 +5969,13 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const freshPathsByNode = new Map(imagePathsByNodeRef.current)
       const ancestors = collectTopologicalUpstream(targetId, graphRef.current.nodes, graphRef.current.edges)
       if (!ancestors.length) return freshPathsByNode
-      const targetType = graphRef.current.nodes.find(node => node.id === targetId)?.type
       try {
         for (const ancestor of ancestors) {
+          const workflow = activeCodexRun.current
+          if (workflow?.targets.has(targetId)) {
+            workflow.signal.throwIfAborted()
+            if (workflow.done.has(ancestor.id)) continue
+          }
           let latestNode = graphRef.current.nodes.find((item) => item.id === ancestor.id)
           if (!latestNode) continue
           const waitingLabel = `等待上游「${nodeDisplayName(latestNode)}」`
@@ -5758,15 +5991,20 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
               if (Date.now() > deadline) throw new Error(`${waitingLabel}超时，请稍后重试`)
               await new Promise(resolve => window.setTimeout(resolve, 700))
               const current = graphRef.current.nodes.find(node => node.id === ancestor.id)
-              if (!current) throw new Error('上游批量生成节点已删除')
+              if (!current) throw new Error('上游批量执行节点已删除')
               batch = current.data as PaintNodeData
             }
             const paths = batch.batchLoopOutput && !batch.activeTaskIds
               ? canvasUploadImages(batch).map(item => item.path)
               : batchPaintPaths(batch.activeTaskIds ?? ids ?? [], taskByIdRef.current, batch.resultReplacements)
-            if (!paths.length) throw new Error('上游批量生成没有可用图片，请先重新生成')
+            if (!paths.length) throw new Error('上游批量执行没有可用图片，请先重新生成')
             freshPathsByNode.set(ancestor.id, paths)
             continue
+          }
+          if (latestNode.type === 'specialistNode' && ['batch_gen','one_click_clone','product_retouch'].includes(String(latestNode.data.kind))
+              && !freshPathsByNode.get(latestNode.id)?.length && graphRef.current.edges.some(edge =>
+                edge.source === ancestor.id && (edge as ScreenInputEdge).commerceInput && (edge.target === targetId || ancestors.some(n => n.id === edge.target)))) {
+            throw Error('请先在上游「' + nodeDisplayName(latestNode) + '」完成生成，再运行下游节点')
           }
           const ongoing = runningNodePromises.current.get(latestNode.id)
           if (ongoing) {
@@ -5791,10 +6029,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             taskByIdRef.current,
           )
           const needsRun = shouldRunUpstreamNode(latestNode, {
-            targetType,
             promptParts,
             imagePaths,
-            connectedFiles: connected.file ?? [],
+            connectedFiles: [...(connected.file ?? []), ...(connected.video ?? [])],
             pathsByNode: freshPathsByNode,
             taskById: taskByIdRef.current,
             paintNeedsRefresh,
@@ -5848,7 +6085,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       )
       // Track replacements by upstream node and output slot, not flattened product order.
       const replacements = new Map<string, string>()
-      if (graphRef.current.nodes.find(node => node.id === nodeId)?.data.kind === 'batch_gen') {
+      if (['batch_gen', 'batch_loop'].includes(String(graphRef.current.nodes.find(node => node.id === nodeId)?.data.kind))) {
         for (const edge of graphRef.current.edges) {
           if (edge.target !== nodeId || (edge.targetHandle !== 'image' && edge.targetHandle !== 'paint-input')) continue
           const fresh = freshPathsByNode.get(edge.source)
@@ -5884,7 +6121,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   )
 
   const runPaintNode = useCallback(
-    async (paintId: string) => {
+    async (paintId: string, workflow?:WorkflowJob) => {
       const target = graphRef.current.nodes.find((n) => n.id === paintId)
       if (!target || runningNodes.current.has(paintId)) return
       const initialData = target.data as PaintNodeData
@@ -5908,7 +6145,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         if (gData.retouchRunId && !input.referencePaths?.length) throw new Error('请添加商品原图后再精修')
         const retry = gData.renderResult && previous && ['failed', 'cancelled'].includes(previous.status)
           && samePaintRequest(input, previous)
+        workflow?.signal.throwIfAborted()
         const created = retry ? await api.retryTask(previous.id) : await api.createTask(input)
+        workflow?.track(created)
         recordPaintTask(paintId, created.id)
         useWorkbench.getState().trackSubmittedTask(created)
         // Release the area under the composer. The user can reselect this card while it runs.
@@ -5925,6 +6164,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         else if (initialData.retouchRunId) patchNodeData(paintId, { retouchSubmissionError: error }, false)
         else if (!initialData.renderResult) patchNodeData(paintId, { paintSubmissionError: imageTaskFailureReason(error) }, false)
         else useWorkbench.setState({ bannerError: error })
+        if (workflow) throw err
       } finally {
         runningNodes.current.delete(paintId)
         patchNodeData(paintId, { running: false }, false)
@@ -5933,12 +6173,15 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     [imageProviders, ensureUpstreamExecuted, collectUpstreamFrom, patchNodeData, recordPaintTask, refreshTasks, setNodes],
   )
 
+  const batchLoopControls = useRef(new Map<string, { stop: boolean; submittedIds: string[] }>())
+  const [runningBatchLoopIds, setRunningBatchLoopIds] = useState<string[]>([])
+
   const runCanvasBatchLoop = useCallback(async (batchId: string, run: Parameters<RunBatchLoop>[0]) => {
     const graph = graphRef.current
     const paint = graph.edges.filter(edge => edge.source === batchId && edge.sourceHandle === 'image')
       .map(edge => graph.nodes.find(node => node.id === edge.target))
       .find(isBatchLoopTarget)
-    if (!paint) throw new Error('请把批量生成节点连接到下游绘画节点')
+    if (!paint) throw new Error('请把批量执行节点连接到下游绘画节点')
     const { id } = paint
     const data = paint.data as PaintNodeData
     const previous = data.lastTaskId ? useWorkbench.getState().tasksById[data.lastTaskId] : undefined
@@ -5946,12 +6189,13 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       throw new Error('下游绘画节点正在生成，请稍后再试')
     }
     runningNodes.current.add(id)
-    patchNodeData(id, { running: true }, false)
+    patchNodeData(id, { running: true, paintSubmissionError: undefined }, false)
     try {
       // Walk both the batch and the paint node's other inputs once before planning any jobs.
       const paths = await ensureUpstreamExecuted(id, batchId)
       const { nodes, edges } = graphRef.current
       const inputs = collectUpstreamFrom(batchId, nodes, edges, paths, taskByIdRef.current)
+      const positionImages = collectBatchLoopPositionImages(batchId, nodes, edges, paths)
       const { promptParts, imagePaths } = collectUpstreamFrom(
         id, nodes, edges, paths, taskByIdRef.current, undefined, undefined, batchId,
       )
@@ -5968,12 +6212,131 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         submitted.push(created.id)
         recordPaintTask(id, created.id, [...submitted])
         return created
-      }, inputs)
+      }, { ...inputs, positionImages })
     } finally {
       runningNodes.current.delete(id)
       patchNodeData(id, { running: false }, false)
     }
   }, [collectUpstreamFrom, ensureUpstreamExecuted, imageProviders, patchNodeData, recordPaintTask])
+
+  const stopCanvasBatchLoop = useCallback((batchId: string) => {
+    const control = batchLoopControls.current.get(batchId)
+    if (control) control.stop = true
+    const batchNode = graphRef.current.nodes.find(node => node.id === batchId)
+    const loopTasks = (batchNode?.data.batchLoopTasks as BatchLoopTask[] | undefined) ?? []
+    const currentTasksById = useWorkbench.getState().tasksById
+    const activeIds = [...new Set([
+      ...(control?.submittedIds ?? []),
+      ...loopTasks.map(entry => entry.taskId),
+    ])].filter(taskId => {
+      const task = currentTasksById[taskId]
+      return !task || task.status === 'queued' || task.status === 'running'
+    })
+    const cancel = useWorkbench.getState().cancelTask
+    void Promise.all(activeIds.map(cancel))
+  }, [])
+
+  const triggerCanvasBatchLoop = useCallback(async (batchId: string, fromPaintId?: string, workflow?:WorkflowJob) => {
+    if (batchLoopControls.current.has(batchId)) return
+    const control = { stop: false, submittedIds: [] as string[] }
+    batchLoopControls.current.set(batchId, control)
+    setRunningBatchLoopIds(prev => (prev.includes(batchId) ? prev : [...prev, batchId]))
+    try {
+      await runCanvasBatchLoop(batchId, async (submit, { connected, promptParts, positionImages }) => {
+        const batchNode = graphRef.current.nodes.find(node => node.id === batchId)
+        if (!batchNode) throw new Error('批量执行节点已删除')
+        const bData = batchNode.data as {
+          batchLoop?: BatchLoopSettings
+          batchOrder?: '同时生成' | '按顺序生成'
+          slotPaths?: ConnectedInputs
+          request?: string
+          taskIds?: string[]
+          guardMask?: { source?: string; strokes?: CanvasMaskStroke[] }
+        }
+        const loop = bData.batchLoop ?? {}
+        const sequential = bData.batchOrder === '按顺序生成'
+        const slot = (port: string) => connected[port]?.length ? connected[port] : bData.slotPaths?.[port] ?? []
+        const products = slot('image')
+        const references = slot('image:reference')
+        const gifts = slot('image:gift')
+        const connectedImages = [...new Set([...products, ...references, ...gifts])]
+        const images = resolveBatchLoopImages({
+          connectedImages,
+          positionImages,
+          extraImages: loop.extraImages,
+          sortByPosition: loop.sortByPosition,
+          reverseOrder: loop.reverseOrder,
+        })
+        const upstreamText = [...new Set(promptParts)].join('\n')
+        const jobs = planBatchLoop(loop, images, [bData.request, upstreamText].filter(Boolean).join('\n').trim())
+        if (!jobs.length) {
+          throw new Error(loop.swapImages ?? true ? '请先在批量执行节点中勾选至少 1 张图片' : '请选择每轮需要切换的内容')
+        }
+        const product = products[0]
+        const strokes = bData.guardMask?.source === product ? bData.guardMask?.strokes ?? [] : []
+        const protection = product && jobs.some(job => job.paths.includes(product)) && strokes.some(stroke => !stroke.erase)
+          ? await api.editCanvasImage({ operation: 'protect', source: product, strokes })
+          : undefined
+        const ids = [...(bData.taskIds ?? [])]
+        const updated: BatchLoopTask[] = []
+        if (fromPaintId) {
+          setNodes(current => current.map(node => node.id === fromPaintId && node.selected
+            ? { ...node, selected: false } : node))
+        }
+        for (const job of jobs) {
+          if (control.stop) break
+          const prepared = protection && job.paths.includes(product)
+            ? { paths: [...job.paths, protection], prompt: `${job.prompt}\n最后一张图是商品保护参考，保留标记区域的结构和细节。` }
+            : job
+          workflow?.signal.throwIfAborted()
+          const task = await submit(prepared, !sequential && jobs.length > 1)
+          workflow?.track(task)
+          control.submittedIds.push(task.id)
+          ids.push(task.id)
+          updated.push({
+            title: job.title,
+            taskId: task.id,
+            paths: job.paths,
+            runIndex: job.runIndex,
+          })
+          patchNodeData(batchId, { batchLoopTasks: [...updated], taskIds: [...ids] }, false)
+          if (control.stop && (task.status === 'queued' || task.status === 'running')) {
+            await useWorkbench.getState().cancelTask(task.id)
+            break
+          }
+          if (sequential) {
+            let status = task.status
+            while (!control.stop && (status === 'queued' || status === 'running')) {
+              await refreshTasks()
+              const current = useWorkbench.getState().tasksById[task.id]
+              if (!current) throw new Error('无法读取当前任务状态，请在历史记录中查看结果。')
+              status = current.status
+              if (status === 'queued' || status === 'running') {
+                await new Promise(resolve => window.setTimeout(resolve, 700))
+              }
+            }
+            if (workflow && status !== 'succeeded') throw Error('循环任务未完成')
+            if (status === 'cancelled') control.stop = true
+          }
+        }
+      })
+    } catch (err) {
+      if (fromPaintId) {
+        const message = err instanceof Error ? err.message : String(err)
+        patchNodeData(fromPaintId, { paintSubmissionError: imageTaskFailureReason(message) }, false)
+        return
+      }
+      throw err
+    } finally {
+      await refreshTasks()
+      batchLoopControls.current.delete(batchId)
+      setRunningBatchLoopIds(prev => prev.filter(item => item !== batchId))
+    }
+  }, [patchNodeData, refreshTasks, runCanvasBatchLoop, setNodes])
+
+  const focusCanvasNode = useCallback((nodeId: string) => {
+    setNodes(current => current.map(node => ({ ...node, selected: node.id === nodeId })))
+  }, [setNodes])
 
   const runStoryboardScreen = useCallback(
     async (nodeId: string, screenIndex: number) => {
@@ -6147,7 +6510,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     return id
   }, [recordEdit, revealCanvasResult, setEdges, setNodes])
 
-  const submitCloneJob = useCallback(async (id: string, index: number, job: CloneJob) => {
+  const submitCloneJob = useCallback(async (id: string, index: number, job: CloneJob, workflow?:WorkflowJob) => {
     let update: Partial<CloneJob>
     try {
       const previous = job.taskId ? taskByIdRef.current.get(job.taskId) : undefined
@@ -6163,8 +6526,10 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           // Older saved batches used 1K for template-based jobs.
           input = { ...input, params: { ...input.params, size: sizedRatio(width / height, job.resolution ?? '1K') } }
         }
+        workflow?.signal.throwIfAborted()
         task = await api.createTask(input)
       }
+      workflow?.track(task)
       update = { taskId: task.id, submissionError: undefined }
     } catch (error) {
       update = { submissionError: error instanceof Error ? error.message : String(error) }
@@ -6173,9 +6538,10 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const batch = (data as UploadNodeData).cloneBatch
       return batch ? { cloneBatch: { ...batch, jobs: batch.jobs.map((item, row) => row === index ? { ...item, ...update } : item) } } : {}
     }, false)
+    return update.submissionError
   }, [patchNodeData])
 
-  const runCloneBatch = useCallback(async (sourceId: string, jobs: CloneJob[]) => {
+  const runCloneBatch = useCallback(async (sourceId: string, jobs: CloneJob[], workflow?:WorkflowJob) => {
     const current = graphRef.current.nodes
     const source = current.find(node => node.id === sourceId)
     if (!source || !jobs.length) return
@@ -6208,9 +6574,12 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       }
     }
     try {
+      let failure:string|undefined
       for (const [index, job] of jobs.entries()) {
-        await submitCloneJob(id, index, job)
+        const error = await submitCloneJob(id, index, job,workflow)
+        if (error) failure=error
       }
+      if (workflow && failure) throw Error(failure)
       await refreshTasks()
     } finally {
       patchNodeData(id, { running: false }, false)
@@ -6343,6 +6712,54 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     return Math.max(0, (overview.getBoundingClientRect().right - node.getBoundingClientRect().right) / reactFlow.getZoom())
   }, [reactFlow])
 
+  const outputStoryImages = useCallback((id: string, mode: string, ratio: string, images: import('./canvasStoryboardModel').StoryboardOutput[]) => {
+    const [w, h] = ratio.split(':').map(Number)
+    const size = uploadedImagePreviewSize(w > 0 && h > 0 ? w / h : 1, 400)
+    const results = images.map(image => ({ ...image, nodeId: crypto.randomUUID() }))
+    recordEdit()
+    setNodes(current => {
+      const source = current.find(node => node.id === id)
+      if (!source) return current
+      const origin = canvasNodePosition(source, current)
+      const left = origin.x + (source.measured?.width ?? source.width ?? 440) + 48
+      const nodes = [...current]
+      for (const image of results) {
+        const key = JSON.stringify([id, mode, image.itemId])
+        const existing = nodes.findIndex(node => node.type === 'uploadNode' && node.data.storyOutputKey === key
+          && node.data.storyOutputPath === node.data.path && !node.data.uploadImages)
+        if (existing >= 0) {
+          const node = nodes[existing]
+          if (node.data.path !== image.path) {
+            nodes[existing] = { ...node, data: { ...node.data, path: image.path, storyOutputPath: image.path } }
+          }
+          continue
+        }
+        const desired = {
+          x: left + (image.index % 3) * (size.width + 32),
+          y: origin.y + Math.floor(image.index / 3) * (size.height + 32),
+        }
+        const position = findNonOverlappingPosition(desired, size, nodes, { rightOnly: true, gap: 24 })
+        nodes.push({ id: image.nodeId, type: 'uploadNode', position, ...size,
+          data: { path: image.path, label: image.title || '分镜 ' + (image.index + 1), storyOutputKey: key, storyOutputPath: image.path } })
+      }
+      return nodes
+    })
+  }, [recordEdit, setNodes])
+
+  const prepareVideoFrames = useCallback((id: string, both: boolean, patch: Record<string, unknown>) => {
+    const graph = graphRef.current
+    const target = graph.nodes.find(node => node.id === id && node.data.kind === 'video')
+    if (!target) return
+    const { added, links, inputs } = planVideoFrameInputs(target, graph.nodes, graph.edges, both)
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => node.id === id
+      ? { ...node, selected: true, data: { ...node.data, ...patch } }
+      : node.selected ? { ...node, selected: false } : node), ...added])
+    if (links.length) setEdges(edges => [...edges, ...links])
+    const focus = [target, ...inputs, ...added].map(node => ({ id: node.id }))
+    requestAnimationFrame(() => void reactFlow.fitView({ nodes: focus, padding: 0.22, maxZoom: 1, duration: 180 }))
+  }, [recordEdit, reactFlow, setNodes, setEdges])
+
   const spawnFrameVideo = useCallback((id: string, frames: string[], request: string) => {
     const current = graphRef.current.nodes
     const source = current.find(node => node.id === id)
@@ -6411,7 +6828,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         .find(isBatchLoopTarget)
       if (existing) return
       const id = crypto.randomUUID()
-      const position = canvasResultPosition(source, current, 420)
+      const position = canvasResultPosition(source, current, 560)
       const defaults = newCanvasPaintDefaults(imageProviders[0])
       recordEdit()
       setNodes(nodes => [
@@ -7020,6 +7437,26 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     [removeGroupBackground],
   )
 
+  const batchLoopPositionCacheRef = useRef<Map<string, string[]>>(EMPTY_LOOP_POSITION_MAP)
+  const batchLoopPositionImagesById = useMemo(() => {
+    const activeBatchNodes = structuralNodes.filter(node =>
+      node.data.kind === 'batch_loop')
+    if (!activeBatchNodes.length) {
+      batchLoopPositionCacheRef.current = EMPTY_LOOP_POSITION_MAP
+      return EMPTY_LOOP_POSITION_MAP
+    }
+    const sourceNodes = isAnyNodeInteracting ? structuralNodes : nodes
+    const next = new Map<string, string[]>()
+    for (const batchNode of activeBatchNodes) {
+      next.set(batchNode.id, collectBatchLoopPositionImages(batchNode.id, sourceNodes, edges, imagePathsByNode))
+    }
+    if (sameStringListMap(batchLoopPositionCacheRef.current, next)) {
+      return batchLoopPositionCacheRef.current
+    }
+    batchLoopPositionCacheRef.current = next
+    return next
+  }, [edges, imagePathsByNode, isAnyNodeInteracting, nodes, structuralNodes])
+
   const decoratedSpecsById = useMemo(() => {
     const nodeById = new Map<string, Node>()
     const membersByGroup = new Map<string, Node[]>()
@@ -7052,9 +7489,59 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }>()
 
     for (const n of structuralNodes) {
+      const incoming = incomingByTarget.get(n.id) ?? []
+      const activeBatchLoopSource = (n.type === 'paintNode' || n.type === 'generatorNode')
+        ? incoming
+          .filter(edge => edge.sourceHandle === 'image')
+          .map(edge => nodeById.get(edge.source))
+          .find(src => src?.data.kind === 'batch_loop')
+        : undefined
       const { imagePaths: linkedImagePaths, connected, promptParts, linkedCrops } = collectUpstreamFrom(
-        n.id, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget,
+        n.id, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget, activeBatchLoopSource?.id,
       )
+      const loopPositionImages = n.data.kind === 'batch_loop'
+        ? batchLoopPositionImagesById.get(n.id)
+        : undefined
+      let batchLoopSource: BatchLoopSourceSummary | undefined
+      if (activeBatchLoopSource) {
+        const bData = activeBatchLoopSource.data as {
+          batchLoop?: BatchLoopSettings
+          batchLoopTasks?: BatchLoopTask[]
+          slotPaths?: ConnectedInputs
+          request?: string
+        }
+        const loop = bData.batchLoop ?? {}
+        const upstreamOfBatch = collectUpstreamFrom(
+          activeBatchLoopSource.id, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget,
+        )
+        const slot = (port: string) => upstreamOfBatch.connected[port]?.length
+          ? upstreamOfBatch.connected[port]
+          : bData.slotPaths?.[port] ?? []
+        const connectedImages = [...new Set([...slot('image'), ...slot('image:reference'), ...slot('image:gift')])]
+        const posImages = batchLoopPositionImagesById.get(activeBatchLoopSource.id)
+        const orderedImages = resolveBatchLoopImages({
+          connectedImages,
+          positionImages: posImages,
+          extraImages: loop.extraImages,
+          sortByPosition: loop.sortByPosition,
+          reverseOrder: loop.reverseOrder,
+        })
+        const sharedPrompt = [bData.request, ...upstreamOfBatch.promptParts].filter(Boolean).join('\n').trim()
+        const jobs = planBatchLoop(loop, orderedImages, sharedPrompt)
+        const activeLoopTasks = (bData.batchLoopTasks ?? []).some(entry => {
+          const task = taskById.get(entry.taskId)
+          return task && (task.status === 'queued' || task.status === 'running')
+        })
+        batchLoopSource = {
+          id: activeBatchLoopSource.id,
+          count: jobs.length,
+          unit: (loop.swapImages ?? true) ? '张' : '次',
+          running: runningBatchLoopIds.includes(activeBatchLoopSource.id) || activeLoopTasks,
+          imageCount: orderedImages.length,
+          rotatePrompts: isBatchLoopRotatePromptsActive(loop),
+          hasSource: jobs.length > 0,
+        }
+      }
       const sourcePaths = imageSelection ? selectableCanvasPaths(n, imagePathsByNode, imageSelection.media) : []
       const mayPick = !!imageSelection && imageSelection.nodeId !== n.id && !!sourcePaths.length
       const picked = mayPick && sourcePaths.some(path => imageSelection.paths.includes(path))
@@ -7062,12 +7549,13 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const upload = n.type === 'uploadNode' || n.type === 'assetNode'
       const uploadedKind = upload && typeof n.data.path === 'string' && canvasFileKind(n.data.path)
       const uploadGallery = upload && canvasUploadItems(n.data).length > 1
+      const videoResult = n.data.kind === 'video' && Boolean(n.data.resultPath)
+      const autoHeight = n.data.kind === 'sketch_board' || videoResult
       const resized = (canvasNodeMinimumSize(n.data.kind ?? n.type) || uploadedKind === 'image' || uploadedKind === 'file' ||
         uploadGallery || n.data.cloneBatch || n.data.retouchTask || n.type === 'layerOutputNode')
-        && typeof n.width === 'number' && (n.data.kind === 'sketch_board' || typeof n.height === 'number')
+        && typeof n.width === 'number' && (autoHeight || typeof n.height === 'number')
       const foldedPrompt = n.type === 'promptNode' && n.data.collapsed && resized
       const foldedUpload = uploadGallery && n.data.uploadFolded
-      const incoming = incomingByTarget.get(n.id) ?? []
       const retouchSource = (n.type === 'uploadNode' || n.type === 'paintNode') && n.data.retouchRunId
         ? incoming.find(edge => (edge.targetHandle === 'image' || edge.targetHandle === 'paint-input') && visibleRetouchIds.has(edge.source))
         : undefined
@@ -7084,7 +7572,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const foldedImageGroup = Boolean(n.type === 'group' && n.data.collapsed && groupImagePaths?.length)
       const tracksPendingUpstream = (n.type === 'paintNode' || n.type === 'generatorNode')
         || n.type === 'chatNode'
-        || (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen'))
+        || (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
       const pendingUpstreamNames = tracksPendingUpstream
         ? pendingUpstreamDisplayNames(
             n.id,
@@ -7094,25 +7582,32 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             taskById,
             (nodeId) => {
               const res = collectUpstreamFrom(nodeId, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget)
-              return { promptParts: res.promptParts, imagePaths: res.imagePaths, connectedFiles: res.connected.file ?? [] }
+              return { promptParts: res.promptParts, imagePaths: res.imagePaths, connectedFiles: [...(res.connected.file ?? []), ...(res.connected.video ?? [])] }
             },
             paintNeedsRefresh,
           )
         : undefined
-      const needsEnsureUpstream = (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'reverse_prompt' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen'))
+      const needsEnsureUpstream = (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'reverse_prompt' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
 
       specs.set(n.id, {
         width: foldedUpload ? undefined : n.width,
-        height: foldedPrompt || foldedUpload || n.data.kind === 'sketch_board' ? undefined : n.height,
+        height: foldedPrompt || foldedUpload || autoHeight ? undefined : n.height,
         className: [n.className, resized && 'canvas-resized-node', mayPick && 'canvas-image-pick-candidate',
           picked && 'canvas-image-pick-selected', foldedImageGroup && 'canvas-folded-group-node'].filter(Boolean).join(' '),
         hidden: n.hidden || Boolean(n.parentId && collapsedGroups.has(n.parentId)),
         style: foldedImageGroup ? { ...n.style, width: 220, height: 220 }
           : n.data.collapsed && n.type === 'group' ? { ...n.style, height: 56 }
-            : foldedPrompt ? { ...n.style, height: 'auto' } : n.style,
+            : foldedPrompt || videoResult ? { ...n.style, height: 'auto' } : n.style,
         data: {
           ...n.data,
           batchPending: isBatchLoopTarget(n) && batchPaintPending((n.data as PaintNodeData).activeTaskIds, taskById),
+          batchLoopSource,
+          onRunBatchLoop: batchLoopSource ? (batchId: string) => { void triggerCanvasBatchLoop(batchId, n.id) } : undefined,
+          onFocusNode: batchLoopSource ? focusCanvasNode : undefined,
+          loopPositionImages,
+          loopRunning: n.data.kind === 'batch_loop' ? runningBatchLoopIds.includes(n.id) : undefined,
+          onTriggerBatchLoop: n.data.kind === 'batch_loop' ? triggerCanvasBatchLoop : undefined,
+          onStopBatchLoop: n.data.kind === 'batch_loop' ? stopCanvasBatchLoop : undefined,
           linkedImagePaths,
           connected,
           fusionCropLinks: linkedCrops,
@@ -7152,7 +7647,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           onRenderQueued: n.data.kind === 'ai_render' ? (task: Task, prompt: RenderResultPrompt) => attachRenderResult(n.id, task, prompt) : undefined,
           cloneResult: cloneRuns.batches.get(n.id),
           cloneRun: lastClone?.run,
-          onRunClone: clone ? (jobs: CloneJob[]) => runCloneBatch(n.id, jobs) : undefined,
+          onRunClone: clone ? (jobs: CloneJob[], workflow?:WorkflowJob) => runCloneBatch(n.id, jobs,workflow) : undefined,
           onRetryClone: lastClone ? (index: number) => retryCloneJob(lastClone.id, index) : undefined,
           onCancelClone: lastClone ? () => cancelCloneBatch(lastClone.id) : undefined,
           onFusionResult: n.data.kind === 'local_fusion' ? (path: string, source: string) => attachFusionResult(n.id, path, source) : undefined,
@@ -7174,15 +7669,17 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           onViewRetouch: retouchSource ? () => viewRetouchSource(retouchSource.source) : undefined,
           onRetryRetouch: n.type === 'uploadNode' && n.data.retouchTask ? () => { void retryRetouchUpload(n.id) } : undefined,
           retouchRun: retouchRuns.get(n.id),
-          runBatchLoop: n.data.kind === 'batch_gen' ? (run: Parameters<RunBatchLoop>[0]) => runCanvasBatchLoop(n.id, run) : undefined,
-          hasLoopTarget: n.data.kind === 'batch_gen'
+
+          hasLoopTarget: n.data.kind === 'batch_loop'
             ? edges.some(edge => edge.source === n.id && edge.sourceHandle === 'image'
               && structuralNodes.some(candidate => candidate.id === edge.target && isBatchLoopTarget(candidate)))
             : undefined,
+          onStoryOutput: n.data.kind === 'smart_storyboard' ? outputStoryImages : undefined,
           onFrameVideo: n.data.kind === 'smart_storyboard' ? spawnFrameVideo : undefined,
+          onPrepareVideoFrames: n.data.kind === 'video' ? prepareVideoFrames : undefined,
           onSpawnBatchPaint: n.data.kind === 'batch_gen' ? spawnBatchPaint : undefined,
           onBatchStitched: n.data.kind === 'batch_gen' || n.data.kind === 'smart_storyboard' ? addEditedResult : undefined,
-          onEnsureLoopPaint: n.data.kind === 'batch_gen' ? ensureBatchLoopPaint : undefined,
+          onEnsureLoopPaint: n.data.kind === 'batch_loop' ? ensureBatchLoopPaint : undefined,
           onRunPrompt: async (id: string) => { await executePromptLlmOnly(id, () => ensureUpstreamExecuted(id)) },
           onCancelPrompt: promptRuns.cancel,
           onRunChat: runChatNode,
@@ -7263,8 +7760,15 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     replaceRetouchSource,
     viewRetouchSource,
     retouchRuns,
-    runCanvasBatchLoop,
+
+    triggerCanvasBatchLoop,
+    stopCanvasBatchLoop,
+    focusCanvasNode,
+    runningBatchLoopIds,
+    batchLoopPositionImagesById,
+    outputStoryImages,
     spawnFrameVideo,
+    prepareVideoFrames,
     spawnBatchPaint,
     addEditedResult,
     ensureBatchLoopPaint,
@@ -7308,7 +7812,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
         ...n,
         width: spec.width,
         height: spec.height,
-        className: [spec.className, dropTarget && n.type === 'group' && 'is-drop-target-group', connectTarget && 'is-multi-connect-target'].filter(Boolean).join(' '),
+        className: [spec.className, dropTarget && n.type === 'group' && 'is-drop-target-group',
+          n.data.videoFrameSlot && 'canvas-frame-input-node', dropTarget && n.data.videoFrameSlot && 'is-frame-target',
+          connectTarget && 'is-multi-connect-target'].filter(Boolean).join(' '),
         hidden: spec.hidden,
         style: spec.style,
         data: inMulti || dropTarget ? { ...spec.data, inMultiSelection: inMulti, dropTarget } : spec.data,
@@ -7621,6 +8127,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           icon: entry.icon,
           note: '',
           ...(entry.kind === 'one_click_clone' ? { pairing: '一款多版' } : {}),
+          ...(entry.kind === 'batch_loop' ? { batchLoop: { selectionMode: 'check' } } : {}),
           ...(entry.kind === 'video_timeline' ? { timelineSubtitle: '' } : {}),
           ...(entry.kind === 'local_fusion' ? { fusionOverlap: 'reject' } : {}),
         },
@@ -7904,6 +8411,14 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       && Boolean(activeEl.closest('.canvas-bot-drawer, .canvas-workflow-panel, .canvas-prompt-quick'))
 
     if (event.key === 'Escape') {
+      if (galleryExtractDrag.current?.active) {
+        event.preventDefault()
+        event.stopPropagation()
+        const leadLabel = galleryExtractDrag.current.items[0]?.label ?? ''
+        cancelCanvasPointer()
+        if (leadLabel) announceGalleryReorder(`已取消移动「${leadLabel}」`)
+        return
+      }
       if (imageSelection) setImageSelection(undefined)
       else if (picker) setPicker(null)
       else if (showShortcuts) {
@@ -8041,7 +8556,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       })()
       void api.downloadMediaStorageImage(path).then(
         (localPath) => {
-          addCanvasFiles([localPath], flowPosition, { labels: [label], skipCloudUpload: true })
+          addCanvasFiles([localPath], flowPosition, { labels: [label] })
         },
         (error: unknown) => {
           pushToast({ title: '图床图片导入画布失败', body: String(error), tone: 'error' })
@@ -8161,8 +8676,28 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     pushToast({ title: incomingMembers.length > 1 ? `已收入 ${incomingMembers.length} 项至分组` : '已收入分组', body: '', tone: 'success' })
   }, [findHoveredContainer, pushToast, setEdges, setNodes])
 
-  const handleNodeDragStart = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+  const frameDrag = useRef<{ id: string; path: string; origin: XYPosition } | null>(null)
+  const frameAtPointer = useCallback((event: MouseEvent | TouchEvent, sourceId?: string) => {
+    const point = 'changedTouches' in event ? event.changedTouches[0] : event
+    if (!point) return
+    // The moving node can cover the entire slot, so look through it to the node underneath.
+    for (const el of document.elementsFromPoint(point.clientX, point.clientY)) {
+      if (el.classList.contains('canvas-favorites')) return
+      if (!(el instanceof HTMLElement) || !el.classList.contains('react-flow__node')) continue
+      if (el.dataset.id === sourceId) continue
+      if (el.classList.contains('canvas-frame-input-node') && stageRef.current?.contains(el)) return el.dataset.id
+      if (!el.classList.contains('react-flow__node-group')) return
+    }
+  }, [])
+
+  const handleNodeDragStart = useCallback((event: MouseEvent | TouchEvent, node: Node, draggedNodes: Node[]) => {
+    frameDrag.current = null
     if (!node) return
+    if (draggedNodes.length <= 1 && isCanvasImageNode(node, imagePathsByNodeRef.current)) {
+      const result = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-paint-result]') : null
+      const path = result?.dataset.paintResult ?? imagePathsByNodeRef.current.get(node.id)?.[0]
+      if (path && canvasFileKind(path) === 'image') frameDrag.current = { id: node.id, path, origin: { ...node.position } }
+    }
     recordEdit()
     setAlignmentLines([])
     const movingIds = draggedNodes.length ? draggedNodes.map(item => item.id) : [node.id]
@@ -8187,7 +8722,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     setDraggedNodeIds(canvasSelectionIds(graphRef.current.nodes, movingIds))
   }, [followDownstream, recordEdit])
 
-  const handleNodeDrag = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+  const handleNodeDrag = useCallback((event: MouseEvent | TouchEvent, node: Node, draggedNodes: Node[]) => {
     const isSingleTopLevel = draggedNodes.length <= 1 && !node.parentId
     const followSession = dragFollowRef.current && dragFollowRef.current.rootId === node.id ? dragFollowRef.current : null
 
@@ -8235,10 +8770,15 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       setDropHoverGroupId(prev => (prev ? null : prev))
       return
     }
+    const slot = frameDrag.current && frameAtPointer(event, node.id)
+    if (slot) {
+      setDropHoverGroupId(slot)
+      return
+    }
     const hovered = findHoveredContainer(activeDragged, graphRef.current.nodes)
     const nextId = hovered && !activeDragged.every(item => item.parentId === hovered.id) ? hovered.id : null
     setDropHoverGroupId(prev => (prev === nextId ? prev : nextId))
-  }, [alignGuides, findHoveredContainer, setNodes])
+  }, [alignGuides, findHoveredContainer, frameAtPointer, setNodes])
 
   const isValidCanvasConnection = useCallback(
     (connection: Connection | Edge) => canConnectCanvasNodes(connection, graphRef.current.edges),
@@ -8246,13 +8786,36 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   )
   const handleBeforeDelete = useCallback(async () => { recordEdit(); return true }, [recordEdit])
 
-  const handleNodeDragStop = useCallback((_: unknown, node: Node, draggedNodes: Node[]) => {
+  const handleNodeDragStop = useCallback((event: MouseEvent | TouchEvent, node: Node, draggedNodes: Node[]) => {
+    const drag = frameDrag.current
+    const follow = dragFollowRef.current
+    frameDrag.current = null
     dragFollowRef.current = null
     setDraggedNodeIds(null)
     setAlignmentLines([])
     setDropHoverGroupId(null)
+    const slot = drag && drag.id === node.id && frameAtPointer(event, node.id)
+    if (drag && slot) {
+      const graph = graphRef.current
+      const source = graph.nodes.find(item => item.id === drag.id)
+      // Only consume standalone images. Keep generators, frame slots and other workflows intact.
+      const moveImage = (source?.type === 'uploadNode' || source?.type === 'assetNode') &&
+        source.data.path === drag.path && !source.data.videoFrameSlot && !source.data.workflowImageOutput &&
+        !source.data.retouchTask && !source.data.cloneBatch &&
+        !graph.edges.some(edge => edge.source === drag.id || edge.target === drag.id)
+      patchNodeData(slot, { path: drag.path, label: fileName(drag.path), importedMedia: undefined }, false)
+      if (moveImage) {
+        setNodes(current => current.filter(item => item.id !== drag.id))
+        return
+      }
+      setNodes(current => current.map(item => {
+        const position = item.id === drag.id ? drag.origin : follow?.downstreamOrigins.get(item.id)
+        return position ? { ...item, position } : item
+      }))
+      return
+    }
     dropIntoContainer(node, draggedNodes)
-  }, [dropIntoContainer])
+  }, [dropIntoContainer, frameAtPointer, patchNodeData, setNodes])
   const handleSelectionDragStart = useCallback(() => { recordEdit() }, [recordEdit])
   const handlePaneClick = useCallback(() => {
     setPicker(null)
@@ -8387,8 +8950,18 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     const currentGraph = graphRef.current
     const hitNode = currentGraph.nodes.find((node) => node.id === nodeId)
     if (hitNode?.data.kind === 'smart_storyboard' && hitTile.hasAttribute('data-story-tile')) {
-      return { sourceNode: hitNode, sourceRect: hitNodeEl.getBoundingClientRect(), hitPath: hitTilePath,
-        items: [{ path: hitTilePath, label: fileName(hitTilePath) }], relX: 0.5, relY: 0.5, tileElements: [hitTile] }
+      return {
+        sourceNode: hitNode,
+        sourceRect: hitNodeEl.getBoundingClientRect(),
+        gridElement: null,
+        layout: 'grid' as GalleryLayoutMode,
+        canReorder: false,
+        hitPath: hitTilePath,
+        items: [{ path: hitTilePath, label: fileName(hitTilePath) }],
+        relX: 0.5,
+        relY: 0.5,
+        tileElements: [hitTile],
+      }
     }
     if (!hitNode || (hitNode.type !== 'uploadNode' && hitNode.type !== 'assetNode') || hitNode.data.uploadFolded) return null
     const galleryItems = canvasUploadItems(hitNode.data)
@@ -8410,17 +8983,266 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     const relX = tileRect.width > 0 ? Math.min(1, Math.max(0, (clientX - tileRect.left) / tileRect.width)) : 0.5
     const relY = tileRect.height > 0 ? Math.min(1, Math.max(0, (clientY - tileRect.top) / tileRect.height)) : 0.5
     const pathSet = new Set(orderedItems.map((item) => item.path))
+    const gridElement = hitNodeEl.querySelector<HTMLElement>('.canvas-upload-grid')
+    if (gridElement) {
+      for (const el of gridElement.querySelectorAll<HTMLElement>('.canvas-upload-tile[data-upload-tile-path]')) {
+        el.getAnimations?.().forEach((animation) => animation.finish())
+      }
+    }
+    const rawLayout = gridElement?.dataset.uploadLayout ?? (typeof hitNode.data.uploadLayout === 'string' ? hitNode.data.uploadLayout : 'grid')
+    const layout: GalleryLayoutMode = rawLayout === 'horizontal' || rawLayout === 'vertical' ? rawLayout : 'grid'
+    const canReorder = Boolean(gridElement?.dataset.uploadReorderable === 'true') && galleryItems.length > 1
     const tileElements = Array.from(hitNodeEl.querySelectorAll<HTMLElement>('.canvas-upload-tile[data-upload-tile-path]'))
       .filter((el) => el.dataset.uploadTilePath && pathSet.has(el.dataset.uploadTilePath))
     return {
       sourceNode: hitNode,
-      sourceRect: hitNodeEl.getBoundingClientRect(),
+      sourceRect: gridElement?.getBoundingClientRect() ?? hitNodeEl.getBoundingClientRect(),
+      gridElement,
+      layout,
+      canReorder,
       hitPath: hitTilePath,
       items: orderedItems,
       relX,
       relY,
       tileElements,
     }
+  }
+
+  function announceGalleryReorder(message: string) {
+    setGalleryAnnouncement('')
+    window.requestAnimationFrame(() => setGalleryAnnouncement(message))
+  }
+
+  function clearGalleryDropMarker() {
+    const markerEl = galleryDropMarkerRef.current
+    if (!markerEl) return
+    markerEl.removeAttribute('data-gallery-drop')
+    markerEl.style.removeProperty('--gallery-drop-x')
+    markerEl.style.removeProperty('--gallery-drop-y')
+    markerEl.style.removeProperty('--gallery-drop-w')
+    markerEl.style.removeProperty('--gallery-drop-h')
+  }
+
+  function applyGalleryDropMarker(plan: GalleryReorderPlan | null) {
+    const markerEl = galleryDropMarkerRef.current
+    if (!markerEl) return
+    if (!plan) {
+      clearGalleryDropMarker()
+      return
+    }
+    const { marker } = plan
+    markerEl.setAttribute('data-gallery-drop', marker.orientation)
+    markerEl.style.setProperty('--gallery-drop-x', `${marker.x}px`)
+    markerEl.style.setProperty('--gallery-drop-y', `${marker.y}px`)
+    markerEl.style.setProperty('--gallery-drop-w', `${marker.width}px`)
+    markerEl.style.setProperty('--gallery-drop-h', `${marker.height}px`)
+  }
+
+  function stopGalleryAutoScroll() {
+    const extract = galleryExtractDrag.current
+    if (extract && extract.autoScrollRaf !== null) {
+      window.cancelAnimationFrame(extract.autoScrollRaf)
+      extract.autoScrollRaf = null
+      extract.lastScrollTime = 0
+    }
+  }
+
+  function evaluateGalleryReorder(
+    extract: NonNullable<typeof galleryExtractDrag.current>,
+    clientX: number,
+    clientY: number,
+  ): GalleryReorderPlan | null {
+    if (!extract.canReorder || !extract.gridElement?.isConnected) return null
+    const sourceNode = graphRef.current.nodes.find((node) => node.id === extract.sourceNodeId)
+    if (!sourceNode || (sourceNode.type !== 'uploadNode' && sourceNode.type !== 'assetNode') || sourceNode.data.uploadFolded) {
+      return null
+    }
+    const items = canvasUploadItems(sourceNode.data)
+    if (items.length < 2) return null
+    const containerRect = extract.gridElement.getBoundingClientRect()
+    const tileRects = Array.from(extract.gridElement.querySelectorAll<HTMLElement>('.canvas-upload-tile[data-upload-tile-path]'))
+      .flatMap((el) => {
+        const path = el.dataset.uploadTilePath
+        if (!path) return []
+        el.getAnimations?.().forEach((animation) => animation.finish())
+        const rect = el.getBoundingClientRect()
+        return [{
+          path,
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        }]
+      })
+    return computeGalleryReorderPlan({
+      items,
+      tileRects,
+      movingPaths: extract.items.map((item) => item.path),
+      layout: extract.layout,
+      pointerX: clientX,
+      pointerY: clientY,
+      containerRect,
+    })
+  }
+
+  function startGalleryAutoScroll(extract: NonNullable<typeof galleryExtractDrag.current>) {
+    if (extract.autoScrollRaf !== null || !extract.gridElement) return
+    const tick = (now: number) => {
+      if (
+        galleryExtractDrag.current !== extract
+        || !extract.active
+        || !extract.canReorder
+        || extract.outsideSource
+        || !extract.gridElement?.isConnected
+      ) {
+        stopGalleryAutoScroll()
+        return
+      }
+      const grid = extract.gridElement
+      const dt = extract.lastScrollTime ? Math.min(0.05, (now - extract.lastScrollTime) / 1000) : 0.016
+      extract.lastScrollTime = now
+      const rect = grid.getBoundingClientRect()
+      let scrolled = false
+
+      if (grid.scrollHeight > grid.clientHeight + 1) {
+        const edgeY = Math.min(44, rect.height / 3)
+        let vy = 0
+        if (extract.lastClient.y < rect.top + edgeY) {
+          const depth = Math.min(1.5, (rect.top + edgeY - extract.lastClient.y) / Math.max(1, edgeY))
+          vy = -480 * depth
+        } else if (extract.lastClient.y > rect.bottom - edgeY) {
+          const depth = Math.min(1.5, (extract.lastClient.y - (rect.bottom - edgeY)) / Math.max(1, edgeY))
+          vy = 480 * depth
+        }
+        if (vy !== 0) {
+          const before = grid.scrollTop
+          grid.scrollTop += vy * dt
+          if (grid.scrollTop !== before) scrolled = true
+        }
+      }
+
+      if (grid.scrollWidth > grid.clientWidth + 1) {
+        const edgeX = Math.min(44, rect.width / 3)
+        let vx = 0
+        if (extract.lastClient.x < rect.left + edgeX) {
+          const depth = Math.min(1.5, (rect.left + edgeX - extract.lastClient.x) / Math.max(1, edgeX))
+          vx = -480 * depth
+        } else if (extract.lastClient.x > rect.right - edgeX) {
+          const depth = Math.min(1.5, (extract.lastClient.x - (rect.right - edgeX)) / Math.max(1, edgeX))
+          vx = 480 * depth
+        }
+        if (vx !== 0) {
+          const before = grid.scrollLeft
+          grid.scrollLeft += vx * dt
+          if (grid.scrollLeft !== before) scrolled = true
+        }
+      }
+
+      if (scrolled) {
+        updateGalleryDragFeedback(extract, extract.lastClient.x, extract.lastClient.y, false)
+      }
+      extract.autoScrollRaf = window.requestAnimationFrame(tick)
+    }
+    extract.autoScrollRaf = window.requestAnimationFrame(tick)
+  }
+
+  function updateGalleryDragFeedback(
+    extract: NonNullable<typeof galleryExtractDrag.current>,
+    clientX: number,
+    clientY: number,
+    forceGhostUpdate = false,
+  ) {
+    extract.lastClient = { x: clientX, y: clientY }
+    const containerRect = extract.gridElement?.isConnected
+      ? extract.gridElement.getBoundingClientRect()
+      : extract.sourceRect
+    const outside = isPointerOutsideGallery(clientX, clientY, containerRect, extract.canReorder ? undefined : 0)
+    let plan: GalleryReorderPlan | null = null
+    if (!outside && extract.canReorder) {
+      plan = evaluateGalleryReorder(extract, clientX, clientY)
+      applyGalleryDropMarker(plan)
+      startGalleryAutoScroll(extract)
+    } else {
+      clearGalleryDropMarker()
+      stopGalleryAutoScroll()
+    }
+    const prevOutside = extract.outsideSource
+    const prevTarget = extract.reorderPlan?.targetPosition ?? null
+    const nextTarget = plan?.targetPosition ?? null
+    extract.outsideSource = outside
+    extract.reorderPlan = plan
+
+    if (galleryGhostRef.current) {
+      galleryGhostRef.current.style.transform = extractGhostPosition(clientX, clientY)
+    }
+    if (forceGhostUpdate || outside !== prevOutside || nextTarget !== prevTarget) {
+      const lead = extract.items[0]
+      setGalleryDragGhost({
+        leadPath: lead.path,
+        leadLabel: lead.label,
+        count: extract.items.length,
+        canReorder: extract.canReorder,
+        outsideSource: outside,
+        reorderTarget: nextTarget,
+        x: clientX,
+        y: clientY,
+      })
+    }
+  }
+
+  function commitGalleryReorder(
+    extract: NonNullable<typeof galleryExtractDrag.current>,
+    plan: GalleryReorderPlan,
+  ) {
+    const currentNodes = graphRef.current.nodes
+    const sourceNode = currentNodes.find((node) => node.id === extract.sourceNodeId)
+    if (!sourceNode || (sourceNode.type !== 'uploadNode' && sourceNode.type !== 'assetNode') || sourceNode.data.uploadFolded) {
+      return
+    }
+    const currentItems = canvasUploadItems(sourceNode.data)
+    if (currentItems.length !== plan.nextItems.length) return
+    const currentSet = new Set(currentItems.map((item) => item.path))
+    if (plan.nextItems.some((item) => !currentSet.has(item.path))) return
+    const unchanged = currentItems.every((item, idx) => item.path === plan.nextItems[idx].path)
+    if (unchanged) return
+
+    const nextFirst = plan.nextItems[0]
+    const movingPaths = new Set(extract.items.map((item) => item.path))
+    const prevSelection = Array.isArray(sourceNode.data.uploadSelection)
+      ? (sourceNode.data.uploadSelection as string[]).filter((path) => currentSet.has(path))
+      : []
+    const selectionBase = prevSelection.some((path) => movingPaths.has(path))
+      ? new Set(prevSelection)
+      : movingPaths
+    const nextSelection = plan.nextItems
+      .filter((item) => selectionBase.has(item.path))
+      .map((item) => item.path)
+
+    recordEdit()
+    setNodes((current) => current.map((node) => (
+      node.id === sourceNode.id
+        ? {
+            ...node,
+            selected: true,
+            data: {
+              ...node.data,
+              path: nextFirst.path,
+              label: nextFirst.label,
+              uploadImages: plan.nextItems,
+              uploadSelection: nextSelection.length ? nextSelection : [nextFirst.path],
+            },
+          }
+        : node.selected ? { ...node, selected: false } : node
+    )))
+
+    const leadLabel = extract.items[0]?.label ?? nextFirst.label
+    announceGalleryReorder(
+      extract.items.length > 1
+        ? `已将 ${extract.items.length} 项移至第 ${plan.targetPosition} 位`
+        : `已将「${leadLabel}」移至第 ${plan.targetPosition} 位`,
+    )
   }
 
   function sizeForExtractedUploadItem(item: CanvasUploadItem) {
@@ -8619,13 +9441,21 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             sourceNodeId: payload.sourceNode.id,
             items: payload.items,
             hitPath: payload.hitPath,
+            pointerId: event.pointerId,
             start,
+            lastClient: start,
             relX: payload.relX,
             relY: payload.relY,
             sourceRect: payload.sourceRect,
+            gridElement: payload.gridElement,
+            layout: payload.layout,
+            canReorder: payload.canReorder,
             active: false,
             outsideSource: false,
+            reorderPlan: null,
             tileElements: payload.tileElements,
+            autoScrollRaf: null,
+            lastScrollTime: 0,
           }
         }
       }
@@ -8638,13 +9468,21 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           sourceNodeId: payload.sourceNode.id,
           items: payload.items,
           hitPath: payload.hitPath,
+          pointerId: event.pointerId,
           start,
+          lastClient: start,
           relX: payload.relX,
           relY: payload.relY,
           sourceRect: payload.sourceRect,
+          gridElement: payload.gridElement,
+          layout: payload.layout,
+          canReorder: payload.canReorder,
           active: false,
           outsideSource: false,
+          reorderPlan: null,
           tileElements: payload.tileElements,
+          autoScrollRaf: null,
+          lastScrollTime: 0,
         }
         return
       }
@@ -8879,19 +9717,36 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       const dropScope = category?.dataset.collectionScope
       const stateChanged = newlyActivated || image.overLibrary !== overLibrary || image.overFlow !== overFlow || image.dropScope !== dropScope
       image.dropScope = dropScope
+      const prevOverLibrary = image.overLibrary
       if (image.overLibrary !== overLibrary) {
         image.overLibrary = overLibrary
         setDragOverLibrary(overLibrary)
       }
       image.overFlow = overFlow
       const extractInFav = galleryExtractDrag.current
-      if (extractInFav) {
-        const sRect = extractInFav.sourceRect
-        const outside = event.clientX < sRect.left || event.clientX > sRect.right || event.clientY < sRect.top || event.clientY > sRect.bottom
-        extractInFav.active = !overLibrary
-        extractInFav.outsideSource = outside && !overLibrary
+      if (extractInFav && extractInFav.pointerId === event.pointerId) {
+        if (overLibrary) {
+          if (extractInFav.active) {
+            extractInFav.active = false
+            extractInFav.outsideSource = false
+            extractInFav.reorderPlan = null
+            stopGalleryAutoScroll()
+            clearGalleryDropMarker()
+            setGalleryDragGhost(null)
+          }
+        } else {
+          const activatingExtract = !extractInFav.active
+          if (activatingExtract) {
+            extractInFav.active = true
+            suppressAltClick.current = true
+            for (const el of extractInFav.tileElements) el.classList.add('is-extracting')
+          }
+          if (activatingExtract || prevOverLibrary) setLibraryDragGhost(null)
+          updateGalleryDragFeedback(extractInFav, event.clientX, event.clientY, activatingExtract || prevOverLibrary)
+          return
+        }
       }
-      const showGhost = image.source === 'library' || overLibrary || (image.capturesPointer && Boolean(extractInFav?.outsideSource))
+      const showGhost = image.source === 'library' || overLibrary
       const ghostX = Math.min(event.clientX + 14, Math.max(12, window.innerWidth - 220))
       const ghostY = Math.min(event.clientY + 14, Math.max(12, window.innerHeight - 68))
       if (stateChanged) {
@@ -8917,6 +9772,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
     const extract = galleryExtractDrag.current
     if (extract) {
+      if (extract.pointerId !== event.pointerId) return
       if (event.buttons === 0) {
         finishCanvasPointer(event)
         return
@@ -8931,28 +9787,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           // 忽略部分环境中 pointer capture 不可用的情况
         }
         for (const el of extract.tileElements) el.classList.add('is-extracting')
-        const sRect = extract.sourceRect
-        const outside = event.clientX < sRect.left || event.clientX > sRect.right || event.clientY < sRect.top || event.clientY > sRect.bottom
-        extract.outsideSource = outside
-        const lead = extract.items[0]
-        setGalleryDragGhost({
-          leadPath: lead.path,
-          leadLabel: lead.label,
-          count: extract.items.length,
-          outsideSource: outside,
-          x: event.clientX,
-          y: event.clientY,
-        })
+        updateGalleryDragFeedback(extract, event.clientX, event.clientY, true)
       } else if (extract.active) {
-        const sRect = extract.sourceRect
-        const outside = event.clientX < sRect.left || event.clientX > sRect.right || event.clientY < sRect.top || event.clientY > sRect.bottom
-        if (galleryGhostRef.current) {
-          galleryGhostRef.current.style.transform = extractGhostPosition(event.clientX, event.clientY)
-        }
-        if (outside !== extract.outsideSource) {
-          extract.outsideSource = outside
-          setGalleryDragGhost((prev) => (prev ? { ...prev, outsideSource: outside, x: event.clientX, y: event.clientY } : prev))
-        }
+        updateGalleryDragFeedback(extract, event.clientX, event.clientY, false)
       }
       return
     }
@@ -9044,12 +9881,19 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             restore()
             window.requestAnimationFrame(restore)
           }
-        } else if (extract?.outsideSource) {
+        } else if (extract && extract.pointerId === event.pointerId && extract.active) {
+          const containerRect = extract.gridElement?.isConnected ? extract.gridElement.getBoundingClientRect() : extract.sourceRect
+          const outside = isPointerOutsideGallery(event.clientX, event.clientY, containerRect, extract.canReorder ? undefined : 0)
           const flowRect = image.flowRect ?? stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect() ?? null
           const inFlow = Boolean(
             flowRect && event.clientX >= flowRect.left && event.clientX <= flowRect.right && event.clientY >= flowRect.top && event.clientY <= flowRect.bottom,
           )
-          if (inFlow) commitGalleryExtract(extract, { x: event.clientX, y: event.clientY })
+          if (outside && inFlow) {
+            commitGalleryExtract(extract, { x: event.clientX, y: event.clientY })
+          } else if (!outside && extract.canReorder) {
+            const finalPlan = evaluateGalleryReorder(extract, event.clientX, event.clientY) ?? extract.reorderPlan
+            if (finalPlan) commitGalleryReorder(extract, finalPlan)
+          }
         }
       } else if (image.source === 'library') {
         const inRect = (rect: DOMRect | null) => Boolean(
@@ -9065,15 +9909,18 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           insertAsset(image.path, { x: event.clientX, y: event.clientY })
         }
       }
-    } else if (extract?.active) {
-      const sRect = extract.sourceRect
-      const outside = event.clientX < sRect.left || event.clientX > sRect.right || event.clientY < sRect.top || event.clientY > sRect.bottom
+    } else if (extract?.active && extract.pointerId === event.pointerId) {
+      const containerRect = extract.gridElement?.isConnected ? extract.gridElement.getBoundingClientRect() : extract.sourceRect
+      const outside = isPointerOutsideGallery(event.clientX, event.clientY, containerRect, extract.canReorder ? undefined : 0)
       const flowRect = stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect() ?? null
       const inFlow = Boolean(
         flowRect && event.clientX >= flowRect.left && event.clientX <= flowRect.right && event.clientY >= flowRect.top && event.clientY <= flowRect.bottom,
       )
       if (outside && inFlow) {
         commitGalleryExtract(extract, { x: event.clientX, y: event.clientY })
+      } else if (!outside && extract.canReorder) {
+        const finalPlan = evaluateGalleryReorder(extract, event.clientX, event.clientY) ?? extract.reorderPlan
+        if (finalPlan) commitGalleryReorder(extract, finalPlan)
       }
     }
     stopEraser(event)
@@ -9108,7 +9955,17 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     altDrag.current = null
     setAltDraggedIds(null)
     if (galleryExtractDrag.current) {
-      for (const el of galleryExtractDrag.current.tileElements) el.classList.remove('is-extracting')
+      const { pointerId, tileElements } = galleryExtractDrag.current
+      stopGalleryAutoScroll()
+      clearGalleryDropMarker()
+      if (stageRef.current?.hasPointerCapture?.(pointerId)) {
+        try {
+          stageRef.current.releasePointerCapture(pointerId)
+        } catch {
+          // 忽略已释放的指针捕获
+        }
+      }
+      for (const el of tileElements) el.classList.remove('is-extracting')
       galleryExtractDrag.current = null
     }
     setGalleryDragGhost(null)
@@ -9359,7 +10216,99 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
   }, [])
 
+  const runCodexWorkflow:RunWorkflow = async (batch,signal,report) => {
+    if (activeCodexRun.current) throw Error('已有工作流正在运行')
+    const done = new Set<string>()
+    activeCodexRun.current = {done,targets:new Set(batch.map(n=>n.id)),signal}
+    setMountWorkflow(true)
+    const pending = new Set<string>()
+    const cancel = () => {
+      for (const id of pending) void api.cancelTask(id).catch(()=>undefined)
+    }
+    signal.addEventListener('abort',cancel,{once:true})
+    try {
+      await executeWorkflow(batch,signal,report,async approved=>{
+        const id = approved.id
+        const tracked:Task[]=[]
+        const job:WorkflowJob = {
+          startedAt: Date.now(),
+          signal,
+          track(task) {
+            tracked.push(task)
+            if (task.status==='queued' || task.status==='running') {
+              pending.add(task.id)
+              if (signal.aborted) void api.cancelTask(task.id).catch(()=>undefined)
+            }
+          },
+          read(key=id) {
+            const n = graphRef.current.nodes.find(item=>item.id===key)
+            if (!n) throw Error('工作流节点已删除')
+            return n
+          },
+          wait:(probe,timeout)=>waitForWorkflow(signal,probe,timeout),
+        }
+        const node = job.read()
+        if (node.type!==approved.type || node.data.kind!==approved.data.kind) throw Error('节点类型已改变，请重新确认')
+        if (runningNodes.current.has(id) || node.data.running || runningNodePromises.current.has(id)) throw Error('节点正在运行')
+        const kind = node.data.kind
+        const loopSource = graphRef.current.edges.find(e=>e.target===id && e.sourceHandle==='image' &&
+          graphRef.current.nodes.find(n=>n.id===e.source)?.data.kind === 'batch_loop')
+        if (node.type==='paintNode' || node.type==='generatorNode') {
+          if (loopSource) await triggerCanvasBatchLoop(loopSource.source,undefined,job)
+          else await runPaintNode(id,job)
+          if (!tracked.length) throw Error('未提交新任务，请检查节点状态')
+        } else {
+          const fresh = await ensureUpstreamExecuted(id)
+          signal.throwIfAborted()
+          if (node.type==='chatNode' || node.type==='promptNode' || kind==='reverse_prompt') {
+            const execute = node.type==='chatNode' ? executeChatNodeOnly : node.type==='promptNode' ? executePromptLlmOnly
+              : executeReversePromptOnly
+            if (!await execute(id,fresh)) throw Error(useWorkbench.getState().bannerError || '分析未完成')
+          } else {
+            // React Flow commits updated inputs and registers the node's latest action in layout effects.
+            await new Promise(resolve=>setTimeout(resolve,60))
+            await job.wait(()=>workflowRunners.has(id),10000)
+            await workflowRunners.get(id)!(job)
+            if (!tracked.length && ['batch_gen','batch_loop','product_retouch','one_click_clone','ai_render'].includes(String(kind)))
+              throw Error('未提交新任务，请核对节点输入')
+          }
+        }
+        if (tracked.length) {
+          const deadline = Date.now()+30*60*1000
+          for (let task of tracked) {
+            while (task.status==='queued' || task.status==='running') {
+              signal.throwIfAborted()
+              if (Date.now()>deadline) throw Error('等待生成超时，请在历史记录中核对，未自动重试')
+              await new Promise(resolve=>setTimeout(resolve,650))
+              task=await api.getTask(task.id)
+            }
+            pending.delete(task.id)
+            if (task.status!=='succeeded' || !task.resultPaths.length) throw Error(task.error || '任务取消或未返回结果')
+            taskByIdRef.current.set(task.id,task)
+          }
+          await refreshTasks()
+          if (graphRef.current.edges.some(e=>e.source===id && batch.some(n=>n.id===e.target)) && kind !== 'batch_loop') {
+            const outputs = tracked.flatMap(t=>taskByIdRef.current.get(t.id)?.resultPaths ?? [])
+            await job.wait(()=>outputs.some(p=>imagePathsByNodeRef.current.get(id)?.includes(p)),15000)
+          }
+        }
+        await new Promise(resolve=>setTimeout(resolve,60))
+        done.add(id)
+      })
+    } finally {
+      signal.removeEventListener('abort',cancel)
+      activeCodexRun.current = null
+      setMountWorkflow(false)
+    }
+  }
+
   function codexImages(node: Node) {
+    const videos = selectableCanvasPaths(node,imagePathsByNode,'video')
+    if (videos.length) {
+      const paths = [...canvasUploadImages(node.data).map(item=>item.path),...videos]
+      const picked = (node.data.uploadSelection as string[] | undefined)?.filter(p=>paths.includes(p))
+      return {paths,picked}
+    }
     if (node.type === 'group') {
       const paths = decoratedSpecsById.get(node.id)?.data.groupImages as string[] | undefined
       return { paths: (paths ?? []).filter(path => canvasFileKind(path) === 'image') }
@@ -9415,6 +10364,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           altDrag.current = null
           setAltDraggedIds(null)
           if (galleryExtractDrag.current) {
+            stopGalleryAutoScroll()
+            clearGalleryDropMarker()
             for (const el of galleryExtractDrag.current.tileElements) el.classList.remove('is-extracting')
             galleryExtractDrag.current = null
           }
@@ -9474,7 +10425,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
 
         <div className="canvas-top-right-stack">
           <div className="row canvas-toolbar-actions" role="group" aria-label="画布工具">
-            {visible && !returning && <CanvasCodex id={canvas.id} title={canvas.title}
+            {visible && !returning && <CanvasCodex runWorkflow={runCodexWorkflow} id={canvas.id} title={canvas.title}
               selectedImages={directlySelected.map(node => ({ nodeId: node.id, ...codexImages(node) }))}
               handle={(request, confirm) => {
                 const stage = stageRef.current
@@ -9482,7 +10433,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
                 return handleCanvasRequest(request, {
                   id: canvas.id, title: canvas.title, providers, graph: graphRef.current, confirm,
                   catalog: NODE_CATALOG,
-                  images: node => codexImages(node).paths,
+                  images: node => codexImages(node).paths.filter(p=>canvasFileKind(p)==='image'),
+                  referenceCount: node => paintReferenceImages(node.data as PaintNodeData,
+                    decoratedSpecsById.get(node.id)?.data.linkedImagePaths as string[] | undefined).length,
                   status: id => useWorkbench.getState().tasksById[id]?.status,
                   place: () => {
                     const rect = stage.getBoundingClientRect()
@@ -9642,8 +10595,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
       >
         <CardTargetContext value={multiConnectTargetId !== null}>
         <CanvasInitialViewportContext value={initialViewportHint}>
+        <WorkflowRunners value={workflowRunners}>
         <ReactFlow
-          onlyRenderVisibleElements={shouldCullCanvasNodes(nodes.length)}
+          onlyRenderVisibleElements={!mountWorkflow && shouldCullCanvasNodes(nodes.length)}
           nodes={decoratedNodes}
           edges={decoratedEdges}
           onNodesChange={measureNewNodes}
@@ -9677,6 +10631,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           maxZoom={MAX_CANVAS_ZOOM}
           snapToGrid={snapGrid}
           panActivationKeyCode={null}
+          zoomOnScroll={!controls.wheelPan}
           snapGrid={[controls.gap, controls.gap]}
           zoomOnDoubleClick={false}
           defaultViewport={initialViewport}
@@ -9753,6 +10708,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
             />
           )}
         </ReactFlow>
+        </WorkflowRunners>
         </CanvasInitialViewportContext>
         </CardTargetContext>
 
@@ -9886,13 +10842,25 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           </span>
         </div>
       )}
+      <div ref={galleryDropMarkerRef} className="canvas-gallery-drop-marker" aria-hidden="true" />
+      <p className="canvas-upload-sr-only" role="status" aria-live="polite">{galleryAnnouncement}</p>
       {galleryDragGhost && (() => {
         const preview = useWorkbench.getState().canvasPreviewCache[galleryDragGhost.leadPath]?.url
           ?? useWorkbench.getState().imageCache[galleryDragGhost.leadPath]
+        const isActionReady = galleryDragGhost.outsideSource || galleryDragGhost.reorderTarget !== null
+        const tipText = galleryDragGhost.outsideSource
+          ? (galleryDragGhost.count > 1 ? `松开移出 ${galleryDragGhost.count} 张` : '松开移出为独立节点')
+          : galleryDragGhost.reorderTarget !== null
+            ? (galleryDragGhost.count > 1
+                ? `松开将 ${galleryDragGhost.count} 张移至第 ${galleryDragGhost.reorderTarget} 位`
+                : `松开移至第 ${galleryDragGhost.reorderTarget} 位`)
+            : galleryDragGhost.canReorder
+              ? '拖动排序 · 拖出容器移出'
+              : '拖出容器移出'
         return (
           <div
             ref={galleryGhostRef}
-            className={`canvas-gallery-extract-ghost${galleryDragGhost.outsideSource ? ' is-ready' : ''}`}
+            className={`canvas-gallery-extract-ghost${isActionReady ? ' is-ready' : ''}`}
             style={{ left: 0, top: 0, transform: extractGhostPosition(galleryDragGhost.x, galleryDragGhost.y) }}
             aria-live="polite"
           >
@@ -9900,11 +10868,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
               {preview ? <img src={preview} alt="" draggable={false} /> : <IconImage size={20} />}
               {galleryDragGhost.count > 1 && <span className="canvas-gallery-extract-count">{galleryDragGhost.count}</span>}
             </div>
-            <span className="canvas-gallery-extract-tip">
-              {galleryDragGhost.outsideSource
-                ? (galleryDragGhost.count > 1 ? `松开移出 ${galleryDragGhost.count} 张` : '松开移出为独立节点')
-                : '拖出容器移出'}
-            </span>
+            <span className="canvas-gallery-extract-tip">{tipText}</span>
           </div>
         )
       })()}
@@ -9998,6 +10962,22 @@ interface CanvasEditorSession {
 }
 
 export function CanvasView() {
+  useEffect(() => {
+    if (!isTauri()) return
+    let closing = false
+    const listener = getCurrentWindow().onCloseRequested(async event => {
+      if (closing) return event.preventDefault()
+      closing = true
+      try {
+        await flushCanvasEditors()
+      } catch (error) {
+        event.preventDefault()
+        closing = false
+        useWorkbench.getState().pushToast({ title: '画布保存失败，已暂停关闭', body: String(error), tone: 'error' })
+      }
+    })
+    return () => { void listener.then(unlisten => unlisten()) }
+  }, [])
   const canvasVisible = useWorkbench((state) => state.tab === 'canvas')
   const requestedCanvas = useWorkbench((state) => state.requestedCanvas)
   const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)

@@ -168,6 +168,7 @@ fn new_id() -> String {
 }
 
 pub fn spawn_worker(state: AppState, app: tauri::AppHandle) {
+    spawn_video_worker(state.clone());
     const IMAGE_WORKER_COUNT: usize = 8;
     let in_flight = Arc::new(Mutex::new(Vec::with_capacity(IMAGE_WORKER_COUNT)));
     for worker in 0..IMAGE_WORKER_COUNT {
@@ -222,6 +223,12 @@ fn spawn_image_worker(
 
         let out_dir = state.current_output_dir();
         let web_site = provider.as_ref().ok().and_then(|p| crate::web_provider::Site::for_transport(p.transport));
+        let provider = provider.and_then(|provider| {
+            crate::media_storage::upload_generation_inputs(
+                &state, &task.reference_paths, task.kind == tasks::TaskKind::Video,
+            )?;
+            Ok(provider)
+        });
         let outcome = crate::canvas_fonts::generate(&task, &out_dir, |task, out_dir| match (provider, web_site) {
             (Err(err), _) => Err(err.to_string()),
             (Ok(_), Some(site)) => site.execute(
@@ -1233,7 +1240,9 @@ pub async fn run_canvas_chat_stream(
     let run_id_for_emit = run_id.clone();
     let cancel_for_worker = cancel.clone();
     let cache_dir = state.0.data_dir.join("preview-cache");
+    let upload_state = state.clone();
     let join = tauri::async_runtime::spawn_blocking(move || -> AppResult<ChatResponse> {
+        crate::media_storage::upload_generation_inputs(&upload_state, &input.image_paths, false)?;
         let mut on_chunk = |chunk: chat_stream::StreamChunk<'_>| {
             let (kind, text) = match chunk {
                 chat_stream::StreamChunk::Content(s) => ("delta", s),
@@ -1264,16 +1273,12 @@ pub async fn run_canvas_chat_stream(
         if input.user_prompt.trim().is_empty() {
             return Err(AppError::Invalid("用户要求不能为空".into()));
         }
-        let mut data_urls = Vec::with_capacity(input.image_paths.len());
-        for p in &input.image_paths {
-            let trimmed = p.trim();
-            if !trimmed.is_empty() {
-                data_urls.push(
-                    chat_client::canvas_chat_image_data_url(trimmed, &cache_dir)
-                        .map_err(AppError::Invalid)?,
-                );
-            }
-        }
+        let data_urls = chat_client::bounded_chat_image_data_urls(
+            &input.image_paths,
+            &cache_dir,
+            chat_client::STREAM_CHAT_IMAGES_BUDGET,
+        )
+        .map_err(AppError::Invalid)?;
         let messages = chat_client::build_multimodal_messages(
             &input.system_prompt,
             &input.history,
@@ -1339,6 +1344,7 @@ pub(crate) fn request_chat(
         };
         (provider, key)
     };
+    crate::media_storage::upload_generation_inputs(state, &input.image_paths, false)?;
     if provider.transport != Transport::Http {
         return local_cli::chat(provider.transport, &input).map_err(AppError::Invalid);
     }
@@ -1835,8 +1841,9 @@ pub fn delete_comfy_workflow(state: State<'_, AppState>, id: String) -> AppResul
 }
 
 #[tauri::command]
-pub async fn queue_comfy_workflow(url: String, graph: serde_json::Value, images: Vec<comfy_workflows::ImageInput>) -> AppResult<String> {
-    tauri::async_runtime::spawn_blocking(move || comfy_workflows::queue(&url, graph, images))
+pub async fn queue_comfy_workflow(state: State<'_, AppState>, url: String, graph: serde_json::Value, images: Vec<comfy_workflows::ImageInput>) -> AppResult<String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || comfy_workflows::queue(&state, &url, graph, images))
         .await.map_err(|err| AppError::State(err.to_string()))?
 }
 
@@ -2376,8 +2383,16 @@ async fn run_chat_turn(
     provider: Provider,
     cancel: Arc<AtomicBool>,
 ) -> ChatMessage {
+    let refs = history.iter().rev().find(|item| item.role == "user")
+        .map(|item| item.attachments.clone()).unwrap_or_default();
+    let upload_state = state.clone();
+    let upload = tauri::async_runtime::spawn_blocking(move ||
+        crate::media_storage::upload_generation_inputs(&upload_state, &refs, false)
+    ).await.map_err(|err| err.to_string()).and_then(|result| result.map_err(|err| err.to_string()));
     let outcome: Result<chat_stream::StreamOutcome, String> =
-        if provider.transport != Transport::Http {
+        if let Err(error) = upload {
+            Err(error)
+        } else if provider.transport != Transport::Http {
             let last_user = history.iter().rev().find(|item| item.role == "user");
             let request = ChatRequest {
                 provider_id: provider.id.clone(),
@@ -2434,8 +2449,13 @@ async fn run_chat_turn(
             }
         } else {
             let key = provider.active_key();
+            let cache_dir = state.0.data_dir.join("preview-cache");
             match key {
-                Some(key) => match chat_stream::build_messages(&session.system_prompt, &history) {
+                Some(key) => match chat_stream::build_messages_with_cache(
+                    &session.system_prompt,
+                    &history,
+                    Some(&cache_dir),
+                ) {
                     Ok(messages) => {
                         let emit_app = app.clone();
                         let emit_session = session.id.clone();
@@ -2625,6 +2645,27 @@ fn video_output_dir(prefs: &AppPreferences, default: &Path) -> PathBuf {
     }
 }
 
+fn resolve_video_reference_storage(
+    default_source: crate::media_storage::VideoSource,
+    params: &serde_json::Value,
+) -> Result<(crate::media_storage::VideoSource, bool), String> {
+    let source = match params.get("referenceSource").filter(|value| !value.is_null()) {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| "视频参考素材来源无效".to_owned())?,
+        None => default_source,
+    };
+    let requested = match params
+        .get("uploadToMediaStorage")
+        .filter(|value| !value.is_null())
+    {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| "图床上传选项无效".to_owned())?,
+        None => false,
+    };
+    Ok((source, requested))
+}
+
 fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Option<String>, Option<String>), SubmitError> {
     let config = (|| -> AppResult<_> {
         let conn = lock(state)?;
@@ -2642,21 +2683,29 @@ fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Op
     })().map_err(|error| error.to_string())?;
     let (base_url, key, public_base_url, source, output_dir) = config;
     let channel = YanzuChannel::from_base(&base_url);
-    let uploader = if job.image_paths.is_empty() || channel == Some(YanzuChannel::Personal) {
+    let uploader = if channel == Some(YanzuChannel::Personal) {
+        crate::media_storage::upload_generation_inputs(state, &job.image_paths, true)
+            .map_err(|error| error.to_string())?;
+        None
+    } else if job.image_paths.is_empty() {
         None
     } else {
-        let mut source = source;
-        let mut requested = false;
-        if channel == Some(YanzuChannel::Standard) {
-            if let Some(value) = job.params.get("referenceSource") {
-                source = serde_json::from_value(value.clone()).map_err(|_| "视频参考素材来源无效".to_owned())?;
-            }
-            requested = job.params["uploadToMediaStorage"].as_bool().unwrap_or(false);
-        }
-        crate::media_storage::video_uploader(state, source, requested, &public_base_url).map_err(|error| error.to_string())?
+        let (source, requested) = resolve_video_reference_storage(source, &job.params)?;
+        crate::media_storage::video_uploader(state, source, requested, &public_base_url)
+            .map_err(|error| error.to_string())?
     };
     video_workbench::submit_remote_video_job(
         &base_url, &key, job, &public_base_url, &output_dir, uploader.as_ref(),
+        |proof| {
+            let conn = lock(state).map_err(|e| e.to_string())?;
+            let changed = conn.execute(
+                "UPDATE video_workbench_jobs SET params_json = json_set(params_json, '$.happywanPreflight', json(?1))
+                 WHERE id = ?2 AND attempts = ?3 AND status = 'queued'",
+                rusqlite::params![proof.to_string(), job.id, job.attempts],
+            ).map_err(|e| e.to_string())?;
+            if changed == 0 { return Err("视频任务已取消或已重试".into()); }
+            Ok(())
+        },
     )
 }
 
@@ -2745,6 +2794,48 @@ pub async fn retry_video_workbench_job(state: State<'_, AppState>, id: String) -
     run_video_submission(&state, job).await
 }
 
+// The database survives editor teardown and application restarts. Only pick up
+// remote jobs, never queued submissions. Slow downloads must not block the next job.
+fn spawn_video_worker(state: AppState) {
+    std::thread::spawn(move || {
+        let mut workers = HashMap::new();
+        loop {
+            if let Err(error) = dispatch_video_polls(&state, &mut workers, Provider::active_key) {
+                log::warn!("读取待取回视频任务失败：{error}");
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+fn dispatch_video_polls(
+    state: &AppState,
+    workers: &mut HashMap<String, std::thread::JoinHandle<()>>,
+    active_key: fn(&Provider) -> Option<String>,
+) -> AppResult<()> {
+    const MAX_DOWNLOADS: usize = 4;
+    let ids = video_workbench::pending_download_ids(&*lock(state)?)?;
+    workers.retain(|_, worker| !worker.is_finished());
+    for id in ids {
+        if workers.contains_key(&id) {
+            continue;
+        }
+        while workers.len() >= MAX_DOWNLOADS {
+            std::thread::sleep(Duration::from_millis(250));
+            workers.retain(|_, worker| !worker.is_finished());
+        }
+        let state = state.clone();
+        let job_id = id.clone();
+        let worker = std::thread::Builder::new().name("video-poll".into()).spawn(move || {
+            if let Err(error) = tauri::async_runtime::block_on(poll_video_job(&state, &job_id, active_key)) {
+                log::warn!("后台查询视频任务 {job_id} 失败：{error}");
+            }
+        })?;
+        workers.insert(id, worker);
+    }
+    Ok(())
+}
+
 struct VideoPoll<'a> {
     active: &'a Mutex<HashSet<String>>,
     id: &'a str,
@@ -2760,32 +2851,57 @@ impl Drop for VideoPoll<'_> {
 
 #[tauri::command]
 pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
+    poll_video_job(&state, &id, Provider::active_key).await
+}
+
+async fn poll_video_job(
+    state: &AppState,
+    id: &str,
+    active_key: fn(&Provider) -> Option<String>,
+) -> AppResult<VideoWorkbenchJob> {
+    // Claim before reading status so another poll cannot finish between the
+    // snapshot and the claim, triggering a second download of the same file.
+    let active = &state.0.video_polls;
+    if !active.lock().map_err(|_| AppError::State("视频任务查询不可用".into()))?.insert(id.to_owned()) {
+        return video_workbench::get_job(&*lock(state)?, id);
+    }
+    let _poll = VideoPoll { active, id };
+    // Multiple desktop instances can share this database. Serialize downloads
+    // of each local job across processes as well as within this instance.
+    let mut instance_lock = None;
     let (job, base_url, api_key, output_dir) = {
-        let conn = lock(&state)?;
-        let job = video_workbench::get_job(&conn, &id)?;
-        if job.status != "running" || job.remote_id.is_none() {
+        let conn = lock(state)?;
+        let job = video_workbench::get_job(&conn, id)?;
+        if job.status != "running" || job.remote_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
             return Ok(job);
         }
         let provider = providers::get(&conn, &job.provider_id)?;
-        if YanzuChannel::from_base(&provider.base_url).is_some() && crate::db::now() - job.updated_at < 10 {
+        if crate::db::now() - job.updated_at < video_workbench::video_poll_interval(&provider.base_url, &job.model) {
             return Ok(job);
+        }
+        if let Ok(uuid) = uuid::Uuid::parse_str(id) {
+            let path = state.0.data_dir.join(format!("video-{uuid}.lock"));
+            let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+            match file.try_lock() {
+                Ok(()) => instance_lock = Some((path, file)),
+                Err(std::fs::TryLockError::WouldBlock) => return Ok(job),
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            }
+            let current = video_workbench::get_job(&conn, id)?;
+            if current.status != job.status || current.attempts != job.attempts
+                || current.updated_at != job.updated_at || current.remote_id != job.remote_id {
+                return Ok(current);
+            }
         }
         let key = if job.params["yanzuRequestId"].is_string() {
             video_workbench::yanzu::poll_key(&provider, &job)?
         } else {
-            provider.active_key().ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?
+            active_key(&provider).ok_or_else(|| AppError::Invalid("缺少该平台的 API 密钥".into()))?
         };
         let default_dir = state.current_output_dir();
         let prefs = read_app_preferences(&conn, &default_dir)?;
         (job, provider.base_url, key, video_output_dir(&prefs, &default_dir))
     };
-
-    let active = &state.0.video_polls;
-    let inserted = active.lock().map_err(|_| AppError::State("视频任务查询不可用".into()))?.insert(id.clone());
-    if !inserted {
-        return video_workbench::get_job(&*lock(&state)?, &id);
-    }
-    let _poll = VideoPoll { active, id: &id };
 
     let job_for_request = job.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
@@ -2805,10 +2921,14 @@ pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) ->
         Err(error) => (("running".into(), None, Some(error)), None),
     };
     let (updated, should_submit) = record_video_outcome(
-        &state, &job, &status, remote_id.as_deref(), result_path.as_deref(), error.as_deref(), status == "failed",
+        state, &job, &status, remote_id.as_deref(), result_path.as_deref(), error.as_deref(), status == "failed",
     )?;
+    if updated.status != "running" && let Some((path, file)) = instance_lock {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
     if should_submit {
-        return run_video_submission(&state, updated).await;
+        return run_video_submission(state, updated).await;
     }
     Ok(updated)
 }
@@ -2828,4 +2948,208 @@ pub fn delete_video_workbench_job(state: State<'_, AppState>, id: String) -> App
 pub fn clear_finished_video_jobs(state: State<'_, AppState>) -> AppResult<usize> {
     let conn = lock(&state)?;
     crate::video_workbench::clear_finished_jobs(&conn)
+}
+
+#[cfg(test)]
+mod background_video_tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    fn fixture() -> (AppState, String, TcpListener) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dir = std::env::temp_dir().join(format!("xiaomei-video-{}", new_id()));
+        std::fs::create_dir(&dir).unwrap();
+        let conn = crate::db::open(&dir.join("jobs.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO providers (id,name,base_url,created_at,updated_at) VALUES ('mock','test',?1,0,0)",
+            [format!("http://{}", server.local_addr().unwrap())],
+        ).unwrap();
+        let id = new_id();
+        let job = video_workbench::create_job(&conn, &id, CreateVideoJobInput {
+            group_id: String::new(), group_name: "test".into(), image_paths: vec![],
+            provider_id: "mock".into(), model: "video".into(), prompt: "test".into(),
+            params: serde_json::json!({"autoRetry":true}),
+        }).unwrap();
+        assert!(video_workbench::pending_download_ids(&conn).unwrap().is_empty());
+        video_workbench::update_job_state(&conn, &job, "running", Some("original"), None, None, false).unwrap();
+        (AppState::new(conn, dir.clone(), dir).unwrap(), id, server)
+    }
+
+    fn reply(server: &TcpListener, path: &str, status: u16, body: &str) {
+        server.set_nonblocking(true).unwrap();
+        let start = std::time::Instant::now();
+        let mut stream = loop {
+            match server.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && start.elapsed() < Duration::from_secs(5) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("waiting for {path}: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (headers, _) = crate::image_client::tests::read_http_request(&mut stream);
+        assert!(headers.starts_with(&format!("GET {path} HTTP/")));
+        if path == "/movie.mp4" {
+            assert!(!headers.to_lowercase().contains("authorization:"));
+        }
+        write!(stream, "HTTP/1.1 {status} Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    }
+
+    fn tick(state: &AppState) -> std::thread::JoinHandle<()> {
+        let mut workers = HashMap::new();
+        dispatch_video_polls(state, &mut workers, |_| Some("test".into())).unwrap();
+        assert_eq!(workers.len(), 1);
+        workers.into_values().next().unwrap()
+    }
+
+    #[test]
+    fn background_video_recovers_after_timeout_and_restart_without_canvas() {
+        let (state, id, server) = fixture();
+        let dir = state.0.data_dir.clone();
+        let body = format!(r#"{{"status":"completed","url":"http://{}/movie.mp4"}}"#, server.local_addr().unwrap());
+        let first = tick(&state);
+        reply(&server, "/v1/videos/generations/original", 200, &body);
+        reply(&server, "/movie.mp4", 504, "timeout");
+        first.join().unwrap();
+        let job = video_workbench::get_job(&*lock(&state).unwrap(), &id).unwrap();
+        assert_eq!(job.status, "running");
+        assert!(job.error.unwrap().contains("504"));
+        assert_eq!(job.remote_id.as_deref(), Some("original"));
+        drop(state);
+
+        let conn = crate::db::open(&dir.join("jobs.sqlite")).unwrap();
+        video_workbench::recover_interrupted(&conn).unwrap();
+        let state = AppState::new(conn, dir.clone(), dir.clone()).unwrap();
+        let second = tick(&state);
+        reply(&server, "/v1/videos/generations/original", 200, &body);
+        let other = AppState::new(crate::db::open(&dir.join("jobs.sqlite")).unwrap(), dir.clone(), dir.clone()).unwrap();
+        for window in [&state, &other] {
+            let snapshot = tauri::async_runtime::block_on(poll_video_job(window, &id, |_| panic!("duplicate request"))).unwrap();
+            assert_eq!(snapshot.status, "running");
+        }
+        reply(&server, "/movie.mp4", 200, "movie");
+        second.join().unwrap();
+        let job = video_workbench::get_job(&*lock(&state).unwrap(), &id).unwrap();
+        assert_eq!(job.status, "succeeded");
+        assert_eq!(job.attempts, 1);
+        assert!(job.error.is_none());
+        assert_eq!(std::fs::read(job.result_path.unwrap()).unwrap(), b"movie");
+        assert!(video_workbench::pending_download_ids(&*lock(&state).unwrap()).unwrap().is_empty());
+        drop((state, other));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn background_video_cancellation_prevents_late_download_from_reopening_job() {
+        let (state, id, server) = fixture();
+        let dir = state.0.data_dir.clone();
+        let worker = tick(&state);
+        let body = format!(r#"{{"status":"completed","url":"http://{}/movie.mp4"}}"#, server.local_addr().unwrap());
+        reply(&server, "/v1/videos/generations/original", 200, &body);
+        video_workbench::cancel_job(&*lock(&state).unwrap(), &id).unwrap();
+        reply(&server, "/movie.mp4", 200, "movie");
+        worker.join().unwrap();
+        let job = video_workbench::get_job(&*lock(&state).unwrap(), &id).unwrap();
+        assert_eq!(job.status, "cancelled");
+        assert!(job.result_path.is_none());
+        assert!(video_workbench::pending_download_ids(&*lock(&state).unwrap()).unwrap().is_empty());
+        assert!(!dir.join("video_workbench/outputs").join(format!("video_{id}_1.mp4")).exists());
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod video_reference_storage_tests {
+    use super::*;
+    use crate::media_storage::VideoSource;
+
+    #[test]
+    fn resolves_node_storage_overrides_and_falls_back_to_preferences() {
+        assert_eq!(
+            resolve_video_reference_storage(VideoSource::Temp6789, &serde_json::json!({})).unwrap(),
+            (VideoSource::Temp6789, false)
+        );
+        assert_eq!(
+            resolve_video_reference_storage(
+                VideoSource::Temp6789,
+                &serde_json::json!({"referenceSource": "auto", "uploadToMediaStorage": true})
+            )
+            .unwrap(),
+            (VideoSource::Auto, true)
+        );
+        assert_eq!(
+            resolve_video_reference_storage(
+                VideoSource::Auto,
+                &serde_json::json!({"referenceSource": "temp6789", "uploadToMediaStorage": false})
+            )
+            .unwrap(),
+            (VideoSource::Temp6789, false)
+        );
+        assert_eq!(
+            resolve_video_reference_storage(
+                VideoSource::Auto,
+                &serde_json::json!({"referenceSource": "publicUrl"})
+            )
+            .unwrap(),
+            (VideoSource::PublicUrl, false)
+        );
+        assert!(resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"referenceSource": "invalid"})
+        )
+        .is_err());
+        assert!(resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"uploadToMediaStorage": "yes"})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn generic_http_node_storage_params_drive_video_uploader() {
+        let state = AppState::new(
+            crate::db::open_in_memory().unwrap(),
+            PathBuf::from("out"),
+            PathBuf::new(),
+        )
+        .unwrap();
+
+        let (source, requested) = resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"referenceSource": "temp6789", "uploadToMediaStorage": false}),
+        )
+        .unwrap();
+        let temp_uploader = crate::media_storage::video_uploader(&state, source, requested, "").unwrap();
+        assert!(temp_uploader.is_some());
+
+        let (source, requested) = resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"referenceSource": "publicUrl", "uploadToMediaStorage": false}),
+        )
+        .unwrap();
+        assert!(crate::media_storage::video_uploader(&state, source, requested, "").is_err());
+        assert!(
+            crate::media_storage::video_uploader(&state, source, requested, "https://cdn.example.com")
+                .unwrap()
+                .is_none()
+        );
+
+        let (source, requested) = resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"referenceSource": "auto", "uploadToMediaStorage": true}),
+        )
+        .unwrap();
+        assert!(crate::media_storage::video_uploader(&state, source, requested, "").is_err());
+
+        let (source, requested) = resolve_video_reference_storage(
+            VideoSource::Auto,
+            &serde_json::json!({"referenceSource": "auto", "uploadToMediaStorage": false}),
+        )
+        .unwrap();
+        assert!(crate::media_storage::video_uploader(&state, source, requested, "").unwrap().is_none());
+    }
 }

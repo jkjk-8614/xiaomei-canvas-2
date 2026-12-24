@@ -66,6 +66,7 @@ const imageToolPaths = {
   table: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Zm0 5h16M10 10v11',
   groupFrame: 'M9 4H6a2 2 0 0 0-2 2v3m11-5h3a2 2 0 0 1 2 2v3m0 6v3a2 2 0 0 1-2 2h-3m-6 0H6a2 2 0 0 1-2-2v-3m5-3h6v6H9v-6Z',
   promptCursor: 'M7 6h10M12 6v12M5 4v16M19 9h2v6h-2',
+  batchQueue: 'M4 5h5v5H4zM4 14h5v5H4zM13 7.5h7m-3-3 3 3-3 3M13 16.5h7m-3-3 3 3-3 3',
 }
 
 export function IconImageTool({ tool, size = 16 }: IconProps & { tool: keyof typeof imageToolPaths }) {

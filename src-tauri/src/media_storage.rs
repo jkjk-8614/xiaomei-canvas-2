@@ -296,7 +296,7 @@ pub(crate) fn video_uploader(
     state: &AppState, source: VideoSource, requested: bool, prefix: &str,
 ) -> AppResult<Option<MediaUploader>> {
     match source {
-        VideoSource::Auto => active_uploader(state, requested),
+        VideoSource::Auto => generation_uploader(state, true, requested),
         VideoSource::PublicUrl => {
             public_base(prefix)?;
             Ok(None)
@@ -319,9 +319,18 @@ pub(crate) fn active_uploader(
     state: &AppState,
     requested: bool,
 ) -> AppResult<Option<MediaUploader>> {
-    let conn = lock(state)?;
-    let settings = read_settings(&conn)?;
-    if !requested && !settings.auto_upload {
+    generation_uploader(state, false, requested)
+}
+
+impl Settings {
+    fn uploads_for(&self, video: bool) -> bool {
+        self.auto_upload || (video && self.profiles.contains_key(&self.provider))
+    }
+}
+
+fn generation_uploader(state: &AppState, video: bool, required: bool) -> AppResult<Option<MediaUploader>> {
+    let settings = read_settings(&*lock(state)?)?;
+    if !required && !settings.uploads_for(video) {
         return Ok(None);
     }
     let profile = settings
@@ -339,39 +348,38 @@ pub(crate) fn active_uploader(
     )?))
 }
 
-#[tauri::command]
-pub async fn upload_canvas_assets(state: State<'_, AppState>, paths: Vec<String>) -> AppResult<()> {
-    let state = state.inner().clone();
-    worker(move || {
-        let Some(uploader) = active_uploader(&state, false)? else {
-            return Ok(());
+// Keep the native request format for providers that require local files.
+pub(crate) fn upload_generation_inputs<P: AsRef<Path>>(
+    state: &AppState, paths: &[P], video: bool,
+) -> AppResult<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let Some(uploader) = generation_uploader(state, video, false)? else {
+        return Ok(());
+    };
+    let mut seen = std::collections::HashSet::new();
+    for item in paths {
+        let path = item.as_ref();
+        if !seen.insert(path) {
+            continue;
+        }
+        let extension = path.extension().and_then(|value| value.to_str());
+        let mime = match extension.map(str::to_ascii_lowercase).as_deref() {
+            Some("gif") => "image/gif",
+            Some("bmp") => "image/bmp",
+            Some("ogg") => "audio/ogg",
+            _ => match crate::canvas_nodes::video_reference(path) {
+                Ok(reference) => reference.mime,
+                Err(_) => continue,
+            },
         };
-        if uploader.config.provider == Provider::Temp6789 {
-            return Ok(());
+        if !uploader.supports_reference(mime) {
+            return Err(invalid("6789 临时图床仅支持图片，请在资产管理中选择支持音视频的存储服务"));
         }
-        let mut first_error = None;
-        let mut seen = std::collections::HashSet::new();
-        for path in paths {
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let path = Path::new(&path);
-            let extension = path.extension().and_then(|value| value.to_str());
-            let mime = match extension.map(str::to_ascii_lowercase).as_deref() {
-                Some("gif") => "image/gif",
-                Some("ogg") => "audio/ogg",
-                _ => match crate::canvas_nodes::video_reference(path) {
-                    Ok(reference) => reference.mime,
-                    Err(_) => continue,
-                },
-            };
-            if let Err(error) = uploader.upload_file(path, mime, true) {
-                first_error.get_or_insert(error);
-            }
-        }
-        first_error.map_or(Ok(()), Err)
-    })
-    .await
+        uploader.upload_file(path, mime, !video)?;
+    }
+    Ok(())
 }
 
 impl Credentials {
@@ -540,6 +548,11 @@ impl MediaUploader {
         if self.config.provider == Provider::Temp6789 {
             return temporary::upload_path(&self.client, path, mime);
         }
+        let bytes = Self::read_upload(path)?;
+        self.upload_bytes(path, mime, asset, bytes).map(|(_, url)| url)
+    }
+
+    fn read_upload(path: &Path) -> AppResult<Vec<u8>> {
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_UPLOAD_SIZE {
             return Err(invalid("图床上传仅支持 200 MB 以内的非空文件"));
@@ -551,6 +564,16 @@ impl MediaUploader {
         if bytes.is_empty() || bytes.len() as u64 > MAX_UPLOAD_SIZE {
             return Err(invalid("图床上传仅支持 200 MB 以内的非空文件"));
         }
+        Ok(bytes)
+    }
+
+    fn upload_bytes(
+        &self,
+        path: &Path,
+        mime: &str,
+        asset: bool,
+        bytes: Vec<u8>,
+    ) -> AppResult<(String, String)> {
         let hash = format!("{:x}", Sha256::digest(&bytes));
         let suffix = path
             .extension()
@@ -573,7 +596,8 @@ impl MediaUploader {
             &self.config.api_folder
         };
         let key = object_key(folder, category, &format!("{hash}.{suffix}"));
-        Ok(self.upload(&key, mime, bytes)?.to_string())
+        let url = self.upload(&key, mime, bytes)?;
+        Ok((key, url.to_string()))
     }
 
     fn upload(&self, key: &str, mime: &str, bytes: Vec<u8>) -> AppResult<Url> {
@@ -832,6 +856,37 @@ fn qiniu_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_upload_switch_selects_all_generation_or_video_only() {
+        let state = AppState::new(crate::db::open_in_memory().unwrap(), "out".into(), Default::default()).unwrap();
+        let mut settings = Settings { provider: Provider::Temp6789, ..Settings::default() };
+        assert!(!settings.uploads_for(true));
+        settings.profiles.insert(settings.provider, StoredProfile {
+            config: StorageConfig {
+                provider: settings.provider,
+                endpoint: String::new(),
+                bucket: String::new(),
+                public_base_url: String::new(),
+                api_folder: String::new(),
+                asset_prefix: String::new(),
+            },
+            credential_id: "saved".into(),
+        });
+        for enabled in [false, true] {
+            settings.auto_upload = enabled;
+            lock(&state).unwrap().execute(
+                "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES (?1, ?2, ?3)",
+                params![SETTINGS_KEY, serde_json::to_string(&settings).unwrap(), crate::db::now()],
+            ).unwrap();
+            assert!(video_uploader(&state, VideoSource::Auto, false, "").unwrap().is_some());
+            // An unsupported audio file fails before any network request when upload is enabled.
+            let audio = ["voice.wav"];
+            assert!(upload_generation_inputs(&state, &audio, true).is_err());
+            assert_eq!(upload_generation_inputs(&state, &audio, false).is_err(), enabled);
+            assert!(upload_generation_inputs::<String>(&state, &[], false).is_ok());
+        }
+    }
 
     #[test]
     fn public_source_validates_prefix_and_encodes_filename() {

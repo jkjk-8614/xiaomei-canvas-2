@@ -12,11 +12,18 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
         import '../App.css'
         import '../index.css'
         import '../DesktopLayout.css'
-        useWorkbench.setState({tab:'canvas'})
+        const fixtureProviders = [
+          {id:'test',name:'GPT',baseUrl:'',transport:'http',models:['gpt-image-2'],hasKey:true},
+          {id:'fruit',name:'图片平台',baseUrl:'',transport:'http',models:['gemini-nano-banana-3','nano-banana-2','nano-banana-2.1','seedance2_5'],hasKey:true,modelKinds:{seedance2_5:'video'}},
+          {id:'web',name:'Flow',baseUrl:'',transport:'flow',models:['Nano Banana 3'],hasKey:true},
+          {id:'api',name:'6789API',baseUrl:'',transport:'http',models:['seedream-5.5','gpt-4o'],hasKey:true,modelKinds:{'gpt-4o':'chat'}}
+        ]
+        useWorkbench.setState({tab:'canvas',providers:fixtureProviders})
+        window.paintTask = () => paintRequest(window.lastRun.data, fixtureProviders, [], ['frame.png'])
         window.paintSize = () => paintRequest(window.lastRun.data, [{id:'test', baseUrl:'', transport:'http', models:['gpt-image-2']}], [], ['frame.png']).then(task=>task.params.size)
         const root = createRoot(document.getElementById('root'))
         window.renderStage = (visible, nodes = []) => root.render(
-          <ReactFlowProvider><CanvasStageInner key={nodes.length} canvas={{id:'test',title:'测试画布'}} initialGraph={{nodes,edges:[]}} visible={visible} onBack={()=>{}} /></ReactFlowProvider>)
+          <ReactFlowProvider><CanvasStageInner key={nodes[0]?.id ?? 'empty'} canvas={{id:'test',title:'测试画布'}} initialGraph={{nodes,edges:[]}} visible={visible} onBack={()=>{}} /></ReactFlowProvider>)
       `
     }}],build:{write:false,lib:{entry:'src/views/CanvasView.tsx',name:'stage',formats:['iife']}}})
   const browser = await chromium.launch({executablePath:chromium.executablePath()})
@@ -38,6 +45,41 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
     window.__TAURI_INTERNALS__ = {
       metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
       transformCallback:()=>1, convertFileSrc:()=>'', invoke:async (name, args)=>{
+        window.jobs ??= []
+        if(name==='create_task'){
+          const id=crypto.randomUUID()
+          const status=window.nextStatus || 'succeeded'
+          window.nextStatus=null
+          const t={...args.input,id,status,resultPaths:status==='succeeded'?[id+'.png']:[],createdAt:Date.now(),updatedAt:Date.now(),error:status==='failed'?'模拟失败':undefined}
+          window.jobs.push(t)
+          return structuredClone(t)
+        }
+        if(name==='canvas_video_sheet'){
+          window.sheetSource=args.path
+          return {path:'sheet.jpg',seconds:12,times:Array.from({length:12},(_,i)=>i),columns:3}
+        }
+        if(name==='run_canvas_chat_stream'){
+          window.analysis=args.input
+          return {reply:'沿产品外轮廓向前推镜',cancelled:false,model:'gpt-4o'}
+        }
+        if(name==='export_canvas_timeline'){
+          window.exportInput=args.input
+          return 'export.mp4'
+        }
+        if(name==='submit_video_workbench_job'){
+          window.videoInput=args.input
+          return {id:'mock-video',status:'succeeded',resultPath:'result.mp4'}
+        }
+        if(name==='list_tasks') return structuredClone(window.jobs)
+        if(name==='get_task'||name==='cancel_task'){
+          const t=window.jobs.find(t=>t.id===args.id)
+          if(name==='cancel_task') t.status='cancelled'
+          if(name==='get_task' && window.finishOnPoll){
+            t.status='succeeded';t.resultPaths=[t.id+'.png'];window.finishOnPoll=false
+          }
+          return structuredClone(t)
+        }
+        if(name==='canvas_image_size') return [800,1200]
         if(name==='read_image_data_url') {
           window.readPath=args.path
           const canvas=document.createElement('canvas')
@@ -187,7 +229,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   assert.equal(updated.data.position.x,300)
   const graph=(await call('get_canvas')).data
   assert.equal(graph.catalog.find(entry=>entry.kind==='one_click_clone').title,'一键复刻')
-  assert.equal(graph.catalog.find(entry=>entry.kind==='batch_gen').createAs,undefined)
+  assert.equal(graph.catalog.find(entry=>entry.kind==='batch_gen').createAs,'batch_gen')
   assert.equal(graph.catalog.find(entry=>entry.kind==='smart_chat').createAs,'chat')
   assert.equal(graph.nodes[0].canRun,false)
   assert.equal(graph.nodes[0].text,'水杯')
@@ -221,6 +263,61 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   const fixed=(await call('update_node',{nodeId:b.id,aspectRatio:'1:1'})).data
   assert.equal(fixed.text,'白底')
   assert.equal(fixed.aspectRatio,'1:1')
+  const catalog=(await call('get_canvas')).data.imageProviders
+  assert.deepEqual(catalog.find(p=>p.providerId==='api').models.map(m=>m.model),['seedream-5.5'])
+  const photo=(await call('create_node',{kind:'paint',text:'保留人物',model:'SD5.5',resolution:'4K',aspectRatio:'3:4',count:2})).data
+  assert.equal(photo.providerId,'api')
+  assert.equal(photo.model,'seedream-5.5')
+  assert.equal(photo.size,'2480x3312')
+  await call('run_node',{nodeId:photo.id})
+  const task=await page.evaluate(()=>window.paintTask())
+  assert.equal(task.model,photo.model)
+  assert.equal(task.params.size,photo.size)
+  assert.equal(task.params.n,2)
+  for(const invalid of [{model:'gpt-4o'},{model:'missing'},{quality:'high'},{size:'128x512'},
+    {size:'1200x1600',resolution:'4K'},{resolution:'8K'},{count:1.5},{providerId:'test',model:'sd5.5'}])
+    assert.ok((await call('update_node',{nodeId:photo.id,...invalid})).error)
+  assert.deepEqual((await call('get_canvas')).data.nodes.find(n=>n.id===photo.id),photo)
+  const custom=(await call('update_node',{nodeId:photo.id,model:'gpt-image-2',quality:'high',size:'1200×1600'})).data
+  assert.equal(custom.text,'保留人物')
+  assert.equal(custom.quality,'high')
+  assert.equal(custom.size,'1200x1600')
+  assert.equal((await call('update_node',{nodeId:photo.id,aspectRatio:'7:5'})).data.aspectRatio,'7:5')
+  assert.equal((await call('update_node',{nodeId:photo.id,aspectRatio:'match_input'})).data.aspectRatio,'match_input')
+  const copied = (await call('create_node',{kind:'paint',text:'蓝底',copyFrom:photo.id})).data
+  assert.equal(copied.text,'蓝底')
+  assert.equal(copied.aspectRatio,'match_input')
+  assert.equal(copied.count,2)
+  assert.equal(copied.quality,'high')
+  const both = [photo.id,copied.id]
+  const batchChange = (await call('update_node',{nodeIds:both,model:'豆包5.5',resolution:'高清',aspectRatio:'竖版',count:3})).data
+  assert.deepEqual(batchChange.nodes.map(n=>[n.model,n.resolution,n.aspectRatio,n.count]),Array(2).fill(['seedream-5.5','2K','9:16',3]))
+  assert.ok((await call('update_node',{nodeIds:[photo.id,a.id],resolution:'4K'})).error)
+  assert.equal((await call('get_canvas')).data.nodes.find(n=>n.id===photo.id).resolution,'2K')
+  assert.ok((await call('update_node',{nodeId:photo.id,model:'香蕉3'})).error)
+  const banana=(await call('update_node',{nodeId:photo.id,providerId:'图片平台',model:'香蕉3',outputFormat:'transparent_png',resolution:'8K'})).data
+  assert.equal(banana.model,'gemini-nano-banana-3')
+  assert.equal(banana.outputFormat,'transparent_png')
+  assert.equal((await call('update_node',{nodeId:photo.id,model:'香蕉2'})).data.model,'nano-banana-2')
+  const flow=(await call('update_node',{nodeId:photo.id,providerId:'网页',model:'香蕉3',thinking:'high',resolution:'1K'})).data
+  assert.equal(flow.thinking,'high')
+  assert.ok((await call('update_node',{nodeId:photo.id,resolution:'4K'})).error)
+  assert.equal((await call('update_node',{nodeId:photo.id,model:'GPT2',quality:'high',aspectRatio:'方图'})).data.model,'gpt-image-2')
+  const changedChat=(await call('update_node',{nodeId:chat.id,model:'GPT 4o',temperature:0.4,maxTokens:1024,maxContextTurns:12,downstreamMode:'text_only'})).data
+  assert.equal(changedChat.model,'gpt-4o')
+  assert.equal(changedChat.multiTurn,true)
+  assert.equal(changedChat.temperature,0.4)
+  assert.ok((await call('update_node',{nodeId:chat.id,model:'seedream-5.5'})).error)
+  assert.ok((await call('update_node',{nodeId:chat.id,temperature:3})).error)
+  const clip=(await call('create_node',{kind:'video',text:'镜头推进',model:'Seedance 2.5',duration:10,videoMode:'image',aspectRatio:'横版',resolution:'1080p',lockCamera:true})).data
+  assert.equal(clip.model,'seedance2_5')
+  assert.equal(clip.duration,10)
+  assert.equal(clip.lockCamera,true)
+  assert.equal(clip.canRun,true)
+  assert.equal((await call('run_node',{nodeId:clip.id})).data.status,'awaiting_user_confirmation')
+  await click('取消')
+  await page.waitForFunction(()=>!document.querySelector('dialog.canvas-codex pre'))
+  assert.ok((await call('update_node',{nodeId:clip.id,duration:90})).error)
   await page.evaluate(()=>localStorage.removeItem('xiaomei.canvas.paint-defaults'))
   await page.evaluate(()=>{window.stopped=false;window.renderStage(false)})
   await page.waitForFunction(()=>window.stopped)
@@ -230,7 +327,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
 
   const nodeIds = []
   for (let i=1;i<=5;i++) nodeIds.push((await call('create_node',{kind:'paint',text:'场景'+i})).data.id)
-  for (const invalid of [[],[b.id,b.id],[b.id,chat.id],[b.id,'missing']]) {
+  for (const invalid of [[],[b.id,b.id],[b.id,'missing']]) {
     assert.ok((await call('run_nodes',{nodeIds:invalid})).error)
   }
   const before = await page.evaluate(()=>window.runs.length)
@@ -389,7 +486,111 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   }
   await pair('gallery',3)
   await page.getByText('2 输入图',{exact:true}).waitFor()
+  const planned=await call('plan_commerce',{steps:[{task:'详情页',inputs:[
+    {source:'gallery',role:'product',imageIndices:[1]},
+    {source:'gallery',role:'style',imageIndices:[3]}],market:'淘宝',screenCount:8,model:'香蕉3',providerId:'fruit',resolution:'4K'}]})
+  assert.equal(planned.data?.nodes[0].commerce.pages.length,8,planned.error)
+  const detailId=planned.data.nodes[0].id
+  const detailNode=page.locator('.react-flow__node[data-id="'+detailId+'"]')
+  await detailNode.waitFor({state:'attached'})
+  const reread=(await call('get_canvas')).data
+  assert.deepEqual(reread.edges.filter(e=>e.target===detailId).map(e=>[e.targetHandle,e.imageIndex]),[['image',1],['image:reference',3]])
+  assert.equal(reread.nodes.find(n=>n.id===detailId).settings.resolution,'4K')
+  const product={source:'gallery',role:'product',imageIndices:[1]}
+  const steps=[{task:'白底精修',inputs:[product],model:'GPT2'},
+    {task:'详情页',inputs:[{source:'$1',role:'product'}],model:'GPT2',screenCount:2},
+    {task:'一款多版',inputs:[product,{source:'gallery',role:'template',imageIndices:[2]}],model:'GPT2'},
+    {task:'SKU',inputs:[product],model:'GPT2'}]
+  const request=await call('plan_commerce',{steps,execute:true})
+  assert.equal(request.data?.status,'awaiting_user_confirmation',request.error)
+  assert.equal(await page.evaluate(()=>window.jobs.length),0)
+  const confirmFlow=async status=>{
+    await click('确认运行')
+    const progress=page.locator('.xm-workflow-progress')
+    await page.waitForFunction(()=>document.querySelector('.xm-workflow-progress')?.dataset.status && document.querySelector('.xm-workflow-progress').dataset.status!=='running',null,{timeout:25000})
+    assert.equal(await progress.getAttribute('data-status'),status,await progress.textContent())
+  }
+  await page.evaluate(()=>{window.nextStatus='running';window.finishOnPoll=true})
+  await confirmFlow('completed')
+  const jobs=await page.evaluate(()=>window.jobs)
+  assert.equal(jobs.length,5)
+  assert.ok(JSON.stringify(jobs[1]).includes(jobs[0].resultPaths[0]))
+  await page.evaluate(()=>window.nextStatus='failed')
+  assert.equal((await call('plan_commerce',{steps:steps.slice(0,2),execute:true})).data.status,'awaiting_user_confirmation')
+  await confirmFlow('failed')
+  assert.equal(await page.evaluate(()=>window.jobs.length),6)
+  await page.evaluate(()=>window.nextStatus='running')
+  assert.equal((await call('plan_commerce',{steps:steps.slice(0,2),execute:true})).data.status,'awaiting_user_confirmation')
+  await click('确认运行')
+  await page.waitForFunction(()=>window.jobs.length===7)
+  await click('停止工作流')
+  await page.locator('.xm-workflow-progress[data-status="cancelled"]').waitFor()
+  assert.equal(await page.evaluate(()=>window.jobs[6].status),'cancelled')
+  assert.equal((await call('get_canvas')).data.workflowRun.status,'cancelled')
+  const movie=(await call('create_node',{kind:'video',text:'镜头推进',model:'Seedance 2.5',duration:10,videoMode:'image'})).data
+  const photoId=request.data.nodes[0].id
+  assert.ok(!(await call('connect_nodes',{source:photoId,target:movie.id})).error)
+  const mixed=await call('run_nodes',{workflow:true,nodeIds:[movie.id,photoId]})
+  assert.deepEqual(mixed.data?.nodeIds,[photoId,movie.id],mixed.error)
+  await confirmFlow('completed')
+  assert.deepEqual(await page.evaluate(()=>window.videoInput.imagePaths),await page.evaluate(()=>window.jobs.at(-1).resultPaths))
+  const render=await call('create_node',{kind:'ai_render',text:'棚拍',model:'sd5.5',resolution:'2K'})
+  assert.equal(render.data?.canRun,true,render.error)
+  const target=render.data.id
+  assert.ok((await call('connect_nodes',{source:photoId,target,targetHandle:'image:invalid'})).error)
+  assert.equal((await call('connect_nodes',{source:photoId,target,targetHandle:'image'})).data.targetHandle,'image')
+  assert.equal((await call('connect_nodes',{source:'gallery',target,targetHandle:'image:style'})).data.targetHandle,'image:style')
+  assert.equal((await call('run_node',{nodeId:target})).data.status,'awaiting_user_confirmation')
+  await confirmFlow('completed')
+  assert.equal(await page.evaluate(()=>window.jobs.at(-1).model),'seedream-5.5')
 
+  await page.evaluate(()=>window.renderStage(true,[
+    {id:'clip',type:'uploadNode',selected:true,position:{x:0,y:0},data:{path:'sample.mp4'}}
+  ]))
+  await click('连接 MCP')
+  await tray.getByAltText('视频采样1').waitFor()
+  await input.fill('拆解视频')
+  await click('发送')
+  await page.waitForFunction(()=>window.sent.includes('采样秒数'))
+  assert.equal(await page.evaluate(()=>window.sheetSource),'sample.mp4')
+  const videoSteps=[
+    {kind:'video_analysis',model:'gpt-4o',inputs:[{source:'clip'}]},
+    {kind:'video',text:'棚拍',inputs:[{source:'$1'}],duration:10,aspectRatio:'16:9',videoMode:'text',model:'Seedance 2.5'},
+    {kind:'video_timeline',inputs:[{source:'clip',seconds:2,start:1},{source:'$2'}],text:'新品上市',resolution:'720p'}
+  ]
+  const badPlan=await call('plan_video',{videoSteps:[...videoSteps,{kind:'video_analysis',inputs:[{source:'$9'}]}]})
+  assert.ok(badPlan.error)
+  assert.equal((await call('get_canvas')).data.nodes.length,1)
+  const videoPlan=await call('plan_video',{videoSteps,execute:true})
+  assert.equal(videoPlan.data?.status,'awaiting_user_confirmation',videoPlan.error)
+  assert.equal(await page.evaluate(()=>window.analysis),undefined)
+  await confirmFlow('completed')
+  assert.deepEqual(await page.evaluate(()=>window.analysis.imagePaths),['sheet.jpg'])
+  assert.match(await page.evaluate(()=>window.videoInput.prompt),/沿产品外轮廓向前推镜/)
+  const exported=await page.evaluate(()=>window.exportInput)
+  assert.deepEqual(exported.clips.map(c=>[c.path,c.seconds,c.sourceIn]),[['sample.mp4',2,1],['result.mp4',10,undefined]])
+  assert.deepEqual([exported.width,exported.height,exported.subtitle],[1280,720,'新品上市'])
+  const done=(await call('get_canvas')).data
+  assert.equal(done.nodes.find(n=>n.kind==='video_timeline').videoReady,true)
+  assert.equal(done.nodes.find(n=>n.kind==='video_analysis').output,'沿产品外轮廓向前推镜')
+  // 视频分析直接驱动生图，以及时间线支持中文画幅、接图自动推断图生模式
+  const jobsBefore = await page.evaluate(() => window.jobs.length)
+  const analyzeToPaint = await call('plan_video', {
+    videoSteps: [
+      { kind: 'video_analysis', model: 'gpt-4o', inputs: [{ source: 'clip' }] },
+      { kind: 'paint', text: '电商棚拍主图', inputs: [{ source: '$1' }], model: 'sd5.5', aspectRatio: '方图' },
+      { kind: 'video', text: '柔和推镜', inputs: [{ source: '$2' }], model: 'Seedance 2.5', duration: 5 },
+      { kind: 'video_timeline', inputs: [{ source: '$3' }], aspectRatio: '横版', resolution: '高清' },
+    ],
+    execute: true,
+  })
+  assert.equal(analyzeToPaint.data?.status, 'awaiting_user_confirmation', analyzeToPaint.error)
+  assert.equal(analyzeToPaint.data.nodes[2].videoMode, 'image')
+  assert.deepEqual([analyzeToPaint.data.nodes[3].width, analyzeToPaint.data.nodes[3].height], [1920, 1080])
+  await confirmFlow('completed')
+  assert.equal(await page.evaluate(() => window.jobs.length), jobsBefore + 1)
+  assert.match(await page.evaluate(() => window.jobs.at(-1).prompt), /沿产品外轮廓向前推镜/)
+  assert.deepEqual(await page.evaluate(() => window.jobs.at(-1).referencePaths), [])
   await page.evaluate(()=>window.renderStage(true,[
     {id:'group',type:'group',selected:true,position:{x:0,y:0},data:{}},
     ...Array.from({length:6},(_,i)=>({

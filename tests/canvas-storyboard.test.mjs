@@ -75,3 +75,18 @@ test('storyboard exposes separate script, subject and style inputs and compatibl
   assert.ok(canvasPortMatches('image','video-input'))
   assert.ok(canvasPortMatches('prompt','chat-input'))
 })
+
+
+test('side outputs keep slots when tasks finish out of order and follow restored versions', () => {
+  const draft = story.createDefaultStoryboardState().modes.grid9
+  const id = draft.items[5].id
+  const sixth = story.applyItemImageResult(draft, id, version('six.png'))
+  const first = story.applyItemImageResult(sixth, draft.items[0].id, version('one.png'))
+  assert.deepEqual(story.storyboardOutputs(sixth, draft).map(i => i.index), [5])
+  assert.deepEqual(story.storyboardOutputs(first, sixth).map(i => i.index), [0])
+  assert.deepEqual(story.storyboardOutputs(first).map(i => i.index), [0, 5])
+  assert.deepEqual(story.storyboardOutputs(first, first), [])
+  const edited = story.applyItemImageResult(first, id, version('new.png'))
+  const restored = story.restoreItemVersion(edited, id, 0)
+  assert.deepEqual(story.storyboardOutputs(restored, edited).map(i => i.path), ['six.png'])
+})

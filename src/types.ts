@@ -55,7 +55,7 @@ export interface ProviderInput {
 export interface DiscoveredModel {
   specs?: {
     displayName?: string
-    modes?: { name: string; vipResolutions?: string[]; flags?: { flag: string; values?: string[]; defaultValue?: string }[] }[]
+    modes?: { name: string; references?: { max?: number }; vipResolutions?: string[]; flags?: { flag: string; min?: number; max?: number; values?: string[]; defaultValue?: string }[] }[]
   }
   id: string
   kind: 'image' | 'chat' | 'video' | 'other'

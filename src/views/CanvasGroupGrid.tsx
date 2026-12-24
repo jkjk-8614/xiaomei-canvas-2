@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { api, type CanvasGridLayout } from '../api'
 import { IconImageTool } from '../components/NavIcons'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, type ScrollZoomAnchor } from './canvasImagePreview'
 import { NodeDialog, NodeError, NodeImage } from './CanvasNodeTools'
 import { useNodeAction } from './canvasNodeData'
 
@@ -33,6 +34,7 @@ export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, act
   initialGap?: number
 }) {
   const viewport = useRef<HTMLDivElement>(null)
+  const scrollAnchor = useRef<ScrollZoomAnchor | null>(null)
   const [viewportSize, setViewportSize] = useState<[number, number]>([0, 0])
   const [loaded, setLoaded] = useState<{ key: string; sizes?: [number, number][]; error?: string }>()
   const [preset, setPreset] = useState(() => layout?.automatic ? '自动'
@@ -57,8 +59,26 @@ export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, act
       setViewportSize([entry.contentRect.width, entry.contentRect.height])
     })
     observer.observe(element)
-    return () => observer.disconnect()
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return
+      event.preventDefault()
+      const target = element.querySelector<HTMLElement>('.canvas-group-grid-split-sheet, .canvas-group-grid-sheet')
+      scrollAnchor.current = captureScrollZoomAnchor(element, target, event.clientX, event.clientY)
+      setZoom(current => Math.max(.25, Math.min(4, current * (event.deltaY < 0 ? 1.12 : 1 / 1.12))))
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      observer.disconnect()
+      element.removeEventListener('wheel', wheel)
+    }
   }, [])
+
+  useLayoutEffect(() => {
+    if (!scrollAnchor.current || !viewport.current) return
+    const target = viewport.current.querySelector<HTMLElement>('.canvas-group-grid-split-sheet, .canvas-group-grid-sheet')
+    applyScrollZoomAnchor(viewport.current, target, scrollAnchor.current)
+    scrollAnchor.current = null
+  }, [zoom, mode])
 
   useEffect(() => {
     let disposed = false
@@ -171,9 +191,7 @@ export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, act
       <span className="canvas-group-grid-summary">{isSplit ? `将输出 ${(horizontal.length + 1) * (vertical.length + 1)} 张`
         : `将拼接 ${paths.length} 张图片 · 输出长边 ${outputLabel(longEdge)}`}</span>
     </div>
-    <div ref={viewport} className="canvas-group-grid-preview" aria-label={isSplit ? '切分预览' : '拼接预览'} onWheel={event => {
-      if (event.deltaY) setZoom(current => Math.max(.25, Math.min(4, current * (event.deltaY < 0 ? 1.12 : 1 / 1.12))))
-    }}>
+    <div ref={viewport} className="canvas-group-grid-preview" aria-label={isSplit ? '切分预览' : '拼接预览'}>
       {isSplit && firstSize ? <SplitPreview source={source} dimensions={firstSize}
         scale={splitScale} horizontal={horizontal} vertical={vertical} gap={gap} axis={axis} imageEditor={Boolean(splitSource)}
         onAdd={custom && !action.busy ? at => setCuts(values =>

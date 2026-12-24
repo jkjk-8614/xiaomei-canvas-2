@@ -15,6 +15,7 @@ import {
   IconX,
 } from '../components/NavIcons'
 import { canvasChatOptions, canvasVideoProviders } from '../providerCapabilities'
+import { video6789Options } from './canvasVideoOptions'
 import { yanzuVideoOptions } from '../yanzu'
 import { useWorkbench } from '../store'
 import { videoStorageStatus } from './videoStorage'
@@ -152,13 +153,19 @@ export function VideoWorkbenchView() {
   const availableModels = active?.models ?? []
   const activeModel = availableModels.includes(model) ? model : (availableModels[0] ?? '')
   const yanzu = yanzuVideoOptions(activeProvider?.baseUrl ?? '', activeModel, selectedDuration)
-  const durations = yanzu?.durations ?? DURATION_OPTIONS
+  const video6789 = video6789Options(activeProvider?.baseUrl ?? '', activeModel)
+  const durations = video6789 ? Array.from({ length: video6789.maxDuration - video6789.minDuration + 1 }, (_, i) => video6789.minDuration + i)
+    : yanzu?.durations ?? DURATION_OPTIONS
   const duration = durations.includes(selectedDuration) ? selectedDuration : (yanzu?.duration ?? 10)
   const ratios = yanzu ? [...RATIO_OPTIONS, { value: 'auto', label: '自动' }]
-    .filter(item => yanzu.aspects.includes(item.value)) : RATIO_OPTIONS
+    .filter(item => yanzu.aspects.includes(item.value)) : video6789
+    ? [...RATIO_OPTIONS, { value: '3:2', label: '3:2 横图' }, { value: '2:3', label: '2:3 竖图' }]
+      .filter(item => video6789.aspects.includes(item.value))
+    : RATIO_OPTIONS
   const ratio = ratios.some(item => item.value === selectedRatio) ? selectedRatio : ratios[0].value
-  const resolutions: readonly string[] = yanzu?.resolutions ?? RESOLUTION_OPTIONS
-  const resolution = resolutions.includes(selectedResolution) ? selectedResolution : resolutions[0]
+  const resolutions: readonly string[] = video6789?.resolutions ?? yanzu?.resolutions ?? RESOLUTION_OPTIONS
+  const defaultRes = video6789?.defaultResolution ?? yanzu?.defaultResolution ?? '720P'
+  const resolution = resolutions.includes(selectedResolution) ? selectedResolution : (resolutions.includes(defaultRes) ? defaultRes : resolutions[0])
 
   useEffect(() => {
     let mounted = true
@@ -476,7 +483,7 @@ export function VideoWorkbenchView() {
 
   const normalStorage = videoStorageStatus(mediaStorage, publicBaseUrl, prefs.videoReferenceSource)
   const storage = yanzu?.personal ? { label: '参考素材直接上传至彦祖', uploading: false, blocked: false }
-    : yanzu && !normalStorage.uploading && !publicBaseUrl.trim().startsWith('https://')
+    : (yanzu || video6789) && !normalStorage.uploading && !publicBaseUrl.trim().startsWith('https://')
       ? { label: '参考素材需配置图床或 HTTPS 公网地址', uploading: false, blocked: true }
       : normalStorage
   const draftStorage = videoStorageStatus(mediaStorage, publicBaseUrlDraft ?? publicBaseUrl, source)
@@ -484,7 +491,7 @@ export function VideoWorkbenchView() {
     : !activeProvider.hasKey ? '请配置视频 API 密钥'
     : !activeModel ? '请选择视频模型' : '视频模型已配置'
   const isConfigReady = Boolean(activeProvider?.hasKey && activeModel && (yanzu?.personal || (mediaStorage
-    && !storage.blocked && (prefs.videoReferenceSource === 'publicUrl' || !mediaStorage.autoUpload || storage.uploading))))
+    && !storage.blocked)))
   const assetDirDisplay = prefs.videoAssetDir || '默认应用数据目录\\video_workbench\\assets'
   const outputDirDisplay = prefs.videoOutputDir || '默认应用数据目录\\video_workbench\\outputs'
 

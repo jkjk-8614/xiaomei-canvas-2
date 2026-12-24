@@ -329,7 +329,7 @@ pub struct ImageInput {
     path: PathBuf,
 }
 
-pub fn queue(base: &str, mut graph: Value, images: Vec<ImageInput>) -> AppResult<String> {
+pub fn queue(state: &crate::commands::AppState, base: &str, mut graph: Value, images: Vec<ImageInput>) -> AppResult<String> {
     let nodes = graph_nodes(&graph)?;
     for image in &images {
         if nodes
@@ -345,6 +345,8 @@ pub fn queue(base: &str, mut graph: Value, images: Vec<ImageInput>) -> AppResult
             return Err(AppError::Invalid("请选择小于 50 MB 的本地图片".into()));
         }
     }
+    let paths: Vec<_> = images.iter().map(|image| &image.path).collect();
+    crate::media_storage::upload_generation_inputs(state, &paths, false)?;
     let client = client()?;
     for image in images {
         let extension = image

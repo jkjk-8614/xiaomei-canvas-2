@@ -149,7 +149,11 @@ export function PaintPopover({
         {...lightDismiss}
         aria-labelledby={`${id}-title`}
         className={`paint-popover paint-${kind}-popover nodrag nopan nowheel${panelClassName ? ` ${panelClassName}` : ''}`}
-        onBeforeToggle={(event) => setOpen(event.newState === 'open')}
+        onBeforeToggle={(event) => {
+          const opening = event.newState === 'open'
+          setOpen(opening)
+          if (opening) window.requestAnimationFrame(position)
+        }}
         onClose={() => setOpen(false)}
         onKeyDown={(event) => event.stopPropagation()}
       >
@@ -264,6 +268,9 @@ export function CanvasModelChoices({
   model,
   onSelect,
   modelsFor,
+  modelMeta,
+  providerBadge,
+  selectionDisabled,
   platformLabel = '生图平台',
   modelLabel = '生图模型',
 }: {
@@ -272,6 +279,9 @@ export function CanvasModelChoices({
   model: string
   onSelect: (providerId: string, model: string) => void
   modelsFor?: (provider: Provider) => string[]
+  modelMeta?: (provider: Provider, model: string) => string | undefined
+  providerBadge?: (provider: Provider) => string | undefined
+  selectionDisabled?: boolean
   platformLabel?: string
   modelLabel?: string
   doubao?: ReactNode
@@ -456,12 +466,13 @@ export function CanvasModelChoices({
                     const display = providerDisplayName(item)
                     const isBrowsing = !browsingDoubao && provider?.id === item.id
                     const isCurrent = !doubaoActive && activeProvider?.id === item.id
+                    const badge = providerBadge?.(item)
                     return (
                       <button
                         key={item.id}
                         type="button"
                         className="paint-platform-item"
-                        title={isCurrent ? `${display}（当前使用中）` : display}
+                        title={isCurrent ? `${display}（当前使用中）` : badge ? `${display}（${badge}）` : display}
                         aria-pressed={isBrowsing}
                         data-current={isCurrent ? 'true' : undefined}
                         onClick={() => handleBrowseProvider(item.id)}
@@ -470,6 +481,7 @@ export function CanvasModelChoices({
                           <ProviderChannelIcon channel={section.channel} size={13} />
                         </span>
                         <span className="paint-platform-name">{display}</span>
+                        {badge && <span className="paint-platform-warn">{badge}</span>}
                         {isCurrent && <i className="paint-current-dot" aria-hidden="true" />}
                       </button>
                     )
@@ -542,19 +554,24 @@ export function CanvasModelChoices({
                 filteredModels.map((name) => {
                   const isSelected = active && name === model
                   const display = modelDisplayName(provider.transport, name)
+                  const meta = modelMeta?.(provider, name)
                   return (
                     <button
                       key={name}
                       type="button"
-                      className="paint-model-item"
-                      title={display === name ? name : `${display} (${name})`}
+                      className={`paint-model-item${meta ? ' has-meta' : ''}`}
+                      title={display === name ? (meta ? `${name} · ${meta}` : name) : `${display} (${name})`}
                       aria-pressed={isSelected}
+                      disabled={selectionDisabled}
                       onClick={(event) => {
                         onSelect(provider.id, name)
                         closeDialogOrPopover(event.currentTarget)
                       }}
                     >
-                      <span className="paint-model-item-name">{display}</span>
+                      <span className="paint-model-item-main">
+                        <span className="paint-model-item-name">{display}</span>
+                        {meta && <small className="paint-model-item-meta">{meta}</small>}
+                      </span>
                       {isSelected && (
                         <span className="paint-model-check" aria-hidden="true">
                           <IconCheck size={13} />
@@ -586,11 +603,12 @@ export function CanvasModelChoices({
                   <input
                     name="model"
                     aria-label="自定义生图模型"
+                    disabled={selectionDisabled}
                     placeholder="输入模型名"
                     defaultValue={active ? model : ''}
                     required
                   />
-                  <button type="submit">使用</button>
+                  <button type="submit" disabled={selectionDisabled}>使用</button>
                 </form>
               )}
             </div>

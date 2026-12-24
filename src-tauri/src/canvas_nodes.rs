@@ -1269,7 +1269,7 @@ pub async fn erase_canvas_region(state: NodeState<'_>, input: EraseRegionInput) 
     worker(move || {
         let EraseRegionInput { source, provider_id, model, strokes, prompt } = input;
         let (provider, key) = canvas_edit_provider(&state, &provider_id, &model)?;
-        let original = read_canvas_edit_image(BufReader::new(fs::File::open(source)?))?;
+        let original = read_canvas_edit_image(BufReader::new(fs::File::open(&source)?))?;
         let (width, height) = original.dimensions();
         let mask = rasterize_mask(width, height, &strokes, 0.0..=1.0, None)?;
         if !mask.as_raw().contains(&255) {
@@ -1289,6 +1289,7 @@ pub async fn erase_canvas_region(state: NodeState<'_>, input: EraseRegionInput) 
         if upload_mask.len() >= 4 * 1024 * 1024 {
             return Err(failed("遮罩数据过大，请减少笔迹后重试"));
         }
+        crate::media_storage::upload_generation_inputs(&state, &[source], false)?;
         let bytes = image_client::inpaint_marked_region(
             &provider.base_url,
             &key,
@@ -1750,7 +1751,7 @@ fn save_canvas_edit(result: &DynamicImage, output: &Path, job: Option<&FusionJob
 }
 
 #[tauri::command]
-pub async fn save_canvas_files(window: tauri::WebviewWindow, paths: Vec<String>) -> AppResult<usize> {
+pub async fn save_canvas_files(window: tauri::Window, paths: Vec<String>) -> AppResult<usize> {
     if paths.is_empty() {
         return Ok(0);
     }
@@ -2287,6 +2288,8 @@ impl VideoRequest<'_> {
             } else {
                 json!(first)
             };
+        } else if let Some(last) = &self.last_frame {
+            body["promptImage"] = json!([{"uri": resolve(last)?, "position":"last"}]);
         }
         let (mut images, mut videos, mut audio) = (Vec::new(), Vec::new(), Vec::new());
         for reference in &self.references {
@@ -2310,23 +2313,64 @@ fn video_request(input: &VideoInput) -> AppResult<VideoRequest<'_>> {
     if input.prompt.trim().is_empty() || input.model.trim().is_empty() {
         return Err(failed("请输入视频提示词并选择模型"));
     }
-    let seedance = input.model == "seedance2_5";
-    let standard = matches!(input.ratio.as_str(), "1280:720" | "720:1280");
-    let high = matches!(
-        input.ratio.as_str(), "1920:1080" | "1080:1920" | "3840:2160" | "2160:3840"
-    );
-    if !(standard || seedance && high) {
+    let model = input.model.as_str();
+    let lower = model.to_ascii_lowercase();
+    let flash = matches!(lower.as_str(), "seedance2_5_flash" | "seedance2_fast" | "seedance2_mini");
+    let seedance2_family = matches!(lower.as_str(), "seedance2" | "seedance2_fast" | "seedance2_mini");
+    let happy = matches!(lower.as_str(), "happywan" | "happywan_prime");
+    let veo = matches!(lower.as_str(), "veo3.1" | "veo3.1_fast");
+    let gen4_turbo = lower == "gen4_turbo";
+    let multimodal = happy || flash || matches!(lower.as_str(), "seedance2" | "seedance2_5" | "seedance2_6");
+    let supports_keyframes = multimodal || veo;
+    let limit = if happy { 25000 } else if multimodal { 15000 } else { 1000 };
+    if input.prompt.trim().encode_utf16().count() > limit {
+        return Err(failed(format!("提示词超过 {limit} 个字符")));
+    }
+    let supported = match input.ratio.as_str() {
+        "1280:720" | "720:1280" => true,
+        "854:480" | "480:854" => multimodal && lower != "seedance2_6",
+        "1920:1080" | "1080:1920" => (multimodal && !flash) || veo,
+        "3840:2160" | "2160:3840" => multimodal && !flash && lower != "happywan",
+        _ => false,
+    };
+    if !supported {
         return Err(failed("请选择此模型支持的视频画幅"));
     }
-    let durations = if seedance { 4..=30 } else { 2..=10 };
-    if !durations.contains(&input.duration) {
-        return Err(failed(format!("请选择 {}–{} 秒时长", durations.start(), durations.end())));
+    if veo {
+        if !matches!(input.duration, 4 | 6 | 8) {
+            return Err(failed("Veo 3.1 仅支持 4、6 或 8 秒时长"));
+        }
+    } else if gen4_turbo {
+        if !matches!(input.duration, 5 | 10) {
+            return Err(failed("Gen4 Turbo 仅支持 5 或 10 秒时长"));
+        }
+    } else {
+        let durations = if happy { 2..=45 } else if multimodal { 4..=30 } else { 2..=10 };
+        if !durations.contains(&input.duration) {
+            return Err(failed(format!("请选择 {}–{} 秒时长", durations.start(), durations.end())));
+        }
     }
-    let mut body = json!({"model":input.model, "promptText":input.prompt.trim(), "ratio":input.ratio, "duration":input.duration});
+    let api_ratio: &str = if lower == "happywan_prime" && matches!(input.ratio.as_str(), "3840:2160" | "2160:3840") {
+        // HappyWan Prime 4K accepts explicit 3840:2160 for text/references, and auto_4k for vertical 4K, keyframes, and video edits.
+        if input.ratio == "3840:2160" && matches!(input.mode, VideoMode::Text) {
+            "3840:2160"
+        } else {
+            "auto_4k"
+        }
+    } else if seedance2_family {
+        match input.ratio.as_str() {
+            "854:480" => "864:496",
+            "480:854" => "496:864",
+            other => other,
+        }
+    } else {
+        input.ratio.as_str()
+    };
+    let mut body = json!({"model":input.model, "promptText":input.prompt.trim(), "ratio":api_ratio, "duration":input.duration});
     let mut references = Vec::new();
     if !input.references.is_empty() {
-        if !seedance || !matches!(input.mode, VideoMode::Text) {
-            return Err(failed("多素材参考请使用 Seedance 2.5 的全能参考"));
+        if !multimodal || !matches!(input.mode, VideoMode::Text) {
+            return Err(failed("当前型号或模式不支持多素材参考"));
         }
         let mut seen = HashSet::new();
         for file in &input.references {
@@ -2335,25 +2379,32 @@ fn video_request(input: &VideoInput) -> AppResult<VideoRequest<'_>> {
             }
         }
         for (kind, label, limit) in [
-            (VideoReferenceKind::Image, "参考图片", 30),
-            (VideoReferenceKind::Video, "参考视频", 10),
-            (VideoReferenceKind::Audio, "参考音频", 10),
+            (VideoReferenceKind::Image, "参考图片", if happy { 50 } else if flash { 10 } else { 30 }),
+            (VideoReferenceKind::Video, "参考视频", if flash { 5 } else { 10 }),
+            (VideoReferenceKind::Audio, "参考音频", if flash { 5 } else { 10 }),
         ] {
             if references.iter().filter(|reference| reference.kind == kind).count() > limit {
                 return Err(failed(format!("{label}最多可选 {limit} 个文件")));
             }
         }
     }
+    let primary_file = input.reference.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let last_frame_file = input.last_frame.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let (route, primary) = match input.mode {
+        VideoMode::Text if gen4_turbo => return Err(failed("Gen4 Turbo 仅支持图生视频，请添加首帧图片")),
         VideoMode::Text => ("text_to_video", None),
+        VideoMode::Image if happy && primary_file.is_none() && last_frame_file.is_some() => ("image_to_video", None),
+        VideoMode::Reference if matches!(lower.as_str(), "gen4.5" | "gen4_turbo" | "veo3.1" | "veo3.1_fast") => {
+            return Err(failed(format!("{model} 不支持视频参考")))
+        }
         VideoMode::Image | VideoMode::Reference => {
-            let file = input.reference.as_deref().ok_or_else(|| failed("请连接或选择参考素材"))?;
+            let file = primary_file.ok_or_else(|| failed("请连接或选择参考素材"))?;
             let reference = video_reference(Path::new(file))?;
             let (route, field, kind) = if matches!(input.mode, VideoMode::Image) {
                 ("image_to_video", "promptImage", VideoReferenceKind::Image)
             } else {
                 body["mode"] = json!("reference");
-                ("video_to_video", if seedance { "promptVideo" } else { "videoUri" }, VideoReferenceKind::Video)
+                ("video_to_video", if multimodal { "promptVideo" } else { "videoUri" }, VideoReferenceKind::Video)
             };
             if reference.kind != kind {
                 return Err(failed(format!("参考素材与当前生成模式不匹配：{file}")));
@@ -2361,9 +2412,9 @@ fn video_request(input: &VideoInput) -> AppResult<VideoRequest<'_>> {
             (route, Some((field, reference)))
         }
     };
-    let last_frame = if let Some(file) = &input.last_frame {
-        if !seedance || !matches!(input.mode, VideoMode::Image) {
-            return Err(failed("首尾帧需要 Seedance 2.5 图生视频"));
+    let last_frame = if let Some(file) = last_frame_file {
+        if !supports_keyframes || !matches!(input.mode, VideoMode::Image) {
+            return Err(failed("当前型号或模式不支持首尾帧"));
         }
         let last = video_reference(Path::new(file))?;
         if last.kind != VideoReferenceKind::Image {
@@ -2456,12 +2507,13 @@ pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppR
             None
         };
         let body = request.attach_references(|reference| match &uploader {
-            None if public && reference.mime.starts_with("image/") => {
+            None if public => {
                 let name = reference.path.file_name().and_then(|s| s.to_str()).ok_or_else(|| failed("无法读取参考图文件名"))?;
                 crate::media_storage::public_image_url(&prefix, name)
             }
             Some(uploader) if uploader.supports_reference(reference.mime) => uploader.upload_file(reference.path, reference.mime, false),
-            _ => runway_reference(&client, &key, reference.path, reference.mime, inline),
+            Some(_) => Err(failed("当前存储不支持此素材格式")),
+            None => runway_reference(&client, &key, reference.path, reference.mime, inline),
         })?;
         let response = client
             .post(format!("https://api.dev.runwayml.com/v1/{route}"))
@@ -2510,13 +2562,22 @@ pub async fn canvas_video_status(
                 .as_str()
                 .filter(|url| url.starts_with("https://"))
                 .ok_or_else(|| failed("Runway 未返回可下载的视频"))?;
-            let mut video = client
+            let download_client = crate::network::blocking()
+                .timeout(Duration::from_secs(300))
+                .build()
+                .map_err(|err| failed(err.to_string()))?;
+            let mut video = download_client
                 .get(url)
                 .send()
                 .and_then(|res| res.error_for_status())
                 .map_err(request_error)?;
+            crate::video_workbench::validate_video_response(&video).map_err(failed)?;
             let path = output_path(&state, "mp4")?;
             let saved = video.copy_to(&mut fs::File::create(&path)?);
+            if matches!(saved, Ok(0)) {
+                let _ = fs::remove_file(&path);
+                return Err(failed("下载的视频为空"));
+            }
             if let Err(error) = saved {
                 let _ = fs::remove_file(&path);
                 return Err(request_error(error));
@@ -3300,6 +3361,56 @@ mod tests {
         assert_eq!(body["promptImage"], json!([
             { "uri":"first.jpg", "position":"first" }, { "uri":"last.png", "position":"last" }
         ]));
+        input.reference = None;
+        assert!(video_request(&input).is_err());
+        input.model = "happywan".into();
+        let body = video_request(&input).unwrap().attach_references(|_| Ok("end.png".into())).unwrap();
+        assert_eq!(body["promptImage"], json!([{"uri":"end.png","position":"last"}]));
+        // Only first frame with an empty last_frame string should not fail.
+        input.reference = Some("first.jpg".into());
+        input.last_frame = Some("".into());
+        let first_only = video_request(&input).unwrap().attach_references(|r| Ok(r.path.display().to_string())).unwrap();
+        assert_eq!(first_only["promptImage"], json!("first.jpg"));
+        // HappyWan Prime 4K mapping: horizontal text uses 3840:2160; vertical/keyframes/reference use auto_4k.
+        input.model = "happywan_prime".into();
+        input.ratio = "2160:3840".into();
+        input.mode = VideoMode::Text;
+        input.reference = None;
+        input.last_frame = None;
+        assert_eq!(video_request(&input).unwrap().body["ratio"], json!("auto_4k"));
+        input.ratio = "3840:2160".into();
+        assert_eq!(video_request(&input).unwrap().body["ratio"], json!("3840:2160"));
+        input.mode = VideoMode::Image;
+        input.reference = Some("first.jpg".into());
+        assert_eq!(video_request(&input).unwrap().body["ratio"], json!("auto_4k"));
+        // Seedance 2 maps 480p ratio to 864:496 / 496:864.
+        input.model = "seedance2".into();
+        input.ratio = "854:480".into();
+        assert_eq!(video_request(&input).unwrap().body["ratio"], json!("864:496"));
+        // Veo 3.1 enforces discrete 4/6/8s and supports keyframes, rejects video reference.
+        input.model = "veo3.1".into();
+        input.ratio = "1920:1080".into();
+        input.duration = 5;
+        assert!(video_request(&input).is_err());
+        input.duration = 6;
+        input.last_frame = Some("last.png".into());
+        let veo_body = video_request(&input).unwrap().attach_references(|r| Ok(r.path.display().to_string())).unwrap();
+        assert_eq!(veo_body["promptImage"], json!([{"uri":"first.jpg","position":"first"},{"uri":"last.png","position":"last"}]));
+        input.mode = VideoMode::Reference;
+        input.reference = Some("clip.mp4".into());
+        input.last_frame = None;
+        assert!(video_request(&input).is_err());
+        // Gen4 Turbo only supports image-to-video at 5s or 10s.
+        input.model = "gen4_turbo".into();
+        input.ratio = "1280:720".into();
+        input.duration = 5;
+        input.mode = VideoMode::Text;
+        input.reference = None;
+        assert!(video_request(&input).is_err());
+        input.mode = VideoMode::Image;
+        input.reference = Some("first.jpg".into());
+        assert_eq!(video_request(&input).unwrap().route, "image_to_video");
+        input.model = "happywan".into();
         input.last_frame = Some("last.wav".into());
         assert!(video_request(&input).is_err());
     }

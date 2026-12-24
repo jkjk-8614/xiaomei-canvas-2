@@ -235,6 +235,16 @@ export const STORYBOARD_MODE_MAP: Record<StoryboardMode, StoryboardModeMeta> = O
 ) as Record<StoryboardMode, StoryboardModeMeta>
 
 export const STORYBOARD_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9', '2:3', '3:2', '21:9'] as const
+export const STORYBOARD_RATIO_OPTIONS: readonly { value: typeof STORYBOARD_RATIOS[number]; label: string }[] = [
+  { value: '1:1', label: '方图 1:1' },
+  { value: '3:4', label: '竖图 3:4' },
+  { value: '4:3', label: '横图 4:3' },
+  { value: '9:16', label: '竖屏 9:16' },
+  { value: '16:9', label: '横屏 16:9' },
+  { value: '2:3', label: '竖图 2:3' },
+  { value: '3:2', label: '横图 3:2' },
+  { value: '21:9', label: '电影宽屏 21:9' },
+] as const
 export const STORYBOARD_RESOLUTIONS = ['1K', '2K', '4K'] as const
 
 export const COMIC_LAYOUTS = ['2格', '3格', '4格', '5格', '6格', '单页大图', '自由分格'] as const
@@ -263,9 +273,9 @@ export const ECOMMERCE_DELIVERABLES = [
 ] as const
 
 export const EXECUTION_MODES: readonly { value: StoryboardExecutionMode; label: string; hint: string }[] = [
-  { value: 'fast', label: '快速', hint: '按平台并发上限同时派发' },
-  { value: 'coherent', label: '连贯', hint: '逐项引用上一张已确认的成图' },
-  { value: 'refined', label: '精细', hint: '每张生成后暂停等待确认' },
+  { value: 'coherent', label: '自动连贯（推荐）', hint: '依次画图，自动参考上一张，人物和画风最统一' },
+  { value: 'fast', label: '同时快画', hint: '多张一起画，速度最快' },
+  { value: 'refined', label: '画一张看一张', hint: '每画完一张停下来让你确认，满意再继续' },
 ] as const
 
 export const SUBJECT_LOCK_OPTIONS: readonly { value: StoryboardSubjectLock; label: string }[] = [
@@ -667,6 +677,18 @@ export function getActiveDraftText(state: StoryboardState): string {
   if (state.usePolished && state.polishedDraft.trim()) return state.polishedDraft.trim()
   return state.rawDraft.trim()
 }
+
+export function storyboardOutputs(draft: StoryboardModeDraft, previous?: StoryboardModeDraft) {
+  const before = new Map(previous?.items.map(item => [item.id, getActiveItemImagePath(item)]))
+  return draft.items.flatMap((item, index) => {
+    const path = getActiveItemImagePath(item)
+    return path && path !== before.get(item.id)
+      ? [{ itemId: item.id, path, index, title: item.title }]
+      : []
+  })
+}
+
+export type StoryboardOutput = ReturnType<typeof storyboardOutputs>[number]
 
 export function getActiveItemImagePath(item: StoryboardItem | undefined): string | undefined {
   if (!item || !item.imageHistory.length) return undefined
@@ -1356,6 +1378,24 @@ export function reorderDraftItems<S extends StoryboardModeSettings>(
   const [moved] = next.splice(fromIndex, 1)
   next.splice(toIndex, 0, moved)
   return { ...draft, items: next }
+}
+
+export function removeDraftItem<S extends StoryboardModeSettings>(
+  draft: StoryboardModeDraft<S>,
+  itemId: string,
+): StoryboardModeDraft<S> {
+  const index = draft.items.findIndex((item) => item.id === itemId)
+  if (index < 0 || draft.items.length <= 1) return draft
+  const nextItems = draft.items.filter((item) => item.id !== itemId)
+  const fallbackActive = nextItems[Math.min(index, nextItems.length - 1)]?.id ?? null
+  return {
+    ...draft,
+    items: nextItems,
+    activeItemId: draft.activeItemId === itemId ? fallbackActive : draft.activeItemId,
+    videoPickIds: draft.videoPickIds.filter((id) => id !== itemId),
+    awaitingConfirmItemId: draft.awaitingConfirmItemId === itemId ? null : draft.awaitingConfirmItemId,
+    remainingQueueIds: draft.remainingQueueIds?.filter((id) => id !== itemId),
+  }
 }
 
 export function toggleVideoPick(currentIds: string[], itemId: string): string[] {

@@ -4,6 +4,9 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === '../imageTaskFailure' && context.parentURL?.endsWith('/batchLoopPlan.ts')) {
+      return next(specifier + '.ts', context)
+    }
     if (['./canvasReferenceImages', './canvasChatUtils', './batchLoopPlan'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
       return next(`${specifier}.ts`, context)
     }
@@ -75,19 +78,26 @@ test('image data cannot become a cached prompt or leak from a partial stream', (
   ], true), [{ role: 'user', content: '写文案' }, { role: 'assistant', content: '相框' }])
 })
 
-test('image generation reuses chat copy until cleared, including after stopping or changing references', () => {
-  const data = { userPrompt: '修改草坪', outputText: '保留梯子', chatRunSignature: signature({}) }
-  const inputs = { ...context, imagePaths: ['new.jpg'] }
+test('image generation refreshes stale chat output but keeps manual edits and unchanged replies', () => {
+  const data = { userPrompt: '修改草坪', outputText: '保留梯子' }
+  const saved = signature(data)
   for (const targetType of ['paintNode', 'generatorNode']) {
-    const chat = { id: 'chat', type: 'chatNode', data }
+    const chat = { id: 'chat', type: 'chatNode', data: { ...data, chatRunSignature: saved } }
     const target = { id: 'paint', type: targetType, data: {} }
-    const pending = () => pendingUpstreamDisplayNames(target.id, [chat, target],
-      [{ source: chat.id, target: target.id }], new Map(), new Map(), () => inputs)
-    assert.equal(needsRun(data, { ...inputs, targetType }), false)
-    assert.deepEqual(pending(), [])
-    chat.data = { ...data, outputText: '' }
-    assert.equal(needsRun(chat.data, { ...inputs, targetType }), true)
-    assert.deepEqual(pending(), ['智能对话'])
+    const check = (inputs, expected) => {
+      assert.equal(needsRun(chat.data, { ...inputs, targetType }), expected)
+      assert.deepEqual(pendingUpstreamDisplayNames(target.id, [chat, target],
+        [{ source: chat.id, target: target.id }], new Map(), new Map(), () => inputs), expected ? ['智能对话'] : [])
+    }
+    check(context, false)
+    check({ ...context, imagePaths: ['new.jpg'] }, true)
+    check({ ...context, promptParts: ['new brief'] }, true)
+    chat.data.userPrompt = '更换背景'
+    check(context, true)
+    chat.data = { ...data, outputText: '手动编辑' }
+    check(context, false)
+    chat.data.outputText = ''
+    check(context, true)
   }
 })
 

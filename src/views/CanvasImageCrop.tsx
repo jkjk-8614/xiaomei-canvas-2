@@ -7,7 +7,7 @@ import { useNodeAction } from './canvasNodeData'
 import { NodeError } from './CanvasNodeTools'
 import { CanvasMaskOverlay } from './CanvasGuardMask'
 import { copyCanvasImage } from './canvasImageClipboard'
-import { previewAnchor, previewLayout, zoomPreview } from './canvasImagePreview'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
 import { ImageBrushSurface, ImageBrushToolbar } from './CanvasImageBrush'
 import { CanvasImageExpand } from './CanvasImageExpand'
 import { CanvasGridEditor } from './CanvasGroupGrid'
@@ -215,6 +215,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     return () => { current = false }
   }, [preview, comparing, originalPath, originalUrl])
 
+  const scrollAnchor = useRef<ScrollZoomAnchor | null>(null)
   useEffect(() => {
     const element = stage.current
     if (!element) return
@@ -223,6 +224,9 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     function wheel(event: WheelEvent) {
       if (!event.deltaY) return
       event.preventDefault()
+      if (!preview) {
+        scrollAnchor.current = captureScrollZoomAnchor(element, picture.current, event.clientX, event.clientY)
+      }
       const anchor: Direction = preview ? previewAnchor(picture.current, event.clientX, event.clientY, centered) : [0, 0]
       setView(current => zoomPreview(current, event.deltaY < 0 ? 1.12 : 1 / 1.12, maxZoom, anchor))
     }
@@ -233,6 +237,12 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
       cancelAnimationFrame(frame.current)
     }
   }, [expanding, grid, preview, showPanorama, centered, maxZoom])
+
+  useLayoutEffect(() => {
+    if (preview || !scrollAnchor.current) return
+    applyScrollZoomAnchor(stage.current, picture.current, scrollAnchor.current)
+    scrollAnchor.current = null
+  }, [view.zoom, preview])
 
   const aspect = dimensions ? dimensions[0] / dimensions[1] : 1
   const cropHeight = galleryPaths ? 840 : 750

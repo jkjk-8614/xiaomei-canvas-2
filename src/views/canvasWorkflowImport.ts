@@ -15,7 +15,7 @@ const ratioNames = new Map(Object.entries({
   landscape43: '4:3', portrait: '2:3', landscape: '3:2', ultratall: '9:21', ultrawide: '21:9',
 }))
 const specialistKinds = new Map(Object.entries({
-  'smart-compare': 'compare_slider', 'smart-loop': 'batch_gen', 'smart-camera': 'camera_control',
+  'smart-compare': 'compare_slider', 'smart-loop': 'batch_loop', 'smart-camera': 'camera_control',
   'smart-product-fidelity': 'product_guard', 'smart-color': 'color_restore', 'smart-table': 'multi_table',
   'smart-timeline': 'video_timeline', 'smart-product-retouch': 'product_retouch', 'smart-video': 'video',
   'smart-local-fusion': 'local_fusion', oneClickReplica: 'one_click_clone', 'smart-reverse': 'reverse_prompt',
@@ -62,10 +62,11 @@ function classicNode(raw: unknown): Node {
       if (!kind) return { ...node, type: 'archivedNode', data: {
         title: title || type, originalType: type, note: str(n.text) || draft || str(n.note),
       } }
-      if (kind === 'batch_gen') {
+      if (kind === 'batch_loop') {
+        data.title = title || '批量执行'
         const prompts = strings(n.variablePrompts)
         data.batchLoop = {
-          active: true, swapImages: n.imageInput === true, imagesPerRun: n.imageBatchSize,
+          swapImages: n.imageInput === true, imagesPerRun: n.imageBatchSize,
           startImage: n.loopStart, repetitions: n.count, prompts: prompts.length ? prompts : [str(n.variablePrompt)],
         }
       }

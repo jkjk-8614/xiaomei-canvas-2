@@ -4,7 +4,7 @@ import type { CanvasLayerSource } from '../api'
 import { canvasFileKind, canvasPortMatches, canvasPorts, canvasUploadItems, fileName, portType, type CanvasUploadItem } from './canvasNodePorts'
 import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
 
-export type ScreenInputEdge = Edge & { screenInputPath?: string }
+export type ScreenInputEdge = Edge & { screenInputPath?: string; commerceInput?: boolean }
 
 export interface CanvasGraph {
   nodes: Node[]
@@ -797,6 +797,35 @@ export function canvasResultPositionBeside(source: Node, nodes: Node[], size: { 
   return position
 }
 
+export function planVideoFrameInputs(target: Node, nodes: Node[], edges: Edge[], both: boolean) {
+  const sources = new Set(edges.filter(edge => edge.target === target.id && edge.targetHandle === 'video-input')
+    .map(edge => edge.source))
+  const inputs = nodes.filter(node => sources.has(node.id) && node.type === 'uploadNode' && node.data.videoFrameSlot)
+  const added: Node[] = []
+  const links: Edge[] = []
+  const origin = canvasNodePosition(target, nodes)
+  const middle = origin.y + canvasNodeFrameSize(target).height / 2
+  const occupied = nodes.filter(node => !node.hidden && node.id !== target.id && node.type !== 'group')
+    .map(node => ({ ...canvasNodePosition(node, nodes), ...canvasNodeFrameSize(node) }))
+  for (const slot of both ? ['first', 'last'] : ['first']) {
+    if (inputs.some(node => node.data.videoFrameSlot === slot)) continue
+    const id = crypto.randomUUID()
+    const existing = inputs.find(input => input.data.videoFrameSlot !== slot)
+    const anchor = existing && canvasNodePosition(existing, nodes)
+    const y = anchor ? anchor.y + (slot === 'first' ? -338 : 338)
+      : middle - 114 + (both ? (slot === 'first' ? -169 : 169) : 0)
+    let x = anchor?.x ?? origin.x - 520
+    while (occupied.some(box => box.x < x + 354 && box.x + box.width > x - 38 &&
+      box.y < y + 302 && box.y + box.height > y - 32)) x -= 370
+    const label = slot === 'first' ? '首帧' : '尾帧'
+    added.push({ id, type: 'uploadNode', position: { x, y },
+      data: { path: '', label, videoFrameSlot: slot, workflowImageOutput: true } })
+    links.push({ id: crypto.randomUUID(), source: id, sourceHandle: 'image',
+      target: target.id, targetHandle: 'video-input', type: 'removable' })
+  }
+  return { added, links, inputs }
+}
+
 export function canvasSelectionIds(nodes: Node[], selectedIds: string[]) {
   const children = new Map<string, string[]>()
   for (const node of nodes) {
@@ -930,7 +959,19 @@ export function readCanvasGraph(json: string): CanvasGraph {
     }
     ids.add(node.id)
   }
-  const nodes = graph.nodes.map(upgradeCanvasNode)
+  const nodes = graph.nodes.map(upgradeCanvasNode).map(node => {
+    if (node.data.kind !== 'batch_gen') return node
+    const { batchLoop, ...data } = node.data
+    const loop = batchLoop as { active?: boolean } | undefined
+    const legacyTitle = !data.title || ['批量生成', '批量生图'].includes(String(data.title))
+    if (loop?.active) {
+      const { active: _active, ...settings } = loop
+      return { ...node, data: { ...data, kind: 'batch_loop', batchLoop: settings,
+        title: legacyTitle ? '批量执行' : data.title, subtitle: '循环执行绘画节点，生成多张图片' } }
+    }
+    return legacyTitle ? { ...node, data: { ...node.data, title: '一键详情',
+      subtitle: '规划并生成商品详情页、主图和 SKU 图' } } : node
+  })
   const edgeIds = new Set<string>()
   const timelines = new Set(nodes.filter(node => node.data.kind === 'video_timeline').map(node => node.id))
   const videoNodes = new Set(nodes.filter(node => node.data.kind === 'video').map(node => node.id))
@@ -944,7 +985,7 @@ export function readCanvasGraph(json: string): CanvasGraph {
     || node.data.kind === 'camera_control' || node.data.kind === 'product_guard').map(node => node.id))
   const fusionNodes = new Set(nodes.filter(node => node.data.kind === 'local_fusion').map(node => node.id))
   const batchLoopNodes = new Set(nodes.filter(node =>
-    node.data.kind === 'batch_gen' && Boolean((node.data.batchLoop as { active?: boolean } | undefined)?.active)).map(node => node.id))
+    node.data.kind === 'batch_loop').map(node => node.id))
   for (const edge of graph.edges) {
     if (!edge || typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id) ||
       !ids.has(edge.source) || !ids.has(edge.target)) {
@@ -996,7 +1037,8 @@ export function serializeCanvasGraph(nodes: Node[], edges: Edge[]) {
     nodes: nodes.map(({ selected: _selected, dragging: _dragging, resizing: _resizing, measured: _measured, ...node }) => {
       const { running: _running, linkedImagePaths: _linked, connected: _connected, upstreamText: _text, fusionCropLinks: _fusionCrops,
         canvasImages: _images, groupImages: _groupImages, memberCount: _memberCount, composerInsets: _composerInsets,
-        upstreamWaitingLabel: _waiting, pendingUpstreamNames: _pendingUpstream, ...data } = node.data
+        upstreamWaitingLabel: _waiting, pendingUpstreamNames: _pendingUpstream, batchLoopSource: _batchLoopSource,
+        loopPositionImages: _loopPositionImages, loopRunning: _loopRunning, hasLoopTarget: _hasLoopTarget, ...data } = node.data
       return { ...node, data }
     }),
     edges: edges.map(({ selected: _selected, data: _data, ...edge }) => edge),

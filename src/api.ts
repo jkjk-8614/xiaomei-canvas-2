@@ -392,12 +392,13 @@ export const api = {
     call<void>('send_web_media', { site, assetId, canvasId }),
   getMediaStorage: () => call<MediaStorageSettings>('get_media_storage'),
   listMediaStorageImages: (cursor?: string) => call<MediaStorageImagePage>('list_media_storage_images', { cursor }),
+  uploadMediaStorageImage: (storageId: string, path: string) =>
+    call<MediaStorageImage>('upload_media_storage_image', { storageId, path }),
   deleteMediaStorageImages: (storageId: string, keys: string[]) =>
     call<{ deletedKeys: string[]; error: string | null }>('delete_media_storage_images', { storageId, keys }),
   downloadMediaStorageImage: (url: string) => call<string>('download_media_storage_image', { url }),
   saveMediaStorage: (input: MediaStorageInput) => call<MediaStorageSettings>('save_media_storage', { input }),
   testMediaStorage: (input: MediaStorageInput) => call<string>('test_media_storage', { input }),
-  uploadCanvasAssets: (paths: string[]) => call<void>('upload_canvas_assets', { paths }),
   checkAppUpdate: (onProgress: (sample: [percent: number, bytes: number] | null) => void) =>
     call<{ currentVersion: string; updateAvailable: boolean }>('check_app_update', {
       progress: new Channel<[number, number] | null>(onProgress),
@@ -498,6 +499,7 @@ export const api = {
     call<boolean>('export_canvas_layer_psd', { source, jobId, selected }),
   openCanvasLayerPhotoshop: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
     call<void>('open_canvas_layer_photoshop', { source, jobId, selected }),
+  canvasVideoSheet: (path:string) => call<{path:string;seconds:number;times:number[];columns:number}>('canvas_video_sheet',{path}),
   canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
   exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
   getTask: (id: string) => call<Task>('get_task', { id }),

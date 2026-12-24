@@ -92,6 +92,8 @@ export function dreaminaOptions(id: string, editing = false) {
     resolutions: resolution?.values ?? [],
     defaultResolution: resolution?.defaultValue,
     vip: mode?.vipResolutions ?? [],
+    count: mode?.flags?.find(f => f.flag === '--count'),
+    maxReferences: modes?.find(m => m.name === 'i2i')?.references?.max,
   }
 }
 
@@ -110,12 +112,13 @@ export function isRunwayProvider(provider: Provider) {
 const VIDEO_MODEL_WORDS = new Set([
   'video', 'i2v', 't2v', 's2v', 'v2v', 'gen3', 'gen4', 'pika', 'luma',
   'vidu', 'sora', 'veo', 'kling', 'hailuo', 'pixverse', 'mochi', 'happyhorse',
-  'inkling', 'runway', 'happywan',
+  'inkling', 'runway', 'happywan', 'magi2', 'omnihuman',
 ])
 
 const VIDEO_MODEL_SUBSTRINGS = [
   'seedance', 'cogvideo', 'runway', 'gen-3', 'gen-4', 'gen4.', 'wan2.', 'wan-2', 'wan2_',
-  'wanx-video', 'hunyuan-video', 'jimeng-video', 'minimax-video', 'minimax-h3', 'muse-video', 'ray-2',
+  'wan3.', 'wan-3', 'wan3_', 'wanx-video', 'hunyuan-video', 'jimeng-video',
+  'minimax-video', 'minimax-h3', 'muse-video', 'ray-2', 'magi-2', 'h3-highspeed', 'lib-video',
 ]
 
 const IMAGE_MODEL_WORDS = new Set([

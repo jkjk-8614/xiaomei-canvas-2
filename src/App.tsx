@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import './App.css'
@@ -19,22 +19,11 @@ import {
   IconGear,
   IconLayers,
   IconLink,
-  IconPlay,
   IconRefresh,
   IconSun,
   IconTray,
 } from './components/NavIcons'
 import { ToastHost } from './components/ToastHost'
-import { CanvasView } from './views/CanvasView'
-import {
-  AssetManagerHubView,
-  CommerceAnalysisView,
-} from './views/CommerceView'
-import { ComfyView } from './views/ComfyView'
-import { DeepSeekView } from './views/DeepSeekView'
-import { EcommerceWorkbenchView } from './views/EcommerceWorkbenchView'
-import { GenerateView } from './views/GenerateView'
-import { HistoryView } from './views/HistoryView'
 import {
   AssetSettingsView,
   ComfySettingsView,
@@ -42,10 +31,18 @@ import {
 import { AppearanceSettingsDialog } from './views/AppearanceSettingsDialog'
 import { DreaminaQuoteDialog } from './views/DreaminaQuoteDialog'
 import { AssetSettingsDialog } from './views/AssetSettingsDialog'
-import { PromptsView } from './views/PromptsView'
-import { SettingsView } from './views/SettingsView'
-import { RetouchView } from './views/RetouchView'
-import { VideoWorkbenchView } from './views/VideoWorkbenchView'
+
+const CanvasView = lazy(() => import('./views/CanvasView').then(m => ({ default: m.CanvasView })))
+const CommerceAnalysisView = lazy(() => import('./views/CommerceView').then(m => ({ default: m.CommerceAnalysisView })))
+const AssetManagerHubView = lazy(() => import('./views/CommerceView').then(m => ({ default: m.AssetManagerHubView })))
+const ComfyView = lazy(() => import('./views/ComfyView').then(m => ({ default: m.ComfyView })))
+const DeepSeekView = lazy(() => import('./views/DeepSeekView').then(m => ({ default: m.DeepSeekView })))
+const EcommerceWorkbenchView = lazy(() => import('./views/EcommerceWorkbenchView').then(m => ({ default: m.EcommerceWorkbenchView })))
+const GenerateView = lazy(() => import('./views/GenerateView').then(m => ({ default: m.GenerateView })))
+const HistoryView = lazy(() => import('./views/HistoryView').then(m => ({ default: m.HistoryView })))
+const PromptsView = lazy(() => import('./views/PromptsView').then(m => ({ default: m.PromptsView })))
+const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })))
+const RetouchView = lazy(() => import('./views/RetouchView').then(m => ({ default: m.RetouchView })))
 
 const NAV_ITEMS: Array<{
   key: NavTab
@@ -60,7 +57,6 @@ const NAV_ITEMS: Array<{
   { key: 'assets', icon: <IconNotebook />, label: '资产管理' },
   { key: 'history', icon: <IconHistory />, label: '历史记录' },
   { key: 'ps', icon: <IconLayers />, label: 'PS 修图' },
-  { key: 'video_workbench', icon: <IconPlay />, label: '视频工作台' },
 ]
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -120,6 +116,9 @@ export function App() {
     refreshSkills,
   } = useWorkbench()
 
+  // Mount persistent workspaces on first visit and retain them across tab changes.
+  const [visited, setVisited] = useState(() => new Set([tab]))
+  if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
   const [moreOpen, setMoreOpen] = useState(false)
   const [compact, setCompactNav] = useState(() => localStorage.getItem('xiaomei-compact-nav') === 'true')
   const [updateStatus, setUpdateStatus] = useState<string | null>(null)
@@ -316,7 +315,7 @@ export function App() {
       <main
         inert={historyOpen}
         className={`main desktop-page-${tab} ${
-          tab === 'canvas' || tab === 'ecommerce' || tab === 'video_workbench' ? 'main-canvas-bleed' : ''
+          tab === 'canvas' || tab === 'ecommerce' ? 'main-canvas-bleed' : ''
         } ${
           tab === 'comfyui' ? 'main-comfy-bleed' : tab === 'settings' ? 'api-settings-main' : ''
         }`}
@@ -330,25 +329,28 @@ export function App() {
           </div>
         )}
 
-        <div className="canvas-view-host" hidden={tab !== 'canvas'}><CanvasView /></div>
+        <div className="canvas-view-host" hidden={tab !== 'canvas'}>{visited.has('canvas') && <Suspense fallback={null}><CanvasView /></Suspense>}</div>
+        <div className="commerce-view-host" hidden={tab !== 'commerce'}>{visited.has('commerce') && <Suspense fallback={null}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></Suspense>}</div>
+        <Suspense fallback={<div role="status">正在加载…</div>}>
         {tab === 'deepseek' && <DeepSeekView />}
-        <div className="commerce-view-host" hidden={tab !== 'commerce'}><CommerceAnalysisView visible={tab === 'commerce' && !historyOpen} /></div>
         {tab === 'ecommerce' && <EcommerceWorkbenchView />}
         {tab === 'assets' && <AssetManagerHubView />}
         {tab === 'prompts' && <PromptsView />}
         {tab === 'comfyui' && <ComfyView />}
+        </Suspense>
         <div
           className="ps-view-host"
           hidden={tab !== 'ps'}
           style={{ display: tab === 'ps' ? 'flex' : 'none', flex: 1, minHeight: 0, width: '100%' }}
         >
-          <RetouchView active={tab === 'ps'} />
+          {visited.has('ps') && <Suspense fallback={null}><RetouchView active={tab === 'ps'} /></Suspense>}
         </div>
-        {tab === 'video_workbench' && <VideoWorkbenchView />}
+        <Suspense fallback={<div role="status">正在加载…</div>}>
         {tab === 'generate' && <GenerateView />}
         {tab === 'settings' && <SettingsView />}
         {tab === 'asset_settings' && <AssetSettingsView />}
         {tab === 'comfy_settings' && <ComfySettingsView />}
+        </Suspense>
       </main>
 
       {tasks.some(task => task.providerId === 'dreamina_canvas' && task.status === 'running') &&
@@ -361,7 +363,7 @@ export function App() {
       }}>
         <section ref={historyDrawer} className="history-drawer" role="dialog"
           aria-label="历史记录" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
-          <HistoryView onClose={dismissHistory} />
+          <Suspense fallback={null}><HistoryView onClose={dismissHistory} /></Suspense>
         </section>
       </div>}
 

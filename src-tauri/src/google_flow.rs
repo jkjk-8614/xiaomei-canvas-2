@@ -117,9 +117,22 @@ impl VideoInput {
         {
             return Err("请检查 Flow 视频提示词、模型、比例、清晰度、时长和数量".into());
         }
+        if self.refs.iter().any(|p| {
+            !matches!(
+                Path::new(p)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .as_deref(),
+                Some("png" | "jpg" | "jpeg" | "webp" | "gif")
+            )
+        }) {
+            return Err("Flow 视频参考素材仅支持图片文件".into());
+        }
         match self.mode.as_str() {
             "frames" if (1..=2).contains(&self.refs.len()) => Ok(()),
-            "ingredients" => Ok(()),
+            "ingredients" if self.refs.len() <= 10 => Ok(()),
+            "ingredients" => Err("Flow 素材参考最多支持 10 张图片".into()),
             _ => Err("帧模式需要首帧，可选尾帧".into()),
         }
     }
@@ -169,6 +182,14 @@ mod tests {
         job.mode = "frames".into();
         assert!(job.validate().is_err());
         job.refs.push("first.png".into());
+        assert!(job.validate().is_ok());
+        job.refs.push("clip.mp4".into());
+        assert!(job.validate().is_err());
+        job.refs.pop();
+        job.mode = "ingredients".into();
+        job.refs = vec!["a.png".into(); 11];
+        assert!(job.validate().is_err());
+        job.refs.truncate(10);
         assert!(job.validate().is_ok());
         job.count = 5;
         assert!(job.validate().is_err());

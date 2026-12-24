@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
 
-async function openCanvas(t, { testPreviewLoading = false, nodes, edges, zoom } = {}) {
+async function openCanvas(t, { mockClose = false, testPreviewLoading = false, nodes, edges, zoom } = {}) {
   const bundle = await build({ configFile: false, define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'error', build: { write: false, lib: {
       entry: 'tests/canvas-navigation-fixture.js', name: 'navigation', formats: ['iife'],
@@ -15,18 +15,108 @@ async function openCanvas(t, { testPreviewLoading = false, nodes, edges, zoom } 
   await page.route('https://canvas.local/**', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><div id="root" style="height:100vh"></div>',
   }))
+  await page.addInitScript(options => { Object.assign(window, options) }, { mockClose, testPreviewLoading, testNodes: nodes, testEdges: edges, testZoom: zoom })
   await page.goto('https://canvas.local/')
-  await page.evaluate(options => { Object.assign(window, options) }, { testPreviewLoading, testNodes: nodes, testEdges: edges, testZoom: zoom })
   const output = [bundle].flat()[0].output
   for (const item of output) {
     if (item.fileName.endsWith('.css')) await page.addStyleTag({ content: item.source })
   }
   await page.addStyleTag({ content: '.canvas-view-host, .canvas-fullscreen, .canvas-stage-full { height: 100vh }' })
   for (const item of output) {
-    if (item.type === 'chunk') await page.addScriptTag({ content: item.code })
+    if (item.type === 'chunk') {
+      page.remount = () => page.addScriptTag({ content: item.code })
+      await page.remount()
+    }
   }
   return page
 }
+
+test('moving an image into a video frame consumes the source and undoes in one step', async t => {
+  const page = await openCanvas(t, { zoom: 0.65, nodes: [
+    { id: 'source', type: 'uploadNode', position: { x: 100, y: 180 }, data: { path: 'sample.png' } },
+    { id: 'video', type: 'specialistNode', position: { x: 1330, y: 310 }, data: { kind: 'video', title: '视频', videoMode: 'keyframes' } },
+    ...['first', 'last'].map((slot, i) => ({
+      id: slot, type: 'uploadNode', position: { x: 850, y: 130 + i * 420 },
+      data: { path: i ? 'second.png' : '', videoFrameSlot: slot, workflowImageOutput: true },
+    })),
+  ], edges: ['first', 'last'].map(source => ({ id: source, source, sourceHandle: 'image',
+    target: 'video', targetHandle: 'video-input', type: 'removable' })) })
+  const node = id => page.locator('.react-flow__node[data-id="' + id + '"]')
+  await node('source').locator('img').first().waitFor()
+  const origin = await node('source').boundingBox()
+  async function assertFrameGeometry(slot) {
+    const frame = node(slot)
+    assert.equal(await frame.evaluate(el => getComputedStyle(el).position), 'absolute')
+    const box = await frame.locator('.upload-node-card, .canvas-uploaded-image').boundingBox()
+    const handle = await frame.locator('.react-flow__handle-right').first().boundingBox()
+    assert.ok(Math.abs(handle.x + handle.width / 2 - box.x - box.width) < 12, 'output stays at the card edge')
+    assert.ok(Math.abs(box.y - (60 + (slot === 'first' ? 130 : 550) * 0.65)) < 2, 'frame stays at its flow position')
+    await page.waitForFunction(id => {
+      const path = document.querySelector('.react-flow__edge[data-id="' + id + '"] path')
+      const port = document.querySelector('.react-flow__node[data-id="' + id + '"] .react-flow__handle-right')
+      if (!path || !port) return false
+      const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM())
+      const rect = port.getBoundingClientRect()
+      return Math.abs(start.x - rect.right) < 6 && Math.abs(start.y - rect.y - rect.height / 2) < 3
+    }, slot)
+  }
+  for (const slot of ['first', 'last']) {
+    await assertFrameGeometry(slot)
+    const box = await node(slot).boundingBox()
+    await page.mouse.move(origin.x + 40, origin.y + 60)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 15 })
+    await page.locator('.is-frame-target[data-id="' + slot + '"]').waitFor()
+    await page.mouse.up()
+    await node(slot).locator('[data-preview-path="sample.png"]').waitFor()
+    await assertFrameGeometry(slot)
+    assert.equal(await node('source').count(), 0)
+    await page.keyboard.press('Control+z')
+    await node('source').locator('img').first().waitFor()
+    await node(slot).locator(slot === 'first' ? '.upload-dropzone' : '[data-preview-path="second.png"]').waitFor()
+    await assertFrameGeometry(slot)
+    assert.deepEqual(await node('source').boundingBox(), origin)
+  }
+})
+
+test('reload restores an unsaved move and closing waits for a successful write', async t => {
+  const page = await openCanvas(t, { mockClose: true, nodes: [
+    { id: 'one', type: 'uploadNode', position: { x: 100, y: 100 }, data: { path: 'sample.png' } },
+  ] })
+  const item = page.locator('.react-flow__node[data-id="one"]')
+  async function move() {
+    const box = await item.boundingBox()
+    await page.mouse.move(box.x + 50, box.y + 60)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 150, box.y + 60, { steps: 10 })
+    await page.mouse.up()
+    return (await item.boundingBox()).x
+  }
+  await item.waitFor()
+  await page.evaluate(() => { window.api.updateCanvasGraph = () => new Promise(() => {}) })
+  const moved = await move()
+  assert.ok(moved > 150)
+  const styles = await page.locator('style').allTextContents()
+  await page.reload()
+  await page.addStyleTag({ content: styles.join('\n') })
+  await page.remount()
+  await item.waitFor()
+  assert.equal((await item.boundingBox()).x, moved)
+  await page.waitForFunction(() => window.savedGraph && !sessionStorage.getItem('xiaomei:reload-graph:test'))
+  await page.evaluate(() => { window.api.updateCanvasGraph = async () => { throw Error('disk unavailable') } })
+  await move()
+  await page.evaluate(() => window.requestClose())
+  await page.locator('.canvas-save-error').waitFor()
+  assert.equal(await page.evaluate(() => Boolean(window.destroyed)), false)
+  await page.evaluate(() => {
+    window.api.updateCanvasGraph = () => new Promise(resolve => { window.finishSave = resolve })
+    return window.requestClose()
+  })
+  await page.waitForFunction(() => !!window.finishSave)
+  assert.equal(await page.evaluate(() => Boolean(window.destroyed)), false)
+  await page.evaluate(() => window.finishSave())
+  await page.waitForFunction(() => window.destroyed)
+})
 
 test('a saved image group closes gaps before scaling at half zoom and undoes in one step', async t => {
   const group = { id: 'group', type: 'group', data: {}, position: { x: 500, y: 140 }, style: { width: 580, height: 980 } }

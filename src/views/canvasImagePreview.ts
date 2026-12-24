@@ -28,6 +28,63 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
+export type ScrollZoomAnchor = {
+  u: number
+  v: number
+  vx: number
+  vy: number
+}
+
+export function captureScrollZoomAnchor(
+  container: HTMLElement | null,
+  target: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+): ScrollZoomAnchor | null {
+  if (!container || !target) return null
+  const cRect = container.getBoundingClientRect()
+  const tRect = target.getBoundingClientRect()
+  if (tRect.width <= 0 || tRect.height <= 0) return null
+  const refX = clamp(clientX, tRect.left, tRect.right)
+  const refY = clamp(clientY, tRect.top, tRect.bottom)
+  return {
+    u: (refX - tRect.left) / tRect.width,
+    v: (refY - tRect.top) / tRect.height,
+    vx: refX - cRect.left,
+    vy: refY - cRect.top,
+  }
+}
+
+export function applyScrollZoomAnchor(
+  container: HTMLElement | null,
+  target: HTMLElement | null,
+  anchor: ScrollZoomAnchor | null,
+) {
+  if (!container || !target || !anchor) return
+  const cRect = container.getBoundingClientRect()
+  const tRect = target.getBoundingClientRect()
+  if (tRect.width <= 0 || tRect.height <= 0) return
+  const dx = tRect.left + anchor.u * tRect.width - (cRect.left + anchor.vx)
+  const dy = tRect.top + anchor.v * tRect.height - (cRect.top + anchor.vy)
+  if (Math.abs(dx) > 0.25) container.scrollLeft += dx
+  if (Math.abs(dy) > 0.25) container.scrollTop += dy
+}
+
+export function zoomAroundOrigin(
+  view: View,
+  nextZoom: number,
+  pointerOffsetX: number,
+  pointerOffsetY: number,
+): View {
+  if (!view.zoom || nextZoom === view.zoom) return { ...view, zoom: nextZoom }
+  const factor = 1 - nextZoom / view.zoom
+  return {
+    zoom: nextZoom,
+    x: view.x + (pointerOffsetX - view.x) * factor,
+    y: view.y + (pointerOffsetY - view.y) * factor,
+  }
+}
+
 export function zoomPreview(view: View, factor: number, maxZoom: number, [dx, dy]: Size, minZoom = .25): View {
   const zoom = clamp(view.zoom * factor, minZoom, maxZoom)
   const offset = 1 - zoom / view.zoom

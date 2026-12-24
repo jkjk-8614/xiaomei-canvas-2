@@ -30,25 +30,20 @@ export function videoStorageStatus(settings: MediaStorageSettings | null | undef
   if (settings === null) return { label: '图床设置读取失败', detail: '请重新打开视频工作台或检查图床设置。', uploading: false }
   const profile = settings.profiles[settings.provider]
   const name = PROVIDERS.find(item => item.id === settings.provider)?.label
-  if (settings.autoUpload) {
-    if (settings.provider === 'temp6789' && profile) {
-      return { label: '6789 临时图床自动上传', detail: '提交视频时，参考原图会上传到 6789。持链接者可查看，链接通常有效 72 小时。', uploading: true }
-    }
-    if (!profile?.hasCredentials) {
-      return { label: '图床缺少凭据', detail: '请在资产管理中补全图床凭据。', uploading: false }
-    }
+  if (settings.provider === 'temp6789' && profile) {
+    return { label: '6789 临时图床自动上传', detail: '提交视频时，参考原图会上传到 6789。持链接者可查看，链接通常有效 72 小时。', uploading: true }
+  }
+  if (profile?.hasCredentials) {
     const url = profile.config.publicBaseUrl.trim()
     return {
       label: `${name} 自动上传`,
-      detail: `视频参考图将上传到 ${name}，使用图床返回的公网链接。${url}`,
+      detail: `视频参考素材将上传到 ${name}，使用图床返回的公网链接。${url}`,
       uploading: true,
     }
   }
-  const fallback = prefix.trim() ? '按公网前缀和文件名引用参考图，请确保图片已上传。' : '参考图将随请求直接发送给视频平台。'
-  if (settings.provider === 'temp6789') {
-    return { label: '6789 自动上传已关', detail: fallback, uploading: false }
+  if (profile || settings.autoUpload) {
+    return { label: '图床缺少凭据', detail: '请在资产管理中补全图床凭据。', uploading: false, blocked: true }
   }
-  return profile?.hasCredentials
-    ? { label: `${name} 已保存，自动上传已关`, detail: `${fallback} 如需自动上传，请在「资产管理 → 图床 / 媒体存储」开启全局素材上传并保存。`, uploading: false }
-    : { label: prefix.trim() ? '已设置公网前缀' : '', detail: fallback, uploading: false }
+  const fallback = prefix.trim() ? '按公网前缀和文件名引用参考图，请确保图片已上传。' : '参考图将随请求直接发送给视频平台。'
+  return { label: prefix.trim() ? '已设置公网前缀' : '未配置图床', detail: fallback, uploading: false }
 }

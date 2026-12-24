@@ -11,6 +11,7 @@ mod canvas_layer_psd;
 mod canvas_layers;
 mod canvas_long_slices;
 mod canvas_nodes;
+mod canvas_video_analysis;
 mod canvas_perspective;
 mod canvas_poisson;
 mod canvas_storyboard;
@@ -190,11 +191,11 @@ pub fn run() {
       project_import::import_classic_projects,
       media_storage::get_media_storage,
       media_storage::gallery::list_media_storage_images,
+      media_storage::gallery::upload_media_storage_image,
       media_storage::gallery::delete_media_storage_images,
       media_storage::gallery::download_media_storage_image,
       media_storage::save_media_storage,
       media_storage::test_media_storage,
-      media_storage::upload_canvas_assets,
       commands::list_providers,
       commands::create_provider,
       commands::update_provider,
@@ -274,6 +275,7 @@ pub fn run() {
       canvas_layers::export_canvas_layer_psd,
       canvas_layers::open_canvas_layer_photoshop,
       canvas_nodes::canvas_image_size,
+      canvas_video_analysis::canvas_video_sheet,
       canvas_nodes::export_canvas_timeline,
       canvas_nodes::start_canvas_video,
       canvas_nodes::canvas_video_status,

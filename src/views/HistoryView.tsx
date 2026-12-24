@@ -2,6 +2,7 @@ import { useSettings } from '../globalSettings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
+import { previewAnchor, zoomPreview } from './canvasImagePreview'
 import {
   IconArrowDown,
   IconArrowUp,
@@ -348,8 +349,11 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   // 专业全屏预览灯箱状态
   const [lightboxList, setLightboxList] = useState<Array<{ id: string; path: string; title: string }>>([])
   const [lightboxIndex, setLightboxIndex] = useState(0)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [lightboxView, setLightboxView] = useState({ zoom: 1, x: 0, y: 0 })
+  const zoom = lightboxView.zoom
+  const pan = lightboxView
+  const lightboxCanvasRef = useRef<HTMLDivElement>(null)
+  const lightboxImgRef = useRef<HTMLImageElement>(null)
   const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
 
   const manageDialogRef = useRef<HTMLDialogElement>(null)
@@ -382,6 +386,23 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     }
   }, [historyRevision, notify])
 
+  // Downloads continue without a mounted canvas. Read local progress only.
+  useEffect(() => {
+    if (!videoJobs.some(job => job.status === 'running' || job.status === 'queued')) return
+    let active = true
+    let timer: number
+    async function refreshVideos() {
+      try {
+        const jobs = await api.listVideoJobs()
+        if (active) setVideoJobs(jobs)
+      } catch {
+        if (active) timer = window.setTimeout(refreshVideos, 10000)
+      }
+    }
+    timer = window.setTimeout(refreshVideos, 5000)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [videoJobs])
+
   // 同步管理大模态窗 <dialog>
   useEffect(() => {
     const dlg = manageDialogRef.current
@@ -397,6 +418,20 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     if (!dlg) return
     if (activeLightbox && !dlg.open) dlg.showModal()
     if (!activeLightbox && dlg.open) dlg.close()
+  }, [activeLightbox])
+
+  useEffect(() => {
+    const canvas = lightboxCanvasRef.current
+    if (!canvas || !activeLightbox) return
+    function handleWheel(event: WheelEvent) {
+      if (!event.deltaY || !lightboxImgRef.current) return
+      event.preventDefault()
+      const anchor = previewAnchor(lightboxImgRef.current, event.clientX, event.clientY, true)
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
+      setLightboxView((current) => zoomPreview(current, factor, 4, anchor, 0.25))
+    }
+    canvas.addEventListener('wheel', handleWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', handleWheel)
   }, [activeLightbox])
 
   // 加载灯箱原图
@@ -688,15 +723,13 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     const idx = Math.max(0, previewables.findIndex((p) => p.id === item.id))
     setLightboxList(previewables)
     setLightboxIndex(idx)
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+    setLightboxView({ zoom: 1, x: 0, y: 0 })
   }
 
   function stepLightbox(delta: number) {
     if (lightboxList.length <= 1) return
     setLightboxIndex((curr) => (curr + delta + lightboxList.length) % lightboxList.length)
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+    setLightboxView({ zoom: 1, x: 0, y: 0 })
   }
 
   async function handleCopyImage(path?: string) {
@@ -1468,8 +1501,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
         onClose={() => {
           setLightboxList([])
           setLightboxIndex(0)
-          setZoom(1)
-          setPan({ x: 0, y: 0 })
+          setLightboxView({ zoom: 1, x: 0, y: 0 })
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -1523,27 +1555,24 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             )}
 
             <div
+              ref={lightboxCanvasRef}
               className="hm-lightbox-canvas"
-              onWheel={(e) => {
-                e.preventDefault()
-                setZoom((z) => Math.min(4, Math.max(0.25, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))))
-              }}
               onDoubleClick={() => {
-                setZoom(1)
-                setPan({ x: 0, y: 0 })
+                setLightboxView({ zoom: 1, x: 0, y: 0 })
               }}
               onPointerDown={(e) => {
-                if (zoom <= 1) return
+                if (zoom <= 1 && pan.x === 0 && pan.y === 0) return
                 e.currentTarget.setPointerCapture(e.pointerId)
                 draggingRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
               }}
               onPointerMove={(e) => {
                 const drag = draggingRef.current
                 if (!drag) return
-                setPan({
+                setLightboxView((current) => ({
+                  ...current,
                   x: drag.origX + (e.clientX - drag.startX),
                   y: drag.origY + (e.clientY - drag.startY),
-                })
+                }))
               }}
               onPointerUp={() => {
                 draggingRef.current = null
@@ -1551,6 +1580,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             >
               {lightboxUrl ? (
                 <img
+                  ref={lightboxImgRef}
                   src={lightboxUrl}
                   alt={activeLightbox.title}
                   className="hm-lightbox-img"
@@ -1575,7 +1605,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 type="button"
                 title="缩小"
                 aria-label="缩小"
-                onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
+                onClick={() => setLightboxView((current) => ({ ...current, zoom: Math.max(0.25, Number((current.zoom - 0.25).toFixed(2))) }))}
               >
                 <IconZoomOut size={15} />
               </button>
@@ -1584,7 +1614,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 type="button"
                 title="放大"
                 aria-label="放大"
-                onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                onClick={() => setLightboxView((current) => ({ ...current, zoom: Math.min(4, Number((current.zoom + 0.25).toFixed(2))) }))}
               >
                 <IconZoomIn size={15} />
               </button>
@@ -1593,8 +1623,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 title="适应窗口"
                 aria-label="适应窗口"
                 onClick={() => {
-                  setZoom(1)
-                  setPan({ x: 0, y: 0 })
+                  setLightboxView({ zoom: 1, x: 0, y: 0 })
                 }}
               >
                 <IconImageTool tool="expand" size={15} />

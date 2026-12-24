@@ -348,9 +348,9 @@ pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
         return Other;
     }
 
-    if has_any_word(&["video", "i2v", "t2v", "s2v", "v2v", "gen3", "gen4", "pika", "luma", "vidu", "sora", "veo", "kling", "hailuo", "pixverse", "mochi", "happywan"])
+    if has_any_word(&["video", "i2v", "t2v", "s2v", "v2v", "gen3", "gen4", "pika", "luma", "vidu", "sora", "veo", "kling", "hailuo", "pixverse", "mochi", "happyhorse", "inkling", "happywan", "magi2", "omnihuman"])
         || short.contains("minimax-h3")
-        || has_any_sub(&["seedance", "cogvideo", "runway", "gen-3", "gen-4", "wan2.", "wan-2", "wan2_", "wanx-video", "hunyuan-video", "jimeng-video", "minimax-video", "ray-2"])
+        || has_any_sub(&["seedance", "cogvideo", "runway", "gen-3", "gen-4", "gen4.", "wan2.", "wan-2", "wan2_", "wan3.", "wan-3", "wan3_", "wanx-video", "hunyuan-video", "jimeng-video", "minimax-video", "muse-video", "ray-2", "magi-2", "h3-highspeed", "lib-video"])
     {
         return Video;
     }
@@ -2180,6 +2180,10 @@ pub(crate) mod tests {
             {"id":"doubao-seedance-1-0-pro"},
             {"id":"jimeng-3.0"},
             {"id":"kuaishou-kling-v2"},
+            {"id":"Magi2"},
+            {"id":"Happywan"},
+            {"id":"minimax-h3"},
+            {"id":"muse-video"},
             {"id":"custom-art","supported_endpoint_types":["openai","image-generation"]},
             {"id":" "},
             {"id":"invalid,model"}
@@ -2198,6 +2202,10 @@ pub(crate) mod tests {
             ("doubao-seedance-1-0-pro", &ModelKind::Video),
             ("jimeng-3.0", &ModelKind::Image),
             ("kuaishou-kling-v2", &ModelKind::Video),
+            ("Magi2", &ModelKind::Video),
+            ("Happywan", &ModelKind::Video),
+            ("minimax-h3", &ModelKind::Video),
+            ("muse-video", &ModelKind::Video),
             ("custom-art", &ModelKind::Image),
         ]);
         assert!(parse_models(r#"{"data":[]}"#).unwrap().is_empty());

@@ -219,8 +219,11 @@ export function useNodeAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  async function run(action: () => Promise<void>) {
-    if (pending.current) return
+  async function run(action: () => Promise<void>, propagate = false) {
+    if (pending.current) {
+      if (propagate) throw Error('节点正在运行')
+      return
+    }
     pending.current = true
     setBusy(true)
     setError('')
@@ -228,6 +231,7 @@ export function useNodeAction() {
       await action()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      if (propagate) throw err
     } finally {
       pending.current = false
       setBusy(false)

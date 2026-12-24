@@ -8,7 +8,7 @@ const MAX_GALLERY_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GalleryImage {
+pub struct GalleryImage {
     key: String,
     url: String,
     size: u64,
@@ -135,6 +135,43 @@ pub async fn list_media_storage_images(
             next_cursor: next_cursor
                 .filter(|next| !next.is_empty() && Some(next.as_str()) != cursor),
         })
+    })
+    .await
+}
+
+fn gallery_upload_mime(path: &Path, bytes: &[u8]) -> AppResult<&'static str> {
+    use image::ImageFormat;
+    let format = image::guess_format(bytes)
+        .map_err(|_| invalid("无法识别图片格式"))?;
+    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
+        || ImageFormat::from_path(path).ok() != Some(format)
+    {
+        return Err(invalid("请选择扩展名与内容一致的 PNG、JPEG 或 WebP 图片"));
+    }
+    Ok(format.to_mime_type())
+}
+
+#[tauri::command]
+pub async fn upload_media_storage_image(
+    state: State<'_, AppState>,
+    storage_id: String,
+    path: String,
+) -> AppResult<GalleryImage> {
+    let state = state.inner().clone();
+    worker(move || {
+        let uploader = active_uploader(&state, true)?
+            .ok_or_else(|| invalid("请先在资产管理设置中保存图床配置"))?;
+        if uploader.config.provider == Provider::Temp6789
+            || gallery_storage_id(&uploader.config) != storage_id
+        {
+            return Err(invalid("图床配置已变更，请刷新列表后重新选择图片"));
+        }
+        let path = Path::new(&path);
+        let bytes = MediaUploader::read_upload(path)?;
+        let mime = gallery_upload_mime(path, &bytes)?;
+        let size = bytes.len() as u64;
+        let (key, url) = uploader.upload_bytes(path, mime, true, bytes)?;
+        Ok(GalleryImage { key, url, size })
     })
     .await
 }
@@ -631,6 +668,14 @@ fn valid_object_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_upload_checks_content_and_extension() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        assert_eq!(gallery_upload_mime(Path::new("图.PNG"), png).unwrap(), "image/png");
+        assert!(gallery_upload_mime(Path::new("图.jpg"), png).is_err());
+        assert!(gallery_upload_mime(Path::new("图.png"), b"text").is_err());
+    }
 
     #[test]
     fn r2_delete_request_preserves_the_exact_object_keys() {

@@ -405,6 +405,7 @@ fn run_job(
 ) -> AppResult<()> {
     let dir = directory(state, &job.id);
     let original = dir.join("source.png");
+    crate::media_storage::upload_generation_inputs(state, std::slice::from_ref(&source.source_path), false)?;
     let mut native_reference = None;
     if retry.is_none() {
         let image = read_canvas_edit_image(BufReader::new(fs::File::open(&source.source_path)?))?;
