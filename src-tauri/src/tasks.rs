@@ -113,7 +113,11 @@ impl Task {
     pub fn completion_message(&self) -> Option<String> {
         let count = self.result_paths.len();
         (self.status == TaskStatus::Succeeded && count > 0)
-            .then(|| format!("{} 已完成，生成 {count} {}", self.model, if self.kind == TaskKind::Video { "条视频" } else { "张图片" }))
+            .then(|| {
+                let unit = if self.kind == TaskKind::Video { "条视频" } else { "张图片" };
+                let seconds = (self.updated_at - self.started_at.unwrap_or(self.created_at)).max(0);
+                format!("{} 已完成，生成 {count} {unit}，耗时 {seconds} 秒", self.model)
+            })
     }
 }
 
@@ -782,7 +786,9 @@ mod tests {
         let done = finish(&conn, "t", Ok(vec![
             "a.png".into(), "a.svg".into(), "b.png".into(),
         ])).unwrap();
-        assert_eq!(done.completion_message().as_deref(), Some("img-1 已完成，生成 2 张图片"));
+        let message = done.completion_message().unwrap();
+        assert!(message.starts_with("img-1 已完成，生成 2 张图片，耗时 "));
+        assert!(message.ends_with(" 秒"));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { useSettings } from '../globalSettings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useDialogLightDismiss } from '../components/dialogLightDismiss'
@@ -356,6 +357,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   const manageDismiss = useDialogLightDismiss()
   const lightboxDismiss = useDialogLightDismiss()
 
+  const cards = useSettings(p => p.cards)
   const notify = useCallback((message: Omit<Toast, 'id'>) => {
     if (manageDialogRef.current?.open) setFeedback(message)
     else pushToast(message)
@@ -1009,7 +1011,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             <span>当前分类下暂无历史记录</span>
           </div>
         ) : (
-          <ul className="history-card-grid">
+          <ul className="history-card-grid" style={cards ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
             {drawerVisible.slice(0, limit).map((item, idx) =>
               renderHistoryCard(item, drawerVisible, false, idx),
             )}

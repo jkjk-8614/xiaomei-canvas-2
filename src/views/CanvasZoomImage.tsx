@@ -5,6 +5,8 @@ import {
   CANVAS_PREVIEW_FULL_EDGE,
   CANVAS_PREVIEW_THUMB_EDGE,
   canDisplayCanvasOriginal,
+  createCanvasPreviewScheduler,
+  decodePreviewDataUrl,
   isCanvasPreviewProtocolUrl,
   previewSatisfiesEdge,
 } from '../canvasPreviewLoader'
@@ -12,6 +14,29 @@ import { useWorkbench, type CanvasImagePreview } from '../store'
 import { canvasDetailEdge, canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from './canvasImageResolution'
 
 const thumbnails = new WeakMap<CanvasImagePreview, Blob>()
+
+// An IPC success only confirms registration. WebView may still reject the URL.
+const recovery = createCanvasPreviewScheduler<{ failedUrl: string; dataUrl: string }>({
+  maxConcurrent: 2,
+  hasCached: path => !isCanvasPreviewProtocolUrl(useWorkbench.getState().canvasPreviewCache[path]?.url),
+  load: async path => {
+    const failedUrl = useWorkbench.getState().canvasPreviewCache[path].url
+    const { dataUrl } = await api.readInlineCanvasPreview(path)
+    return dataUrl?.startsWith('data:image/') ? { failedUrl, dataUrl } : null
+  },
+  commitBatch: entries => useWorkbench.setState(state => {
+    const canvasPreviewCache = { ...state.canvasPreviewCache }
+    for (const [path, { failedUrl, dataUrl }] of entries) {
+      const current = canvasPreviewCache[path]
+      if (current?.url !== failedUrl) continue
+      canvasPreviewCache[path] = {
+        ...current, url: decodePreviewDataUrl(dataUrl).url,
+        maxEdge: CANVAS_PREVIEW_FULL_EDGE, thumbUrl: undefined,
+      }
+    }
+    return { canvasPreviewCache }
+  }),
+})
 
 // One subscription per editor. Avoid decoding and replacing image sources as
 // the pointer moves across each zoom boundary or the edge of the viewport.
@@ -240,5 +265,11 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
       ? () => setDetail(undefined)
       : thumbnail
         ? () => { setGeneratedThumbnail(undefined); setQuality('preview') }
-        : onError} />
+        : async event => {
+          if (src && isCanvasPreviewProtocolUrl(src) && preview?.url === src) {
+            await recovery.enqueue(path)
+            if (image.current !== event.target || useWorkbench.getState().canvasPreviewCache[path]?.url !== src) return
+          }
+          onError?.(event)
+        }} />
 }

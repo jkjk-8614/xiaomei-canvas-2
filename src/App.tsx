@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import './App.css'
 import './DesktopLayout.css'
@@ -18,7 +19,6 @@ import {
   IconGear,
   IconLayers,
   IconLink,
-  IconPalette,
   IconPlay,
   IconRefresh,
   IconSun,
@@ -181,6 +181,7 @@ export function App() {
   ])
 
   useEffect(() => {
+    if (!isTauri()) return
     let active = true
     const off = listen<{ mediaChanged?: boolean }>('web-provider-event', ({ payload }) => {
       if (active && payload.mediaChanged) void refreshAssets()
@@ -296,7 +297,7 @@ export function App() {
                 aria-haspopup="dialog"
                 onClick={() => appearanceDialog.current?.showModal()}
               >
-                <IconPalette /> 外观设置
+                <IconGear /> 全局设置
               </button>
               <button
                 type="button"

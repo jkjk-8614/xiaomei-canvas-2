@@ -526,6 +526,7 @@
 }
 
 .xm-codex-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -676,8 +677,13 @@
   color: var(--codex-accent);
 }
 
-/* ---------- 弹出式滑块与模型面板（原生 Popover + CSS Anchor Positioning） ---------- */
+/* ---------- 弹出式滑块与模型面板 ---------- */
 .xm-codex-picker-popover {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: calc(100% + 10px);
+  max-width: 100%;
   box-sizing: border-box;
   width: min(286px, calc(100vw - 24px));
   padding: 14px 16px 15px;
@@ -696,27 +702,12 @@
   border-radius: 16px;
 }
 
-@supports not selector(:popover-open) {
-  .xm-codex-picker-popover:not(.is-open) {
-    display: none;
-  }
-}
-
-@supports (position-area: block-start) {
-  .xm-codex-picker-popover {
-    inset: auto;
-    margin: 0 0 10px 0;
-    position-area: block-start span-inline-end;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  }
-}
-
-.xm-codex-picker-popover:is(:popover-open, .is-open) {
+.xm-codex-picker-popover:not([hidden]) {
   animation: xm-codex-pop-fade 150ms ease-out both;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .xm-codex-picker-popover:is(:popover-open, .is-open) {
+  .xm-codex-picker-popover:not([hidden]) {
     animation:
       xm-codex-pop-in 250ms linear(0, 0.45 16%, 1.05 38%, 0.99 64%, 1.01 82%, 1) both,
       xm-codex-pop-fade 150ms ease-out both;

@@ -1,3 +1,4 @@
+import { playTaskAlert } from './globalSettings'
 import { create } from 'zustand'
 import { api, resolveCanvasPreviewUrl, type MediaStorageSettings } from './api'
 import {
@@ -441,6 +442,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         return wasActive && (t.status === 'succeeded' || t.status === 'failed')
       })
       set(tasksStatePatch(tasks))
+      playTaskAlert(finished)
       for (const t of finished) {
         if (t.status === 'succeeded') {
           get().pushToast({

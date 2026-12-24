@@ -453,6 +453,8 @@ export const api = {
   },
   readCanvasImagePreview: (path: string, maxEdge?: number) =>
     call<AssetPreview>('read_canvas_image_preview', maxEdge ? { path, maxEdge } : { path }),
+  readInlineCanvasPreview: (path: string) =>
+    call<AssetPreview>('read_canvas_image_preview', { path, inline: true }),
   readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
   saveCanvasClipboardImage: (data: string) => call<string>('save_canvas_clipboard_image', { data }),
   pickCanvasFiles: (multiple: boolean) => call<string[]>('pick_canvas_files', { multiple }),

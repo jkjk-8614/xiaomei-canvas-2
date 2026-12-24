@@ -33,7 +33,7 @@ fn toast_xml(message: &str, icon: &Path) -> String {
         })
         .unwrap_or_default();
     format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>小美画布 · 生图完成</text><text>{}</text>{logo}</binding></visual></toast>"#,
+        r#"<toast><visual><binding template="ToastGeneric"><text>小美画布 · 生成完成</text><text>{}</text>{logo}</binding></visual><audio silent="true"/></toast>"#,
         escape(message)
     )
 }
@@ -73,7 +73,8 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], APP_ID);
         let xml = toast_xml("A&B <image>", Path::new("missing.png"));
-        assert!(xml.contains("<text>小美画布 · 生图完成</text>"));
+        assert!(xml.contains("<text>小美画布 · 生成完成</text>"));
+        assert!(xml.contains(r#"<audio silent="true"/>"#));
         assert!(xml.contains("<text>A&amp;B &lt;image&gt;</text>"));
         assert!(!xml.contains("<image"));
     }

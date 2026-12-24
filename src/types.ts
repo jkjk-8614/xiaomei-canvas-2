@@ -343,6 +343,8 @@ export interface ChatStreamEvent {
 }
 
 export interface AppearancePreferences {
+  taskNotifications?: boolean
+  notificationKind?: 'all' | 'image' | 'video'
   themeMode: 'dark' | 'soft' | 'paper' | 'light' | 'pink'
   uiFont: 'system' | 'sans' | 'rounded' | 'serif'
   uiScale: number

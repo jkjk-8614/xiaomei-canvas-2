@@ -302,6 +302,9 @@ fn spawn_image_worker(
             #[cfg(windows)]
             Ok(done) => {
                 if let Some(message) = done.completion_message()
+                    && lock(&state)
+                        .and_then(|conn| read_app_preferences(&conn, &state.current_output_dir()))
+                        .is_ok_and(|prefs| prefs.notifies(done.kind == tasks::TaskKind::Video))
                     && let Err(err) = crate::image_notifications::show(&message)
                 {
                     log::warn!("发送生图完成通知失败：{err}");
@@ -728,11 +731,16 @@ pub async fn read_canvas_image_preview(
     registry: State<'_, Arc<assets::PreviewRegistry>>,
     path: String,
     max_edge: Option<u32>,
+    inline: Option<bool>,
 ) -> AppResult<assets::AssetPreview> {
     let cache_dir = state.0.data_dir.join("preview-cache");
     let registry = registry.inner().clone();
     let max_edge = max_edge.unwrap_or(1200);
     tauri::async_runtime::spawn_blocking(move || {
+        if inline == Some(true) {
+            // Re-render a bounded PNG without relying on the protocol or disk cache.
+            return assets::preview(Path::new(&path), false);
+        }
         assets::canvas_preview_for_protocol(
             std::path::Path::new(&path),
             &cache_dir,
@@ -1357,6 +1365,10 @@ pub struct AppPreferences {
     #[serde(default)]
     pub accent_color: AccentColor,
     pub canvas_grid_style: String,
+    #[serde(default)]
+    pub task_notifications: bool,
+    #[serde(default)]
+    pub notification_kind: Option<String>,
     #[serde(default = "default_asset_storage_mode")]
     pub asset_storage_mode: String,
     #[serde(default)]
@@ -1408,6 +1420,15 @@ fn default_asset_storage_mode() -> String {
 }
 
 impl AppPreferences {
+    #[cfg(any(windows, test))]
+    fn notifies(&self, video: bool) -> bool {
+        self.task_notifications && match self.notification_kind.as_deref() {
+            Some("video") => video,
+            Some("image") => !video,
+            _ => true,
+        }
+    }
+
     fn default_with_dir(dir: &std::path::Path) -> Self {
         Self {
             output_dir: dir.to_string_lossy().into_owned(),
@@ -1421,6 +1442,8 @@ impl AppPreferences {
             interface_scale: default_interface_scale(),
             accent_color: AccentColor::default(),
             canvas_grid_style: "dots".into(),
+            task_notifications: false,
+            notification_kind: None,
             asset_storage_mode: default_asset_storage_mode(),
             reverse_prompt_template: String::new(),
             smart_classify_prompt: String::new(),
@@ -1575,10 +1598,13 @@ mod app_preferences_tests {
             "canvasGridStyle": "lines"
         });
         let current: AppPreferences = serde_json::from_value(legacy).unwrap();
+        assert!(!current.task_notifications);
         assert!(matches!(current.ui_font, UiFont::System));
         assert!(matches!(current.accent_color, AccentColor::Teal));
         assert_eq!(current.interface_scale, 100);
         let patch = serde_json::json!({
+            "taskNotifications": true,
+            "notificationKind": "video",
             "themeMode": "paper",
             "accentColor": "purple",
             "uiFont": "rounded",
@@ -1592,6 +1618,8 @@ mod app_preferences_tests {
         assert!(matches!(updated.ui_font, UiFont::Rounded));
         assert_eq!(updated.ui_scale, 110);
         assert_eq!(updated.interface_scale, 90);
+        assert!(updated.notifies(true));
+        assert!(!updated.notifies(false));
         assert_eq!(updated.canvas_grid_style, "lines");
         assert_eq!(updated.output_dir, "custom-output");
         assert_eq!(updated.comfy_server_url, "http://localhost:8189");

@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/store.ts') && specifier.startsWith('./')) {
+    if ((context.parentURL?.endsWith('/store.ts') || context.parentURL?.endsWith('/globalSettings.ts')) && specifier.startsWith('./')) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)

@@ -225,7 +225,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   const panelId = useId()
   const pickerId = useId()
   const effortSliderId = useId()
-  const pickerAnchorName = `--xm-codex-picker-${pickerId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -240,7 +240,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   const [modelsLoading, setModelsLoading] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerMode, setPickerMode] = useState<'effort' | 'model'>('effort')
-  const [fallbackStyle, setFallbackStyle] = useState<CSSProperties | undefined>(undefined)
+
 
   const preferenceKey = 'xm.codex.model.' + id
   const [choice, setChoice] = useState(() => localStorage.getItem(preferenceKey) || '')
@@ -289,10 +289,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
   useLayoutEffect(() => { current.current = { handle, run, pending } })
 
   const closePicker = useCallback(() => {
-    const el = pickerRef.current
-    if (el && el.matches(':popover-open')) {
-      try { el.hidePopover() } catch { /* ignore unsupported */ }
-    }
+    setPickerMode('effort')
     setPickerOpen(false)
   }, [])
 
@@ -355,63 +352,28 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     setAtEnd(el === document.activeElement && el.selectionStart === el.value.length)
   }
 
-  const syncFallbackPosition = useCallback(() => {
-    if (typeof CSS !== 'undefined' && CSS.supports?.('position-area: block-start')) {
-      setFallbackStyle(undefined)
-      return
-    }
-    const trigger = triggerRef.current
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    const popoverWidth = Math.min(284, window.innerWidth - 16)
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8))
-    const bottom = Math.max(8, window.innerHeight - rect.top + 10)
-    setFallbackStyle({
-      position: 'fixed',
-      inset: 'auto',
-      left: `${left}px`,
-      bottom: `${bottom}px`,
-      margin: 0,
-    })
-  }, [])
-
-  useEffect(() => {
-    const el = pickerRef.current
-    if (!el) return
-    const onBeforeToggle = (event: Event) => {
-      const nextOpen = (event as ToggleEvent).newState === 'open'
-      if (nextOpen) {
-        setPickerMode('effort')
-        syncFallbackPosition()
-      }
-    }
-    const onToggle = (event: Event) => {
-      const nextOpen = (event as ToggleEvent).newState === 'open'
-      setPickerOpen(nextOpen)
-      if (!nextOpen) setPickerMode('effort')
-    }
-    el.addEventListener('beforetoggle', onBeforeToggle)
-    el.addEventListener('toggle', onToggle)
-    return () => {
-      el.removeEventListener('beforetoggle', onBeforeToggle)
-      el.removeEventListener('toggle', onToggle)
-    }
-  }, [host, syncFallbackPosition])
-
   useEffect(() => {
     if (!isPickerOpen) return
-    const onResize = () => syncFallbackPosition()
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [isPickerOpen, syncFallbackPosition])
-
-  useEffect(() => {
-    if (isPickerOpen) return
-    const el = pickerRef.current
-    if (el && el.matches(':popover-open')) {
-      try { el.hidePopover() } catch { /* ignore unsupported */ }
+    // Capture before the canvas or sidebar stops pointer propagation.
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Node && !pickerRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
+        closePicker()
+      }
     }
-  }, [isPickerOpen])
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      closePicker()
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('pointerdown', dismissOutside, true)
+    document.addEventListener('keydown', dismissOnEscape, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true)
+      document.removeEventListener('keydown', dismissOnEscape, true)
+    }
+  }, [isPickerOpen, closePicker])
 
   function panelRequest(action: 'warm' | 'models' | 'send', chatId: string, text = '', history: Message[] = [], refresh = false, images: string[] = []) {
     const key = session.current
@@ -678,19 +640,6 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     }
   }
 
-  function togglePickerFallback() {
-    const el = pickerRef.current
-    if (!el || typeof el.togglePopover === 'function') return
-    setPickerOpen(open => {
-      const next = !open
-      if (next) {
-        setPickerMode('effort')
-        syncFallbackPosition()
-      }
-      return next
-    })
-  }
-
   const sliderStyle = {
     '--slider-ratio': String(effortRatio),
     '--attr-min': '0',
@@ -712,8 +661,7 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
     {host && createPortal(<aside id={panelId} className="xm-codex-panel" aria-label="Codex 对话"
       onKeyDown={event => {
         if (event.key === 'Escape') {
-          if (isPickerOpen) closePicker()
-          else if (!deleting) setHistoryOpen(false)
+          if (!deleting) setHistoryOpen(false)
         }
         event.stopPropagation()
       }} onPointerDown={event => event.stopPropagation()}>
@@ -878,13 +826,11 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
               ref={triggerRef}
               type="button"
               className={'xm-codex-picker-trigger' + (isPickerOpen ? ' is-open' : '')}
-              style={{ anchorName: pickerAnchorName } as CSSProperties}
-              popoverTarget={pickerId}
               aria-expanded={isPickerOpen}
               aria-controls={pickerId}
               disabled={busy}
               title={model ? `${model.name} · 推理：${effortLabel}` : '选择 Codex 模型与推理强度'}
-              onClick={togglePickerFallback}
+              onClick={() => isPickerOpen ? closePicker() : setPickerOpen(true)}
             >
               <span className="xm-codex-picker-model">
                 {model?.name || (modelsLoading ? '加载模型…' : '默认模型')}
@@ -900,9 +846,8 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
             <div
               ref={pickerRef}
               id={pickerId}
-              popover="auto"
-              className={'xm-codex-picker-popover' + (isPickerOpen ? ' is-open' : '')}
-              style={fallbackStyle ?? ({ positionAnchor: pickerAnchorName } as CSSProperties)}
+              hidden={!isPickerOpen}
+              className="xm-codex-picker-popover"
               aria-label="模型与推理强度设置"
             >
               {pickerMode === 'effort' ? (
@@ -1056,7 +1001,8 @@ export function CanvasCodex({ id, title, handle, run, selectedImages }: Props) {
                             aria-pressed={selected}
                             onClick={() => {
                               choose(item.model, nextEffort)
-                              setPickerMode('effort')
+                              closePicker()
+                              triggerRef.current?.focus()
                             }}
                           >
                             <div className="xm-codex-model-option-main">

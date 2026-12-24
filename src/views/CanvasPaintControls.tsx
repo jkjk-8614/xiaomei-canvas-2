@@ -1,3 +1,4 @@
+import { useSettings } from '../globalSettings'
 import { DoubaoDispatchPicker } from './DoubaoDispatchPicker'
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconCheck, IconGlobe, IconImage, IconImageTool, IconSearch, IconX } from '../components/NavIcons'
@@ -56,6 +57,7 @@ export function PaintPopover({
   children: ReactNode
 }) {
   const id = useId()
+  const compact = useSettings(p => p.compact) && kind === "parameters"
   const trigger = useRef<HTMLButtonElement>(null)
   const pane = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
@@ -136,8 +138,8 @@ export function PaintPopover({
           setOpen(true)
         }}
       >
-        {button}
-        {showChevron && <span className="paint-control-chevron" aria-hidden="true" />}
+        {compact ? "…" : button}
+        {!compact && showChevron && <span className="paint-control-chevron" aria-hidden="true" />}
       </button>
       <dialog
         ref={pane}

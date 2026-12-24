@@ -6,6 +6,7 @@ import { useDialogLightDismiss } from '../components/dialogLightDismiss'
 import { IconCheck, IconX } from '../components/NavIcons'
 import { applyPreferencesToDom, resolveFontBase, useWorkbench } from '../store'
 import type { AppearancePreferences } from '../types'
+import { CanvasSettings, GridSettings, InteractionSettings, SoundSettings } from './GlobalSettingsPanels'
 import './AppearanceSettingsDialog.css'
 
 const SKINS = [
@@ -59,6 +60,7 @@ function setInterfaceScale(scale: number) {
 }
 
 export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement | null> }) {
+  const [page, setPage] = useState('画布功能')
   const [prefs, setPrefs] = useState<AppearancePreferences | null>(null)
   const [error, setError] = useState('')
   const persisted = useRef<AppearancePreferences | null>(null)
@@ -125,7 +127,7 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
             detail += ` ${String(restoreError)}`
           }
         }
-        const message = `外观设置更新失败。请重新选择后重试。 ${detail}`
+        const message = `全局设置更新失败。请重新选择后重试。 ${detail}`
         setError(message)
         if (!dialogRef.current?.open) useWorkbench.setState({ bannerError: message })
       }
@@ -146,15 +148,42 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
       onPointerUp={lightDismiss.onPointerUp}
     >
       <header className="appearance-header">
-        <h2 id="appearance-title">外观设置</h2>
-        <button type="button" className="appearance-close" aria-label="关闭外观设置" onClick={() => dialogRef.current?.close()}>
+        <h2 id="appearance-title">全局设置</h2>
+        <button type="button" className="appearance-close" aria-label="关闭全局设置" onClick={() => dialogRef.current?.close()}>
           <IconX size={16} />
         </button>
       </header>
-      <div className="appearance-body">
+      <div className="gs-layout">
+      <nav aria-label="全局设置分类">
+        {['画布功能', '画布', '交互', '提示音'].map((name, i) =>
+          <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => setPage(name)}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+              <path d={['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M3 3h18v18H3z M9 3v18 M15 3v18 M3 9h18 M3 15h18','M4 3l16 8-7 2-2 7z','M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0'][i]} />
+            </svg>{name}
+          </button>)}
+      </nav>
+      <div className="appearance-body" key={page}>
+        <h3>{page}</h3>
+        {page === '提示音' && <SoundSettings />}
+        {page === '交互' && <InteractionSettings />}
         {error && <p className="appearance-error" role="alert">{error}</p>}
-        {!prefs && !error && <p role="status">正在读取外观设置…</p>}
-        {prefs && <>
+        {!prefs && !error && <p role="status">正在读取全局设置…</p>}
+        {prefs && page === '画布功能' && <CanvasSettings notifications={!!prefs.taskNotifications}
+          notify={() => update({ taskNotifications: !prefs.taskNotifications })}
+          kind={prefs.notificationKind ?? 'all'} selectKind={notificationKind => update({ notificationKind })} />}
+        {prefs && page === '画布' && <>
+          <fieldset>
+            <legend>画布背景样式</legend>
+            <div className="segmented appearance-options">
+              {CANVAS_BACKGROUNDS.map(({ value, label }) => (
+                <button key={value} type="button" aria-pressed={prefs.canvasGridStyle === value}
+                  onClick={() => update({ canvasGridStyle: value })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <GridSettings dots={prefs.canvasGridStyle === 'dots'} />
           <fieldset>
             <legend>皮肤设置</legend>
             <div className="nx-appearance-skins">
@@ -210,18 +239,8 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
               ))}
             </div>
           </fieldset>
-          <fieldset>
-            <legend>画布背景样式</legend>
-            <div className="segmented appearance-options">
-              {CANVAS_BACKGROUNDS.map(({ value, label }) => (
-                <button key={value} type="button" aria-pressed={prefs.canvasGridStyle === value}
-                  onClick={() => update({ canvasGridStyle: value })}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
         </>}
+      </div>
       </div>
     </dialog>
   )

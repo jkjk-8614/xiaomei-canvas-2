@@ -1,3 +1,4 @@
+import { useNavSettings, useSettings, toggleNavPref } from '../globalSettings'
 import { createPromptRuns } from './canvasPromptRuns'
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -69,11 +70,8 @@ import {
   collectDownstreamNodeIds,
   computeAlignmentGuides,
   findNonOverlappingPosition,
-  loadCanvasNavPrefs,
-  saveCanvasNavPrefs,
   segmentHitsPolyline,
   type AlignmentGuideLine,
-  type CanvasNavPrefs,
   type EdgePolyline,
 } from './canvasNavHelpers'
 import { CanvasAssetLibrary, type CanvasLibraryActions } from './CanvasAssetLibrary'
@@ -1844,13 +1842,13 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
   const storeApi = useStoreApi()
   const initialViewportHint = useContext(CanvasInitialViewportContext)
   const url = cachedPreview?.url ?? fallbackUrl
-  const [preview, setPreview] = useState<{ path: string; dimensions?: [number, number]; failed?: boolean }>()
+  const [preview, setPreview] = useState<{ path: string; dimensions?: [number, number]; failed?: boolean; failedUrl?: string }>()
   const action = useNodeAction()
   const updateNodeInternals = useUpdateNodeInternals()
   const dimensions: readonly [number, number] | undefined = cachedPreview?.width && cachedPreview?.height
     ? [cachedPreview.width, cachedPreview.height]
     : (preview?.path === data.path ? preview.dimensions : undefined)
-  const failed = preview?.path === data.path && preview.failed
+  const failed = preview?.path === data.path && preview.failed && preview.failedUrl === url
   const ratio = dimensions ? dimensions[0] / dimensions[1] : 4 / 3
   const edge = data.cloneResult ? cloneResultSize(1).width : IMPORTED_IMAGE_EDGE
   const { width: defaultWidth, height: defaultHeight } = baseSize ?? (parentId ? data.groupImageSize ?? GROUP_IMAGE_SIZE : uploadedImagePreviewSize(ratio, edge))
@@ -1879,7 +1877,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
       const { naturalWidth, naturalHeight } = event.currentTarget
       if (naturalWidth && naturalHeight) setPreview({ path: data.path, dimensions: [naturalWidth, naturalHeight] })
     }}
-    onError={() => setPreview({ path: data.path, failed: true })} />
+    onError={() => setPreview({ path: data.path, failed: true, failedUrl: url })} />
   const inMultiSelection = Boolean((data as Record<string, unknown>).inMultiSelection)
   const showSingleChrome = Boolean(selected && !inGroup && !inMultiSelection)
   return <div className={`paint-node-wrapper canvas-uploaded-image${data.cloneResult ? ' canvas-clone-result' : ''}${inGroup ? ' is-in-group' : ''}`}
@@ -4079,15 +4077,54 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [setNodes])
   const openSmartEdit = useCallback((id: string, path: string) => setSmartEditSource({ id, path }), [])
   const openLongSlices = useCallback((id: string, path: string) => setSliceSource({ id, path }), [])
-  const [navPrefs, setNavPrefs] = useState<CanvasNavPrefs>(() => loadCanvasNavPrefs())
+  const navPrefs = useNavSettings()
   const { followDownstream, alignGuides, snapGrid, autoAvoid, showMap } = navPrefs
-  const toggleNavPref = useCallback((key: keyof CanvasNavPrefs) => {
-    setNavPrefs((prev) => {
-      const next = { ...prev, [key]: !prev[key] }
-      saveCanvasNavPrefs(next)
-      return next
-    })
-  }, [])
+  const controls = useSettings()
+  const spaceHeld = useRef(false)
+  const panGesture = useRef<{ x: number; y: number; origin: { x: number; y: number; zoom: number }; moved: boolean } | null>(null)
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    function release(event: KeyboardEvent | Event) {
+      if (event instanceof KeyboardEvent && event.code !== 'Space') return
+      spaceHeld.current = false
+    }
+    function wheel(event: WheelEvent) {
+      if (!(event.target instanceof Element) || !event.target.closest('.react-flow__renderer')) return
+      // React Flow already ignores nowheel regions. Let nested previews handle their own zoom.
+      if (event.target.closest('.nowheel')) return
+      if (event.target.closest('textarea, input, select, [contenteditable=true], [role=listbox]')) {
+        event.stopPropagation()
+        return
+      }
+      const p = useSettings.getState()
+      if (!p.wheelPan) return
+      event.stopPropagation()
+      event.preventDefault()
+      const v = reactFlow.getViewport()
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
+      const dx = event.deltaX * unit
+      const dy = event.deltaY * unit
+      if ((event.ctrlKey || event.metaKey) && (p.ctrlZoom || (event.ctrlKey && Math.abs(dy) < 50))) {
+        const rect = event.target.closest('.react-flow__renderer')!.getBoundingClientRect()
+        const zoom = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, v.zoom * 2 ** (-dy * 0.002)))
+        const scale = 1 - zoom / v.zoom
+        void reactFlow.setViewport({ zoom, x: v.x + (event.clientX - rect.left - v.x) * scale,
+          y: v.y + (event.clientY - rect.top - v.y) * scale })
+      } else {
+        const horizontal = p.shiftPan && event.shiftKey
+        void reactFlow.setViewport({ ...v, x: v.x - dx - (horizontal ? dy : 0), y: v.y - (horizontal ? 0 : dy) })
+      }
+    }
+    stage.addEventListener('wheel', wheel, { capture: true, passive: false })
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', release)
+    return () => {
+      stage.removeEventListener('wheel', wheel, true)
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', release)
+    }
+  }, [reactFlow])
   const autoAvoidRef = useRef(autoAvoid)
   const snapGridRef = useRef(snapGrid)
   useEffect(() => {
@@ -4096,7 +4133,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }, [autoAvoid, snapGrid])
 
   const resolveAutoAvoid = useCallback((desired: XYPosition, size: { width: number; height: number }, existingNodes: Node[], excludeId?: string): XYPosition => {
-    const step = snapGridRef.current ? 22 : 0
+    const step = snapGridRef.current ? useSettings.getState().gap : 0
     if (!autoAvoidRef.current) {
       return step > 0
         ? { x: Math.round(desired.x / step) * step, y: Math.round(desired.y / step) * step }
@@ -4284,7 +4321,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     ids: Set<string>
   } | null>(null)
   const [eraserTrail, setEraserTrail] = useState<{ points: XYPosition[]; hitIds: string[] } | null>(null)
-  const boxSelection = useRef<{ start: XYPosition; subtract: boolean } | null>(null)
+  const boxSelection = useRef<{ start: XYPosition; subtract: boolean; replace: boolean } | null>(null)
   const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const [dropHoverGroupId, setDropHoverGroupId] = useState<string | null>(null)
   const altDrag = useRef<{
@@ -7897,6 +7934,16 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
 
     if (!mod) {
       if (inText || inSideDrawer || event.repeat || event.shiftKey) return
+      if (code === 'Space' && !(activeEl instanceof Element && activeEl.closest('button, a, video'))) {
+        event.preventDefault()
+        if (controls.spacePan) spaceHeld.current = true
+        else {
+          const video = stageRef.current?.querySelector<HTMLVideoElement>('.react-flow__node.selected video')
+          if (video?.paused) void video.play().catch(() => {})
+          else video?.pause()
+        }
+        return
+      }
       if (code === 'KeyA' || key === 'a') {
         event.preventDefault()
         toggleFavorites()
@@ -8522,6 +8569,14 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     if (event.defaultPrevented || !(event.target instanceof Element)) return
     const leftButton = event.button === 0
     const rightButton = event.button === 2
+    if (!event.altKey && ((rightButton && controls.rightPan) || (leftButton && controls.spacePan && spaceHeld.current))
+      && event.target.closest('.react-flow__renderer') && !isTextInput(event.target)) {
+      panGesture.current = { x: event.clientX, y: event.clientY, origin: reactFlow.getViewport(), moved: false }
+      event.preventDefault()
+      event.stopPropagation()
+      if (leftButton) event.currentTarget.setPointerCapture(event.pointerId)
+      return
+    }
     if (!leftButton && !(rightButton && event.altKey)) return
     const start = { x: event.clientX, y: event.clientY }
     const asset = event.target.closest<HTMLElement>('[data-canvas-image], [data-library-image]')
@@ -8597,8 +8652,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     const onCanvasBlank = event.target.classList.contains('react-flow__pane')
       || event.target.classList.contains('react-flow__selectionpane')
       || event.target.classList.contains('react-flow__renderer')
-    if (leftButton && (event.shiftKey || event.ctrlKey || event.metaKey) && onCanvasBlank) {
-      boxSelection.current = { start, subtract: event.ctrlKey || event.metaKey }
+    if (leftButton && onCanvasBlank && (controls.box || event.shiftKey || (controls.ctrlBox && (event.ctrlKey || event.metaKey)))) {
+      boxSelection.current = { start, subtract: controls.box && (event.ctrlKey || event.metaKey), replace: !event.shiftKey && !(controls.box && (event.ctrlKey || event.metaKey)) }
     } else if (event.altKey && canStartAltDrag(event.target)) {
       const id = event.target.closest<HTMLElement>('.react-flow__node')?.dataset.id
       if (!id) return
@@ -8774,6 +8829,18 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }
 
   function moveCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    const pan = panGesture.current
+    if (pan) {
+      if (!event.buttons) { panGesture.current = null; return }
+      const dx = event.clientX - pan.x
+      const dy = event.clientY - pan.y
+      if (!pan.moved && Math.hypot(dx, dy) < 5) return
+      if (!pan.moved) event.currentTarget.setPointerCapture(event.pointerId)
+      pan.moved = true
+      suppressCopyContextMenu.current = true
+      void reactFlow.setViewport({ ...pan.origin, x: pan.origin.x + dx, y: pan.origin.y + dy })
+      return
+    }
     if (!event.isPrimary) return
     updateNearbyImageOutput(event)
     if (event.target instanceof Element && event.target.closest('.react-flow')) {
@@ -8955,6 +9022,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }
 
   function finishCanvasPointer(event: PointerEvent<HTMLDivElement>) {
+    if (panGesture.current) { panGesture.current = null; return }
     if (!event.isPrimary) return
     const image = imageDrag.current
     const extract = galleryExtractDrag.current
@@ -9010,6 +9078,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
     }
     stopEraser(event)
     const selection = boxSelection.current
+    if (selection?.replace) setEdges(current => current.map(edge => edge.selected ? { ...edge, selected: false } : edge))
     if (selection && Math.hypot(event.clientX - selection.start.x, event.clientY - selection.start.y) >= 4) {
       const left = Math.min(selection.start.x, event.clientX)
       const right = Math.max(selection.start.x, event.clientX)
@@ -9021,7 +9090,9 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           return rect.right > left && rect.left < right && rect.bottom > top && rect.top < bottom
         }).map((element) => element.dataset.id))
       setNodes((current) => current.map((node) => selectedIds.has(node.id)
-        ? { ...node, selected: !selection.subtract } : node))
+        ? { ...node, selected: !selection.subtract } : selection.replace && node.selected ? { ...node, selected: false } : node))
+    } else if (selection?.replace) {
+      setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node))
     }
     cancelCanvasPointer()
     if (suppressAltClick.current) {
@@ -9032,6 +9103,7 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
   }
 
   function cancelCanvasPointer() {
+    panGesture.current = null
     boxSelection.current = null
     altDrag.current = null
     setAltDraggedIds(null)
@@ -9604,7 +9676,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           minZoom={MIN_CANVAS_ZOOM}
           maxZoom={MAX_CANVAS_ZOOM}
           snapToGrid={snapGrid}
-          snapGrid={[22, 22]}
+          panActivationKeyCode={null}
+          snapGrid={[controls.gap, controls.gap]}
           zoomOnDoubleClick={false}
           defaultViewport={initialViewport}
           fitView={!initialViewport && initialGraph.nodes.length > 0}
@@ -9619,8 +9692,8 @@ function CanvasStageInner({ canvas, initialGraph, visible, onBack }: {
           fitViewOptions={{ maxZoom: 1 }}
         >
           <Background
-            gap={22}
-            size={1}
+            gap={controls.gap}
+            size={controls.dot}
             variant={canvasGridStyle === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots}
             color="var(--canvas-grid-color, #dedede)"
           />

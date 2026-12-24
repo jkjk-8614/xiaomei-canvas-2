@@ -28,6 +28,35 @@ async function previewPage(t) {
   return {page,dataUrl,errors}
 }
 
+test('14 blocked canvas URLs recover once each and a missing file still reports failure', {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t)
+  await page.route('http://xmpreview.localhost/**',route=>route.abort())
+  await page.evaluate(dataUrl=>{
+    const {react,dom,api,useWorkbench,ReactFlowProvider,CanvasZoomImage}=window.fixture
+    const paths=Array.from({length:14},(_,i)=>String(i)).concat('missing')
+    window.calls=[]
+    window.failed=[]
+    api.readInlineCanvasPreview=async path=>{
+      window.calls.push(path)
+      if(path==='missing') throw Error('missing')
+      return {dataUrl}
+    }
+    useWorkbench.setState({canvasPreviewCache:Object.fromEntries(paths.map(path=>
+      [path,{url:'http://xmpreview.localhost/'+path+'.jpg'}]))})
+    function Card({path}){
+      const preview=useWorkbench(state=>state.canvasPreviewCache[path])
+      return react.createElement(CanvasZoomImage,{path,preview,src:preview.url,width:40,height:40,
+        onError:()=>window.failed.push(path)})
+    }
+    dom.createRoot(document.getElementById('root')).render(react.createElement(ReactFlowProvider,null,
+      paths.map(path=>react.createElement(Card,{key:path,path}))))
+  },dataUrl)
+  await page.waitForFunction(()=>window.failed.length && [...document.images].filter(img=>img.naturalWidth===320).length===14)
+  assert.deepEqual(await page.evaluate(()=>window.failed),['missing'])
+  assert.equal(await page.evaluate(()=>window.calls.length),15)
+  assert.deepEqual(errors,[])
+})
+
 test('Log prompt copies the full text only on double click and reports clipboard errors', {timeout:30000}, async t=>{
   const {page,errors}=await previewPage(t)
   const prompt='家居日用详情图'.repeat(50)+'\n末尾内容'
