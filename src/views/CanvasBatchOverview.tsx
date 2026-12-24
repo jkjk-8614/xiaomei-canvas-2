@@ -67,6 +67,7 @@ type BatchOverviewProps = {
   onMove: (offset: XYPosition) => void
   onSizeChange: (size: OverviewSize) => void
   onAddItem: () => void
+  onEditCustom?: (index: number) => void
   onUpdateItem: (index: number, patch: Partial<BatchScreenItem>) => void
   onRemoveItem: (index: number) => void
   onClearAll: () => void
@@ -94,6 +95,7 @@ export function CanvasBatchOverview({
   onMove,
   onSizeChange,
   onAddItem,
+  onEditCustom,
   onUpdateItem,
   onRemoveItem,
   onClearAll,
@@ -328,13 +330,13 @@ export function CanvasBatchOverview({
             const elapsedSec = Math.max(0, nowSec - (phaseStartedAt ?? nowSec))
             return (
               <article key={index} className={`canvas-batch-overview-card${resultPath ? ' has-result' : ''}${isWorking ? ' is-working' : ''}`}>
-                <div className="canvas-batch-overview-preview" style={{ aspectRatio: previewRatio }}>
+                <div className="canvas-batch-overview-preview" style={{ aspectRatio: item.detail?.pageRatio?.replace(':', '/') || previewRatio }}>
                   <span className="canvas-batch-overview-badge">{label}</span>
                   <div className="canvas-batch-overview-card-top-actions">
                     <button
                       type="button"
                       className="canvas-batch-overview-pill"
-                      onClick={() => setEditingIndex(editingIndex === index ? null : index)}
+                      onClick={() => item.detail?.scene && onEditCustom ? onEditCustom(index) : setEditingIndex(editingIndex === index ? null : index)}
                       aria-expanded={editingIndex === index}
                       disabled={locked}
                     >
@@ -393,7 +395,8 @@ export function CanvasBatchOverview({
                       ) : (
                         <>
                           <IconImage size={22} />
-                          <span>{isFailed ? (status === 'cancelled' ? '已取消' : '生成失败') : '等待生成'}</span>
+                          <span>{isFailed ? (status === 'cancelled' ? '已取消' : '生成失败') : item.detail?.scene ?? '等待生成'}</span>
+                          {item.detail?.scene && !isFailed && <small>{item.headline || '待补充主标题'}</small>}
                         </>
                       )}
                     </div>

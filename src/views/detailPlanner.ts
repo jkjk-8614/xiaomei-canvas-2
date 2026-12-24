@@ -69,6 +69,10 @@ export interface DetailSettings {
 }
 
 export interface DetailScreen {
+  scene?: import('./customDetailPlan').Scene
+  pageRatio?: string
+  modelOverride?: '显示' | '隐藏'
+  singleImage?: string
   textPosition?: string
   reference?: string | null
   studio?: string
@@ -169,7 +173,7 @@ export function parseDetailPlan(raw: string, s: DetailSettings): PlannedPromptIt
 }
 
 function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, model: boolean, accent: boolean) {
-  const styled = d.reference !== undefined
+  const styled = d.scene ? !!(d.reference || d.singleImage) : d.reference !== undefined
   const study = d.reference ? s.studies?.find(x => x.path === d.reference) : undefined
   const typeStyle = s.font.startsWith('自动判断') ? '字形沿用整组设计' : '字形以用户指定的' + s.font + '为准'
   const params = s.copy === '每屏只标参数'
@@ -186,10 +190,11 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
   ].filter(Boolean)
   return [
     `${d.category}${s.mainImage ? '主图' : '详情图'}，${s.ratio}，${s.richness}信息量。全组方向为${d.art}。`,
+    d.scene && `本屏主题为${d.scene}，仅用于指导构图，不印出主题名称。`,
     s.mainImage && d.visible && '独立展示商品，突出一个卖点，主体醒目，缩略图中也能辨认。',
     s.extra.trim() && `补充设计要求（服从本屏入镜和文字限制）\n${s.extra.trim()}`,
     styled && d.studio && `统一布景与拍法为${d.studio}。`,
-    !s.localType && styled && d.reference && `第 ${s.products + 1} 张是本屏视觉样本。仅借鉴形式，忽略其中的商品、人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
+    !s.localType && styled && (d.reference || d.singleImage) && `第 ${s.products + 1} 张是本屏视觉样本。仅借鉴形式，忽略其中的商品、人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
     !s.localType && !styled && s.refs > 0 && `从第 ${s.products + 1} 张起的 ${s.refs} 张仅借鉴美术风格，不复制参考中的主体和文字。`,
     d.visible && s.name.trim() && `主体识别依据为${s.name.trim()}，不作为额外标题。`,
     d.visible
@@ -198,7 +203,8 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
     d.subject && `拍摄对象与角度为${d.subject}。`,
     study && `本屏色调与用光为${study.palette}。${study.lighting}。`,
     study && `样本空间关系为${study.composition}。仅借用符合本屏出镜要求的部分，具体位置服从本屏构图。`,
-    d.arrangement ? `本屏构图为${d.arrangement}。` : !study && layouts[d.layout],
+    d.scene && !d.visible ? '以环境和信息区为主，保留清晰阅读动线。'
+      : d.arrangement ? `本屏构图为${d.arrangement}。` : !study && layouts[d.layout],
     !s.localType && !styled && d.layout === '分区' && text && !short && tags.length > 1 && `用${tags.length}个信息区承载短语，每区一条。`,
     model ? `人物自然参与使用，姿态按${s.pose.trim() || '日常动作'}，不遮挡关键细节。` : '不出现人物或人体局部。',
     styled ? '保持全组色彩关系，弱化无关道具。' : accent ? '做明暗转折，沿用主色相，以低明度背景衬托亮部，保持光向。'
@@ -233,6 +239,8 @@ export function renderDetails(items: PlannedPromptItem[], s: DetailSettings) {
   return items.map(item => {
     const d = item.detail
     if (!d || d.manual) return item
-    return { ...item, prompt: compose(item, d, s, people.has(item), accents.has(item)) }
+    const settings = d.scene ? { ...s, refs: 0, ratio: d.pageRatio || s.ratio } : s
+    const person = d.modelOverride ? d.modelOverride === '显示' : people.has(item)
+    return { ...item, prompt: compose(item, d, settings, person, accents.has(item)) }
   })
 }

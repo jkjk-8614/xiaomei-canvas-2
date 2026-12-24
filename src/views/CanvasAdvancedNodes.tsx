@@ -20,6 +20,8 @@ import { CanvasBatchLoop } from './CanvasBatchLoop'
 import { detailPaths, planWithReferences, summarizeReferencePlan, type ReferenceStudy, type StudyCache } from './detailReferences'
 import { categories, parseDetailPlan, planningBrief, renderDetails, type DetailSettings } from './detailPlanner'
 import { CanvasBatchOverview, type BatchScreenItem } from './CanvasBatchOverview'
+import { CustomDetailEditor } from './CustomDetailEditor'
+import { customRows } from './customDetailPlan'
 import { BatchFontPicker } from './BatchFontPicker'
 import { backgroundRule, localPlanFields, localText, simpleLocalPlanRule } from './batchTypography'
 import './CanvasBatchNode.css'
@@ -37,7 +39,7 @@ import { canvasNodeMinimumSize } from './canvasGraph'
 import { planBatchLoop, type BatchLoopJob, type BatchLoopSettings, type BatchLoopTask, type RunBatchLoop } from './batchLoopPlan'
 
 type Screen = BatchScreenItem
-type ArtworkJob = BatchLoopJob & Pick<TaskParams, 'localTypography'>
+type ArtworkJob = BatchLoopJob & Pick<TaskParams, 'localTypography'> & { size?: string }
 type ExpertResult = { id?: string; name: string; text: string; inputText?: string; model?: string }
 type ExpertRun = { id: string; completedAt: string; results: ExpertResult[] }
 type RetouchPreset = { name: string; material: string; request: string; preserve: string }
@@ -1610,6 +1612,8 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
   const [forceAnalysisKey, setForceAnalysisKey] = useState<string | null>(null)
   const [planning, setPlanning] = useState<{ startedAt: number; label: string }>()
   const [templateCandidate, setTemplateCandidate] = useState('')
+  const [customIndex, setCustomIndex] = useState<number | null>(null)
+  const [replacePlan, setReplacePlan] = useState(false)
   const stopBatch = useRef(false)
   const submittedBatchIds = useRef<string[]>([])
   const sequential = data.batchOrder === '按顺序生成'
@@ -1692,6 +1696,28 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
     return rows.map((row, i) => ({ ...row, prompt: rendered[i].prompt }))
   }
   const screens = composeScreens(data.screens ?? [], detailOptions(products.length, references.length))
+  const customPlan = isDetail && !!screens.length && screens.every(row => row.detail?.scene)
+  function startCustom(replace = false) {
+    const settings = detailOptions(products.length, references.length)
+    if (!replace && customPlan && settings.count === screens.length) {
+      patch({ batchOverviewOpen: true }, false)
+      return
+    }
+    if (!replace && screens.length) {
+      setReplacePlan(true)
+      return
+    }
+    setReplacePlan(false)
+    const rows = customRows(settings, data.request ?? '', data.upstreamText)
+    patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
+  }
+
+  function screenSize(row: Screen) {
+    const ratio = row.detail?.pageRatio
+    if (!ratio || !BATCH_RATIOS.includes(ratio) || !ratio.includes(':')) return outputSize
+    const [w, h] = ratio.split(':').map(Number)
+    return sizedRatio(w / h, RESOLUTIONS.includes(batchResolutionValue) ? batchResolutionValue : '1K')
+  }
   const savedSkuItems = useMemo(() => data.skuItems ?? [], [data.skuItems])
   const skuItems = useMemo(() => isSku && !action.busy ? addNewSkuProducts(savedSkuItems, products, data.skuExcludedPaths, data.productName) : savedSkuItems,
     [isSku, action.busy, savedSkuItems, products, data.skuExcludedPaths, data.productName])
@@ -1895,25 +1921,25 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
       ...model,
       prompt: job.prompt,
       referencePaths: job.paths,
-      params: { size: outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined,
+      params: { size: job.size ?? outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined,
         ...(job.localTypography ? { localTypography: job.localTypography } : {}) },
     })
   }
 
-  async function generateScreens(indexes: number[]) {
+  async function generateScreens(indexes: number[], source = screens) {
     const { products, references, upstreamText } = await refreshInputs()
     if (!products.length && !references.length) throw new Error('请先接入商品图或参考图')
-    if (!indexes.length || indexes.some(index => !screens[index]?.prompt.trim())) throw new Error('请先为每个待生成分屏填写提示词')
+    if (!indexes.length || indexes.some(index => !source[index]?.prompt.trim())) throw new Error('请先为每个待生成分屏填写提示词')
     const model = selectedModel(canvasImageOptions(providers, data.imageModel).selection)
     const protection = await productProtection(products[0])
     const paths = [...products, ...references, ...(protection ? [protection] : [])]
-    const updated = composeScreens(screens, detailOptions(products.length, references.length))
+    const updated = composeScreens(source, detailOptions(products.length, references.length))
     await submitBatch(indexes.map(index => {
       const screen = updated[index]
       if (localFont) {
         // Validate the binding, but keep reference pixels out of the image model.
         detailPaths(screen.detail, products, references)
-        return localArtworkJob(screen, products, [], upstreamText, protection)
+        return { ...localArtworkJob(screen, products, [], upstreamText, protection), size: screenSize(screen) }
       }
       if (screen.detail) {
         const useMask = protection && screen.detail.visible
@@ -1922,7 +1948,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
           screen.prompt, useMask && '末图为保护标记，保持标记处的形状和边缘。'].filter(Boolean).join('\n')
         const bound = detailPaths(screen.detail, products, references)
         if (!bound.length) throw new Error('本屏未绑定参考图，请添加商品图或选择参考图')
-        return { paths: useMask && protection ? [...bound, protection] : bound, prompt }
+        return { paths: useMask && protection ? [...bound, protection] : bound, prompt, size: screenSize(screen) }
       }
       const prompt = [screen.headline, screen.prompt, data.visual, upstreamText,
         data.modelStyle && `人物模特：${data.modelStyle}。`, data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
@@ -2017,6 +2043,12 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
       return
     }
     const nextIndex = screens.length + 1
+    if (customPlan) {
+      const settings = detailOptions(products.length, references.length)
+      const next = customRows({ ...settings, count: 2 }, '', '')[1]
+      patch({ screens: composeScreens([...screens, next], settings), screenCount: nextIndex, batchOverviewOpen: true })
+      return
+    }
     const template = screens.find(row => row.detail?.reference !== undefined)?.detail
     const detail = template && {
       category: template.category, art: template.art, studio: template.studio, reference: null,
@@ -2055,7 +2087,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
       })
     } else {
       const next = screens.filter((_, i) => i !== index)
-      patch({ screens: next, batchOverviewOpen: next.length > 0 })
+      patch({ screens: next, ...(customPlan && next.length ? { screenCount: next.length } : {}), batchOverviewOpen: next.length > 0 })
     }
   }
 
@@ -2085,7 +2117,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
       referencePaths: local?.paths ?? (resultPath ? [...new Set(item.detail?.reference !== undefined
         ? [...refs, resultPath] : [resultPath, ...refs])] : refs),
       resultPath,
-      size: outputSize,
+      size: screenSize(item),
       quality: qualityValue,
       model: data.imageModel,
     })
@@ -2637,7 +2669,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
                         }}
                       />
                       <span>分析参考图</span>
-                      {!analyzeReferences && <small>自定义策划，仅用商品图和文字要求</small>}
+                      {!analyzeReferences && <small>AI 策划仅用商品图和文字要求</small>}
                     </label>
                   )}
                   {analyzeReferences && refPlan.totalRefs > 0 && (
@@ -2647,7 +2679,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
                     >
                       <div className="canvas-batch-ref-plan-head">
                         <IconImageTool tool="info" size={12} />
-                        <span>{refPlan.headline}</span>
+                        <span>{isDetail ? 'AI ' : ''}{refPlan.headline}</span>
                       </div>
                       {refPlan.hasCache ? (
                         <div className="canvas-batch-ref-plan-foot">
@@ -2670,13 +2702,22 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
                   )}
                   <div className="canvas-batch-plan-row">
                     {planButton}
-                    {screens.length > 0 && (
+                    {isDetail && <button type="button" className="canvas-batch-plan-btn" disabled={locked}
+                      aria-label="自定义策划" title="本地创建分屏，不调用模型" onClick={() => startCustom()}>自定义策划<small>本地</small></button>}
+                    {!isDetail && screens.length > 0 && (
                       <span className="canvas-batch-ready-badge">
                         <IconCheck size={11} />
                         <span>已备 {screens.length} 屏</span>
                       </span>
                     )}
                   </div>
+                  {isDetail && replacePlan && <div className="canvas-batch-ref-plan">
+                    <small>将替换当前 {screens.length} 屏及编辑内容，历史图片仍保留。</small>
+                    <div className="canvas-batch-plan-row">
+                      <button type="button" className="canvas-batch-plan-btn" onClick={() => setReplacePlan(false)}>取消</button>
+                      <button type="button" className="canvas-batch-plan-btn" disabled={locked} onClick={() => startCustom(true)}>替换为自定义策划</button>
+                    </div>
+                  </div>}
                 </div>
               </section>
               {outputGroup}
@@ -2738,6 +2779,20 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
         </div>
       </footer>
 
+      {customIndex !== null && screens[customIndex]?.detail?.scene && isDetail && (
+        <CustomDetailEditor index={customIndex} initial={screens[customIndex]} references={references}
+          images={data.canvasImages ?? []} ratios={BATCH_RATIOS.filter(x => x.includes(':'))}
+          ratio={customBatchRes ? outputSize : ratioDisplay} local={!!localFont} locked={locked}
+          close={() => setCustomIndex(null)}
+          preview={row => composeScreens(screens.map((s, i) => i === customIndex ? row : s),
+            detailOptions(products.length, references.length))[customIndex]}
+          save={(row, run) => {
+            const next = screens.map((s, i) => i === customIndex ? row : s)
+            patch({ screens: next })
+            setCustomIndex(null)
+            if (run) void action.run(() => generateScreens([customIndex], next))
+          }} />
+      )}
       {!showOverview && <ArchivedConnectionPorts data={{ hasArchivedOutput: true }} />}
       {showOverview && (
         <CanvasBatchOverview
@@ -2759,6 +2814,7 @@ function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData
           onSizeChange={({ width, height }) => patch({ batchOverviewWidth: width, batchOverviewHeight: height })}
           onAddItem={addItem}
           onUpdateItem={updateItem}
+          onEditCustom={isDetail ? setCustomIndex : undefined}
           onRemoveItem={removeItem}
           onClearAll={clearAllItems}
           onGenerateItem={index => void action.run(() => (isSku ? generateSkus([index]) : generateScreens([index])))}

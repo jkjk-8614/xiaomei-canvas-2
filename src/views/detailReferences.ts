@@ -191,6 +191,7 @@ export async function planWithReferences(args: {
 }
 
 export function detailPaths(d: DetailScreen | undefined, products: string[], refs: string[]) {
+  if (d?.singleImage) return [...products, d.singleImage]
   if (d?.reference === undefined) return [...products, ...refs]
   if (!d.reference) return [...products]
   if (!refs.includes(d.reference)) throw new Error('本屏参考图已断开，请重新绑定或改为仅用全组风格')
@@ -198,6 +199,8 @@ export function detailPaths(d: DetailScreen | undefined, products: string[], ref
 }
 
 export function referenceLabel(d: DetailScreen, refs: string[]) {
+  if (d.singleImage) return '本屏专用图'
+  if (d.scene && !d.reference) return '无单屏参考'
   if (d.reference === undefined) return ''
   if (!d.reference) return '仅用全组风格'
   const index = refs.indexOf(d.reference)
