@@ -1,0 +1,335 @@
+.canvas-stage-full .paint-composer.has-result-spacing { padding-block-start: 52px; }
+.canvas-stage-full .paint-composer.is-compact { gap: 6px; padding: 8px; }
+.canvas-stage-full .paint-composer.is-compact .composer-textarea-wrap { --composer-textarea-min-h: 72px; --composer-textarea-pad-block: 8px; }
+.paint-composer.is-compact .canvas-reference-thumb { width: 38px; height: 38px; }
+
+.canvas-stage-full .composer-top-row { align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.canvas-stage-full .composer-batch-source {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 48px;
+  height: 48px;
+  padding: 4px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 30%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 8%, var(--desktop-neutral));
+  color: var(--desktop-fg);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.canvas-stage-full .composer-batch-source:hover {
+  border-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 14%, var(--desktop-neutral));
+}
+.canvas-stage-full .composer-batch-source:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+}
+.canvas-stage-full .composer-batch-source > span {
+  font-size: 0.65rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.1;
+  color: var(--desktop-muted);
+}
+.canvas-stage-full .composer-batch-source > em {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  color: var(--c-on-accent);
+  font-style: normal;
+  font-size: 0.625rem;
+  font-weight: var(--c-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 22%);
+}
+html[data-theme='dark'] .canvas-stage-full .composer-batch-source > em {
+  background: #e6ecf2;
+  color: #14181d;
+}
+.composer-reference-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; margin-inline-start: auto; font-size: var(--c-font-small); }
+.canvas-stage-full .composer-reference-actions .btn { min-height: 32px; padding-inline: 12px; border-radius: 8px; }
+.canvas-stage-full .composer-textarea-wrap {
+  --composer-textarea-min-h: 92px;
+  --composer-textarea-max-h: 460px;
+  --composer-textarea-pad-block: 12px;
+  --composer-textarea-font-size: var(--c-font-body);
+}
+.canvas-stage-full .composer-textarea-sizer {
+  width: 100%;
+}
+.canvas-stage-full .composer-textarea-wrap textarea {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  height: auto;
+  min-block-size: var(--composer-textarea-min-h);
+  max-block-size: var(--composer-textarea-max-h);
+  padding: var(--composer-textarea-pad-block) 54px var(--composer-textarea-pad-block) 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: var(--composer-textarea-font-size);
+  line-height: 1.55;
+  resize: none;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+@supports not (field-sizing: content) {
+  .canvas-stage-full .composer-textarea-sizer {
+    display: grid;
+  }
+  .canvas-stage-full .composer-textarea-sizer::after,
+  .canvas-stage-full .composer-textarea-sizer > textarea {
+    grid-area: 1 / 1 / 2 / 2;
+    width: 100%;
+    min-block-size: var(--composer-textarea-min-h);
+    max-block-size: var(--composer-textarea-max-h);
+    padding: var(--composer-textarea-pad-block) 54px var(--composer-textarea-pad-block) 14px;
+    border: 1px solid var(--desktop-line);
+    font: inherit;
+    font-size: var(--composer-textarea-font-size);
+    line-height: 1.55;
+    scrollbar-gutter: stable;
+  }
+  .canvas-stage-full .composer-textarea-sizer::after {
+    content: attr(data-replicated-value) " ";
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    visibility: hidden;
+    pointer-events: none;
+    overflow-y: auto;
+  }
+  .canvas-stage-full .composer-textarea-sizer > textarea {
+    height: 100%;
+    overflow-y: auto;
+  }
+}
+.canvas-stage-full .composer-textarea-wrap textarea:focus {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--desktop-accent) 16%, transparent);
+  outline: none;
+}
+.canvas-stage-full .composer-prompt-collapsed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 13px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.canvas-stage-full .composer-prompt-collapsed:hover,
+.canvas-stage-full .composer-prompt-collapsed:focus-within {
+  border-color: color-mix(in srgb, var(--desktop-accent) 60%, var(--desktop-line));
+}
+.canvas-stage-full .composer-prompt-collapsed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.canvas-stage-full .composer-prompt-collapsed-label {
+  color: var(--desktop-muted);
+  font-size: 0.78rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.3;
+}
+.canvas-stage-full .composer-prompt-expand-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.canvas-stage-full .composer-prompt-expand-btn:hover,
+.canvas-stage-full .composer-prompt-expand-btn:focus-visible {
+  border-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  color: var(--desktop-accent);
+}
+.canvas-stage-full .composer-prompt-collapsed-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  color: color-mix(in srgb, var(--desktop-fg) 82%, var(--desktop-muted));
+  font-size: var(--c-font-body);
+  line-height: 1.55;
+  word-break: break-word;
+}
+.canvas-stage-full .composer-prompt-collapsed-body > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.canvas-stage-full .composer-prompt-collapsed-body > p.is-blank {
+  height: 0.75em;
+}
+.canvas-stage-full .composer-prompt-collapsed-ellipsis {
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+.canvas-stage-full .is-focused-result ~ .paint-composer .composer-textarea-wrap { --composer-textarea-min-h: 92px; }
+.canvas-stage-full .is-focused-result ~ .paint-composer.is-compact .composer-textarea-wrap { --composer-textarea-min-h: 64px; }
+.canvas-stage-full .composer-bottom-bar { flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; }
+.is-focused-result ~ .paint-composer .composer-bottom-bar {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  background: var(--desktop-panel);
+}
+.canvas-stage-full .canvas-video-composer {
+  font-size: 0.8125rem;
+  gap: 9px;
+}
+.canvas-stage-full .composer-controls { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; gap: 6px; }
+.canvas-stage-full :is(.composer-pill-select, .composer-parameter-btn, .composer-count-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  color: var(--desktop-fg);
+  background: var(--desktop-panel);
+  font: inherit;
+  font-size: var(--c-font-small);
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.canvas-stage-full :is(.composer-pill-select, .composer-parameter-btn, .composer-count-btn):hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+}
+.canvas-stage-full :is(.composer-pill-select, .composer-parameter-btn, .composer-count-btn)[aria-expanded='true'] {
+  border-color: var(--desktop-accent);
+  background: var(--desktop-tint);
+}
+.paint-param-prefix {
+  color: var(--desktop-muted);
+  font-weight: var(--c-weight-regular);
+}
+.paint-param-value {
+  color: var(--desktop-fg);
+  font-weight: var(--c-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.canvas-stage-full .paint-model-trigger {
+  min-width: 0;
+  width: auto;
+  max-width: 172px;
+  text-align: start;
+}
+.paint-model-trigger > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-regular);
+}
+.composer-controls .paint-model-trigger > span:first-of-type {
+  font: inherit;
+  font-weight: var(--c-weight-medium);
+}
+.paint-model-trigger:disabled { cursor: default; opacity: 0.55; }
+.paint-control-chevron {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: -2px 1px 0 2px;
+  transform: rotate(45deg);
+  border: solid var(--desktop-muted);
+  border-width: 0 1.4px 1.4px 0;
+  transition: transform 140ms ease;
+}
+button[aria-expanded='true'] > .paint-control-chevron {
+  margin-top: 2px;
+  transform: rotate(-135deg);
+}
+.paint-find-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 1px solid var(--desktop-fg);
+  border-radius: 9px;
+  background: var(--desktop-panel);
+}
+.paint-find-bar > input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78rem;
+  outline: none;
+}
+.paint-find-count {
+  color: var(--desktop-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.paint-find-bar > button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.paint-find-bar > button:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+}
+.paint-find-bar > button:disabled { opacity: 0.38; cursor: default; }
+.paint-popover {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(356px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  border-radius: 16px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  box-shadow: 0 14px 40px rgb(15 23 42 / 14%), 0 2px 6px rgb(15 23 42 / 6%);
+}

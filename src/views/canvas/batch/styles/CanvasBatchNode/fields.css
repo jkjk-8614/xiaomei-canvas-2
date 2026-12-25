@@ -1,0 +1,280 @@
+/* 内联行（产品名称 / 模型 / 自定义宽高） */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-row,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-pair-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-row.is-divided {
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 82%, transparent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-label {
+  display: block;
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-muted);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-row.is-model > .canvas-tool-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 5px;
+  align-items: center;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-row.is-model > .canvas-tool-fields > label {
+  gap: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-pair-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-pair-sep {
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+  line-height: 1;
+}
+
+/* 字段容器与标签 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-wrap,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-style-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-wrap.is-grow {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-head > small {
+  font-size: 0.65rem;
+  color: var(--desktop-muted);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-field-label,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label:not(.canvas-batch-inline-label):not(.canvas-batch-ref-toggle),
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper > label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-muted);
+  line-height: 1.15;
+}
+
+/* 通用控件视觉（不设 height，避免 :is() 优先级覆写 textarea 的 height: auto） */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body :is(input:not([type='checkbox']), textarea, select) {
+  --batch-field-bg: var(--desktop-neutral);
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 88%, transparent);
+  background: var(--batch-field-bg);
+  color: var(--desktop-fg);
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-regular);
+  line-height: 1.3;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body :is(input:not([type='checkbox']), select) {
+  min-block-size: 27px;
+  height: 27px;
+  padding: 0 8px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body :is(input:not([type='checkbox']), textarea, select):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--desktop-muted) 42%, var(--desktop-line));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body :is(input:not([type='checkbox']), textarea, select):focus-visible {
+  --batch-field-bg: var(--desktop-panel);
+  border-color: var(--desktop-accent);
+  outline: 2px solid color-mix(in srgb, var(--desktop-accent) 26%, transparent);
+  outline-offset: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body :is(input:not([type='checkbox']), textarea)::placeholder {
+  color: var(--desktop-muted);
+  opacity: 0.88;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body textarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 62px;
+  max-block-size: 200px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-prompt-input {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 62px;
+  max-block-size: 200px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-prompt-input > textarea {
+  flex: 1 1 auto;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body textarea.is-visual-textarea {
+  min-block-size: 46px;
+  max-block-size: 128px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body input.canvas-batch-compact-num {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body input.canvas-batch-compact-num::-webkit-inner-spin-button,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body input.canvas-batch-compact-num::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+/* 同步 base-select 箭头渐变底色，消除浅底控件右侧白块 */
+@supports (appearance: base-select) {
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools .canvas-batch-body select {
+    padding-inline: 8px 20px;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools .canvas-batch-body select::picker-icon {
+    padding: 0 6px 0 10px;
+    border-radius: 0 6px 6px 0;
+    background: linear-gradient(90deg, transparent, var(--batch-field-bg) 42%);
+    font-size: 0.68em;
+  }
+}
+
+/* 屏数步进器：统一底色与居中数字 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper > div {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 24px;
+  align-items: stretch;
+  height: 27px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 88%, transparent);
+  border-radius: 7px;
+  background: var(--desktop-neutral);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper > div:hover {
+  border-color: color-mix(in srgb, var(--desktop-muted) 42%, var(--desktop-line));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper > div:focus-within {
+  background: var(--desktop-panel);
+  border-color: var(--desktop-accent);
+  outline: 2px solid color-mix(in srgb, var(--desktop-accent) 26%, transparent);
+  outline-offset: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper button {
+  min-block-size: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.8rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-fg) 6%, transparent);
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper input {
+  height: 100%;
+  min-block-size: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  outline: none;
+  appearance: textfield;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper input::-webkit-inner-spin-button,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-stepper input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+/* 右栏参数矩阵 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-grid-market {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 6px;
+  align-items: end;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-grid-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) 78px;
+  gap: 6px;
+  align-items: end;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-grid-3.is-output-params {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
+}

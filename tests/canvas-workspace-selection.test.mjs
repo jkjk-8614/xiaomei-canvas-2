@@ -32,7 +32,7 @@ test('canvas batch selection checks crossed cards once and preserves single clic
   await page.evaluate(async () => {
     const { createElement, createRoot } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
-    const { CanvasWorkspace } = await import('/src/views/CanvasWorkspace.tsx')
+    const { CanvasWorkspace } = await import('/src/views/canvas/CanvasWorkspace.tsx')
     api.getCanvasWorkspace = async () => ({
       folders: [{ id: 'default', title: 'Project', deletedAt: null }],
       canvases: Array.from({ length: 6 }, (_, i) => ({

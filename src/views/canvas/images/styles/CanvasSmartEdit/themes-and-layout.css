@@ -1,0 +1,234 @@
+/* ---------- 奶油粉彩皮肤下覆盖 .main 表单规则并提供轻拟物材质 ---------- */
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-dims {
+  border-color: rgb(255 255 255 / 92%);
+  background: rgb(255 255 255 / 84%);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-toolbar,
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-composer,
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-region-editor {
+  border-color: rgb(240 218 231 / 92%);
+  background: rgb(255 253 251 / 92%);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-close {
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  color: var(--c-text);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-close:hover:not(:disabled) {
+  border-color: var(--c-accent-line);
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff0f7 100%);
+  color: var(--c-accent);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-toolbar button[aria-pressed='true'] {
+  border-color: var(--c-accent-line);
+  background: var(--c-pink-btn-surface);
+  color: var(--c-accent);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-toolbar button:hover:not(:disabled):not([aria-pressed='true']) {
+  background: rgb(250 238 243 / 84%);
+  color: var(--c-text);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit :is(textarea, select) {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line-strong);
+  background: rgb(255 255 255 / 94%);
+  color: var(--c-text);
+  box-shadow: var(--c-pink-well-shadow);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit :is(textarea, select):hover:not(:disabled) {
+  border-color: var(--c-accent-line);
+  background: #ffffff;
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-submit,
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-confirm {
+  border-color: transparent;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-submit:hover:not(:disabled),
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-confirm:hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+}
+
+html[data-theme='pink'] dialog.canvas-smart-edit .smart-edit-badge {
+  border-color: var(--c-line);
+  background: rgb(250 238 243 / 88%);
+}
+
+/* ---------- 暗色皮肤下覆盖表单底色保障稳定可读 ---------- */
+html[data-theme='dark'] dialog.canvas-smart-edit :is(textarea, select) {
+  background: var(--se-field-bg);
+  color: var(--se-text);
+  border-color: var(--se-border-strong);
+}
+
+html[data-theme='dark'] dialog.canvas-smart-edit :is(textarea, select):hover:not(:disabled) {
+  border-color: var(--se-accent-line);
+  background: var(--se-field-hover);
+}
+
+/* ---------- 画布等待预览节点样式（跟随主题变量） ---------- */
+.canvas-stage-full :is(.react-flow__node, .react-flow__node.selected) .nx-node.is-smart-edit-waiting {
+  border: 1px dashed var(--c-accent-line);
+  background: linear-gradient(105deg, var(--desktop-neutral), var(--desktop-panel) 82%);
+  box-shadow: none;
+}
+
+.canvas-stage-full .is-smart-edit-waiting > strong {
+  padding: 3px 8px;
+  border-radius: 12px;
+  color: var(--desktop-muted);
+  background: var(--desktop-panel);
+  font-size: 10px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.is-smart-edit-waiting .canvas-comfy-elapsed {
+  width: 50px;
+  height: 50px;
+  border: 3px solid var(--desktop-line);
+  font-size: 11px;
+}
+
+.is-smart-edit-waiting .canvas-comfy-elapsed::after {
+  inset: -3px;
+  border-width: 3px;
+}
+
+/* ---------- 渐进降级：旧引擎滑块与滚动条 ---------- */
+@supports not (accent-color: auto) {
+  .smart-edit-brush-size input[type='range'] {
+    appearance: none;
+    background: transparent;
+  }
+
+  .smart-edit-brush-size input[type='range']::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--se-border-strong);
+  }
+
+  .smart-edit-brush-size input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: var(--se-accent);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .smart-edit-composer,
+  .smart-edit-chips {
+    scrollbar-width: auto;
+  }
+
+  .smart-edit-composer::-webkit-scrollbar,
+  .smart-edit-chips::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .smart-edit-composer::-webkit-scrollbar-thumb,
+  .smart-edit-chips::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--se-border-strong);
+  }
+}
+
+/* ---------- 响应式容器与窄视口适配 ---------- */
+@media (max-width: 720px) {
+  .smart-edit-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px 12px 6px;
+  }
+
+  .smart-edit-identity {
+    display: none;
+  }
+
+  .smart-edit-toolbar {
+    justify-self: start;
+  }
+}
+
+@container (max-width: 560px) {
+  .smart-edit-prompt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .smart-edit-submit {
+    width: 100%;
+  }
+
+  .smart-edit-fields {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+  }
+
+  .smart-edit-fields .smart-edit-field:has(select:is([name='provider'], [name='model'])) {
+    grid-column: 1 / -1;
+  }
+
+  .smart-edit-fields > .smart-edit-badge:last-child {
+    justify-self: end;
+  }
+
+  dialog.canvas-smart-edit .smart-edit-field.is-compact select {
+    width: 88px;
+  }
+}
+
+/* ---------- 无障碍：减弱动态效果与 Windows 高对比度模式 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  dialog.canvas-smart-edit * {
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  dialog.canvas-smart-edit {
+    background-image: none;
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  .smart-edit-toolbar,
+  .smart-edit-composer,
+  .smart-edit-region-editor,
+  .smart-edit-close,
+  .smart-edit-image {
+    box-shadow: none;
+    backdrop-filter: none;
+    border: 1px solid CanvasText;
+  }
+
+  .smart-edit-toolbar button[aria-pressed='true'],
+  .smart-edit-submit,
+  .smart-edit-confirm,
+  .smart-edit-mark span,
+  .smart-edit-chip-index {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  dialog.canvas-smart-edit .smart-edit-mark {
+    border-color: Highlight;
+    box-shadow: none;
+  }
+}

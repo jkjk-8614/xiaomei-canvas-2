@@ -1,0 +1,248 @@
+/* 画布节点运行反馈 */
+.canvas-stage-full {
+  --canvas-activity-color: light-dark(#087da1, #69cce8);
+  --canvas-activity-line: light-dark(#a4c2fa, #40679e);
+}
+
+.canvas-stage-full .nx-node:is(.chat-node-card[data-chat-status='running'], .is-waiting-preview) {
+  position: relative;
+}
+
+.canvas-activity-border {
+  position: absolute;
+  z-index: 1;
+  inset: -1px;
+  overflow: hidden;
+  padding: 3px;
+  border-radius: inherit;
+  background: var(--canvas-activity-line);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.canvas-stage-full .react-flow__node .nx-node:is(.paint-node-card, .canvas-render-task-card).is-waiting-preview {
+  --canvas-activity-line: light-dark(#2864ff, #69a6ff);
+  background: linear-gradient(110deg, var(--desktop-panel), var(--desktop-neutral) 65%, var(--desktop-panel) 150%);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 10%);
+}
+
+.is-waiting-preview > .canvas-activity-border {
+  padding: 2px;
+}
+
+.canvas-stage-full .paint-node-card.is-waiting-preview {
+  gap: 0;
+  padding: 0;
+}
+
+.canvas-stage-full .paint-node-card.is-waiting-preview > .nx-node-header {
+  position: absolute;
+  inset: 7px 7px auto auto;
+  z-index: 2;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.paint-node-card.is-waiting-preview > .nx-node-header > span {
+  display: none;
+}
+
+.paint-node-card.is-waiting-preview:not(:hover, :focus-within) .node-close {
+  opacity: 0;
+}
+
+.canvas-stage-full .paint-node-card.is-waiting-preview > .paint-stage-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.canvas-stage-full .paint-node-card.is-waiting-preview > .paint-stage-box:not(.with-results) {
+  height: 298px;
+}
+
+/* 旧图只负责撑住节点尺寸，和等待面板占用同一个网格。 */
+.is-waiting-preview .paint-result-frame {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+
+.canvas-paint-progress {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  text-align: center;
+  color: var(--desktop-fg);
+}
+
+.canvas-paint-progress-time,
+.canvas-paint-progress-label,
+.canvas-paint-progress-cancel {
+  background: var(--desktop-panel);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgb(15 23 42 / 10%);
+}
+
+.canvas-paint-progress-time {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 60px;
+  aspect-ratio: 1;
+  padding: 0 9px;
+  border-radius: 50%;
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-bold);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-paint-progress-time::before {
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--desktop-line);
+  border-right-color: var(--canvas-activity-color);
+  border-radius: inherit;
+  content: '';
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .canvas-activity-border::before,
+  .canvas-activity-border::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: clamp(140px, 70%, 320px);
+    height: 90px;
+    offset-path: inset(1.5px round 12px);
+    background: radial-gradient(ellipse closest-side,
+      #efffff 5%, #47ebff 13%, #1484ff 32%, #4552f8 55%, transparent);
+    animation: canvas-activity-trace 3.4s linear infinite;
+  }
+
+  .canvas-activity-border::after {
+    animation-delay: -1.7s;
+  }
+}
+
+@keyframes canvas-activity-trace {
+  to { offset-distance: 100%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-paint-progress-time::before {
+    animation: canvas-activity-spin 1.6s linear infinite;
+  }
+}
+
+@keyframes canvas-activity-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (forced-colors: active) {
+  .canvas-activity-border,
+  .canvas-paint-progress-time::before {
+    forced-color-adjust: none;
+  }
+
+  .canvas-activity-border {
+    background: Highlight;
+  }
+
+  .canvas-paint-progress-time::before {
+    border-color: ButtonBorder;
+    border-right-color: Highlight;
+  }
+}
+
+.canvas-paint-progress-label {
+  max-width: 100%;
+  padding: 3px 9px;
+  color: var(--desktop-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-semibold);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-paint-progress-cancel {
+  --paint-cancel-color: var(--c-danger, light-dark(#b91c1c, #f87171));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 4px 14px;
+  border: 0;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-semibold);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.canvas-paint-progress-cancel::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--paint-cancel-color);
+  content: '';
+}
+
+.canvas-paint-progress-cancel:hover:not(:disabled),
+.canvas-paint-progress-cancel:focus-visible {
+  color: var(--paint-cancel-color);
+  background: color-mix(in srgb, var(--paint-cancel-color) 8%, var(--desktop-panel));
+}
+
+.canvas-paint-progress-cancel:focus-visible {
+  outline: 2px solid var(--canvas-activity-color);
+  outline-offset: 1px;
+}
+
+.canvas-paint-progress-cancel:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.nx-node-foot .paint-foot-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .canvas-fullscreen .canvas-floating-top { flex-wrap: wrap; gap: 6px 10px; }
+  .canvas-floating-top .canvas-toolbar-actions { margin-inline-start: auto; }
+  .canvas-shortcuts { max-height: min(560px, calc(100dvh - 136px)); }
+  .canvas-picker-layer { padding-top: 112px; }
+  .canvas-picker-layer .catalog-card { padding: 8px; }
+  .canvas-stage-full .xiaomei-mascot-orb { right: 14px; bottom: 78px; width: 54px; height: 54px; }
+  .canvas-stage-full:has(.paint-composer) .xiaomei-mascot-orb { visibility: hidden; }
+}
+
+@media (max-width: 500px) {
+  .canvas-fullscreen .canvas-floating-top { inset: 14px 12px auto; }
+  .canvas-floating-top .canvas-toolbar-actions { gap: 4px; }
+  .canvas-floating-top .top-pill-btn { padding-inline: 7px; }
+  .canvas-shortcuts { max-height: min(560px, calc(100dvh - 150px)); }
+  .canvas-picker-layer .node-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

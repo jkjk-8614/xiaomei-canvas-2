@@ -1,0 +1,6 @@
+/* 保持引入顺序，后面的样式会覆盖前面的基础规则。 */
+@import './styles/LayerStudio/workspace.css';
+@import './styles/LayerStudio/layers.css';
+@import './styles/LayerStudio/inspector.css';
+@import './styles/LayerStudio/text-and-color.css';
+@import './styles/LayerStudio/editing-and-export.css';

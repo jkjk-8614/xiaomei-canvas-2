@@ -1,0 +1,469 @@
+/* ===== ComfyUI 鍐呭祵宸ヤ綔鍙?===== */
+.main.main-comfy-bleed {
+  padding: 0;
+  overflow: hidden;
+}
+
+.nx-comfy-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  gap: 0;
+}
+
+.comfy-toolbar {
+  background: var(--c-card);
+  border-bottom: 1px solid var(--xm-nav-edge);
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.comfy-toolbar h1 {
+  margin: 0 0 2px;
+  font-size: var(--c-font-page-title);
+  line-height: 1.25;
+}
+
+.comfy-url-input {
+  width: 240px;
+  font-size: 0.7813rem;
+  padding: 6px 10px;
+}
+
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-line-strong);
+  display: inline-block;
+}
+
+.conn-dot.checking {
+  background: #f59e0b;
+}
+
+.conn-dot.ok {
+  background: #16a34a;
+}
+
+.conn-dot.fail {
+  background: #dc2626;
+}
+
+.comfy-hint {
+  background: var(--c-card)beb;
+  border-bottom: 1px solid #fde68a;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.7813rem;
+  color: #92400e;
+  flex-wrap: wrap;
+}
+
+.comfy-frame-wrap {
+  flex: 1;
+  min-height: 0;
+  background: var(--xm-ink-deep);
+}
+
+.comfy-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+/* ===== ComfyUI 鏈繛鎺ュ紩瀵奸潰鏉?===== */
+.comfy-offline {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 40px 24px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--c-bg);
+}
+
+.comfy-offline-card {
+  width: min(640px, 100%);
+  background: var(--c-card);
+  border: 1px solid var(--xm-line);
+  border-radius: 16px;
+  padding: 28px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.comfy-offline-icon {
+  font-size: 2.125rem;
+  line-height: 1;
+}
+
+.comfy-offline-card h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.comfy-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--xm-muted);
+}
+
+.comfy-steps code {
+  background: var(--xm-soft);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 0.75rem;
+}
+
+.comfy-install-list {
+  border-top: 1px solid var(--xm-line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.8125rem;
+}
+
+.comfy-install-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--xm-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.comfy-offline-actions {
+  flex-wrap: wrap;
+}
+
+.comfy-download-guide {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--xm-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comfy-download-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.comfy-download-header strong {
+  font-size: 0.9rem;
+  color: var(--xm-ink);
+}
+
+.comfy-download-header .muted {
+  font-size: 0.78rem;
+}
+
+.comfy-download-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.comfy-download-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--xm-line);
+  border-radius: 12px;
+  background: var(--xm-soft);
+}
+
+.comfy-download-card.is-recommended {
+  border-color: color-mix(in srgb, var(--desktop-accent, #0f766e) 36%, var(--xm-line));
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 5%, var(--c-card));
+}
+
+.comfy-download-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comfy-download-card-head h3 {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: var(--c-weight-semibold);
+  color: var(--xm-ink);
+}
+
+.comfy-download-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-accent, #0f766e);
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 12%, transparent);
+}
+
+.comfy-download-tag.muted-tag {
+  color: var(--xm-muted);
+  background: color-mix(in srgb, var(--xm-muted) 12%, transparent);
+}
+
+.comfy-download-card p {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.5;
+  flex: 1;
+}
+
+.comfy-download-card code,
+.comfy-download-tips code {
+  background: color-mix(in srgb, var(--xm-ink) 7%, transparent);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.comfy-download-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.comfy-download-tips {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--xm-muted);
+}
+
+.comfy-settings-download-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent, #0f766e) 30%, var(--xm-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-accent, #0f766e) 5%, var(--c-card));
+}
+
+.comfy-settings-download-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.comfy-settings-download-top > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+}
+
+.comfy-settings-download-banner .muted {
+  font-size: 0.76rem;
+}
+
+.comfy-auto-install-status {
+  margin-top: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--xm-line);
+  background: var(--c-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.74rem;
+}
+
+.comfy-auto-install-status.is-launched {
+  border-color: color-mix(in srgb, #16a34a 35%, var(--xm-line));
+  background: color-mix(in srgb, #16a34a 6%, var(--c-card));
+}
+
+.comfy-auto-install-status.is-failed {
+  border-color: color-mix(in srgb, #dc2626 35%, var(--xm-line));
+  background: color-mix(in srgb, #dc2626 5%, var(--c-card));
+}
+
+.comfy-auto-install-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comfy-auto-install-msg {
+  color: var(--xm-ink);
+  line-height: 1.4;
+}
+
+.comfy-auto-install-pct {
+  flex: none;
+  color: var(--desktop-accent, #0f766e);
+  font-variant-numeric: tabular-nums;
+}
+
+.comfy-auto-install-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--xm-ink) 10%, transparent);
+  overflow: hidden;
+}
+
+.comfy-auto-install-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--desktop-accent, #0f766e);
+  transition: width 160ms ease;
+}
+
+.comfy-auto-install-bar > span.is-indeterminate {
+  width: 38%;
+  animation: comfy-install-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes comfy-install-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.comfy-auto-install-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--xm-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.comfy-auto-install-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.comfy-auto-install-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-accent, #0f766e);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.comfy-auto-install-link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 680px) {
+  .comfy-download-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== ComfyUI 杩愯涓庤嚜鍚鐞嗛潰鏉?===== */
+.comfy-runtime-panel {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--xm-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comfy-runtime-panel h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.comfy-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--xm-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.comfy-manage-label {
+  font-size: 0.75rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--xm-muted);
+}
+
+.comfy-autostart-row {
+  font-size: 0.8125rem;
+  cursor: pointer;
+  gap: 8px;
+}
+
+.comfy-log-box {
+  background: #0f172a;
+  color: var(--c-line-strong);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 0.7188rem;
+  line-height: 1.6;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
+
+.comfy-notice {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.7813rem;
+}
+
+.side-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.more-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

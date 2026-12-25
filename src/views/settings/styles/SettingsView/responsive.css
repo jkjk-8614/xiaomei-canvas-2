@@ -1,0 +1,116 @@
+.api-model-row select:hover:not(:disabled) {
+  border-color: var(--c-line-strong);
+}
+.api-settings .api-icon-button {
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--api-muted);
+}
+.api-settings .api-icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--api-error) 10%, transparent);
+  color: var(--api-error);
+}
+.api-model-empty { padding-block: 12px; }
+.api-settings .api-cli-error { padding: 0 22px 18px; color: var(--api-error); overflow-wrap: anywhere; }
+.api-settings .api-stack-error {
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--api-error) 30%, transparent);
+  border-radius: var(--c-radius-sm);
+  background: color-mix(in srgb, var(--api-error) 8%, var(--api-paper));
+}
+
+@media (max-width: 950px) {
+  .main.api-settings-main { scroll-padding-block-start: 132px; }
+  .api-settings-grid { grid-template-columns: 214px minmax(0, 1fr); gap: 12px; }
+  .api-settings-sidebar { padding: 8px; }
+  .api-provider-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .api-catalog th:first-child { width: 40%; }
+  .api-catalog th:nth-child(2) { width: 28%; }
+  .api-catalog-platform .api-platform-icon { display: none; }
+}
+
+@media (max-width: 720px) {
+  .main.api-settings-main { padding-inline: 10px; scroll-padding-block-start: 12px; }
+  .api-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .api-settings-sidebar, .api-provider-form-http .api-panel-heading { position: static; }
+  .api-settings-sidebar { max-height: none; }
+  .api-sidebar-scroll { max-height: 260px; }
+  .api-provider-form-http .api-panel-heading { box-shadow: none; }
+  .api-provider-fields { grid-template-columns: minmax(0, 1fr); }
+  .api-key-editor { flex-wrap: wrap; }
+  .api-catalog-search-row { flex-wrap: wrap; }
+  .api-catalog-batch-btn { width: 100%; }
+}
+
+@media (max-width: 450px) {
+  .api-catalog th, .api-catalog td { padding-inline: 7px; }
+  .api-catalog-action .api-button { white-space: normal; }
+  .api-model-row { gap: 4px; }
+}
+
+@media (max-height: 600px) {
+  .main.api-settings-main { scroll-padding-block-start: 12px; }
+  .api-settings-sidebar, .api-provider-form-http .api-panel-heading { position: static; }
+  .api-settings-sidebar { max-height: none; }
+  .api-provider-form-http .api-panel-heading { box-shadow: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .api-settings :is(.api-sidebar-tabs button, .api-sidebar-scroll::before, .api-sidebar-scroll::after, .api-group-chevron, .api-provider-nav, .api-button) {
+    transition: none;
+  }
+}
+
+html[data-theme='pink'] .main.api-settings-main {
+  background-color: var(--c-bg);
+  background-image: var(--c-pink-blobs);
+}
+
+html[data-theme='pink'] :is(
+  .api-settings-sidebar,
+  .api-settings-panel:not(.api-settings-panel-http),
+  .api-provider-form-http .api-panel-heading,
+  .api-form-body section,
+  .api-stack-header,
+  .api-stack-card,
+  .api-cli-status,
+  .api-cli-note,
+  .web-inbox
+) {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: var(--c-radius);
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .api-sidebar-tabs {
+  background: var(--c-soft);
+  box-shadow: var(--c-pink-well-shadow);
+}
+
+html[data-theme='pink'] .api-flow-enable-banner {
+  border-color: var(--c-accent-line);
+  background: color-mix(in srgb, var(--api-accent) 7%, rgb(255 255 255 / 95%));
+}
+
+html[data-theme='pink'] .api-settings .api-button {
+  border-radius: var(--c-radius-sm);
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .api-settings .api-button-primary {
+  border-radius: 13px;
+  border-color: transparent;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .api-settings .api-button-primary:hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+}

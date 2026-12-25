@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
-import { customRows } from '../src/views/customDetailPlan.ts'
+import { customRows } from '../src/views/ecommerce/customDetailPlan.ts'
 
 test('自定义策划按屏数选场景并保留空文案', () => {
   for (const count of [1, 2, 6, 7, 20]) {

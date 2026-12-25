@@ -11,8 +11,8 @@ registerHooks({
   },
 })
 
-const { importCanvasWorkflow, parseCanvasWorkflow } = await import('../src/views/canvasWorkflowImport.ts')
-const { readCanvasGraph } = await import('../src/views/canvasGraph.ts')
+const { importCanvasWorkflow, parseCanvasWorkflow } = await import('../src/views/canvas/workflow/canvasWorkflowImport.ts')
+const { readCanvasGraph } = await import('../src/views/canvas/graph/canvasGraph.ts')
 const { api } = await import('../src/api.ts')
 const prompt = { id: 0, type: 'smart-prompt', x: -350, y: 10, text: '暖光' }
 const paint = { id: 1, type: 'smart-paint', x: 80, y: 10, promptDraftText: '桌布', running: true,

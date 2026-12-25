@@ -7,7 +7,7 @@ import {
   previewLayout,
   zoomAroundOrigin,
   zoomPreview,
-} from '../src/views/canvasImagePreview.ts'
+} from '../src/views/canvas/images/canvasImagePreview.ts'
 
 const initial = { zoom: 1, x: 0, y: 0 }
 

@@ -1,0 +1,314 @@
+/* 反推提示词节点（大文本卡 + 顶部悬浮条 + 底部常驻 Dock + 反推设置弹层） */
+.canvas-stage-full .nx-node.canvas-reverse-prompt-card {
+  position: relative;
+  width: 400px;
+  min-height: 220px;
+  padding: 0;
+  gap: 0;
+  border: 1.5px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  overflow: visible;
+  cursor: grab;
+}
+.canvas-stage-full .nx-node.canvas-reverse-prompt-card.is-editing {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--desktop-accent) 24%, transparent);
+  cursor: default;
+}
+.react-flow__node.dragging .nx-node.canvas-reverse-prompt-card {
+  cursor: grabbing;
+}
+.react-flow__node.selected .nx-node.canvas-reverse-prompt-card {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 30%, transparent);
+}
+.react-flow__node.selected .nx-node.canvas-reverse-prompt-card.is-editing {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--desktop-accent) 24%, transparent);
+}
+.canvas-reverse-top-label {
+  position: absolute;
+  inset: auto 0 100% 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  padding: 4px 4px 5px 2px;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: color 140ms ease;
+}
+.canvas-reverse-top-label:hover {
+  color: var(--desktop-fg);
+}
+.canvas-reverse-top-label:active,
+.react-flow__node.dragging .canvas-reverse-top-label {
+  cursor: grabbing;
+}
+.canvas-reverse-floating-bar {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: calc(100% + 26px);
+  transform: translateX(-50%);
+  transform-origin: bottom center;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 99px;
+  background: var(--desktop-panel);
+  box-shadow: 0 6px 20px #00000014;
+  white-space: nowrap;
+}
+.canvas-reverse-floating-bar > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.canvas-reverse-floating-bar > button:hover:not(:disabled) { background: var(--desktop-neutral); }
+.canvas-reverse-floating-bar > button:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 1px;
+}
+.canvas-reverse-floating-bar > button.is-active {
+  background: color-mix(in srgb, var(--desktop-accent) 14%, var(--desktop-panel));
+  color: var(--desktop-accent);
+}
+.canvas-reverse-floating-bar > button:disabled { opacity: 0.45; cursor: default; }
+.canvas-reverse-floating-bar > button.is-danger:hover { color: var(--c-danger, #b91c1c); }
+.canvas-reverse-surface,
+.canvas-reverse-textarea {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 217px;
+  min-height: 217px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.canvas-resized-node .canvas-reverse-surface,
+.canvas-resized-node .canvas-reverse-textarea {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+.canvas-reverse-surface {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.canvas-reverse-surface.is-placeholder {
+  color: var(--desktop-muted);
+}
+.canvas-reverse-surface:active,
+.react-flow__node.dragging .canvas-reverse-surface {
+  cursor: grabbing;
+}
+.canvas-reverse-textarea {
+  resize: none;
+  outline: none;
+  cursor: text;
+}
+.canvas-reverse-error {
+  flex: none;
+  padding: 0 12px 10px;
+}
+.canvas-reverse-dock {
+  position: absolute;
+  z-index: 12;
+  inset: calc(100% + 12px) auto auto 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(440px, 96vw);
+  padding: 5px 7px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  box-shadow: 0 6px 20px #00000012;
+}
+.canvas-stage-full .canvas-reverse-dock > select,
+.canvas-stage-full .canvas-reverse-dock > input {
+  box-sizing: border-box;
+  height: 30px;
+  max-width: 172px;
+  min-width: 82px;
+  padding: 0 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 28px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.canvas-stage-full .canvas-reverse-settings-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  cursor: pointer;
+}
+.canvas-stage-full .canvas-reverse-settings-btn > svg {
+  display: block;
+  flex: none;
+}
+.canvas-reverse-settings-btn.is-open,
+.canvas-reverse-settings-btn:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+.canvas-reverse-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--desktop-fg);
+  color: var(--desktop-panel);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: var(--c-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.canvas-reverse-run-btn:disabled { opacity: 0.6; cursor: default; }
+.canvas-reverse-settings-popover {
+  position: absolute;
+  z-index: 12;
+  inset: auto auto calc(100% + 10px) 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  box-shadow: 0 12px 32px #00000020;
+}
+.canvas-reverse-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.canvas-reverse-settings-head > strong {
+  font-size: 0.875rem;
+  color: var(--desktop-fg);
+}
+.canvas-reverse-settings-head > button {
+  padding: 3px 9px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 7px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.canvas-reverse-settings-head > button:disabled { opacity: 0.5; cursor: default; }
+.canvas-reverse-settings-field {
+  display: grid;
+  gap: 5px;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+.canvas-reverse-settings-field > textarea {
+  width: 100%;
+  min-height: 112px;
+  padding: 8px 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.canvas-reverse-settings-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.canvas-reverse-settings-foot > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.canvas-reverse-settings-foot > button:disabled { opacity: 0.55; cursor: default; }
+.canvas-reverse-picked-list {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  color: var(--desktop-muted);
+  font-size: 0.72rem;
+}
+.canvas-reverse-picked-chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+}
+.canvas-reverse-picked-chip img { width: 100%; height: 100%; object-fit: cover; }
+.canvas-reverse-clear-picked {
+  padding: 1px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  cursor: pointer;
+}

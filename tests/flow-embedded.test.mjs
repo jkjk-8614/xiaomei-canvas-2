@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import {readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
-const code=await readFile('src-tauri/src/web_provider/flow.js','utf8')
+const code=await readFile('src-tauri/src/platforms/web_provider/flow.js','utf8')
 for(const video of [false,true]) test('Embedded Flow new project, ordered references and exactly one submission: '+(video?'video':'image'),async t=>{
   const browser=await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())

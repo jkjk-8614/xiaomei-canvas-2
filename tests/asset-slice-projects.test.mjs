@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildCanvasWorkspaceIndex, indexSliceProjects, normalizeFsPath } from '../src/views/assetWorkspaceIndex.ts'
+import { buildCanvasWorkspaceIndex, indexSliceProjects, normalizeFsPath } from '../src/views/assets/assetWorkspaceIndex.ts'
 
 const batch = 'F:/images/long-slices-12345678-1234-4321-8123-123456789abc'
 const path = normalizeFsPath(batch + '/calendar_03.png')

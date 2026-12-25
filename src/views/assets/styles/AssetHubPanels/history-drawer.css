@@ -1,0 +1,200 @@
+/* =========================================================================
+ * 历史记录 370px 抽屉 + 「历史记录管理」全量居中模态窗 + 专业预览灯箱
+ * ========================================================================= */
+.history-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history-visual-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.45rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.8rem;
+  background: var(--desktop-panel);
+  min-width: 0;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.history-visual-card.selected {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 1.5px var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-tint) 60%, var(--desktop-panel));
+}
+
+.history-visual-card.is-selectable {
+  cursor: pointer;
+}
+
+.hm-card-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 258px;
+}
+
+.history-visual-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  padding: 0;
+  cursor: pointer;
+}
+
+.history-media-state {
+  display: grid;
+  gap: 0.3rem;
+  padding: 1rem 0.55rem 0;
+  font-size: 0.8rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.history-media-state small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  opacity: 0.8;
+  line-height: 1.4;
+}
+
+.history-visual-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.history-source-tag {
+  position: absolute;
+  top: 0.38rem;
+  left: 0.38rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 74%);
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: var(--c-weight-medium);
+  transition: left 120ms ease;
+}
+
+.history-source-tag.is-shifted {
+  left: 2rem;
+}
+
+.hm-check-circle {
+  position: absolute;
+  top: 0.38rem;
+  left: 0.38rem;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 999px;
+  border: 1.5px solid rgb(255 255 255 / 90%);
+  background: rgb(15 23 42 / 42%);
+  color: #fff;
+}
+
+.hm-check-circle.is-checked {
+  background: var(--ui-accent, #0f766e);
+  border-color: #fff;
+}
+
+.history-drag-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 0.38rem;
+  transform: translateX(-50%);
+  max-width: calc(100% - 0.6rem);
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 76%);
+  color: #fff;
+  font-size: 0.62rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-visual-title {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.05rem;
+}
+
+.history-visual-meta {
+  font-size: 0.68rem;
+  color: var(--desktop-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-visual-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.1rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--desktop-line);
+}
+
+.history-icon-act {
+  display: grid;
+  place-items: center;
+  width: 1.48rem;
+  height: 1.48rem;
+  border: 0;
+  border-radius: 0.38rem;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+}
+
+.history-icon-act:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+}
+
+.history-icon-act.is-marked { color: var(--desktop-accent); }
+.history-icon-act.is-starred { color: #d97706; }
+.history-icon-act.danger:hover:not(:disabled) { color: #dc2626; }
+.history-icon-act:disabled { opacity: 0.35; cursor: default; }
+
+/* 370px 抽屉窄卡专属适配：7 图标均分零溢出，拖拽胶囊完整显示 */
+.history-drawer .history-visual-actions {
+  gap: 0;
+  justify-content: space-between;
+}
+
+.history-drawer .history-icon-act {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.4rem;
+  padding: 0;
+}
+
+.history-drawer .history-drag-hint {
+  font-size: 0.56rem;
+  padding: 0.1rem 0.36rem;
+  max-width: calc(100% - 0.36rem);
+}

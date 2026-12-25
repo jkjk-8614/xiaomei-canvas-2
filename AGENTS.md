@@ -61,18 +61,18 @@ cargo check --manifest-path src-tauri/Cargo.toml
 - `docs/mvp-spec.md`：MVP 功能规格说明。
 - `src-tauri/src/`：
   - `db.rs`：SQLite 数据库初始化与 Schema 迁移。
-  - `providers.rs` / `secrets.rs`：API 平台管理与系统凭据库密钥读写。
-  - `tasks.rs` / `image_client.rs`：生图任务状态机、后台工作线程与 OpenAI 兼容图片接口。
-  - `prompts.rs`：提示词模板库。
-  - `assets.rs`：本地图片素材索引、宽高嗅探与回收站。
+  - `platforms/providers.rs` / `platforms/secrets.rs`：API 平台管理与系统凭据库密钥读写。
+  - `generation/tasks.rs` / `generation/image_client.rs`：生图任务状态机、后台工作线程与 OpenAI 兼容图片接口。
+  - `library/prompts.rs`：提示词模板库。
+  - `library/assets.rs`：本地图片素材索引、宽高嗅探与回收站。
   - `commands.rs` / `lib.rs`：Tauri IPC 命令入口。
 - `src/`：
-  - `views/CanvasView.tsx`：React Flow 节点画布（提示词节点、参考图节点、生图执行节点）。
-  - `views/GenerateView.tsx`：文生图 / 图生图工作台。
-  - `views/AssetsView.tsx`：素材库与回收站。
-  - `views/PromptsView.tsx`：提示词模板库。
-  - `views/HistoryView.tsx`：历史记录与大图预览。
-  - `views/SettingsView.tsx`：API 平台与密钥配置。
+  - `views/canvas/CanvasView.tsx`：React Flow 节点画布（提示词节点、参考图节点、生图执行节点）。
+  - `views/generate/GenerateView.tsx`：文生图 / 图生图工作台。
+  - `views/assets/AssetsView.tsx`：素材库与回收站。
+  - `views/prompts/PromptsView.tsx`：提示词模板库。
+  - `views/history/HistoryView.tsx`：历史记录与大图预览。
+  - `views/settings/SettingsView.tsx`：API 平台与密钥配置。
 
 ## 四、架构与画布 UI/交互不变量
 

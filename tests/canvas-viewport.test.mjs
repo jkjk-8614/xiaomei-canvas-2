@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readCanvasViewport, rememberCanvasViewport, shouldCullCanvasNodes } from '../src/views/canvasViewport.ts'
+import { readCanvasViewport, rememberCanvasViewport, shouldCullCanvasNodes } from '../src/views/canvas/canvasViewport.ts'
 
 test('ordinary graphs keep node identity while very large graphs bound the mounted nodes', () => {
   assert.equal(shouldCullCanvasNodes(81), false)

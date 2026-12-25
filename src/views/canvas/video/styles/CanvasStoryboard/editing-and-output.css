@@ -1,0 +1,233 @@
+/* 原地极简单张编辑卡 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 26%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-neutral) 50%, var(--desktop-panel));
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor-head > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor-head > strong em {
+  font-style: normal;
+  font-size: 0.65625rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-preview {
+  padding: 5px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 76%, transparent);
+  background: color-mix(in srgb, var(--desktop-fg) 4%, var(--desktop-panel));
+  display: grid;
+  place-items: center;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-preview img {
+  width: 100%;
+  max-height: 172px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-warn-note {
+  color: var(--c-warning-text, #a24525);
+  font-size: 0.71875rem;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-subfold {
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 74%, transparent);
+  background: var(--desktop-panel);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-subfold > summary {
+  min-block-size: 28px;
+  padding: 4px 8px;
+  font-size: 0.71875rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-subfold-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 70%, transparent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-stack-sm {
+  display: grid;
+  gap: 7px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-editor-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-item-gen-btn {
+  flex: 1;
+  min-block-size: 32px;
+  border-radius: 9px;
+  font-size: 0.78125rem;
+  font-weight: var(--c-weight-semibold);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-version-select {
+  width: auto;
+  min-width: 82px;
+  min-block-size: 32px;
+  height: 32px;
+}
+
+/* 成图交付操作栏与保存菜单 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-deliver-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-deliver-bar > .sb-sub-btn,
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-deliver-bar > .sb-export-wrap {
+  flex: 1;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-deliver-bar.is-compact > .sb-sub-btn,
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-deliver-bar.is-compact .sb-export-wrap > .sb-sub-btn {
+  min-block-size: 30px;
+  font-size: 0.72rem;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-export-wrap {
+  position: relative;
+  display: flex;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-export-wrap > .sb-sub-btn {
+  width: 100%;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-export-menu {
+  position: absolute;
+  inset: auto 0 calc(100% + 6px) auto;
+  min-width: 158px;
+  z-index: 30;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  box-shadow: 0 12px 28px -8px rgb(15 23 42 / 20%), 0 2px 6px rgb(15 23 42 / 8%);
+  display: grid;
+  gap: 2px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-export-menu button {
+  width: 100%;
+  min-block-size: 30px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.75rem;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-export-menu button:hover {
+  background: var(--desktop-neutral);
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: color-mix(in srgb, var(--desktop-line) 76%, transparent);
+}
+
+/* 极简右侧输出端口带 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-outputs {
+  display: grid;
+  padding: 5px 0 7px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 72%, transparent);
+  background: color-mix(in srgb, var(--desktop-neutral) 34%, var(--desktop-panel));
+  border-radius: 0 0 15px 15px;
+}
+
+html[data-theme='pink'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-outputs {
+  border-radius: 0 0 19px 19px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 14px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-meta {
+  font-size: 0.6875rem;
+  color: var(--desktop-muted);
+  margin-inline-end: auto;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-name {
+  font-size: 0.75rem;
+  font-weight: var(--c-weight-semibold);
+  color: var(--desktop-fg);
+  white-space: nowrap;
+}
+
+/* 暗色主题下浅高亮强调色配深墨色文字，确保主 CTA 与徽标达到高对比度 */
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard button.primary,
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-tile-pick.is-checked,
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-tile-role,
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-pill-tag.is-active {
+  color: #14181d;
+}
+
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard button.primary {
+  border-color: transparent;
+}
+
+html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-accent) 88%, #ffffff);
+}

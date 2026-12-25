@@ -1,0 +1,6 @@
+/* 保持引入顺序，后面的样式会覆盖前面的基础规则。 */
+@import './styles/SettingsView/sidebar.css';
+@import './styles/SettingsView/provider-form.css';
+@import './styles/SettingsView/catalog.css';
+@import './styles/SettingsView/platform-details.css';
+@import './styles/SettingsView/responsive.css';

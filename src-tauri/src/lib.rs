@@ -1,51 +1,33 @@
-mod assets;
 mod browser;
-mod web_provider;
-mod canvas_background;
-mod canvas_compression;
-mod canvas_documents;
-mod canvas_mcp;
-mod canvas_chats;
-mod canvas_fonts;
-mod canvas_layer_psd;
-mod canvas_layers;
-mod canvas_long_slices;
-mod canvas_nodes;
-mod canvas_video_analysis;
-mod canvas_perspective;
-mod canvas_poisson;
-mod canvas_storyboard;
-mod canvas_vector;
-mod canvas_workflow_zip;
-mod canvases;
-mod project_import;
-mod chat_client;
-mod chat_sessions;
-mod chat_stream;
-mod comfy_editor;
-mod comfy_manager;
-mod comfy_workflows;
+mod canvas;
+mod chat;
+mod comfy;
 mod commands;
-mod commerce_browser;
+mod commerce;
 mod db;
-mod ecommerce;
 mod error;
-mod image_client;
-#[cfg(windows)]
-mod image_notifications;
-mod local_cli;
-mod dreamina_approval;
-mod google_flow;
-mod media_storage;
+mod generation;
+mod library;
 mod network;
-mod prompts;
-mod providers;
-mod secrets;
-mod skills;
-mod tasks;
+mod platforms;
 mod updates;
 mod video_workbench;
-mod yanzu;
+
+// Preserve crate-level paths for IPC registration and cross-feature calls.
+use canvas::{
+    canvas_background, canvas_chats, canvas_compression, canvas_documents, canvas_fonts,
+    canvas_layer_psd, canvas_layers, canvas_long_slices, canvas_mcp, canvas_nodes,
+    canvas_perspective, canvas_poisson, canvas_storyboard, canvas_vector, canvas_video_analysis,
+    canvas_workflow_zip, canvases,
+};
+use chat::{chat_client, chat_sessions, chat_stream, video_breakdown};
+use comfy::{comfy_editor, comfy_manager, comfy_workflows};
+use commerce::{commerce_browser, ecommerce};
+use generation::{image_client, tasks};
+use library::{assets, media_storage, project_import, prompts, skills};
+use platforms::{dreamina_approval, google_flow, local_cli, providers, secrets, web_provider, yanzu};
+#[cfg(windows)]
+use generation::image_notifications;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -129,12 +111,14 @@ pub fn run() {
   tauri::Builder::default()
     .manage(canvas_mcp::Bridge::default())
     .manage(Arc::new(assets::PreviewRegistry::default()))
+    .manage(Arc::new(browser::MainDownloadRegistry::default()))
     .register_asynchronous_uri_scheme_protocol("xmpreview", serve_canvas_preview)
     .plugin(tauri::plugin::Builder::<tauri::Wry>::new("main-navigation")
       .on_navigation(|view, url| view.label() != "main" || browser::main_page(url, view.app_handle().config().build.dev_url.as_ref()))
       .build())
     .on_window_event(|window, event| {
       if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        browser::clear_pending_main_downloads();
         for (label, child) in window.app_handle().webview_windows() {
           if label.starts_with("web-provider-") { let _ = child.destroy(); }
         }
@@ -172,6 +156,9 @@ pub fn run() {
       commands::spawn_worker(state.clone(), app.handle().clone());
       app.manage(state);
       app.manage(canvas_nodes::CanvasFusionJobs::default());
+      if let Some(main_window) = app.get_webview_window("main") {
+        browser::attach_main_downloads(&main_window);
+      }
       Ok(())
     })
     .invoke_handler(main_webview_only(tauri::generate_handler![
@@ -249,6 +236,8 @@ pub fn run() {
       canvas_nodes::save_canvas_files,
       canvas_nodes::open_canvas_file,
       canvas_nodes::read_canvas_media,
+      browser::main_download::register_main_media_download,
+      browser::main_download::unregister_main_media_download,
       canvas_nodes::read_canvas_table_file,
       canvas_documents::inspect_canvas_document,
       canvas_nodes::edit_canvas_image,
@@ -275,7 +264,10 @@ pub fn run() {
       canvas_layers::export_canvas_layer_psd,
       canvas_layers::open_canvas_layer_photoshop,
       canvas_nodes::canvas_image_size,
+      canvas_video_analysis::segments::canvas_video_cuts,
+      canvas_video_analysis::segments::canvas_video_segment,
       canvas_video_analysis::canvas_video_sheet,
+      canvas_video_analysis::canvas_video_probe,
       canvas_nodes::export_canvas_timeline,
       canvas_nodes::start_canvas_video,
       canvas_nodes::canvas_video_status,
@@ -319,6 +311,7 @@ pub fn run() {
       commands::delete_skill,
       commands::run_multimodal_chat,
       commands::run_canvas_chat_stream,
+      commands::run_canvas_video_breakdown_stream,
       commands::cancel_canvas_chat,
       commands::list_chat_sessions,
       commands::create_chat_session,

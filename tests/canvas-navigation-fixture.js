@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { CanvasView } from '../src/views/CanvasView.tsx'
+import { CanvasView } from '../src/views/canvas/CanvasView.tsx'
 import { api } from '../src/api.ts'
 import { useWorkbench } from '../src/store.ts'
 import '../src/theme.css'

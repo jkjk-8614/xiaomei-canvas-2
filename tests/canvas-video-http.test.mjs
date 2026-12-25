@@ -186,6 +186,16 @@ const frameNode = {
   imageModel: { providerId: 'yanzu', model: 'M-HappyWan' }, videoMode: 'keyframes',
 }
 
+test('视频节点从单选切换到多选时收起编辑面板，恢复单选后重新显示', async t => {
+  const page = await mountVideoNode(t, { providers: [frameProvider], initialData: frameNode })
+  const composer = page.locator('.canvas-video-composer')
+  await composer.waitFor({ state: 'visible' })
+  await page.evaluate(() => window.setNodeData({ inMultiSelection: true }))
+  await composer.waitFor({ state: 'detached' })
+  await page.evaluate(() => window.setNodeData({ inMultiSelection: false }))
+  await composer.waitFor({ state: 'visible' })
+})
+
 test('尾帧可独立选择、交换和移除，提交保留尾帧语义', async t => {
   const model = 'M-MiniMax-H3'
   const page = await mountVideoNode(t, { providers: [{ ...frameProvider, models: [model], modelKinds: { [model]: 'video' } }],

@@ -1,0 +1,198 @@
+/* ---------- 可编辑文字图层面板 ---------- */
+.ls-text-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--c-accent-line);
+  border-radius: 10px;
+  background: var(--c-accent-soft);
+}
+
+.ls-text-link {
+  border: none;
+  background: transparent;
+  color: var(--ls-accent-bright);
+  font-size: 0.7rem;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ls-text-area {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--ls-border-strong);
+  border-radius: 8px;
+  background: var(--c-card);
+  color: var(--c-text);
+  resize: vertical;
+  min-height: 48px;
+}
+
+.ls-text-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ls-mini-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--ls-border);
+  border-radius: 7px;
+  background: var(--c-card);
+  font-size: 0.72rem;
+  color: var(--ls-muted);
+}
+
+.ls-mini-field input[type='number'] {
+  width: 48px;
+  border: none;
+  background: transparent;
+  color: var(--c-text);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ls-mini-field input[type='color'] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ls-mini-field select {
+  border: none;
+  background: var(--c-card);
+  color: var(--c-text);
+  font-size: 0.72rem;
+}
+
+.ls-text-style-row {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 6px;
+  align-items: center;
+}
+
+.ls-text-style-row .ls-mini-field {
+  min-block-size: 30px;
+}
+
+.ls-text-style-row select {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: var(--c-card);
+  color: var(--c-text);
+  font-size: 0.72rem;
+}
+
+.ls-stroke-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-block-size: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--ls-border);
+  border-radius: 7px;
+  background: var(--c-card);
+  font-size: 0.72rem;
+  color: var(--ls-muted);
+}
+
+.ls-stroke-toggle input {
+  width: 34px;
+  border: none;
+  background: transparent;
+  color: var(--c-text);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 图像调色折叠手风琴（严格遵循 modern-web-guidance accordion） ---------- */
+.ls-accordion {
+  border: 1px solid var(--ls-border);
+  border-radius: 10px;
+  background: var(--c-soft-2);
+  overflow: hidden;
+}
+
+.ls-accordion-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ls-accordion-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ls-accordion-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-text);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+.ls-accordion-title::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  margin-right: 2px;
+  color: var(--ls-muted);
+}
+
+.ls-accordion[open] > .ls-accordion-summary .ls-accordion-title::before {
+  transform: rotate(45deg);
+}
+
+.ls-accordion-meta {
+  font-size: 0.7rem;
+  color: var(--ls-muted);
+}
+
+.ls-accordion::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.ls-accordion:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ls-accordion-title::before {
+    transition: transform 0.18s ease;
+  }
+  .ls-accordion::details-content {
+    transition: block-size 0.22s ease, content-visibility 0.22s ease;
+    transition-behavior: allow-discrete;
+  }
+}
+
+.ls-accordion-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 10px 10px;
+  border-top: 1px solid var(--ls-border);
+}

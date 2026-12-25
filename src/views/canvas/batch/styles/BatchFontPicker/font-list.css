@@ -1,0 +1,335 @@
+/* =========================================================================
+ * 中部：PS 风格双列虚拟滚动字体列表
+ * ========================================================================= */
+
+.batch-font-dialog .batch-font-list-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 240px;
+  flex: 1 1 300px;
+  border: 1px solid var(--c-line);
+  border-radius: 12px;
+  background: var(--c-card);
+  overflow: hidden;
+}
+
+.batch-font-dialog .batch-font-list-head {
+  display: grid;
+  grid-template-columns: minmax(195px, 44%) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 28px;
+  padding: 0 14px 0 36px;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-soft-2);
+  color: var(--c-muted);
+  font-size: 0.7rem;
+  flex: none;
+  user-select: none;
+}
+
+.batch-font-dialog .batch-font-match-count {
+  margin-inline-start: 6px;
+  color: var(--c-faint);
+  font-weight: var(--c-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-font-dialog .batch-font-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 210px;
+  max-height: 340px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--c-line-strong) transparent;
+}
+
+.batch-font-dialog .batch-font-viewport:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--c-accent) 45%, transparent);
+  outline-offset: -2px;
+}
+
+.batch-font-dialog .batch-font-canvas {
+  position: relative;
+  width: 100%;
+}
+
+.batch-font-dialog .batch-font-section-row {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: color-mix(in srgb, var(--c-soft) 72%, var(--c-card));
+  border-bottom: 1px solid color-mix(in srgb, var(--c-line) 75%, transparent);
+  color: var(--c-muted);
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-semibold);
+  user-select: none;
+}
+
+.batch-font-dialog .batch-font-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.batch-font-dialog .batch-font-section-count {
+  color: var(--c-faint);
+  font-weight: var(--c-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-font-dialog .batch-font-option {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: grid;
+  grid-template-columns: 28px minmax(168px, 42%) minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--c-line) 42%, transparent);
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.batch-font-dialog .batch-font-option:hover,
+.batch-font-dialog .batch-font-option.is-hovered {
+  background: color-mix(in srgb, var(--c-soft) 76%, transparent);
+}
+
+.batch-font-dialog .batch-font-option.is-selected {
+  background: var(--c-accent-soft);
+}
+
+.batch-font-dialog .batch-font-option.is-selected:hover {
+  background: color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
+
+.batch-font-dialog button.batch-font-star-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-block-size: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-faint);
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.batch-font-dialog .batch-font-option:hover button.batch-font-star-btn,
+.batch-font-dialog .batch-font-option.is-selected button.batch-font-star-btn,
+.batch-font-dialog button.batch-font-star-btn.is-active {
+  opacity: 1;
+}
+
+.batch-font-dialog button.batch-font-star-btn:hover {
+  background: color-mix(in srgb, var(--c-accent) 12%, transparent);
+  color: var(--c-accent);
+}
+
+.batch-font-dialog button.batch-font-star-btn.is-active {
+  color: var(--c-accent);
+}
+
+.batch-font-dialog .batch-font-name-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-font-dialog .batch-font-primary-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.batch-font-dialog .batch-font-label-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--c-text);
+  font-size: 0.8125rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.25;
+}
+
+.batch-font-dialog .batch-font-option.is-selected .batch-font-label-text {
+  color: var(--c-accent);
+  font-weight: var(--c-weight-semibold);
+}
+
+.batch-font-dialog .batch-font-hit {
+  background: color-mix(in srgb, var(--c-accent) 20%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.batch-font-dialog .batch-font-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.625rem;
+  font-weight: var(--c-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.batch-font-dialog .batch-font-pill.is-approved {
+  background: color-mix(in srgb, var(--c-accent) 13%, transparent);
+  color: var(--c-accent);
+}
+
+.batch-font-dialog .batch-font-pill.is-latin {
+  background: var(--c-soft);
+  color: var(--c-muted);
+}
+
+.batch-font-dialog .batch-font-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.6875rem;
+  color: var(--c-faint);
+  line-height: 1.2;
+}
+
+.batch-font-dialog .batch-font-family-sub {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.batch-font-dialog .batch-font-face-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.batch-font-dialog .batch-font-sample-col {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--c-text);
+  line-height: 1.25;
+  padding-inline-start: 4px;
+}
+
+.batch-font-dialog .batch-font-selected-mark {
+  display: inline-grid;
+  place-items: center;
+  color: var(--c-accent);
+}
+
+/* 加载骨架与空状态 */
+.batch-font-dialog .batch-font-loading {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  gap: 10px;
+}
+
+.batch-font-dialog .batch-font-skeleton-row {
+  display: grid;
+  grid-template-columns: 38% 1fr;
+  align-items: center;
+  gap: 16px;
+  height: 36px;
+}
+
+.batch-font-dialog .batch-font-skeleton-name,
+.batch-font-dialog .batch-font-skeleton-sample {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--c-soft);
+}
+
+.batch-font-dialog .batch-font-skeleton-sample {
+  height: 18px;
+  width: 72%;
+}
+
+.batch-font-dialog .batch-font-loading-note {
+  margin: 4px 0 6px;
+  text-align: center;
+  color: var(--c-muted);
+  font-size: 0.75rem;
+}
+
+.batch-font-dialog .batch-font-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 210px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.batch-font-dialog .batch-font-empty p {
+  margin: 0;
+  color: var(--c-muted);
+  max-width: 38ch;
+  line-height: 1.5;
+}
+
+.batch-font-dialog .batch-font-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.batch-font-dialog .batch-font-empty button {
+  height: 30px;
+  min-block-size: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+  background: var(--c-soft-2);
+  color: var(--c-text);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.batch-font-dialog .batch-font-empty button.is-primary {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+  border-color: transparent;
+}
+
+.batch-font-dialog .batch-font-empty button:hover {
+  border-color: var(--c-accent);
+}
+
+.batch-font-dialog .batch-font-missing-banner {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--c-warning-text) 30%, transparent);
+  background: color-mix(in srgb, var(--c-warning-text) 8%, transparent);
+  color: var(--c-warning-text);
+  font-size: 0.76rem;
+}

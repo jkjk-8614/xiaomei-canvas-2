@@ -1,0 +1,289 @@
+/* --- 工作流 Tab 专属微调 --- */
+.wf-group-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.wf-group-inline-ops {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: 1.35rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.5rem;
+  background: var(--desktop-neutral);
+}
+
+.wf-group-inline-ops button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.wf-group-inline-ops button:hover {
+  color: var(--desktop-fg);
+}
+
+.wf-card-preview,
+.wf-detail-preview {
+  padding: 0.75rem;
+}
+
+.wf-mini-graph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.wf-mini-node-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.wf-mini-node {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.4rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--desktop-line);
+  border-top: 2.5px solid #0f766e;
+  background: var(--desktop-panel);
+  font-size: 0.64rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 7%);
+}
+
+.wf-mini-node.tone-1 { border-top-color: #2563eb; }
+.wf-mini-node.tone-2 { border-top-color: #d97706; }
+.wf-mini-node.tone-3 { border-top-color: #7c3aed; }
+
+.wf-mini-edge {
+  width: 0.65rem;
+  height: 1.5px;
+  background: color-mix(in srgb, var(--desktop-muted) 45%, transparent);
+}
+
+.wf-mini-more {
+  font-size: 0.66rem;
+  color: var(--desktop-muted);
+  margin-left: 0.15rem;
+}
+
+.wf-group-select {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: var(--c-weight-medium);
+}
+
+/* --- 提示词模板卡片 --- */
+.prompt-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.prompt-card-item {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.75rem;
+  background: var(--desktop-panel);
+  cursor: pointer;
+}
+
+.prompt-card-item:hover {
+  border-color: color-mix(in srgb, var(--desktop-accent) 55%, var(--desktop-line));
+}
+
+.prompt-card-item.selected {
+  border-color: var(--desktop-accent);
+  background: var(--desktop-tint);
+}
+
+.prompt-card-snippet {
+  margin: 0;
+  color: var(--desktop-muted);
+  font-size: var(--c-font-caption);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.prompt-detail-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: var(--c-weight-semibold);
+}
+
+.prompt-preview-box {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.65rem;
+  background: var(--c-soft-2);
+}
+
+@media (min-width: 1500px) {
+  .am-three-col.prompt-library {
+    grid-template-columns: 300px minmax(0, 1fr) 328px;
+    gap: 16px;
+  }
+}
+
+.prompt-library .prompt-card-item {
+  min-height: 104px;
+  align-content: start;
+  padding: 10px;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.prompt-library .prompt-card-item.is-drag-source {
+  opacity: 0.36;
+  border-style: dashed;
+}
+
+.prompt-library .prompt-card-item.selected {
+  background: linear-gradient(105deg, var(--desktop-tint), var(--desktop-panel) 45%);
+  border-color: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-line));
+}
+
+.prompt-group-divider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 2px 6px;
+  color: var(--desktop-muted);
+  font-size: 0.7rem;
+}
+
+.prompt-group-reset {
+  padding: 1px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.prompt-group-reset:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.prompt-group-sortable-list {
+  position: relative;
+  display: grid;
+  gap: 2px;
+}
+
+.prompt-group-tree-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.prompt-group-tree-item.is-drag-source {
+  opacity: 0.36;
+}
+
+.prompt-group-tree-btn {
+  flex: 1;
+  min-width: 0;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.prompt-group-pin-btn {
+  position: absolute;
+  right: 34px;
+  padding: 1px 6px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.65rem;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.prompt-group-tree-item:is(:hover, :focus-within) .prompt-group-pin-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.prompt-group-pin-btn:hover {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.prompt-preview-box textarea {
+  width: 100%;
+  min-height: 8.5rem;
+  resize: vertical;
+  background: var(--desktop-panel);
+  color: inherit;
+  border: 0;
+  border-top: 1px solid var(--desktop-line);
+  padding: .6rem;
+  font: inherit;
+  line-height: 1.65;
+}
+
+.prompt-parameters {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--c-font-small);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.star-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+}
+
+.star-btn.active { color: #d97706; }
+.star-btn:hover { background: var(--desktop-neutral); }

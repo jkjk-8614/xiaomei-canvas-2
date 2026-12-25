@@ -1,0 +1,10 @@
+/* 保持引入顺序，后面的样式会覆盖前面的基础规则。 */
+@import './styles/CanvasBatchNode/layout.css';
+@import './styles/CanvasBatchNode/fields.css';
+@import './styles/CanvasBatchNode/planning.css';
+@import './styles/CanvasBatchNode/sku-actions.css';
+@import './styles/CanvasBatchNode/overview.css';
+@import './styles/CanvasBatchNode/prompt-editor.css';
+@import './styles/CanvasBatchNode/queue.css';
+@import './styles/CanvasBatchNode/execution.css';
+@import './styles/CanvasBatchNode/rotation.css';

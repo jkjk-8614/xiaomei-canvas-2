@@ -1,0 +1,506 @@
+/* 一键详情与批量执行节点 */
+/* 注：CanvasEditor.css 在 CanvasBatchNode.css 之后引入，此处通过 .canvas-stage-full .nx-node:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop) 锁定优先级。 */
+
+.canvas-stage-full .nx-node:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop).canvas-advanced-node {
+  --batch-radius: 14px;
+  position: relative;
+  width: 636px;
+  padding: 0;
+  gap: 0;
+  border-radius: var(--batch-radius);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow: visible !important;
+  caret-color: var(--desktop-accent);
+  box-shadow: 0 8px 24px -12px rgb(15 23 42 / 14%), 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+html[data-theme='pink'] .canvas-stage-full .nx-node:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop).canvas-advanced-node {
+  --batch-radius: 18px;
+  border-radius: var(--batch-radius);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.canvas-advanced-node.is-batch-loop {
+  width: 368px;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen:not(.is-batch-loop) > .canvas-node-tools,
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop > .canvas-node-tools {
+  display: block;
+  gap: 0;
+}
+
+/* 顶栏：左标题 + 中绝对居中模式切换 + 右状态与删除 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen:not(.is-batch-loop) > .nx-node-header {
+  min-height: 44px;
+  padding: 8px 12px;
+  margin: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--desktop-line) 88%, transparent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop > .nx-node-header {
+  min-height: 42px;
+  padding: 8px 12px;
+  margin: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--desktop-line) 82%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  justify-self: start;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-heading > span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 30%, var(--desktop-line));
+  border-radius: 8px;
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-heading div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-heading strong {
+  font-size: 0.8125rem;
+  font-weight: var(--c-weight-semibold);
+  color: var(--desktop-fg);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-heading small {
+  color: var(--desktop-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar {
+  justify-self: center;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 88%, transparent);
+  background: var(--desktop-neutral);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices button {
+  min-block-size: 24px;
+  padding: 2px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices button:hover:not(:disabled):not([aria-pressed='true']) {
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices button[aria-pressed='true'] {
+  background: var(--desktop-panel);
+  border-color: color-mix(in srgb, var(--desktop-line) 82%, transparent);
+  color: var(--desktop-fg);
+  font-weight: var(--c-weight-semibold);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 7%);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-mode-bar .canvas-node-choices button:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 1px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  justify-self: end;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-status-pill::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-status-pill.is-working {
+  color: var(--desktop-accent);
+  border-color: color-mix(in srgb, var(--desktop-accent) 42%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-status-pill.is-done {
+  color: #15803d;
+  border-color: color-mix(in srgb, #15803d 35%, var(--desktop-line));
+  background: color-mix(in srgb, #15803d 10%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-header-delete {
+  opacity: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen:hover .canvas-batch-header-delete,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen:focus-within .canvas-batch-header-delete {
+  opacity: 0.78;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-header-delete:hover {
+  opacity: 1;
+  color: #dc2626;
+  background: color-mix(in srgb, #dc2626 10%, var(--desktop-panel));
+}
+
+/* 双栏主体：左输入（贴端口）/ 右画面与输出（全展开） */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-columns {
+  display: grid;
+  grid-template-columns: 274px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 12px 11px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-col-left {
+  gap: 8px;
+  border-right: 1px solid color-mix(in srgb, var(--desktop-line) 86%, transparent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-col-right {
+  gap: 8px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-group.is-output {
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 86%, transparent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-group-head > strong {
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-semibold);
+  color: var(--desktop-fg);
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-group-head > small {
+  font-size: 0.65rem;
+  color: var(--desktop-muted);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-block-size: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+  font-size: 0.65rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-ghost-btn:hover:not(:disabled) {
+  color: var(--desktop-fg);
+  border-color: color-mix(in srgb, var(--desktop-muted) 45%, var(--desktop-line));
+  background: var(--desktop-neutral);
+}
+
+/* 素材行与左侧边框精准对齐圆点 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 36px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port {
+  position: absolute;
+  left: -13px !important;
+  top: 18px;
+  width: 11px !important;
+  height: 11px !important;
+  border: 1.5px solid var(--desktop-accent) !important;
+  background: var(--desktop-panel) !important;
+  box-shadow: 0 0 0 2px var(--desktop-panel);
+  opacity: 1;
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port:hover {
+  transform: translate(-50%, -50%) scale(1.2);
+  background: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-panel)) !important;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port.is-prompt-port {
+  top: 50%;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-inline-port.is-section-port {
+  top: 29px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-label {
+  display: grid;
+  gap: 1px;
+  width: 44px;
+  flex: 0 0 44px;
+  padding-top: 3px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-label strong {
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.2;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-label small {
+  font-size: 0.65rem;
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-trailing {
+  flex: 0 0 auto;
+  padding-top: 5px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-row > .canvas-node-error {
+  flex: 1 0 100%;
+  font-size: 0.6875rem;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-thumb {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  flex-shrink: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-thumb .canvas-tool-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-slot-thumb-remove {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 15px;
+  height: 15px;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(15 23 42 / 74%);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-thumb:hover .canvas-batch-slot-thumb-remove,
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-slot-thumb:focus-within .canvas-batch-slot-thumb-remove {
+  opacity: 1;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-slot-thumb-remove:hover {
+  background: #dc2626;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-add-tile {
+  width: 36px;
+  height: 36px;
+  min-block-size: 36px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px dashed color-mix(in srgb, var(--desktop-muted) 42%, var(--desktop-line));
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-add-tile:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 7%, var(--desktop-panel));
+}
+
+/* 内联产品保护按钮 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-protect-wrap {
+  display: inline-flex;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-protect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-block-size: 25px;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-protect-btn:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 6%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-protect-btn:disabled {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--desktop-neutral) 75%, transparent);
+  color: var(--desktop-muted);
+  opacity: 0.68;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-protect-btn.has-mask {
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  border-color: color-mix(in srgb, var(--desktop-accent) 34%, var(--desktop-line));
+}

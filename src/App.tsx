@@ -27,22 +27,22 @@ import { ToastHost } from './components/ToastHost'
 import {
   AssetSettingsView,
   ComfySettingsView,
-} from './views/MoreSettingsViews'
-import { AppearanceSettingsDialog } from './views/AppearanceSettingsDialog'
-import { DreaminaQuoteDialog } from './views/DreaminaQuoteDialog'
-import { AssetSettingsDialog } from './views/AssetSettingsDialog'
+} from './views/settings/MoreSettingsViews'
+import { AppearanceSettingsDialog } from './views/settings/AppearanceSettingsDialog'
+import { DreaminaQuoteDialog } from './views/providers/DreaminaQuoteDialog'
+import { AssetSettingsDialog } from './views/assets/AssetSettingsDialog'
 
-const CanvasView = lazy(() => import('./views/CanvasView').then(m => ({ default: m.CanvasView })))
-const CommerceAnalysisView = lazy(() => import('./views/CommerceView').then(m => ({ default: m.CommerceAnalysisView })))
-const AssetManagerHubView = lazy(() => import('./views/CommerceView').then(m => ({ default: m.AssetManagerHubView })))
-const ComfyView = lazy(() => import('./views/ComfyView').then(m => ({ default: m.ComfyView })))
-const DeepSeekView = lazy(() => import('./views/DeepSeekView').then(m => ({ default: m.DeepSeekView })))
-const EcommerceWorkbenchView = lazy(() => import('./views/EcommerceWorkbenchView').then(m => ({ default: m.EcommerceWorkbenchView })))
-const GenerateView = lazy(() => import('./views/GenerateView').then(m => ({ default: m.GenerateView })))
-const HistoryView = lazy(() => import('./views/HistoryView').then(m => ({ default: m.HistoryView })))
-const PromptsView = lazy(() => import('./views/PromptsView').then(m => ({ default: m.PromptsView })))
-const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })))
-const RetouchView = lazy(() => import('./views/RetouchView').then(m => ({ default: m.RetouchView })))
+const CanvasView = lazy(() => import('./views/canvas/CanvasView').then(m => ({ default: m.CanvasView })))
+const CommerceAnalysisView = lazy(() => import('./views/commerce/CommerceView').then(m => ({ default: m.CommerceAnalysisView })))
+const AssetManagerHubView = lazy(() => import('./views/commerce/CommerceView').then(m => ({ default: m.AssetManagerHubView })))
+const ComfyView = lazy(() => import('./views/comfy/ComfyView').then(m => ({ default: m.ComfyView })))
+const DeepSeekView = lazy(() => import('./views/deepseek/DeepSeekView').then(m => ({ default: m.DeepSeekView })))
+const EcommerceWorkbenchView = lazy(() => import('./views/ecommerce/EcommerceWorkbenchView').then(m => ({ default: m.EcommerceWorkbenchView })))
+const GenerateView = lazy(() => import('./views/generate/GenerateView').then(m => ({ default: m.GenerateView })))
+const HistoryView = lazy(() => import('./views/history/HistoryView').then(m => ({ default: m.HistoryView })))
+const PromptsView = lazy(() => import('./views/prompts/PromptsView').then(m => ({ default: m.PromptsView })))
+const SettingsView = lazy(() => import('./views/settings/SettingsView').then(m => ({ default: m.SettingsView })))
+const RetouchView = lazy(() => import('./views/retouch/RetouchView').then(m => ({ default: m.RetouchView })))
 
 const NAV_ITEMS: Array<{
   key: NavTab

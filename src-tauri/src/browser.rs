@@ -1,8 +1,13 @@
+pub(crate) mod main_download;
 pub(crate) mod profile_data;
 
 use crate::error::{AppError, AppResult};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Url};
+
+pub(crate) use main_download::{
+    MainDownloadRegistry, attach_main_downloads, clear_pending_main_downloads,
+};
 
 pub(crate) fn main_page(url: &Url, dev: Option<&Url>) -> bool {
     let bundled = matches!(

@@ -1,0 +1,256 @@
+/* ---------- 右侧检查器面板（复刻图1结构与层次） ---------- */
+.ls-panel {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ls-panel-bg);
+  border-left: 1px solid var(--ls-border);
+  overflow: hidden;
+}
+
+.ls-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  flex-shrink: 0;
+}
+
+.ls-panel-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ls-panel-title-row strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ls-fg);
+}
+
+.ls-visible-stat {
+  color: var(--ls-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ls-panel-quick-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 通用图标按钮 */
+.ls-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--c-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ls-icon[aria-pressed='true'] {
+  color: var(--c-text);
+  background: var(--ls-accent-soft);
+  border-color: var(--c-accent-line);
+}
+
+@media (hover: hover) {
+  .ls-icon:enabled:hover {
+    background: var(--c-soft);
+    color: var(--c-text);
+  }
+}
+
+/* 图层工具条（一行紧凑图标） */
+.ls-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 4px 10px 6px;
+  border-bottom: 1px solid var(--ls-border);
+  flex-shrink: 0;
+}
+
+.ls-head-bar .ls-icon {
+  flex: 1;
+  min-block-size: 28px;
+}
+
+/* 图层列表滚动区 */
+.ls-list,
+.ls-inspector-scroll,
+.ls-setup-scroll,
+.ls-flyout {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-line-strong) transparent;
+  overscroll-behavior: contain;
+}
+
+.ls-list {
+  flex: 0 1 auto;
+  max-height: 33%;
+  min-height: 104px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ls-border);
+}
+
+.ls-workspace.is-fullscreen .ls-list {
+  max-height: 38%;
+}
+
+.ls-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+}
+
+.ls-item[hidden] {
+  display: none;
+}
+
+.ls-item[data-group='true'] {
+  margin-left: 10px;
+}
+
+@media (hover: hover) {
+  .ls-item:hover {
+    background: var(--c-soft-2);
+  }
+}
+
+.ls-item[data-selected='true'] {
+  background: var(--ls-accent-soft);
+  border-color: var(--c-accent-line);
+}
+
+.ls-item[data-drop='true'] {
+  box-shadow: inset 0 -2px 0 var(--ls-accent-bright);
+}
+
+.ls-item[data-hidden='true'] .ls-select {
+  opacity: 0.42;
+}
+
+.ls-select {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-rows: 18px 16px;
+  column-gap: 8px;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ls-thumb-canvas {
+  grid-area: 1 / 1 / 3 / 2;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: 7px;
+  background: var(--ls-check);
+}
+
+.ls-item-name,
+.ls-item-kind {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ls-item-name {
+  grid-area: 1 / 2;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ls-fg);
+}
+
+.ls-item-kind {
+  grid-area: 2 / 2;
+  font-size: 0.6875rem;
+  color: var(--ls-muted);
+}
+
+.ls-inline-rename {
+  grid-area: 1 / 2;
+  width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--ls-accent-bright);
+  border-radius: 5px;
+  background: var(--c-card);
+  color: var(--c-text);
+  font-size: 0.78rem;
+}
+
+.ls-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.ls-actions .ls-icon {
+  min-inline-size: 24px;
+  min-block-size: 24px;
+}
+
+.ls-item:not(:hover, :focus-within, [data-selected='true']) .ls-actions button:not([aria-pressed='true']) {
+  width: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.ls-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--c-soft-2);
+  color: var(--c-text);
+  font-size: 0.75rem;
+}
+
+.ls-group button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ls-group button:last-child {
+  margin-left: auto;
+  color: var(--ls-muted);
+  font-size: 0.7rem;
+}

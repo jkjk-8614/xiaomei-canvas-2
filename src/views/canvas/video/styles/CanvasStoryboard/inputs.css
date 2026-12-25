@@ -1,0 +1,399 @@
+/* 智能分镜节点：极简三步直觉流 + 具名端口 + 原地渐进披露 */
+/* 注：CanvasEditor.css 在本文件之后加载，使用 .canvas-stage-full .nx-node.canvas-kind-smart_storyboard 锁定特异性。 */
+
+.canvas-stage-full .nx-node.canvas-kind-smart_storyboard {
+  width: 408px;
+  padding: 0;
+  gap: 0;
+  border-radius: 16px;
+  overflow: visible;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  caret-color: var(--desktop-accent);
+  box-shadow: 0 8px 24px -12px rgb(15 23 42 / 14%), 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-smart_storyboard {
+  border-radius: 20px;
+}
+
+/* 顶栏 */
+.canvas-stage-full .nx-node.canvas-kind-smart_storyboard > .nx-node-header {
+  min-height: 46px;
+  padding: 8px 14px;
+  margin: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--desktop-line) 72%, transparent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .canvas-storyboard-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .canvas-storyboard-heading > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 26%, var(--desktop-line));
+  border-radius: 8px;
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .canvas-storyboard-heading > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .canvas-storyboard-heading strong {
+  font-size: 0.8125rem;
+  font-weight: var(--c-weight-semibold);
+  line-height: 1.25;
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .canvas-storyboard-heading small {
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard > .nx-node-header .node-close {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--desktop-muted);
+  opacity: 0;
+  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard:is(:hover, :focus-within) > .nx-node-header .node-close,
+.canvas-stage-full .react-flow__node.selected .canvas-kind-smart_storyboard > .nx-node-header .node-close {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .canvas-stage-full .canvas-kind-smart_storyboard > .nx-node-header .node-close {
+    opacity: 1;
+  }
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard > .nx-node-header .node-close:hover {
+  color: var(--c-danger, #dc2626);
+  background: color-mix(in srgb, var(--c-danger, #dc2626) 10%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-smart_storyboard > .canvas-node-tools {
+  display: block;
+  padding: 0;
+  gap: 0;
+}
+
+/* 根容器与表单基础 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root {
+  display: grid;
+  gap: 0;
+  color: var(--desktop-fg);
+  font-size: 0.78125rem;
+  line-height: 1.45;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root :where(fieldset) {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root :is(input:not([type='checkbox']), select) {
+  min-block-size: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root input[type='checkbox'] {
+  accent-color: var(--desktop-accent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root textarea {
+  border-radius: 8px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root :is(button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 1px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-root button:active:not(:disabled) {
+  scale: 0.98;
+}
+
+/* 五类型分段条 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-modes-wrap {
+  padding: 10px 14px 4px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 1.18fr;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 72%, transparent);
+  background: var(--desktop-neutral);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-modes button {
+  min-block-size: 26px;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  font-weight: var(--c-weight-medium);
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-modes button:hover:not(:disabled):not([aria-pressed='true']) {
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-modes button[aria-pressed='true'] {
+  background: var(--desktop-panel);
+  border-color: color-mix(in srgb, var(--desktop-line) 76%, transparent);
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-semibold);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 7%);
+}
+
+/* 具名端口输入区 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inputs {
+  display: grid;
+  gap: 2px;
+  padding: 4px 0 4px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-block {
+  display: grid;
+  gap: 5px;
+  padding: 3px 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 14px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--desktop-fg);
+  font-size: 0.75rem;
+  font-weight: var(--c-weight-semibold);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-name > svg {
+  color: var(--desktop-muted);
+  flex: none;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-meta {
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-actions {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-port-body {
+  padding: 0 14px 4px;
+  display: grid;
+  gap: 6px;
+}
+
+/* 精准压在边框上的端口圆点 */
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle {
+  width: 12px !important;
+  height: 12px !important;
+  left: -1px;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--desktop-panel) !important;
+  border: 2px solid color-mix(in srgb, var(--desktop-fg) 34%, var(--desktop-line)) !important;
+  box-shadow: 0 0 0 2px var(--desktop-panel);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle.is-right {
+  left: auto;
+  right: -1px;
+  transform: translate(50%, -50%);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle.is-linked {
+  background: var(--desktop-accent) !important;
+  border-color: var(--desktop-accent) !important;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle:hover,
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle.valid {
+  border-color: var(--desktop-accent) !important;
+  transform: translate(-50%, -50%) scale(1.18);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle.is-right:hover,
+.canvas-stage-full .canvas-kind-smart_storyboard .xm-handle.sb-port-handle.is-right.valid {
+  transform: translate(50%, -50%) scale(1.18);
+}
+
+/* 想法输入框 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-script-input {
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 9px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  line-height: 1.5;
+  resize: vertical;
+  transition: border-color 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-script-input:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--desktop-accent) 45%, var(--desktop-line));
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-script-input:focus-visible {
+  border-color: var(--desktop-accent);
+  outline: 2px solid color-mix(in srgb, var(--desktop-accent) 22%, transparent);
+  outline-offset: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-upstream-box {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
+  max-height: 88px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-upstream-box p {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 轻量文字按钮 / 状态标签 / 图标按钮 */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-block-size: 24px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-medium);
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, scale 120ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-text-btn:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-text-btn.is-accent {
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, transparent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-text-btn.is-danger {
+  color: var(--c-danger, #dc2626);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-text-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--c-danger, #dc2626) 10%, transparent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-pill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-block-size: 22px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 32%, var(--desktop-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--desktop-accent) 8%, var(--desktop-panel));
+  color: var(--desktop-accent);
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-pill-tag.is-active {
+  background: var(--desktop-accent);
+  border-color: var(--desktop-accent);
+  color: var(--c-on-accent, #fff);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-pill-tag.is-passive {
+  cursor: default;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  transition: background-color 140ms ease, color 140ms ease, scale 120ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-icon-btn:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-icon-btn.is-danger:hover:not(:disabled) {
+  color: var(--c-danger, #dc2626);
+  background: color-mix(in srgb, var(--c-danger, #dc2626) 10%, transparent);
+}

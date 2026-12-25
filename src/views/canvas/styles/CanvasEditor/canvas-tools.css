@@ -1,0 +1,172 @@
+/* 视角控制 2.5D 空场景透视预览 */
+.canvas-camera-stage-empty {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+  display: grid;
+  place-items: center;
+  background:
+    linear-gradient(180deg, #98a2ad 0%, #7d8690 62%, #6d7580 100%);
+  overflow: hidden;
+}
+.canvas-camera-stage-empty::after {
+  content: '';
+  position: absolute;
+  inset: 55% -40% -20%;
+  background:
+    repeating-linear-gradient(90deg, #27344644 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(0deg, #27344644 0 1px, transparent 1px 24px);
+  transform: perspective(360px) rotateX(62deg);
+  pointer-events: none;
+}
+.canvas-camera-stage-plane {
+  width: 220px;
+  height: 240px;
+  border-radius: 4px;
+  background: #172234;
+  box-shadow: 0 22px 40px #0f172a55;
+  z-index: 1;
+}
+.canvas-camera-stage-empty > span {
+  position: absolute;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #0f172a88;
+  color: #f8fafc;
+  font-size: 0.8125rem;
+}
+
+/* 批量生成屏数步进器 & 双图细节修复新增控件 */
+.canvas-batch-stepper {
+  display: grid;
+  gap: 4px;
+  font-size: inherit;
+}
+.canvas-batch-stepper > div {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: center;
+  border: 1px solid var(--desktop-line);
+  border-radius: 7px;
+  background: var(--desktop-panel);
+  overflow: hidden;
+}
+.canvas-batch-stepper button {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-fg);
+  cursor: pointer;
+}
+.canvas-batch-stepper input {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  text-align: center;
+  background: transparent;
+}
+.canvas-repair-source-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.canvas-repair-source-row > select {
+  min-width: 0;
+  width: 100%;
+}
+.canvas-repair-region-bar {
+  justify-content: space-between;
+}
+.canvas-repair-advanced {
+  border-top: 1px solid var(--desktop-line);
+  padding-top: 8px;
+}
+.canvas-repair-advanced > summary {
+  cursor: pointer;
+  color: var(--desktop-fg);
+  font-weight: var(--c-weight-medium);
+  margin-bottom: 6px;
+}
+.canvas-stage-full .xm-handle.canvas-comfy-unfilled-output {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+.canvas-kind-compare_slider .canvas-compare-footer {
+  padding-inline-end: 26px;
+}
+
+/* Ctrl + 鼠标右键按住拖动擦除连线轨迹与命中高亮 */
+.canvas-fullscreen[data-erasing="true"],
+.canvas-fullscreen[data-erasing="true"] * {
+  cursor: crosshair !important;
+  user-select: none !important;
+}
+
+.canvas-fullscreen[data-alt-dragging='true'],
+.canvas-fullscreen[data-alt-dragging='true'] * {
+  cursor: copy !important;
+  user-select: none !important;
+}
+
+.canvas-eraser-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.canvas-eraser-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.canvas-eraser-glow {
+  fill: none;
+  stroke: rgb(239 68 68 / 26%);
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.canvas-eraser-line {
+  fill: none;
+  stroke: #ef4444;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 7 5;
+}
+
+.canvas-eraser-tip {
+  fill: #ef4444;
+  stroke: #ffffff;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 4px rgb(239 68 68 / 55%));
+}
+
+.canvas-eraser-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgb(239 68 68 / 35%);
+}
+
+.react-flow__edge.is-eraser-hit .react-flow__edge-path {
+  stroke: #ef4444 !important;
+  stroke-width: 3.2px !important;
+  stroke-dasharray: 6 4 !important;
+  filter: drop-shadow(0 0 5px rgb(239 68 68 / 55%));
+}

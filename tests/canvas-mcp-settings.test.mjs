@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile:false, server:{middlewareMode:true,hmr:false,watch:null}, optimizeDeps:{noDiscovery:true} })
 after(() => server.close())
-const { handleCanvasRequest } = await server.ssrLoadModule('/src/views/canvasMcpTools.ts')
+const { handleCanvasRequest } = await server.ssrLoadModule('/src/views/canvas/assistant/canvasMcpTools.ts')
 
 function fixture(type, data, references=0) {
   const ctx = {
@@ -154,7 +154,7 @@ test('商品分析用对话模型，只把文案和指定原图传给详情页',
 })
 
 test('workflow orders shared prerequisites once, ignores result links, and rejects cycles',async()=>{
-  const {workflowOrder}=await server.ssrLoadModule('/src/views/canvasWorkflowRun.ts')
+  const {workflowOrder}=await server.ssrLoadModule('/src/views/canvas/workflow/canvasWorkflowRun.ts')
   const source={id:'source',type:'specialistNode',data:{kind:'product_retouch'}}
   const nodes=[source,...['a','b'].map(id=>({id,type:'paintNode',data:{}}))]
   const edges=['a','b'].map(target=>({source:'source',target,sourceHandle:'image'}))

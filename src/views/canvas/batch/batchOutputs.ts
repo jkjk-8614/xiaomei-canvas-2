@@ -1,0 +1,114 @@
+import { type Edge, type Node } from '@xyflow/react'
+import { resolveOrderedReferenceImages } from '../paint/canvasReferenceImages'
+import { type ConnectedInputs } from '../graph/CanvasNodeTools'
+import { type GuardSettings } from '../graph/canvasNodeData'
+import { canvasUploadImages, linkedGalleryPaths, portType } from '../graph/canvasNodePorts'
+import { canvasNodePosition } from '../graph/canvasGraph'
+import { type ChatNodeData } from '../graph/nodeTypes'
+
+export function linkedOutputImages(
+  src: Node, target: Node | undefined, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>,
+): string[] {
+  if (src.data.batchLoopOutput && Array.isArray(src.data.activeTaskIds)) return pathsByNode.get(src.id) ?? []
+  if (src.data.kind === 'smart_storyboard' && target?.data.frameSource === src.id) {
+    return (target.data.videoKeyframes as string[] | undefined) ?? []
+  }
+  return linkedGalleryPaths(src, target) ?? collectOutputImages(src, nodes, edges, pathsByNode)
+}
+
+export function collectOutputImages(
+  node: Node, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>, visited = new Set<string>(),
+): string[] {
+  if (visited.has(node.id)) return []
+  if (node.type === 'group') {
+    visited.add(node.id)
+    const grouped = nodes.filter(child => child.parentId === node.id).flatMap(child =>
+      child.type === 'uploadNode' || child.type === 'assetNode'
+        ? canvasUploadImages(child.data).map(item => item.path)
+        : collectOutputImages(child, nodes, edges, pathsByNode, visited))
+    visited.delete(node.id)
+    return [...new Set(grouped)]
+  }
+  const kind = node.data.kind
+  const isChat = node.type === 'chatNode'
+  const forwardsAnalysis = isChat || kind === 'expert_team'
+  const forwardsReference = kind === 'camera_control' || kind === 'product_guard'
+  if (!forwardsAnalysis && !forwardsReference) return pathsByNode.get(node.id) ?? []
+  if (forwardsAnalysis && (node.data.downstreamMode ?? (isChat ? 'text_and_image' : 'text_only')) !== 'text_and_image') return []
+
+  visited.add(node.id)
+  const inputs = edges.filter(edge => edge.target === node.id && edge.targetHandle !== 'archive' &&
+    ((portType(edge.sourceHandle) ?? 'image') === 'image' || portType(edge.sourceHandle) === 'mixed'))
+    .flatMap(edge => {
+      const source = nodes.find(item => item.id === edge.source)
+      return source ? collectOutputImages(source, nodes, edges, pathsByNode, visited) : []
+    })
+  visited.delete(node.id)
+  if (forwardsAnalysis) {
+    const cData = node.data as ChatNodeData
+    return resolveOrderedReferenceImages(inputs, cData.referencePaths, cData.imageOrder, cData.excludedLinkedPaths)
+  }
+  const original = inputs.length ? inputs : (node.data.slotPaths as ConnectedInputs | undefined)?.image ?? []
+  const reference = node.data.resultSource === original[0] ? pathsByNode.get(node.id) ?? [] : []
+  const settings = node.data.guardSettings as GuardSettings | undefined
+  const details = kind === 'product_guard' && node.data.keepMarks !== false && settings?.detailMode && settings.detailMode !== '只用商品原图'
+    ? settings.detailPaths ?? [] : []
+  const angles = kind === 'product_guard' && settings?.allowChanges !== false &&
+    (settings?.angleEnabled ?? node.data.guardMode === '换拍摄角度') ? settings?.anglePaths ?? [] : []
+  return [...new Set([...original, ...reference, ...details, ...angles])]
+}
+
+export const EMPTY_LOOP_POSITION_MAP = new Map<string, string[]>()
+
+export function sameStringListMap(a: Map<string, string[]>, b: Map<string, string[]>) {
+  if (a.size !== b.size) return false
+  for (const [key, listA] of a) {
+    const listB = b.get(key)
+    if (!listB || listA.length !== listB.length) return false
+    for (let i = 0; i < listA.length; i += 1) {
+      if (listA[i] !== listB[i]) return false
+    }
+  }
+  return true
+}
+
+function sortByCanvasReadingOrder<T extends { x: number; y: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (Math.abs(a.y - b.y) > 48 ? a.y - b.y : a.x - b.x))
+}
+
+export function collectBatchLoopPositionImages(
+  batchId: string,
+  nodes: Node[],
+  edges: Edge[],
+  pathsByNode: Map<string, string[]>,
+  nodeById?: Map<string, Node>,
+  incomingByTarget?: Map<string, Edge[]>,
+): string[] {
+  const incoming = (incomingByTarget ? incomingByTarget.get(batchId) ?? [] : edges.filter(edge => edge.target === batchId))
+    .filter(edge => edge.sourceHandle !== 'archive' && edge.targetHandle !== 'archive')
+  const batch = nodeById ? nodeById.get(batchId) : nodes.find(node => node.id === batchId)
+  const entries: { x: number; y: number; paths: string[] }[] = []
+  for (const edge of incoming) {
+    const sourcePort = portType(edge.sourceHandle) ?? 'image'
+    if (sourcePort !== 'image' && sourcePort !== 'mixed') continue
+    const src = nodeById ? nodeById.get(edge.source) : nodes.find(node => node.id === edge.source)
+    if (!src) continue
+    if (src.type === 'group') {
+      const members = nodes.filter(child => child.parentId === src.id)
+      for (const child of members) {
+        const paths = child.type === 'uploadNode' || child.type === 'assetNode'
+          ? canvasUploadImages(child.data).map(item => item.path)
+          : collectOutputImages(child, nodes, edges, pathsByNode)
+        if (!paths.length) continue
+        const pos = canvasNodePosition(child, nodes)
+        entries.push({ x: pos.x, y: pos.y, paths })
+      }
+    } else {
+      const paths = linkedGalleryPaths(src, batch) ?? collectOutputImages(src, nodes, edges, pathsByNode)
+      if (!paths.length) continue
+      const pos = canvasNodePosition(src, nodes)
+      entries.push({ x: pos.x, y: pos.y, paths })
+    }
+  }
+  return [...new Set(sortByCanvasReadingOrder(entries).flatMap(entry => entry.paths))]
+}

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
-import { runPanel } from '../src-tauri/src/canvas_panel.mjs'
+import { runPanel } from '../src-tauri/src/canvas/canvas_panel.mjs'
 
 test('warm-up shares initialization, pending model refresh never gates turns', async t => {
   const source = new PassThrough()
@@ -62,25 +62,30 @@ test('prediction has no tools, never writes into chat and cancels independently'
     write(server.stdout, { id: req.id, result })
     await setImmediate()
   }
-  const start = async id => {
-    write(source, {action:'predict', predictionId:id, model:'chosen', history:[], text:'帮我',images:['data:image/jpeg;base64,test']})
+  const start = async (id, text = '帮我', images = ['data:image/jpeg;base64,test']) => {
+    write(source, {action:'predict', predictionId:id, model:'chosen', history:[], text, images})
     await setImmediate()
     if(id === 'first') await reply('initialize', {})
     assert.deepEqual(requests.at(-1).params.dynamicTools, [])
+    const instructions = requests.at(-1).params.baseInstructions
+    if (images.length) {
+      assert.match(instructions, /即使草稿已完整，也要结合图中可见细节续写/)
+      assert.doesNotMatch(instructions, /草稿已完整或无建议/)
+    } else assert.match(instructions, /草稿已完整或无建议/)
     await reply('thread/start', {thread:{id}})
     assert.equal(requests.at(-1).params.model, 'chosen')
-    assert.equal(JSON.parse(requests.at(-1).params.input[0].text).draft, '帮我')
-    assert.deepEqual(requests.at(-1).params.input[1], {type:'image',url:'data:image/jpeg;base64,test'})
+    assert.equal(JSON.parse(requests.at(-1).params.input[0].text).draft, text)
+    assert.deepEqual(requests.at(-1).params.input.slice(1), images.map(url => ({type:'image',url})))
     await reply('turn/start', {turn:{id:'turn'}})
   }
   const complete = threadId => {
     write(server.stdout, {method:'item/completed',params:{threadId,item:{type:'agentMessage',text:'帮我生成效果图'}}})
     write(server.stdout, {method:'turn/completed',params:{threadId,turn:{status:'completed'}}})
   }
-  await start('first')
+  await start('first', '帮我', [])
   write(source, {action:'cancelPrediction',predictionId:'first'})
   assert.ok(requests.some(r=>r.method==='turn/interrupt'))
-  await start('second')
+  await start('second', '帮我生成')
   complete('first')
   assert.deepEqual(events, [])
   write(server.stdout,{method:'item/agentMessage/delta',params:{threadId:'second',delta:'帮我生成'}})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isPaintBusy } from '../src/views/paintProgressState.ts'
+import { isPaintBusy } from '../src/views/canvas/paint/paintProgressState.ts'
 
 test('paint inputs stay active from submission through queued and running tasks', () => {
   assert.equal(isPaintBusy(true), true)

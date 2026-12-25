@@ -9,7 +9,7 @@ test('Doubao image enforces draft, model, ratio, single send and chat boundaries
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const job={path:'/chat/',id:'xm-test',model:'Seedream 5.5',ratio:'3:4',refs:0}
   const run=(action,arg=null,opts={})=>page.evaluate('('+script+')('+JSON.stringify({...job,...opts})+','+JSON.stringify(action)+','+JSON.stringify(arg)+')')
   await page.setContent('<div style="position:fixed;bottom:20px"><textarea>draft</textarea><br><button>模型 Seedream 5.5</button><button>3:4 · 保留背景</button> <button style="width:36px;height:36px" aria-label="发送">发送</button></div>')
@@ -58,7 +58,7 @@ test('Doubao retries lost hovers, waits for a confirmed download and stops at th
     <meta charset="utf-8"><style>button{display:none} div:hover button{display:block}</style>
     <div style="width:200px"><canvas width="180" height="240"></canvas><button aria-label="下载">下载</button></div>`}))
   await page.goto('https://www.doubao.com/chat/123')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const run=()=>page.evaluate('('+script+')({id:"job"},"result")')
   await page.evaluate(()=>{window.job={sent:Date.now(),chat:location.pathname,seen:new Set()}})
   const first=await run()
@@ -97,7 +97,7 @@ test('Doubao waits for a rendered attachment and disregards layered previews',as
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const job={path:'/chat/',id:'xm-test',model:'Seedream 5.5',ratio:'3:4',refs:1}
   const run=(action,arg=null)=>page.evaluate('('+script+')('+JSON.stringify(job)+','+JSON.stringify(action)+','+JSON.stringify(arg)+')')
   await page.setContent('<div style="position:fixed;bottom:20px"><input type=file hidden accept="image/*"><textarea></textarea><br><button>模型 Seedream 5.5</button><button>3:4 · 保留背景</button> <button style="width:36px;height:36px" aria-label="发送">发送</button></div>')
@@ -125,7 +125,7 @@ test('Doubao ignores transparent placeholders, restarts the deadline on change a
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/123')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const run=action=>page.evaluate('('+script+')({id:"job"},"'+action+'")')
   await page.setContent(`
     <div data-testid="mdbox_image" style="position:fixed;left:50px;top:100px;width:200px;height:200px">
@@ -166,7 +166,7 @@ test('Doubao accepts normalized multiline contenteditable prompts and clears fai
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const job={path:'/chat/',id:'xm-test',model:'Seedream 5.5',ratio:'3:4',refs:0}
   const run=(action,arg=null,opts={})=>page.evaluate('('+script+')('+JSON.stringify({...job,...opts})+','+JSON.stringify(action)+','+JSON.stringify(arg)+')')
   await page.setContent(`
@@ -199,7 +199,7 @@ test('Doubao switches to 3:4 in a grouped menu and checks the toolbar before upl
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/')
-  const script=await readFile('src-tauri/src/web_provider/doubao_image.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao_image.js','utf8')
   const job={path:'/chat/',id:'xm-test',model:'Seedream 5.5',ratio:'3:4',refs:1}
   const run=action=>page.evaluate('('+script+')('+JSON.stringify(job)+','+JSON.stringify(action)+')')
   await page.setContent(`

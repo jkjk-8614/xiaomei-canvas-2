@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-const script = readFileSync(new URL('../src-tauri/src/commerce_taobao_images.js', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../src-tauri/src/commerce/commerce_taobao_images.js', import.meta.url), 'utf8')
 const cdn = 'https://img.alicdn.com/photos/'
 const numbered = (prefix, length) => Array.from({ length }, (_, index) => `${cdn}${prefix}${index + 1}.jpg`)
 

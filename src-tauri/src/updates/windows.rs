@@ -192,7 +192,7 @@ fn launch_installer(cache: &Path, bytes: &[u8]) -> io::Result<()> {
 
 pub(super) async fn offer_install(
     app: &AppHandle,
-    window: &WebviewWindow,
+    window: &Window,
     client: &reqwest::Client,
     release: &ReleaseManifest,
     result: &UpdateCheck,

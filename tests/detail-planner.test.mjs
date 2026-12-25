@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planningBrief, parseDetailPlan, renderDetails } from '../src/views/detailPlanner.ts'
+import { planningBrief, parseDetailPlan, renderDetails } from '../src/views/ecommerce/detailPlanner.ts'
 
 const settings = {
   category: '自动识别', count: 6, copy: '需要文案', name: '雪松洁面',

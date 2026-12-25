@@ -1,0 +1,209 @@
+/* --- 中栏工具栏、筛选面板、批量+AI 双条 --- */
+.am-main-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.am-main-title-block {
+  min-width: 7.5rem;
+}
+
+.am-main-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.am-search-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 9.5rem;
+  max-width: 15.5rem;
+  flex: 1;
+  height: 2rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.65rem;
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+}
+
+.am-search-input-wrap:focus-within {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 2px var(--desktop-tint);
+}
+
+.am-search-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  color: var(--desktop-fg);
+  font-size: var(--c-font-small);
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.am-sub-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--desktop-line);
+  flex: none;
+}
+
+.btn.is-active-outline {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: var(--desktop-tint);
+}
+
+.am-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--desktop-panel) 96%, var(--desktop-fg));
+  flex: none;
+}
+
+.am-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+@container (max-width: 520px) {
+  .am-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.am-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+  min-width: 0;
+}
+
+.am-filter-field select {
+  width: 100%;
+  min-width: 0;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.55rem;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: var(--c-font-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-filter-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.am-filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--c-font-caption);
+  color: var(--desktop-fg);
+  cursor: pointer;
+}
+
+.am-batch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--desktop-panel) 94%, var(--desktop-fg));
+  flex: none;
+}
+
+.am-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.am-batch-caption {
+  font-size: 0.74rem;
+  color: var(--desktop-muted);
+  margin-right: 0.25rem;
+  white-space: nowrap;
+}
+
+.am-batch-caption strong {
+  color: var(--desktop-fg);
+}
+
+.am-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.am-batch-ai-row {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--desktop-line);
+}
+
+.am-batch-ai-row select,
+.am-batch-ai-row input {
+  height: 1.95rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.5rem;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: var(--c-font-caption);
+}
+
+.am-batch-ai-row select {
+  max-width: 9.5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-import-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.65rem;
+  background: var(--desktop-neutral);
+  flex: none;
+}
+
+.am-import-bar input {
+  height: 1.95rem;
+  font-size: var(--c-font-caption);
+}

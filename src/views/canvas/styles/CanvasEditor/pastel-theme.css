@@ -1,0 +1,206 @@
+/* ---------- 奶油粉彩皮肤：画布节点轻拟物卡片、柔和阴影与亮粉色主按钮 ---------- */
+html[data-theme='pink'] .canvas-stage-full .react-flow__edge-path {
+  stroke: #cfa9bf;
+}
+
+html[data-theme='pink'] :is(
+  .canvas-stage-full .nx-node,
+  .canvas-stage-full .paint-composer,
+  .canvas-stage-full .react-flow__node-group,
+  .canvas-image-pick-toolbar,
+  .node-picker-panel
+) {
+  border-color: rgb(240 218 231 / 92%);
+  border-radius: 22px;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .canvas-stage-full .paint-composer {
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] .canvas-stage-full .react-flow__node-group.selected {
+  border-color: var(--desktop-accent);
+  box-shadow:
+    0 12px 28px -6px color-mix(in oklab, var(--desktop-accent) 22%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 95%);
+}
+
+html[data-theme='pink'] :is(.upload-dropzone, .paint-stage-box, .gray-box) {
+  border-radius: 16px;
+  box-shadow: var(--c-pink-well-shadow);
+}
+
+html[data-theme='pink'] :is(
+  .canvas-stage-full .composer-go-btn,
+  .canvas-stage-full .is-expansion-composer .composer-go-btn,
+  .canvas-stage-full .is-grid-slice-composer .composer-go-btn,
+  .canvas-stage-full .canvas-video-composer .composer-go-btn,
+  .canvas-node-tools button.primary,
+  .canvas-kind-product_retouch button.primary,
+  .canvas-kind-product_guard .canvas-operation-footer button.primary,
+  .canvas-node-edit-dialog button.primary,
+  .canvas-chat-template-detail > footer button.primary,
+  .canvas-loop-submit-btn,
+  .canvas-stage-full .canvas-vb-run-btn:not(.is-stop),
+  .canvas-stage-full .canvas-vb-recovery-primary
+) {
+  border-color: transparent;
+  border-radius: 12px;
+  background: var(--c-pink-primary-bg);
+  color: var(--c-on-accent);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] :is(
+  .canvas-stage-full .composer-go-btn,
+  .canvas-stage-full .is-expansion-composer .composer-go-btn,
+  .canvas-stage-full .is-grid-slice-composer .composer-go-btn,
+  .canvas-stage-full .canvas-video-composer .composer-go-btn,
+  .canvas-node-tools button.primary,
+  .canvas-kind-product_retouch button.primary,
+  .canvas-kind-product_guard .canvas-operation-footer button.primary,
+  .canvas-node-edit-dialog button.primary,
+  .canvas-chat-template-detail > footer button.primary,
+  .canvas-loop-submit-btn,
+  .canvas-stage-full .canvas-vb-run-btn:not(.is-stop),
+  .canvas-stage-full .canvas-vb-recovery-primary
+):hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+}
+
+html[data-theme='pink'] .canvas-kind-product_guard .canvas-operation-footer button.primary:disabled {
+  box-shadow: none;
+}
+
+html[data-theme='pink'] .canvas-stage-full .composer-icon-btn,
+html[data-theme='pink'] .canvas-video-chip-btn,
+html[data-theme='pink'] .canvas-video-result-btn,
+html[data-theme='pink'] .canvas-vb-export-btn {
+  border-radius: 11px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+html[data-theme='pink'] .canvas-vb-composer,
+html[data-theme='pink'] .canvas-vb-result-panel,
+html[data-theme='pink'] .canvas-vb-stage {
+  border-radius: 16px;
+}
+html[data-theme='pink'] .canvas-vb-composer {
+  box-shadow: var(--c-pink-well-shadow);
+}
+html[data-theme='pink'] .canvas-vb-dim-btn {
+  border-radius: 999px;
+}
+html[data-theme='pink'] .canvas-vb-dim-btn:not([aria-pressed='true']) {
+  background: var(--c-pink-btn-surface);
+}
+html[data-theme='pink'] .canvas-video-preview {
+  background: color-mix(in oklab, var(--c-soft) 52%, #ffffff);
+  border-color: rgb(240 218 231 / 88%);
+}
+
+html[data-theme='pink'] .paint-popover,
+html[data-theme='pink'] .chat-params-popover {
+  border-color: rgb(240 218 231 / 96%);
+  border-radius: 20px;
+  background: #fffdfb;
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] .chat-icon-btn {
+  border-radius: 10px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .chat-param-card {
+  border-radius: 14px;
+  border-color: rgb(240 218 231 / 88%);
+  background: color-mix(in oklab, var(--c-soft) 56%, #ffffff);
+}
+
+html[data-theme='pink'] .chat-param-track {
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--c-soft) 72%, #ffffff);
+}
+
+html[data-theme='pink'] .chat-param-track > button {
+  border-radius: 9px;
+}
+
+html[data-theme='pink'] .chat-param-track > button.is-active {
+  border-color: color-mix(in oklab, var(--desktop-accent) 34%, rgb(235 206 222));
+  background: #ffffff;
+  box-shadow:
+    0 3px 10px -4px rgb(179 112 148 / 24%),
+    0 1px 2px rgb(179 112 148 / 10%);
+}
+
+html[data-theme='pink'] .paint-channel-bar {
+  background: color-mix(in oklab, var(--c-soft) 62%, #ffffff);
+}
+
+html[data-theme='pink'] .paint-platform-column {
+  background: color-mix(in oklab, var(--c-soft) 56%, #fffdfb);
+}
+
+html[data-theme='pink'] .paint-choices-column {
+  background: #ffffff;
+}
+
+html[data-theme='pink'] .paint-platform-item[aria-pressed='true'],
+html[data-theme='pink'] .paint-channel-tab[aria-pressed='true'] {
+  border-color: rgb(235 206 222 / 96%);
+  background: #ffffff;
+  box-shadow:
+    0 3px 10px -4px rgb(179 112 148 / 22%),
+    0 1px 2px rgb(179 112 148 / 10%);
+}
+
+html[data-theme='dark'] .paint-platform-item[aria-pressed='true'],
+html[data-theme='dark'] .paint-channel-tab[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--desktop-line) 120%, transparent);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, white 8%);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 28%);
+}
+
+html[data-theme='dark'] .paint-model-list::before {
+  background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 32%), transparent);
+}
+
+html[data-theme='dark'] .paint-model-list::after {
+  background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 32%), transparent);
+}
+
+/* ---------- 多维表格在奶油粉彩皮肤下保持平整无框网格，屏蔽全局表单圆角内阴影 ---------- */
+html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-multi_table {
+  border-radius: 20px;
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-kind-multi_table > .nx-node-header.canvas-mt-header {
+  border-radius: 19px 19px 0 0;
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-kind-multi_table :is(.canvas-mt-col-input, .canvas-mt-cell-textarea),
+html[data-theme='pink'] .canvas-mt-dialog :is(.canvas-mt-col-input, .canvas-mt-cell-textarea) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-theme='pink'] .canvas-mt-table thead th {
+  background: color-mix(in oklab, var(--c-soft) 58%, #ffffff);
+}
+html[data-theme='pink'] .canvas-mt-table tbody th.canvas-mt-cell.is-row-head {
+  background: color-mix(in oklab, var(--c-soft) 34%, #ffffff);
+}
+html[data-theme='pink'] .canvas-mt-footer {
+  background: color-mix(in oklab, var(--c-soft) 38%, #ffffff);
+  border-radius: 0 0 19px 19px;
+}
+html[data-theme='pink'] .canvas-mt-scroll,
+html[data-theme='pink'] .canvas-mt-segments {
+  --mt-scroll-thumb: color-mix(in oklab, var(--c-muted) 48%, transparent);
+}

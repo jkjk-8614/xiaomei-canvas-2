@@ -1,0 +1,147 @@
+/* 参考图缩略条（直接悬停可点 × 删除） */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-thumb-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 2px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-thumb-strip.is-flush {
+  padding: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-tune {
+  margin-inline-start: auto;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-block-size: 34px;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--desktop-neutral);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-thumb.is-linked {
+  border-color: color-mix(in srgb, var(--desktop-accent) 45%, var(--desktop-line));
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-thumb img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-badge {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 0 2px;
+  background: rgb(18 22 30 / 72%);
+  color: #fff;
+  font-size: 9px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-remove {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(18 22 30 / 56%);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-thumb.is-removable:is(:hover, :focus-visible) .sb-mini-remove {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .canvas-stage-full .canvas-kind-smart_storyboard .sb-mini-thumb.is-removable .sb-mini-remove {
+    opacity: 0.85;
+  }
+}
+
+/* 外观设定抽屉（按需展开） */
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-drawer {
+  margin: 2px 14px 4px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 82%, transparent);
+  background: color-mix(in srgb, var(--desktop-neutral) 75%, var(--desktop-panel));
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-drawer-tip {
+  font-size: 0.7rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-group {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 70%, transparent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-group:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: var(--c-weight-semibold);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-inline-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--c-weight-medium);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-block-size: 28px;
+  border: 1px dashed var(--desktop-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-ghost-btn:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .canvas-kind-smart_storyboard .sb-ghost-btn.is-warn {
+  border-color: color-mix(in srgb, var(--c-warning-text, #b45309) 48%, var(--desktop-line));
+  color: var(--c-warning-text, #b45309);
+  background: color-mix(in srgb, var(--c-warning-text, #b45309) 6%, var(--desktop-panel));
+}

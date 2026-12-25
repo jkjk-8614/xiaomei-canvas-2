@@ -1,0 +1,295 @@
+/* ---------- 双 Tab 分段切换：图层属性 | 智能编辑 ---------- */
+.ls-seg-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  flex-shrink: 0;
+}
+
+.ls-seg-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: 30px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--c-soft-2);
+  color: var(--ls-muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ls-seg-tabs button[aria-selected='true'] {
+  background: var(--c-soft);
+  border-color: var(--c-line-strong);
+  color: var(--c-text);
+  font-weight: 600;
+}
+
+/* ---------- 检查器内容区 ---------- */
+.ls-inspector-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 12px 12px;
+}
+
+.ls-empty-tip {
+  margin: 24px 8px;
+  text-align: center;
+  color: var(--ls-muted);
+  font-size: 0.75rem;
+}
+
+.ls-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.ls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ls-sub-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ls-muted);
+}
+
+/* 排列居中 6 按钮 */
+.ls-arrange-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ls-arrange-row .ls-icon {
+  min-block-size: 28px;
+  background: var(--ls-surface);
+  border-color: var(--ls-border);
+}
+
+/* X / Y 双列坐标盒 */
+.ls-xy-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ls-xy-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--ls-border);
+  border-radius: 8px;
+  background: var(--ls-surface);
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.ls-xy-box:focus-within {
+  border-color: var(--ls-accent-bright);
+}
+
+.ls-xy-axis {
+  color: var(--ls-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.ls-xy-box input {
+  flex: 1;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ls-fg);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.ls-xy-box input:focus {
+  outline: none;
+}
+
+.ls-xy-box input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.ls-xy-unit {
+  color: var(--ls-muted);
+  font-size: 0.7rem;
+}
+
+/* ---------- 现代自定义填充范围滑块（严格遵循 modern-web-guidance slider） ---------- */
+.ls-sliders-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ls-range-field {
+  --slider-track-size: 4px;
+  --slider-thumb-size: 13px;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: var(--c-line-strong);
+  --slider-fill-color: var(--ls-accent);
+  --slider-thumb-color: var(--c-accent);
+  --slider-direction: to right;
+
+  display: grid;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.ls-range-field.is-inline {
+  grid-template-columns: 52px minmax(0, 1fr) 40px;
+}
+
+.ls-range-field.is-stacked {
+  grid-template-columns: 1fr auto;
+  row-gap: 2px;
+}
+
+.ls-range-field.is-stacked .ls-range-label {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.ls-range-field.is-stacked .ls-range-val {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.ls-range-field.is-stacked .ls-range-input {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.ls-range-label {
+  font-size: 0.74rem;
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+
+.ls-range-val {
+  font-size: 0.72rem;
+  color: var(--ls-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ls-range-input {
+  --slider-progress: calc(progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%);
+  appearance: none;
+  inline-size: 100%;
+  block-size: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  .ls-range-input {
+    --slider-progress: calc(
+      (var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%
+    );
+  }
+}
+
+/* WebKit / Blink 独立规则 */
+.ls-range-input::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.ls-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 1.5px solid var(--c-panel);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Firefox 独立规则 */
+.ls-range-input::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+.ls-range-input::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+.ls-range-input::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 1.5px solid var(--c-panel);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+}
+
+/* ---------- 识别为可编辑文字 / 重绘图片 双快捷按钮 ---------- */
+.ls-quick-pair,
+.ls-ai-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ls-pair-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--ls-border-strong);
+  border-radius: 8px;
+  background: var(--ls-surface);
+  color: var(--c-text);
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .ls-pair-btn:enabled:hover {
+    background: var(--ls-surface-hover);
+    border-color: var(--c-line-strong);
+    color: var(--c-text);
+  }
+}

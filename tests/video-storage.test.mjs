@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { videoStorageStatus } from '../src/views/videoStorage.ts'
+import { videoStorageStatus } from '../src/views/video/videoStorage.ts'
 
 const r2 = { config: { publicBaseUrl: 'https://cdn.example.com' }, hasCredentials: true }
 const saved = { provider: 'r2', autoUpload: true, profiles: { r2 } }

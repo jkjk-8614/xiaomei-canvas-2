@@ -1,0 +1,382 @@
+/* ==================== 批量执行模式（队列清单 + 渐进显露执行规则） ==================== */
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 26%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-heading strong {
+  font-size: 0.8125rem;
+  font-weight: var(--c-weight-semibold);
+  letter-spacing: -0.01em;
+  color: var(--desktop-fg);
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-batch-loop {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+/* 素材概览行（图片计数 + 缩略图流 + 虚线 + 添加按钮） */
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-source-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-source-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 44px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-source-meta strong {
+  font-size: 0.78125rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.2;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-source-meta span {
+  font-size: 0.6875rem;
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 2px 1px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-strip-item {
+  position: relative;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-strip-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 90%, transparent);
+  background: var(--desktop-neutral);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 150ms ease, opacity 150ms ease, filter 150ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen.is-batch-loop .canvas-node-tools button.canvas-loop-strip-thumb:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-strip-thumb:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-strip-thumb .canvas-tool-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-strip-item.is-excluded .canvas-loop-strip-thumb {
+  opacity: 0.36;
+  filter: saturate(0.35);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-strip-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-strip-item:is(:hover, :focus-within) .canvas-loop-strip-remove {
+  opacity: 1;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-strip-remove:hover {
+  color: #dc2626;
+  border-color: color-mix(in srgb, #dc2626 45%, var(--desktop-line));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-add-host {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-add-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 9px;
+  border: 1.5px dashed color-mix(in srgb, var(--desktop-muted) 45%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-neutral) 55%, transparent);
+  color: var(--desktop-muted);
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen.is-batch-loop .canvas-node-tools button.canvas-loop-add-btn:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 8%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-add-btn:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools button.canvas-loop-add-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-add-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 35;
+  min-width: 140px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  box-shadow: 0 12px 28px -8px rgb(15 23 42 / 24%), 0 2px 6px rgb(15 23 42 / 8%);
+  display: grid;
+  gap: 2px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-add-popover > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-medium);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-add-popover > button:hover {
+  background: var(--desktop-neutral);
+  color: var(--desktop-accent);
+}
+
+/* 队列工具行（全选 + 按位置排序 / 倒序） */
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools label.canvas-loop-check-all {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 28px;
+  margin: 0;
+  color: var(--desktop-muted);
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools label.canvas-loop-check-all.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-loop-sort-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-sort-actions > button {
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen.is-batch-loop .canvas-node-tools .canvas-loop-sort-actions > button:hover:not(:disabled) {
+  color: var(--desktop-fg);
+  background: var(--desktop-neutral);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-sort-actions > button.is-active {
+  color: var(--desktop-accent);
+  border-color: color-mix(in srgb, var(--desktop-accent) 34%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-sort-actions > button:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 1px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools .canvas-loop-sort-actions > button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* 自定义原生复选框（精准 16×16 正方，支持 checked / indeterminate / focus-visible / forced-colors） */
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox {
+  --checkbox-size: 16px;
+  --checkbox-icon-size: 10px;
+  --checkbox-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'></polyline></svg>");
+  --checkbox-dash: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><line x1='5' y1='12' x2='19' y2='12'></line></svg>");
+
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 var(--checkbox-size);
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  min-width: var(--checkbox-size);
+  min-height: var(--checkbox-size);
+  max-height: var(--checkbox-size);
+  margin: 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--desktop-muted) 52%, var(--desktop-line));
+  background: var(--desktop-panel);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox::before {
+  content: '';
+  inline-size: var(--checkbox-icon-size);
+  block-size: var(--checkbox-icon-size);
+  background-color: var(--c-on-accent);
+  mask: var(--checkbox-icon, var(--checkbox-check)) no-repeat center / contain;
+  scale: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox::before {
+    transition: scale 140ms ease;
+  }
+}
+
+@media (forced-colors: active) {
+  .canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox::before {
+    background-color: CanvasText;
+  }
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:hover:not(:disabled):not(:checked):not(:indeterminate) {
+  border-color: var(--desktop-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:checked {
+  --checkbox-icon: var(--checkbox-check);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:indeterminate {
+  --checkbox-icon: var(--checkbox-dash);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:is(:checked, :indeterminate) {
+  border-color: #60a5fa;
+  background: #60a5fa;
+}
+
+html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:is(:checked, :indeterminate)::before {
+  background-color: #0b1220;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:is(:checked, :indeterminate)::before {
+  scale: 1;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_loop.is-batch-loop .canvas-node-tools input[type='checkbox'].canvas-loop-checkbox:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

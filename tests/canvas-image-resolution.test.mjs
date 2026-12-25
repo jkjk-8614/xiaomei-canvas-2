@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canvasDetailEdge, canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from '../src/views/canvasImageResolution.ts'
+import { canvasDetailEdge, canvasThumbnailSize, isDownscaledPreview, previewZoomLimit } from '../src/views/canvas/images/canvasImageResolution.ts'
 
 test('overview thumbnails preserve proportions and never upscale small or invalid previews', () => {
   assert.deepEqual(canvasThumbnailSize({ width: 1200, height: 600 }), { width: 320, height: 160 })

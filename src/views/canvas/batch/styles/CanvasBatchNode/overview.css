@@ -1,0 +1,371 @@
+/* ==================== 右侧伴生「结果总览」面板 ==================== */
+.canvas-batch-overview {
+  --batch-card-min: 230px;
+  --batch-card-gap: 10px;
+  --batch-stage-padding: 12px;
+  position: absolute;
+  left: calc(100% + var(--batch-overview-gap));
+  top: 0;
+  inline-size: min(calc(var(--batch-overview-columns, 1) * (var(--batch-card-min) + var(--batch-card-gap)) + 2 * var(--batch-stage-padding) + 2px - var(--batch-card-gap)), 60svw);
+  border-radius: 14px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  box-shadow: 0 12px 32px -12px rgb(15 23 42 / 18%), 0 2px 6px rgb(15 23 42 / 6%);
+  display: flex;
+  flex-direction: column;
+  z-index: 6;
+}
+
+.canvas-batch-overview-wire {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.canvas-batch-overview-wire path {
+  fill: none;
+  stroke: var(--desktop-accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.canvas-batch-overview-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--desktop-line);
+}
+
+.canvas-batch-overview-head:active { cursor: grabbing; }
+
+.canvas-batch-overview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.canvas-batch-overview-title strong {
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-semibold);
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-overview-dot,
+.canvas-batch-overview-count {
+  font-size: 0.6rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
+.canvas-batch-overview-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.58rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-actions > button:hover:not(:disabled) {
+  background: var(--desktop-neutral);
+  border-color: var(--desktop-line);
+}
+
+.canvas-batch-overview-actions > button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.canvas-batch-overview-actions > button.is-danger {
+  color: #dc2626;
+}
+
+.canvas-batch-overview-actions > button.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #dc2626 10%, var(--desktop-panel));
+  border-color: color-mix(in srgb, #dc2626 26%, var(--desktop-line));
+}
+
+.canvas-batch-overview-stage {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--batch-card-min), 1fr));
+  grid-auto-rows: max-content;
+  align-items: start;
+  align-content: start;
+  gap: var(--batch-card-gap);
+  padding: var(--batch-stage-padding);
+}
+
+.canvas-batch-overview-stage.nowheel {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.canvas-batch-overview-empty {
+  grid-column: 1 / -1;
+  min-block-size: 196px;
+  border-radius: 11px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.62rem;
+  padding: 20px;
+  text-align: center;
+}
+
+.canvas-batch-overview-card {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  overflow: hidden;
+}
+
+.canvas-batch-overview-preview {
+  position: relative;
+  min-block-size: 152px;
+  max-block-size: 540px;
+  background: color-mix(in srgb, var(--desktop-neutral) 70%, var(--desktop-panel));
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.canvas-batch-overview-card:only-child .canvas-batch-overview-preview {
+  max-block-size: 448px;
+}
+
+.canvas-batch-overview-preview > button.canvas-batch-result-preview {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.canvas-batch-result-preview > .canvas-tool-image {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  display: block;
+}
+
+.canvas-batch-overview-badge {
+  position: absolute;
+  inset: 9px auto auto 9px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(24 28 36 / 78%);
+  color: #fff;
+  font-size: 0.56rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.2;
+}
+
+.canvas-batch-overview-card-top-actions {
+  position: absolute;
+  inset: 9px 9px auto auto;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-batch-overview-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 0;
+  background: rgb(24 28 36 / 78%);
+  color: #fff;
+  font-size: 0.55rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-pill.is-icon {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  font-size: 0.72rem;
+}
+
+.canvas-batch-overview-pill:hover:not(:disabled) {
+  background: rgb(15 23 42 / 94%);
+}
+
+.canvas-batch-overview-seq {
+  position: absolute;
+  inset: auto 9px 9px auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-panel) 84%, transparent);
+  border: 1px solid var(--desktop-line);
+  color: var(--desktop-muted);
+  font-size: 0.55rem;
+  display: inline-grid;
+  place-items: center;
+}
+
+.canvas-batch-overview-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--desktop-muted);
+  font-size: 0.6rem;
+  padding: 24px 12px;
+}
+
+.canvas-batch-overview-elapsed {
+  color: var(--desktop-fg);
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-batch-overview-sku-ref {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-batch-overview-sku-ref .canvas-tool-image {
+  width: 78px;
+  height: 78px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--desktop-line);
+}
+
+.canvas-batch-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--desktop-accent) 25%, transparent);
+  border-top-color: var(--desktop-accent);
+  animation: canvas-batch-spin 0.8s linear infinite;
+}
+
+@keyframes canvas-batch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.canvas-batch-overview-meta {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+}
+
+.canvas-batch-overview-headline {
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desktop-fg);
+  font-size: 0.63rem;
+  font-weight: var(--c-weight-medium);
+}
+
+.canvas-batch-overview-headline:hover,
+.canvas-batch-overview-headline:focus {
+  border-color: var(--desktop-line);
+  background: var(--desktop-neutral);
+  outline: none;
+}
+
+.canvas-batch-overview-prompt-snippet {
+  margin: 0;
+  padding: 0 7px;
+  font-size: 0.56rem;
+  color: var(--desktop-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.canvas-batch-overview-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.canvas-batch-overview-card-foot > button {
+  flex: 1;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font-size: 0.57rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-card-foot > button:hover:not(:disabled) {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+}
+
+.canvas-batch-overview-card-foot > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

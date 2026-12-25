@@ -1,0 +1,346 @@
+/* ---------- 发送 / 停止主按钮 ---------- */
+.xm-codex-panel .xm-codex-send-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--codex-accent);
+  color: var(--c-on-accent, #ffffff);
+  box-shadow: 0 3px 10px -2px color-mix(in srgb, var(--codex-accent) 44%, transparent);
+}
+
+.xm-codex-panel .xm-codex-send-btn:not(:disabled):hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.xm-codex-panel .xm-codex-send-btn:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.xm-codex-panel .xm-codex-send-btn:disabled {
+  opacity: 0.36;
+  box-shadow: none;
+}
+
+.xm-codex-panel .xm-codex-send-btn.is-stop {
+  background: var(--codex-fg);
+  color: var(--codex-card);
+  box-shadow: 0 3px 10px -2px rgb(15 23 42 / 24%);
+}
+
+.xm-codex-foot-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  margin: 8px 4px 0;
+  font-size: 11.5px;
+  color: var(--codex-muted);
+}
+
+.xm-codex-foot-note .xm-codex-retry {
+  border: 0;
+  background: transparent;
+  color: var(--codex-accent);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.xm-codex-foot-note label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.xm-codex-foot-note input[type="checkbox"] {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: var(--codex-accent);
+}
+
+/* ---------- 奶油粉彩皮肤深度协同 ---------- */
+html[data-theme='pink'] .xm-codex-panel {
+  background: rgb(255 253 251 / 96%);
+  --codex-shadow-popover: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] .xm-codex-nav button:not(.btn) {
+  border-radius: 12px;
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+
+html[data-theme='pink'] .xm-codex-nav button[aria-expanded='true'] {
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff0f7 100%);
+}
+
+html[data-theme='pink'] .xm-codex-composer {
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] .xm-codex-panel .xm-codex-composer textarea,
+html[data-theme='pink'] .xm-codex-panel input[type='range'].xm-codex-slider-input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-theme='pink'] .xm-codex-panel .xm-codex-send-btn:not(.is-stop) {
+  background: var(--c-pink-primary-bg);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+html[data-theme='pink'] .xm-codex-picker-popover {
+  border-color: rgb(240 218 231 / 96%);
+  background: #ffffff;
+}
+
+/* ---------- 暗色皮肤深度协同 ---------- */
+html[data-theme='dark'] .xm-codex-panel {
+  --codex-danger: #ff8e84;
+  --codex-ok: #5dd89d;
+  --codex-shadow-popover:
+    0 20px 44px -10px rgb(0 0 0 / 56%),
+    0 4px 14px -2px rgb(0 0 0 / 34%);
+}
+
+html[data-theme='dark'] .xm-codex-panel .xm-codex-composer textarea,
+html[data-theme='dark'] .xm-codex-panel input[type='range'].xm-codex-slider-input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-theme='dark'] .xm-codex-panel .xm-codex-send-btn:not(.is-stop) {
+  color: #14181d;
+}
+
+html[data-theme='dark'] .xm-codex-panel .xm-codex-send-btn:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, #ffffff 11%, var(--codex-soft));
+  color: rgb(255 255 255 / 44%);
+  box-shadow: none;
+}
+
+html[data-theme='dark'] .xm-codex-slider-shell {
+  --slider-track-color: color-mix(in srgb, #ffffff 12%, var(--codex-soft));
+  --slider-dot-idle: rgb(255 255 255 / 28%);
+  --slider-dot-passed: rgb(15 23 42 / 52%);
+}
+
+html[data-theme='dark'] .xm-codex-panel input[type='range'].xm-codex-slider-input::-webkit-slider-thumb {
+  border-color: rgb(15 23 42 / 26%);
+  box-shadow:
+    0 3px 8px rgb(0 0 0 / 42%),
+    0 1px 2px rgb(0 0 0 / 28%);
+}
+
+html[data-theme='dark'] .xm-codex-panel input[type='range'].xm-codex-slider-input::-moz-range-thumb {
+  border-color: rgb(15 23 42 / 26%);
+  box-shadow:
+    0 3px 8px rgb(0 0 0 / 42%),
+    0 1px 2px rgb(0 0 0 / 28%);
+}
+
+/* ---------- 确认运行节点对话框 ---------- */
+.canvas-codex {
+  width: min(460px, 92vw);
+  box-sizing: border-box;
+  margin: auto;
+  padding: 22px 24px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  border: 1px solid var(--desktop-line);
+  border-radius: 18px;
+  box-shadow: 0 20px 64px rgb(0 0 0 / 24%);
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+
+.canvas-codex::backdrop {
+  background: rgb(10 15 22 / 48%);
+  backdrop-filter: blur(4px);
+}
+
+.canvas-codex h2 {
+  font-size: 17px;
+  margin: 0;
+}
+
+.canvas-codex p {
+  margin: 10px 0 12px;
+  color: var(--desktop-muted);
+  line-height: 1.55;
+}
+
+.canvas-codex pre {
+  max-height: 28vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--desktop-neutral);
+  border: 1px solid var(--desktop-line);
+  font-family: var(--c-font-mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.canvas-codex footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+@keyframes xm-codex-pop-in {
+  from {
+    scale: 0.94;
+    translate: 0 8px;
+  }
+}
+
+@keyframes xm-codex-pop-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes xm-codex-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes xm-codex-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xm-codex-panel button:not(.btn),
+  .xm-codex-slider-fill,
+  .xm-codex-slider-dot,
+  .xm-codex-picker-chevron,
+  .xm-codex-suggestion-arrow {
+    transition: none;
+  }
+  .xm-codex-thinking-dot,
+  .xm-codex-picker-action.is-spinning svg {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .xm-codex-slider-track,
+  .xm-codex-picker-popover,
+  .xm-codex-composer {
+    border: 1px solid CanvasText;
+  }
+  .xm-codex-slider-fill {
+    background: Highlight;
+  }
+}
+
+@media (max-width: 1120px) {
+  .canvas-fullscreen:has(> .xm-codex-panel) .canvas-floating-top {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .canvas-fullscreen:has(> .xm-codex-panel) .canvas-top-right-stack {
+    max-width: 100%;
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 650px) {
+  .canvas-fullscreen:has(> .xm-codex-panel) {
+    --codex-width: min(292px, 68vw);
+  }
+}
+
+.xm-codex-attachments {
+  min-width: 0;
+  color: var(--codex-muted);
+  font-size: 11px;
+}
+.xm-codex-attachments > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.xm-codex-attachments > header button {
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  font: inherit;
+  color: var(--codex-accent);
+  cursor: pointer;
+}
+.xm-codex-attachments > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 5px 0;
+}
+.xm-codex-attachments > div > div {
+  flex: 0 1 64px;
+  min-width: 40px;
+  position: relative;
+  text-align: center;
+}
+.xm-codex-attachments img,
+.xm-codex-attachments > div span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 54px;
+  object-fit: contain;
+  background: var(--codex-soft);
+  border-radius: 8px;
+}
+.xm-codex-attachments > div button {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  border: 1px solid var(--codex-line);
+  border-radius: 50%;
+  background: var(--codex-card);
+  color: var(--codex-fg);
+  padding: 0;
+  width: 19px;
+  height: 19px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 16px;
+}
+
+.xm-workflow-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--codex-line);
+  border-radius: var(--codex-radius-sm);
+  background: var(--codex-soft);
+  font-size: 12px;
+}
+.xm-workflow-progress span { flex: 1; overflow-wrap: anywhere; max-height: 96px; overflow: auto; }
+.xm-workflow-progress[data-status="failed"] { color: var(--codex-danger); }
+.xm-workflow-progress button { color: var(--codex-accent); }

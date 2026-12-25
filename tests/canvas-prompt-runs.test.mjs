@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createPromptRuns } from '../src/views/canvasPromptRuns.ts'
+import { createPromptRuns } from '../src/views/canvas/paint/canvasPromptRuns.ts'
 
 const prepare = async () => ({ input: { userPrompt: 'test' }, signature: 'sig' })
 

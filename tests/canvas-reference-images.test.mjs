@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { linkedGalleryPaths } from '../src/views/canvasNodePorts.ts'
-import { moveReferenceImage, resolveOrderedReferenceImages } from '../src/views/canvasReferenceImages.ts'
+import { linkedGalleryPaths } from '../src/views/canvas/graph/canvasNodePorts.ts'
+import { moveReferenceImage, resolveOrderedReferenceImages, restoreLinkedReferences } from '../src/views/canvas/paint/canvasReferenceImages.ts'
+
+test('reconnecting restores only images from new links on the intended node', () => {
+  const data = { excludedLinkedPaths: ['a.png', 'b.png', 'c.png'], imageOrder: ['c.png', 'a.png'] }
+  const nodes = [{ id: 'paint', data }, { id: 'other', data }]
+  const links = ['a', 'b', 'c'].map(source => ({ source, target: 'paint' }))
+  const imagesFor = edge => [edge.source + '.png']
+  const single = restoreLinkedReferences(nodes, links.slice(0, 1), imagesFor)
+  assert.deepEqual(single[0].data.excludedLinkedPaths, ['b.png', 'c.png'])
+  assert.equal(single[1], nodes[1])
+  assert.equal(restoreLinkedReferences(single, [], imagesFor), single)
+  const batch = restoreLinkedReferences(single, links.slice(1), imagesFor)
+  const restored = batch[0].data
+  assert.deepEqual(resolveOrderedReferenceImages(links.flatMap(imagesFor), [], restored.imageOrder,
+    restored.excludedLinkedPaths), ['c.png', 'a.png', 'b.png'])
+  assert.deepEqual(data.excludedLinkedPaths, ['a.png', 'b.png', 'c.png'])
+})
 
 test('painting receives all product views alongside a separate scene reference', () => {
   const products = ['front.jpg', 'side.png', 'back.webp']

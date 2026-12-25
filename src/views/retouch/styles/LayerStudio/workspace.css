@@ -1,0 +1,375 @@
+/* =========================================================================
+ * 图层分解工作台样式（同时服务于画布内嵌大节点与全屏精修模态弹窗）
+ * ========================================================================= */
+
+dialog.layer-studio {
+  color-scheme: inherit;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: var(--c-bg);
+  color: var(--c-text);
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  font-family: var(--c-font-family);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-align: start;
+}
+
+dialog.layer-studio[open] {
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr);
+}
+
+dialog.layer-studio:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.layer-studio::backdrop {
+  background: rgba(6, 7, 10, 0.86);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.ls-dialog-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  background: var(--c-panel);
+  border-bottom: 1px solid var(--c-line);
+}
+
+.ls-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--c-text);
+}
+
+.ls-dialog-title h1 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ls-dialog-title span {
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ls-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: 8px;
+  background: var(--c-card);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.ls-dialog-body {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+}
+
+/* ---------- 核心左右双栏工作台（左舞台 + 右面板） ---------- */
+.ls-workspace {
+  --ls-bg: var(--c-bg);
+  --ls-panel-bg: var(--c-panel);
+  --ls-surface: var(--c-card);
+  --ls-surface-hover: var(--c-soft);
+  --ls-border: var(--c-line);
+  --ls-border-strong: var(--c-line-strong);
+  --ls-fg: var(--c-text);
+  --ls-muted: var(--c-muted);
+  --ls-accent: var(--c-accent);
+  --ls-accent-bright: var(--c-accent);
+  --ls-accent-soft: var(--c-accent-soft);
+  --ls-danger: var(--c-warning-text);
+  --ls-check: repeating-conic-gradient(var(--c-soft) 0 25%, var(--c-bg) 0 50%) 0 / 10px 10px;
+  --ls-panel-w: 320px;
+
+  color-scheme: inherit;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ls-panel-w);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ls-bg);
+  color: var(--ls-fg);
+  font-family: var(--c-font-family);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow: hidden;
+  outline: none;
+}
+
+.ls-workspace.is-fullscreen {
+  --ls-panel-w: 356px;
+}
+
+.ls-workspace :where(button, input, select, textarea) {
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+
+.ls-workspace :focus-visible,
+dialog.layer-studio :focus-visible {
+  outline: 2px solid var(--ls-accent-bright);
+  outline-offset: 2px;
+}
+
+.ls-workspace button:disabled,
+.ls-workspace fieldset:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.ls-workspace ::selection {
+  background: var(--c-accent-line);
+  color: var(--c-text);
+}
+
+/* ---------- 左侧 3D / 2D 舞台 ---------- */
+.ls-stage-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+}
+
+.ls-stage {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--c-bg);
+  background-image: radial-gradient(circle, var(--c-grid) 1px, transparent 1.2px);
+  background-size: 28px 28px;
+}
+
+.ls-stage[data-light='true'] {
+  background-image: radial-gradient(circle, rgba(0, 0, 0, 0.18) 1px, transparent 1.2px);
+}
+
+.ls-frame,
+.ls-frame > canvas,
+.ls-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.ls-frame > canvas {
+  cursor: grab;
+}
+
+.ls-stage[data-panning='true'] .ls-frame > canvas {
+  cursor: move;
+}
+
+.ls-frame > canvas:active {
+  cursor: grabbing;
+}
+
+.ls-marks {
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+.ls-stage-top-left {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+}
+
+/* 右上角缩放与视角复位胶囊（复刻图1） */
+.ls-zoom-pill {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  background: var(--c-panel);
+  border: 1px solid var(--ls-border-strong);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
+.ls-zoom-btn,
+.ls-zoom-readout,
+.ls-zoom-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--c-text);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ls-zoom-readout {
+  min-inline-size: 46px;
+  font-weight: 500;
+}
+
+.ls-zoom-reset {
+  padding: 0 9px;
+  color: var(--c-text);
+}
+
+.ls-zoom-sep {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  border-left: 1px solid var(--c-line-strong);
+}
+
+@media (hover: hover) {
+  .ls-zoom-btn:hover,
+  .ls-zoom-readout:hover,
+  .ls-zoom-reset:hover {
+    background: var(--c-soft);
+    color: var(--c-text);
+  }
+}
+
+/* 舞台底部操作提示 + 深度滑块 + 爆炸/2D 切换 */
+.ls-stage-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.ls-stage-bottom > * {
+  pointer-events: auto;
+}
+
+.ls-stage-hint {
+  margin: 0;
+  padding: 0 8px;
+  color: var(--c-muted);
+  font-size: 0.6875rem;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.ls-stage.is-compact .ls-stage-hint {
+  font-size: 0.65rem;
+}
+
+.ls-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 224px;
+  padding: 4px;
+  background: var(--c-panel);
+  border: 1px solid var(--ls-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.ls-controls[data-depth='true'] {
+  padding: 10px 10px 6px;
+}
+
+.ls-controls .ls-range-field.is-stacked {
+  --slider-fill-color: var(--c-accent);
+  --slider-thumb-color: var(--c-accent);
+}
+
+.ls-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--c-bg);
+  border-radius: 10px;
+  padding: 2px;
+}
+
+.ls-tabs button {
+  flex: 1;
+  min-block-size: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ls-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ls-tabs button[aria-pressed='true'] {
+  background: var(--c-accent);
+  color: light-dark(var(--c-on-accent), var(--c-bg));
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .ls-tabs button:not([aria-pressed='true']):hover {
+    color: var(--c-text);
+    background: var(--c-soft);
+  }
+}
+
+/* 状态浮条 */
+.ls-notice {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: 72%;
+  padding: 6px 14px;
+  border: 1px solid var(--c-accent-line);
+  border-radius: 999px;
+  background: var(--c-panel);
+  color: var(--c-text);
+  font-size: 0.75rem;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36);
+  cursor: pointer;
+}

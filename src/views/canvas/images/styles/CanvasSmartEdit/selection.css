@@ -1,0 +1,263 @@
+/* ---------- 中央原图舞台 ---------- */
+.smart-edit-stage {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 18px 12px;
+  container-type: size;
+}
+
+.smart-edit-image {
+  position: relative;
+  width: max-content;
+  border-radius: var(--se-radius);
+  box-shadow: var(--se-shadow-image);
+  outline: 1px solid color-mix(in oklab, var(--se-border-strong) 80%, transparent);
+}
+
+.smart-edit-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: max(1px, calc(100cqw - 8px));
+  max-height: max(1px, calc(100cqh - 8px));
+  border-radius: var(--se-radius);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.smart-edit-mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--se-radius);
+  opacity: 0.46;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.smart-edit-mask[aria-hidden='true'] {
+  pointer-events: none;
+}
+
+.smart-edit-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--se-radius);
+  background: transparent;
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.smart-edit-surface:disabled {
+  pointer-events: none;
+}
+
+dialog.canvas-smart-edit .smart-edit-mark {
+  position: absolute;
+  padding: 0;
+  border: 2px solid var(--se-mark-color);
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--se-mark-color) 16%, transparent);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 88%),
+    inset 0 0 0 1px rgb(255 255 255 / 42%);
+  text-align: start;
+  pointer-events: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+dialog.canvas-smart-edit .smart-edit-mark.is-confirmed {
+  border-style: dashed;
+  background: color-mix(in oklab, var(--se-mark-color) 11%, transparent);
+}
+
+dialog.canvas-smart-edit .smart-edit-mark.is-confirmed:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--se-mark-color) 20%, transparent);
+  box-shadow:
+    0 0 0 1.5px rgb(255 255 255 / 95%),
+    0 4px 14px rgb(0 0 0 / 18%);
+}
+
+dialog.canvas-smart-edit .smart-edit-mark.is-active {
+  border-style: solid;
+  background: color-mix(in oklab, var(--se-mark-color) 22%, transparent);
+}
+
+.smart-edit-mark span {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px 0 6px 0;
+  background: var(--se-mark-color);
+  color: var(--se-accent-ink);
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-bold);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
+}
+
+html:not([data-theme='dark'])[data-accent='ink'] .smart-edit-mark span {
+  color: #ffffff;
+}
+
+dialog.canvas-smart-edit .smart-edit-mark.is-confirmed:not(:disabled) {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+dialog.canvas-smart-edit .is-brushing .smart-edit-mark.is-confirmed {
+  pointer-events: none;
+}
+
+.smart-edit-image-status {
+  margin: 0;
+  padding: 12px 18px;
+  border: 1px solid var(--se-border);
+  border-radius: var(--se-radius);
+  background: var(--se-surface);
+  color: var(--se-muted);
+  box-shadow: var(--se-shadow-card);
+}
+
+/* ---------- 区域修改要求悬浮编辑卡 ---------- */
+.smart-edit-region-editor {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--se-accent-line);
+  border-radius: var(--se-radius);
+  background: var(--se-surface);
+  color: var(--se-text);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--se-shadow-float);
+}
+
+.smart-edit-region-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.smart-edit-region-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-semibold);
+  color: var(--se-text);
+}
+
+.smart-edit-region-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--se-accent-soft);
+  color: var(--se-accent);
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.smart-edit-region-cancel {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--se-muted);
+  cursor: pointer;
+}
+
+.smart-edit-region-cancel:hover {
+  background: var(--se-soft);
+  color: var(--se-text);
+}
+
+dialog.canvas-smart-edit .smart-edit-region-editor textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 10px;
+  border: 1px solid var(--se-border-strong);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-field-bg);
+  color: var(--se-text);
+  line-height: 1.45;
+  resize: vertical;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+dialog.canvas-smart-edit .smart-edit-region-editor textarea:hover {
+  border-color: var(--se-accent-line);
+}
+
+.smart-edit-region-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.smart-edit-region-delete {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--se-radius-sm);
+  background: transparent;
+  color: var(--se-muted);
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-medium);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.smart-edit-region-delete:hover {
+  background: var(--se-danger-soft);
+  color: var(--se-danger);
+}
+
+.smart-edit-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--se-radius-sm);
+  background: var(--se-accent);
+  color: var(--se-accent-ink);
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-semibold);
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.smart-edit-confirm:hover:not(:disabled) {
+  background: var(--se-accent-hover);
+}
+
+.smart-edit-confirm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

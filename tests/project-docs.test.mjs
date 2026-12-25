@@ -21,7 +21,8 @@ test('navigation links resolve and cover all Markdown specs', () => {
   for (const [, path] of contents(guide).matchAll(/\]\(([^)]+)\)/g)) {
     const url = new URL(path, guide)
     if (url.protocol !== 'file:') continue
-    assert.ok(statSync(url).isFile(), path)
+    const entry = statSync(url)
+    assert.ok(url.pathname.endsWith('/') ? entry.isDirectory() : entry.isFile(), path)
     links.add(url.href)
   }
   for (const name of readdirSync(new URL('specs/', guide))) {
@@ -30,7 +31,8 @@ test('navigation links resolve and cover all Markdown specs', () => {
 })
 
 test('module table points to existing source and test files', () => {
-  const rows = contents(guide).split(/\r?\n/).filter(line => line.startsWith('| ')).slice(2)
+  const table = contents(guide).split('## 模块边界')[0]
+  const rows = table.split(/\r?\n/).filter(line => line.startsWith('| ')).slice(2)
   assert.ok(rows.length > 0)
   for (const row of rows) {
     const cells = row.split('|').slice(2, -1)

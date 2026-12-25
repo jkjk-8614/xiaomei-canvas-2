@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ComfyView } from '../src/views/ComfyView.tsx'
+import { ComfyView } from '../src/views/comfy/ComfyView.tsx'
 import { api } from '../src/api.ts'
 import '../src/App.css'
 

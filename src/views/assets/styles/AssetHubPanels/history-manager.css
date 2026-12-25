@@ -1,0 +1,330 @@
+/* --- 「历史记录管理」全量居中模态窗（原生 <dialog closedby="any">） --- */
+.hm-modal-dialog {
+  width: min(1220px, calc(100vw - 84px));
+  height: min(820px, calc(100dvh - 36px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 1.15rem;
+  background: var(--desktop-bg);
+  color: var(--desktop-fg);
+  box-shadow: 0 28px 80px rgb(15 23 42 / 26%);
+  overflow: hidden;
+}
+
+.hm-modal-dialog[open] {
+  display: flex;
+}
+
+.hm-modal-dialog::backdrop {
+  background: rgb(15 23 42 / 42%);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.hm-modal-shell {
+  display: grid;
+  grid-template-columns: 12.6rem minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.hm-modal-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1.1rem 0.75rem 0.85rem;
+  background: var(--desktop-panel);
+  border-right: 1px solid var(--desktop-line);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hm-sidebar-title {
+  font-size: 0.98rem;
+  font-weight: var(--c-weight-semibold);
+  padding: 0 0.35rem;
+}
+
+.hm-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  scrollbar-gutter: stable;
+}
+
+.hm-side-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.hm-side-group-label {
+  padding: 0.1rem 0.4rem 0.25rem;
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-muted);
+}
+
+.hm-side-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.42rem 0.5rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.hm-side-item:hover {
+  background: var(--desktop-neutral);
+}
+
+.hm-side-item.is-active {
+  background: color-mix(in srgb, var(--desktop-accent) 13%, var(--desktop-panel));
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-medium);
+}
+
+.hm-side-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.hm-side-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hm-side-count {
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.hm-side-item.is-active .hm-side-count {
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-medium);
+}
+
+.hm-sidebar-foot {
+  margin: 0;
+  padding: 0.55rem 0.35rem 0;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.68rem;
+  color: var(--desktop-muted);
+  line-height: 1.45;
+}
+
+.hm-modal-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 0.95rem 1.1rem 1rem;
+  gap: 0.75rem;
+  background: var(--desktop-bg);
+}
+
+.hm-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.95rem;
+  background: var(--desktop-panel);
+  flex: none;
+}
+
+.hm-modal-title-group {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hm-modal-title-group h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: var(--c-weight-semibold);
+}
+
+.hm-title-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+.hm-modal-title-group p {
+  margin: 0.22rem 0 0;
+  font-size: 0.75rem;
+}
+
+.hm-modal-search {
+  max-width: 19rem;
+  border-radius: 999px;
+}
+
+.hm-modal-close-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: #394352;
+  color: #fff;
+  cursor: pointer;
+  flex: none;
+}
+
+.hm-modal-close-btn:hover {
+  background: #1f2937;
+}
+
+.hm-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.85rem;
+  background: var(--desktop-panel);
+  flex: none;
+}
+
+.hm-toolbar-left,
+.hm-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.hm-media-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.6rem;
+  background: var(--desktop-bg);
+}
+
+.hm-media-segmented button {
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-medium);
+  cursor: pointer;
+}
+
+.hm-media-segmented button.active {
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 10%);
+}
+
+.hm-selection-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.22rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 38%, var(--desktop-line));
+  border-radius: 0.65rem;
+  background: var(--desktop-tint);
+}
+
+.hm-selection-bar .is-pressed {
+  border-color: var(--desktop-accent);
+  color: var(--desktop-accent);
+  background: var(--desktop-panel);
+}
+
+.hm-selection-count {
+  font-size: 0.74rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-accent);
+  padding: 0 0.2rem;
+}
+
+.hm-sort-label {
+  font-size: 0.74rem;
+  color: var(--desktop-muted);
+}
+
+.hm-sort-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.55rem;
+  overflow: hidden;
+  background: var(--desktop-panel);
+}
+
+.hm-sort-toggle button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.8rem;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+}
+
+.hm-sort-toggle button.active {
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+.btn.is-teal-active {
+  border-color: var(--desktop-accent);
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-medium);
+}
+
+.hm-modal-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding-right: 0.2rem;
+  scrollbar-gutter: stable;
+}

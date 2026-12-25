@@ -34,7 +34,7 @@ async function openCanvas(t, layers = false) {
     const { react, dom } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
     const { useWorkbench } = await import('/src/store.ts')
-    const { CanvasView } = await import('/src/views/CanvasView.tsx')
+    const { CanvasView } = await import('/src/views/canvas/CanvasView.tsx')
     const graph = {
       nodes: [{
         id: 'src-node', type: 'paintNode', position: { x: 420, y: 260 }, selected: false,

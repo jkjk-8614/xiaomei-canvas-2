@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { startComfyService, useComfyStartup } from '../src/views/comfyStartup.ts'
+import { startComfyService, useComfyStartup } from '../src/views/comfy/comfyStartup.ts'
 
 test('one background launch survives a transient connection failure', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'] })

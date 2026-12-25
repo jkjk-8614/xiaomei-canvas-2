@@ -36,7 +36,7 @@ async function setup(t, graph, tasks, viewport) {
     const { react, dom } = await import('/fixture.js')
     const { api } = await import('/src/api.ts')
     const { useWorkbench, tasksStatePatch } = await import('/src/store.ts')
-    const { CanvasView } = await import('/src/views/CanvasView.tsx')
+    const { CanvasView } = await import('/src/views/canvas/CanvasView.tsx')
     const canvas = {
       id: 'canvas-1', title: 'Test', folderId: 'folder-1', deletedAt: null,
       graphJson: JSON.stringify(graph), createdAt: 1, updatedAt: 1,

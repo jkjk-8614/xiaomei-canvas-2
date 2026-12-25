@@ -1,0 +1,307 @@
+/* 筛选条与芯片 */
+.cxm-modal-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 220px;
+  max-width: 320px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-panel);
+  color: var(--desktop-muted);
+}
+.cxm-modal-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.78125rem;
+  outline: none;
+}
+.cxm-modal-search:focus-within {
+  border-color: #0e7490;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #0e7490 14%, transparent);
+}
+.cxm-filter-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cxm-chip-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 999px;
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cxm-chip-btn:hover {
+  border-color: color-mix(in srgb, #0e7490 45%, var(--desktop-line));
+}
+.cxm-chip-btn.is-active {
+  border-color: #0e7490;
+  background: #e6f4f8;
+  color: #0e7490;
+  font-weight: var(--c-weight-medium);
+}
+html[data-theme='dark'] .cxm-chip-btn.is-active {
+  background: var(--desktop-tint);
+  color: var(--desktop-accent);
+}
+
+/* 结构化用户评价卡片 */
+.cxm-review-list,
+.cxm-qa-list {
+  display: grid;
+  gap: 10px;
+}
+.cxm-review-card,
+.cxm-qa-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-panel);
+}
+.cxm-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cxm-review-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+.cxm-review-avatar {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, #0e7490 14%, var(--desktop-neutral));
+  color: #0e7490;
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex: none;
+}
+.cxm-review-vip {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #1f2937;
+  color: #facc15;
+  font-size: 0.65rem;
+  font-weight: var(--c-weight-medium);
+  letter-spacing: 0.02em;
+}
+.cxm-review-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--desktop-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.cxm-review-sku {
+  display: inline-flex;
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  font-size: 0.72rem;
+}
+.cxm-review-body {
+  margin: 0;
+  font-size: 0.84375rem;
+  line-height: 1.65;
+  color: var(--desktop-fg);
+  word-break: break-word;
+}
+.cxm-review-photos {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cxm-review-photo {
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--desktop-neutral);
+  cursor: zoom-in;
+}
+.cxm-review-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cxm-review-photo-send {
+  align-self: flex-end;
+}
+.cxm-review-callout {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.78125rem;
+  line-height: 1.55;
+}
+.cxm-review-callout p { margin: 0; }
+.cxm-review-callout strong { font-size: 0.72rem; }
+.cxm-review-callout.is-append {
+  background: color-mix(in srgb, #fef3c7 52%, var(--desktop-panel));
+  border-left: 3px solid #d97706;
+}
+.cxm-review-callout.is-reply {
+  background: color-mix(in srgb, var(--desktop-neutral) 70%, var(--desktop-panel));
+  border-left: 3px solid var(--desktop-muted);
+}
+html[data-theme='dark'] .cxm-review-callout.is-append {
+  background: rgba(217, 119, 6, 0.14);
+}
+
+/* 结构化问大家卡片 */
+.cxm-qa-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cxm-qa-question {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.cxm-qa-count {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-muted);
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-medium);
+}
+.cxm-qa-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-medium);
+  flex: none;
+  margin-top: 1px;
+}
+.cxm-qa-badge.is-q { background: #ffedd5; color: #c2410c; }
+.cxm-qa-badge.is-a { background: #e0f2fe; color: #0369a1; }
+.cxm-qa-answers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.cxm-qa-answers li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--desktop-neutral) 50%, var(--desktop-panel));
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+.cxm-qa-empty-ans {
+  margin: 0;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+
+/* 弹窗统一底部操作条 */
+.cxm-modal-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 11px 18px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+}
+.cxm-modal-canvas-target {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cxm-canvas-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--desktop-muted);
+}
+/* 原生 select 不叠加 appearance:none 双箭头陷阱，仅做柔和边与 focus-visible */
+.cxm-canvas-select {
+  max-width: 180px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+  color: var(--desktop-fg);
+  font: inherit;
+  font-size: 0.75rem;
+}
+.cxm-canvas-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, #0e7490 65%, transparent);
+  outline-offset: 1px;
+}
+.cxm-modal-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.cxm-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: #0e7490;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.78125rem;
+  font-weight: var(--c-weight-medium);
+  cursor: pointer;
+}
+.cxm-primary-btn:hover:not(:disabled) {
+  background: #0b5d73;
+}
+.cxm-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

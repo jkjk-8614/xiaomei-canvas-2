@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '../providerCapabilities' && context.parentURL?.endsWith('/canvasPaintParams.ts')) {
+    if (specifier === '../../../providerCapabilities' && context.parentURL?.endsWith('/canvasPaintParams.ts')) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)
@@ -12,7 +12,7 @@ registerHooks({
 })
 
 const { buildPaintParamPatch, newCanvasPaintDefaults, paintCapabilities, resolvePaintParams, saveCanvasPaintDefaults, smartEditDimensions } =
-  await import('../src/views/canvasPaintParams.ts')
+  await import('../src/views/canvas/paint/canvasPaintParams.ts')
 
 const seedream = { id: 'test', transport: 'http', models: ['seedream-5.5'] }
 const banana = { ...seedream, models: ['gemini-nano-banana-3'] }
@@ -115,7 +115,7 @@ test('smart edit recognizes legacy automatic sizes and preserves exact source di
 })
 
 test('Flow exposes all 14 image ratios and preserves dimensions on reload', async () => {
-  const { paintCapabilities } = await import('../src/views/canvasPaintParams.ts')
+  const { paintCapabilities } = await import('../src/views/canvas/paint/canvasPaintParams.ts')
   const provider = { id: 'flow', transport: 'flow' }
   const ratios = paintCapabilities(provider, 'Nano Banana 3').ratios.map(o => o.key)
   assert.deepEqual(ratios, ['8:1', '1:8', '4:1', '1:4', '21:9', '9:16', '16:9', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '1:1'])

@@ -1,0 +1,292 @@
+/* =========================================================================
+ * 底部实时试写预览台（Live Preview Stage）
+ * ========================================================================= */
+
+.batch-font-dialog .batch-font-stage {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--c-line);
+  border-radius: 12px;
+  background: var(--c-soft-2);
+  overflow: hidden;
+  flex: none;
+}
+
+.batch-font-dialog .batch-font-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--c-line) 75%, transparent);
+  background: var(--c-soft-2);
+}
+
+.batch-font-dialog .batch-font-stage-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.77rem;
+}
+
+.batch-font-dialog .batch-font-stage-info strong {
+  color: var(--c-text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.batch-font-dialog .batch-font-stage-cat {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--c-soft);
+  color: var(--c-muted);
+  font-size: 0.67rem;
+}
+
+.batch-font-dialog .batch-font-stage-sub {
+  color: var(--c-faint);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+}
+
+.batch-font-dialog .batch-font-stage-hover-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: 0.67rem;
+  font-weight: var(--c-weight-medium);
+}
+
+.batch-font-dialog .batch-font-stage-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.batch-font-dialog .batch-font-tone-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  background: var(--c-soft);
+}
+
+.batch-font-dialog .batch-font-tone-switch button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  min-block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-muted);
+  cursor: pointer;
+}
+
+.batch-font-dialog .batch-font-tone-switch button[aria-pressed='true'] {
+  background: var(--c-panel);
+  color: var(--c-accent);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+}
+
+/* 预览画板：模拟真实浅色/深色商品底图上的排版观感 */
+.batch-font-dialog .batch-font-stage-canvas {
+  padding: 10px 14px;
+  transition: background-color 0.14s ease;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-light .batch-font-stage-canvas {
+  background: #ffffff;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-dark .batch-font-stage-canvas {
+  background: #181c22;
+}
+
+.batch-font-dialog .batch-font-stage input.batch-font-preview-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-light input.batch-font-preview-input {
+  color: #16191f;
+  background: transparent;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-light input.batch-font-preview-input::placeholder {
+  color: #8a94a1;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-dark input.batch-font-preview-input {
+  color: #f8fafc;
+  background: transparent;
+}
+
+.batch-font-dialog .batch-font-stage.is-tone-dark input.batch-font-preview-input::placeholder {
+  color: #94a3b8;
+}
+
+.batch-font-dialog .batch-font-stage input.batch-font-preview-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--c-accent) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.batch-font-dialog .batch-font-stage-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--c-line) 75%, transparent);
+  background: var(--c-soft-2);
+  font-size: 0.75rem;
+}
+
+.batch-font-dialog .batch-font-glyph-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 200px;
+  color: var(--c-muted);
+  line-height: 1.35;
+}
+
+.batch-font-dialog .batch-font-glyph-check.is-ok {
+  color: color-mix(in srgb, var(--c-text) 78%, var(--c-accent));
+}
+
+.batch-font-dialog .batch-font-glyph-check.is-missing {
+  color: var(--c-warning-text);
+  font-weight: var(--c-weight-medium);
+}
+
+.batch-font-dialog .batch-font-approve-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--c-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.batch-font-dialog .batch-font-approve-toggle input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--c-accent);
+  cursor: pointer;
+}
+
+/* 底部操作栏 */
+.batch-font-dialog .batch-font-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+  flex: none;
+}
+
+.batch-font-dialog .batch-font-footer small {
+  color: var(--c-faint);
+  font-size: 0.73rem;
+}
+
+.batch-font-dialog .batch-font-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-font-dialog button.batch-font-cancel,
+.batch-font-dialog button.batch-font-apply {
+  height: 34px;
+  min-block-size: 34px;
+  padding: 0 15px;
+  border-radius: 9px;
+  font-size: 0.8125rem;
+  font-weight: var(--c-weight-medium);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, filter 0.14s ease;
+}
+
+.batch-font-dialog button.batch-font-cancel {
+  border: 1px solid var(--c-line);
+  background: var(--c-soft-2);
+  color: var(--c-text);
+}
+
+.batch-font-dialog button.batch-font-cancel:hover {
+  border-color: var(--c-line-strong);
+  background: var(--c-soft);
+}
+
+.batch-font-dialog button.batch-font-apply {
+  border: 1px solid transparent;
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+  font-weight: var(--c-weight-semibold);
+}
+
+html[data-theme='pink'] .batch-font-dialog button.batch-font-apply {
+  background: var(--c-pink-primary-bg);
+  box-shadow: var(--c-pink-primary-shadow);
+}
+
+.batch-font-dialog button.batch-font-apply:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+html[data-theme='pink'] .batch-font-dialog button.batch-font-apply:hover:not(:disabled) {
+  background: var(--c-pink-primary-hover-bg);
+  filter: none;
+}
+
+.batch-font-dialog button.batch-font-apply:disabled {
+  opacity: 0.48;
+  cursor: default;
+  box-shadow: none;
+}
+
+/* 统一柔和键盘焦点环 */
+.batch-font-dialog :is(button, select, input[type='checkbox']):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--c-accent) 46%, transparent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 580px) {
+  .batch-font-dialog .batch-font-list-head {
+    grid-template-columns: minmax(140px, 46%) minmax(0, 1fr);
+    padding-inline: 32px 10px;
+  }
+
+  .batch-font-dialog .batch-font-option {
+    grid-template-columns: 26px minmax(126px, 46%) minmax(0, 1fr) 16px;
+    gap: 6px;
+  }
+
+  .batch-font-dialog .batch-font-search-row {
+    flex-wrap: wrap;
+  }
+}

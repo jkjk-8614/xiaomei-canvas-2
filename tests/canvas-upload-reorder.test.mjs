@@ -8,7 +8,7 @@ import {
   isPointerOutsideGallery,
   moveUploadItemByIndex,
   reorderUploadItems,
-} from '../src/views/canvasUploadReorder.ts'
+} from '../src/views/canvas/media/canvasUploadReorder.ts'
 
 const makeItems = (...names) => names.map(name => ({ path: `/img/${name}.png`, label: `${name}.png` }))
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeStructuredReviews } from '../src/views/commerceFeedbackUtils.ts'
+import { mergeStructuredReviews } from '../src/views/commerce/commerceFeedbackUtils.ts'
 
 const preview = {
   id: 'preview', author: '京东买家', vipTag: '', date: '', sku: '', rating: '',

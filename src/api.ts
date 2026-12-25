@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { CANVAS_PREVIEW_PROTOCOL, resolveCanvasPreviewPayload, type CanvasPreviewPayload } from './canvasPreviewLoader.ts'
-import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfyTypes'
+import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfy/comfyTypes'
 import type {
   AppPreferences,
   CliStatus,
@@ -41,6 +41,31 @@ import type {
   TaskInput,
   TaskStatus,
 } from './types'
+
+export interface CanvasVideoProbe {
+  path: string
+  durationSeconds: number
+  durationFormatted: string
+  width: number
+  height: number
+  aspectRatio: string
+  fps?: number | null
+  hasAudio: boolean
+  fileSizeBytes: number
+  mimeType: string
+}
+
+export interface CanvasVideoBreakdownRequest {
+  providerId: string
+  model: string
+  videoPath: string
+  protocol?: 'auto' | 'compatible' | 'gemini'
+  systemPrompt?: string
+  userPrompt: string
+  runId?: string
+  temperature?: number
+  maxTokens?: number
+}
 
 export interface CommerceBounds { x: number; y: number; width: number; height: number }
 
@@ -462,6 +487,10 @@ export const api = {
   saveCanvasFiles: (paths: string[]) => call<number>('save_canvas_files', { paths }),
   openCanvasFile: (path: string) => call<void>('open_canvas_file', { path }),
   readCanvasMedia: (path: string) => call<ArrayBuffer>('read_canvas_media', { path }),
+  registerMainMediaDownload: (blobUrl: string, path: string) =>
+    isTauri() ? call<void>('register_main_media_download', { blobUrl, path }) : Promise.resolve(),
+  unregisterMainMediaDownload: (blobUrl: string) =>
+    isTauri() ? call<void>('unregister_main_media_download', { blobUrl }) : Promise.resolve(),
   readCanvasTableFile: (path: string) => call<string>('read_canvas_table_file', { path }),
   inspectCanvasDocument: (path: string) => call<CanvasDocumentPreview>('inspect_canvas_document', { path }),
   editCanvasImage: (input: CanvasImageEdit, jobId?: string) => call<string>('edit_canvas_image', jobId ? { input, jobId } : { input }),
@@ -500,6 +529,10 @@ export const api = {
   openCanvasLayerPhotoshop: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
     call<void>('open_canvas_layer_photoshop', { source, jobId, selected }),
   canvasVideoSheet: (path:string) => call<{path:string;seconds:number;times:number[];columns:number}>('canvas_video_sheet',{path}),
+  canvasVideoCuts: (path: string) => call<number[]>('canvas_video_cuts', { path }),
+  canvasVideoSegment: (path: string, times: number[], mode: 'sheet' | 'clip' | 'frame' | 'preview') =>
+    call<string>('canvas_video_segment', { path, times, mode }),
+  canvasVideoProbe: (path: string) => call<CanvasVideoProbe>('canvas_video_probe', { path }),
   canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
   exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
   getTask: (id: string) => call<Task>('get_task', { id }),
@@ -571,6 +604,8 @@ export const api = {
     call<ChatResponse>('run_multimodal_chat', { input, ...options }),
   runCanvasChatStream: (input: ChatRequest) =>
     call<ChatResponse>('run_canvas_chat_stream', { input }),
+  runCanvasVideoBreakdownStream: (input: CanvasVideoBreakdownRequest) =>
+    call<ChatResponse>('run_canvas_video_breakdown_stream', { input }),
   cancelCanvasChat: (runId: string) =>
     call<boolean>('cancel_canvas_chat', { runId }),
 

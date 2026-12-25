@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   aspectRatio, centerSource, changeFrame, edges, expansionOutput, fitExpansion, presetFrame, ratios, resizeView, zoomExpansion,
-} from '../src/views/canvasExpansion.ts'
+} from '../src/views/canvas/images/canvasExpansion.ts'
 
 const source = [1240, 1851]
 const initial = presetFrame(source, 1.5, 'Auto')

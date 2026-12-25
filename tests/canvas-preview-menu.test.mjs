@@ -229,6 +229,37 @@ test('Image preview keeps the native image context menu on the picture', { timeo
   assert.deepEqual(errors,[])
 })
 
+for(const fallback of [false,true]) test(`Expand keeps the editor open after model selection (fallback=${fallback})`, {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t)
+  page.setDefaultTimeout(4000)
+  await page.evaluate(({dataUrl,fallback})=>{
+    if(fallback) delete HTMLElement.prototype.showPopover
+    const {react,dom,api,useWorkbench,CanvasImageCrop}=window.fixture
+    api.canvasOriginalUrl=async()=>dataUrl
+    useWorkbench.setState({providers:[{
+      id:'test',name:'Test',transport:'http',baseUrl:'https://example.test',hasKey:true,
+      models:['nano-banana-3','gpt-image-2-high'],
+    }]})
+    dom.createRoot(document.getElementById('root')).render(react.createElement(CanvasImageCrop,{
+      path:'portrait',references:[],preferred:{providerId:'test',model:'nano-banana-3'},
+      galleryPreview:{paths:['portrait'],onSelect:()=>{},onClose:()=>{window.closedEditor=true}},
+    }))
+  },{dataUrl,fallback})
+  await page.getByRole('button',{name:'扩图',exact:true}).click()
+  const trigger=page.getByLabel('选择扩图模型',{exact:true})
+  await trigger.click()
+  const item=page.locator('.paint-model-item').getByText('gpt-image-2-high')
+  await item.click()
+  await item.waitFor({state:'hidden'})
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  assert.equal(await trigger.isVisible(),true)
+  assert.match(await trigger.innerText(),/gpt-image-2-high/)
+  assert.equal(await page.evaluate(()=>!!window.closedEditor),false)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(()=>window.closedEditor)
+  assert.deepEqual(errors,[])
+})
+
 test('Preview clears old image edges after fractional zoom and pan', {timeout:30000}, async t=>{
   const {page,dataUrl,errors}=await previewPage(t,1.25)
   await page.evaluate(url=>{

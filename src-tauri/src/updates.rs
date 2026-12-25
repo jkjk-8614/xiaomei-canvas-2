@@ -2,7 +2,7 @@ use std::{ffi::OsStr, time::Duration};
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use serde::{Deserialize, Serialize};
-use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, PackageInfo, WebviewWindow};
+use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, PackageInfo, Window};
 
 use crate::{
     canvas_nodes::open_with_default_app,
@@ -166,7 +166,8 @@ async fn fetch_release(
 #[tauri::command]
 pub async fn check_app_update(
     app: AppHandle,
-    window: WebviewWindow,
+    // 内嵌浏览器会给主窗口添加子视图，更新弹窗只需宿主窗口。
+    window: Window,
     progress: Channel<Option<(u8, u64)>>,
 ) -> AppResult<UpdateCheck> {
     let _check = UPDATE_CHECK
@@ -210,6 +211,74 @@ pub async fn check_app_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Use the Common Controls v6 manifest from scripts/webview-probe.ps1.
+    #[cfg(all(windows, webview_probe))]
+    #[test]
+    #[ignore = "requires a Windows desktop and a dedicated WebView2 event loop"]
+    fn update_with_child_webview() {
+        use tauri::{
+            ipc::{CallbackFn, InvokeResponse},
+            webview::InvokeRequest,
+            LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl, WebviewWindowBuilder,
+        };
+
+        let mut ctx = tauri::generate_context!();
+        ctx.config_mut().app.windows.clear();
+        ctx.config_mut().build.dev_url = None;
+        ctx.config_mut().identifier =
+            format!("com.xiaomei.updatetest.{}", uuid::Uuid::new_v4().simple());
+        let app = tauri::Builder::default()
+            .any_thread()
+            .invoke_handler(tauri::generate_handler![check_app_update])
+            .build(ctx)
+            .unwrap();
+        let handle = app.handle().clone();
+        let worker = std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let blank = WebviewUrl::External("about:blank".parse().unwrap());
+                let main = WebviewWindowBuilder::new(&handle, "main", blank.clone())
+                    .visible(false)
+                    .build()
+                    .unwrap();
+                let window = main.as_ref().window();
+                window
+                    .add_child(
+                        WebviewBuilder::new("child", blank),
+                        LogicalPosition::new(0, 0),
+                        LogicalSize::new(100, 100),
+                    )
+                    .unwrap();
+                assert_eq!(window.webviews().len(), 2);
+                // Hold the lock so successful argument extraction stops before network access.
+                let _guard = UPDATE_CHECK.try_lock().unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                main.on_message(
+                    InvokeRequest {
+                        cmd: "check_app_update".into(),
+                        callback: CallbackFn(1),
+                        error: CallbackFn(2),
+                        url: "http://tauri.localhost/".parse().unwrap(),
+                        body: serde_json::json!({"progress": "__CHANNEL__:3"}).into(),
+                        headers: Default::default(),
+                        invoke_key: handle.invoke_key().into(),
+                    },
+                    Box::new(move |_, _, response, _, _| tx.send(response).unwrap()),
+                );
+                match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                    InvokeResponse::Err(error) => assert_eq!(
+                        error.0,
+                        AppError::State("正在检查或安装更新。".into()).to_string()
+                    ),
+                    _ => panic!("expected the update lock to reject a concurrent check"),
+                }
+            }));
+            handle.exit(0);
+            result.unwrap();
+        });
+        app.run_return(|_, _| {});
+        worker.join().unwrap();
+    }
 
     fn simulated_check(responses: &[&'static str]) -> (AppResult<ReleaseManifest>, usize) {
         use std::io::{BufRead, BufReader, Write};

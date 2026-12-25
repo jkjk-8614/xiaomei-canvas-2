@@ -1,6 +1,6 @@
 import { createElement, createRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { CanvasAssetLibrary } from '../src/views/CanvasAssetLibrary.tsx'
+import { CanvasAssetLibrary } from '../src/views/canvas/media/CanvasAssetLibrary.tsx'
 import { api } from '../src/api.ts'
 import { useWorkbench } from '../src/store.ts'
 

@@ -6,19 +6,20 @@ import {chromium} from 'playwright-core'
 test('clone and batch reference wiring, prompt alignment and independent overview dragging', async t => {
   const bundle = await build({configFile:false, define:{'process.env.NODE_ENV':'"production"'}, logLevel:'error',
     plugins:[{name:'stage-fixture',enforce:'pre',transform(code,id){
-      if(id.endsWith('/CanvasView.tsx')) return code + `
+      if(id.endsWith('/CanvasStage.tsx')) return code + `
 
         import {createRoot} from 'react-dom/client'
-        import '../theme.css'
-        import '../App.css'
-        import '../index.css'
+        import {ReactFlowProvider} from '@xyflow/react'
+        import '../../theme.css'
+        import '../../App.css'
+        import '../../index.css'
         const completed = {id:'screen-task',status:'succeeded',resultPaths:['screen.png']}
         useWorkbench.setState({tasks:[completed],tasksById:{[completed.id]:completed}})
         window.renderStage = initialGraph => createRoot(document.getElementById('root')).render(
           <ReactFlowProvider><CanvasStageInner canvas={{id:'test',name:'Test'}} initialGraph={initialGraph} visible onBack={()=>{}} /></ReactFlowProvider>)
 
       `
-    }}],build:{write:false,lib:{entry:'src/views/CanvasView.tsx',name:'stage',formats:['iife']}}})
+    }}],build:{write:false,lib:{entry:'src/views/canvas/CanvasStage.tsx',name:'stage',formats:['iife']}}})
   const browser=await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())
   async function openStage() {

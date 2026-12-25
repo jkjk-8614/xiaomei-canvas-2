@@ -1,0 +1,17 @@
+pub(crate) mod canvases;
+pub(crate) mod canvas_background;
+pub(crate) mod canvas_chats;
+pub(crate) mod canvas_compression;
+pub(crate) mod canvas_documents;
+pub(crate) mod canvas_fonts;
+pub(crate) mod canvas_layer_psd;
+pub(crate) mod canvas_layers;
+pub(crate) mod canvas_long_slices;
+pub(crate) mod canvas_mcp;
+pub(crate) mod canvas_nodes;
+pub(crate) mod canvas_perspective;
+pub(crate) mod canvas_poisson;
+pub(crate) mod canvas_storyboard;
+pub(crate) mod canvas_vector;
+pub(crate) mod canvas_video_analysis;
+pub(crate) mod canvas_workflow_zip;

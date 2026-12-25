@@ -1,0 +1,189 @@
+/* ===== 鍘熺増鍚勪簩绾ч〉闈㈤€氱敤 Banner銆佸晢鍝佸垎鏋愬彴銆佽璁″ぇ鑴戙€丄PI 璁剧疆鏍峰紡 ===== */
+.page-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.page-banner {
+  background: var(--c-card);
+  border: 1px solid var(--xm-line);
+  border-radius: 14px;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.page-banner h1 {
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+}
+
+.eyebrow {
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  letter-spacing: 0.08em;
+  color: var(--xm-strong);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.shell-compact { grid-template-columns: 70px minmax(0, 1fr); }
+.shell-compact .sidebar-light { padding-inline: 12px; }
+.shell-compact .nav-section { gap: 8px; }
+.shell-compact .side-item { position: relative; min-height: 42px; padding: 6px; justify-content: center; }
+.shell-compact .side-item .pill { position: absolute; inset: 0 0 auto auto; padding: 0 3px; font-size: 0.5625rem; }
+.shell-compact .side-label, .shell-compact .clock-date { display: none; }
+.shell-compact .clock-card { min-height: 56px; padding: 0; display: grid; place-items: center; }
+.shell-compact .clock-time { font-size: var(--c-font-caption); letter-spacing: 0; }
+.shell-compact .more-settings-stack {
+  position: fixed;
+  z-index: 30;
+  bottom: 90px;
+  left: 64px;
+  padding: 8px;
+  background: var(--desktop-panel);
+  border: 1px solid var(--desktop-line);
+  border-radius: 9px;
+}
+
+.commerce-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.commerce-browser-bar {
+  background: var(--c-card);
+  border: 1px solid var(--xm-line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.commerce-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #eef6fb;
+  color: var(--xm-strong);
+  border: 1px solid #bee1f4;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 0.7813rem;
+  font-weight: var(--c-weight-medium);
+}
+
+.xm-mini-badge {
+  font-style: normal;
+  background: var(--xm-strong);
+  color: var(--c-card);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 0.6875rem;
+}
+
+.commerce-address-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--c-soft);
+  border: 1px solid var(--c-line);
+  border-radius: 9px;
+  padding: 4px 10px;
+}
+
+.commerce-address-box input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 4px;
+}
+
+.commerce-subbar {
+  background: var(--c-card);
+  border: 1px solid var(--xm-line);
+  border-radius: 12px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.commerce-three-col {
+  display: grid;
+  gap: 14px;
+  align-items: stretch;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  background: #0f1419;
+  color: var(--c-line);
+}
+
+html[data-theme='dark'] .sidebar-light,
+html[data-theme='dark'] .canvas-fullscreen {
+  background: #141a21;
+  border-color: #26303c;
+}
+
+html[data-theme='dark'] .card,
+html[data-theme='dark'] .nx-node,
+html[data-theme='dark'] .paint-composer,
+html[data-theme='dark'] .footer-action,
+html[data-theme='dark'] .top-pill-btn {
+  background: #1c242d;
+  border-color: #2e3a48;
+  color: var(--c-text);
+}
+
+html[data-theme='dark'] .side-item {
+  color: var(--c-muted);
+}
+
+html[data-theme='dark'] .footer-action {
+  color: var(--c-muted);
+}
+
+.flow-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+}
+
+.asset-node-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.node-result {
+  border-top: 1px solid var(--xm-line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.handle-prompt {
+  width: 11px !important;
+  height: 11px !important;
+  background: var(--xm-strong) !important;
+}
+
+.handle-image {
+  width: 11px !important;
+  height: 11px !important;
+  background: #3b82f6 !important;
+}

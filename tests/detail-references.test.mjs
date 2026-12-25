@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planWithReferences, detailPaths, referenceLabel } from '../src/views/detailReferences.ts'
-import { renderDetails } from '../src/views/detailPlanner.ts'
+import { planWithReferences, detailPaths, referenceLabel } from '../src/views/ecommerce/detailReferences.ts'
+import { renderDetails } from '../src/views/ecommerce/detailPlanner.ts'
 
 const references = ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg']
 const products = ['bottle.jpg']

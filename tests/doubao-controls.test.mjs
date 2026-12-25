@@ -9,7 +9,7 @@ test('Doubao scopes options to the current mode, reads quota and prepares withou
   const page=await browser.newPage()
   await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}))
   await page.goto('https://www.doubao.com/chat/')
-  const script=await readFile('src-tauri/src/web_provider/doubao.js','utf8')
+  const script=await readFile('src-tauri/src/platforms/web_provider/doubao.js','utf8')
   const run=(step,overrides={})=>page.evaluate('('+script+')('+JSON.stringify({kind:'video',step,model:'Seedance 2.0 Fast',ratio:'9:16',seconds:8,...overrides})+')')
   await page.setContent('<article><div>剩余666次</div></article><div style="position:fixed;bottom:10px">'+
     '<button id="current">模型 Seedance 2.0 Mini</button><button id="size">自动 · 10s</button><span id="credits">今日剩余次数：7次</span></div>'+

@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
-import { localText, textPosition } from '../src/views/batchTypography.ts'
-import { parseDetailPlan, renderDetails } from '../src/views/detailPlanner.ts'
+import { localText, textPosition } from '../src/views/canvas/batch/batchTypography.ts'
+import { parseDetailPlan, renderDetails } from '../src/views/ecommerce/detailPlanner.ts'
 
 const font = { family: 'Microsoft YaHei', label: '微软雅黑' }
 const settings = {

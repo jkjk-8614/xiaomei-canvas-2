@@ -1,0 +1,230 @@
+/* 规划组：文本模型 + 参考图分析提示 + 生成分屏提示词 */
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-plan-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 3px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 82%, transparent);
+  background: color-mix(in srgb, var(--desktop-neutral) 76%, var(--desktop-panel));
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-force {
+  border-color: color-mix(in srgb, var(--desktop-accent) 36%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 7%, var(--desktop-panel));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-head > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--desktop-muted);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-cached:not(.is-force) .canvas-batch-ref-plan-head > svg {
+  color: #15803d;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan.is-force .canvas-batch-ref-plan-head > svg {
+  color: var(--desktop-accent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-note {
+  display: block;
+  padding-left: 17px;
+  font-size: 0.64rem;
+  color: var(--desktop-muted);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, var(--desktop-line) 78%, transparent);
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 22px;
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: var(--desktop-fg);
+  line-height: 1.25;
+  cursor: pointer;
+  user-select: none;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] {
+  accent-color: var(--desktop-accent);
+  inline-size: 1.15em;
+  aspect-ratio: 1;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@supports not (accent-color: auto) {
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle {
+    position: relative;
+    padding-left: 1.45em;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox'] + span::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    inline-size: 1.15em;
+    aspect-ratio: 1;
+    border: 1.5px solid var(--desktop-line);
+    border-radius: 3px;
+    background: var(--desktop-panel);
+    box-sizing: border-box;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:checked + span::before {
+    border-color: var(--desktop-accent);
+    background: var(--desktop-accent);
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:checked + span::after {
+    content: '✓';
+    position: absolute;
+    left: 0.2em;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--desktop-panel);
+    font-size: 0.78em;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-body label.canvas-batch-ref-toggle > input[type='checkbox']:focus-visible + span::before {
+    outline: 2px solid var(--desktop-accent);
+    outline-offset: 2px;
+  }
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ref-meta {
+  font-size: 0.64rem;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-plan-btn {
+  flex: 1;
+  min-width: 0;
+  min-block-size: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--desktop-accent) 28%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 11%, var(--desktop-panel));
+  color: color-mix(in srgb, var(--desktop-accent) 90%, var(--desktop-fg));
+  font-size: 0.71875rem;
+  font-weight: var(--c-weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-plan-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-panel));
+  border-color: color-mix(in srgb, var(--desktop-accent) 44%, var(--desktop-line));
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-node-tools button.canvas-batch-plan-btn[aria-busy='true'] {
+  opacity: 1;
+  cursor: wait;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.6875rem;
+  font-weight: var(--c-weight-medium);
+  color: #15803d;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.canvas-batch-plan-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.canvas-stage-full .nx-node.canvas-kind-batch_gen .canvas-batch-hint-note {
+  font-size: 0.6875rem;
+  color: var(--desktop-muted);
+  line-height: 1.4;
+}

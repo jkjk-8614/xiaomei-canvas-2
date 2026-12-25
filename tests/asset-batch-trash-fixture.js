@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AssetsView } from '../src/views/AssetsView.tsx'
+import { AssetsView } from '../src/views/assets/AssetsView.tsx'
 import { useWorkbench } from '../src/store.ts'
 
 useWorkbench.setState({

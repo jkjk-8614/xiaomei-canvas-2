@@ -1,0 +1,252 @@
+/* 旧变量名保留为别名，统一指向 theme.css 的全局主题变量 */
+:root {
+  --ui-accent: var(--c-accent);
+  --xm-page: var(--c-bg);
+  --xm-grid: var(--c-grid);
+  --xm-panel: var(--c-panel);
+  --xm-card: var(--c-card);
+  --xm-soft: var(--c-soft);
+  --xm-line: var(--c-line);
+  --xm-text: var(--c-text);
+  --xm-muted: var(--c-muted);
+  --xm-faint: var(--c-faint);
+  --xm-strong: var(--c-accent);
+  --xm-accent: var(--c-accent);
+  --xm-primary: var(--c-accent);
+  --xm-primary-hover: var(--c-accent);
+  --xm-ink-deep: #12171d;
+  --xm-nav-paper: var(--c-soft);
+  --xm-nav-edge: var(--c-line);
+  --xm-nav-rule: var(--c-line);
+  --xm-nav-current: var(--c-accent-soft);
+  --xm-nav-current-edge: var(--c-accent);
+  --xm-nav-badge: var(--c-soft);
+  --xm-nav-badge-ink: var(--c-muted);
+  --xm-shadow-warm: var(--c-shadow-float);
+  --xm-shadow-card: var(--c-shadow-card);
+}
+
+:root {
+  line-height: 1.5;
+  color: var(--xm-text);
+  background: var(--xm-page);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body,
+html,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  height: 100vh;
+}
+
+.sidebar-light {
+  background: var(--xm-nav-paper);
+  border-right: 1px solid var(--xm-nav-edge);
+  padding: 16px 14px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.brand-top {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 14px;
+}
+
+.brand-pill {
+  width: 36px;
+  height: 35px;
+  border-radius: 10px;
+  background: var(--c-card);
+  border: 1px solid var(--xm-nav-edge);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.brand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--xm-text);
+}
+
+.nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.side-divider {
+  height: 1px;
+  background: var(--xm-nav-rule);
+  margin: 4px 6px;
+}
+
+.side-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  min-height: 41px;
+  color: var(--xm-muted);
+  font-weight: var(--c-weight-medium);
+  font-size: var(--c-font-body);
+  cursor: pointer;
+  text-align: left;
+}
+
+.side-item:hover {
+  background: var(--xm-soft);
+}
+
+.side-item.active {
+  background: var(--xm-nav-current);
+  color: var(--xm-primary);
+  box-shadow: inset 3px 0 0 var(--xm-nav-current-edge);
+}
+
+.side-icon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  color: currentColor;
+  opacity: 0.78;
+}
+
+.side-item.active .side-icon {
+  opacity: 1;
+}
+
+.footer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.footer-action svg {
+  opacity: 0.72;
+}
+
+.footer-action.active svg {
+  opacity: 1;
+}
+
+.footer-action[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+/* ===== 鍙充笅瑙掑畬鎴愰€氱煡 ===== */
+.toast-host {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 360px;
+}
+
+.toast-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--c-card);
+  border: 1px solid var(--xm-line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+  animation: toast-in 0.22s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-card.success {
+  border-color: color-mix(in srgb, #16a34a 40%, var(--desktop-line));
+}
+
+.toast-card.error {
+  border-color: color-mix(in srgb, #dc2626 42%, var(--desktop-line));
+}
+
+.toast-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  margin-top: 1px;
+}
+
+.toast-card.success .toast-icon {
+  background: #dcfce7;
+  color: var(--c-accent);
+}
+
+.toast-card.error .toast-icon {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.7813rem;
+  line-height: 1.45;
+}
+
+.toast-text strong {
+  font-size: 0.8125rem;
+  color: var(--c-text);
+}
+
+.toast-text span {
+  color: var(--xm-muted);
+}
+
+.toast-close {
+  border: none;
+  background: transparent;
+  color: var(--c-faint);
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+}
+
+.toast-close:hover {
+  color: var(--xm-muted);
+}

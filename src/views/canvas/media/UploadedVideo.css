@@ -1,0 +1,51 @@
+.uploaded-video { position: relative; }
+.uploaded-video-title {
+  position: absolute; inset: auto 2px calc(100% + 6px);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  font: 500 13px/18px system-ui; color: var(--desktop-muted);
+}
+.uploaded-video-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uploaded-video-title small { flex: none; font-size: 12px; }
+.uploaded-video-frame {
+  position: relative; overflow: hidden; border-radius: 16px; background: #101010; color: white;
+  display: grid; place-items: center;
+}
+.uploaded-video-frame::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  border: 1px solid #ffffff70;
+}
+.selected .uploaded-video-frame::after { border-color: var(--desktop-accent); }
+.uploaded-video-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.uploaded-video-frame > span { padding: 12px; overflow-wrap: anywhere; font-size: 13px; }
+.uploaded-video-frame:fullscreen { border-radius: 0; }
+.uploaded-video-actions, .uploaded-video-controls { position: absolute; display: flex; align-items: center; gap: 6px; }
+.uploaded-video-actions { top: 9px; right: 9px; opacity: 0; transition: opacity .15s; }
+.uploaded-video:not(:hover, :focus-within) .uploaded-video-actions { pointer-events: none; }
+.uploaded-video:is(:hover, :focus-within) .uploaded-video-actions { opacity: 1; }
+.uploaded-video-frame:fullscreen .uploaded-video-actions { display: none; }
+.uploaded-video-frame button {
+  display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0;
+  border-radius: 10px; color: white; background: #111a; cursor: pointer;
+}
+.uploaded-video-controls {
+  inset: auto 0 0; padding: 28px 12px 9px; background: linear-gradient(transparent, #000b);
+  font: 500 12px/1 system-ui; font-variant-numeric: tabular-nums;
+}
+.uploaded-video-controls button { width: 26px; background: transparent; }
+.uploaded-video-frame button:hover { background: #555b; }
+.uploaded-video-controls svg { width: 16px; height: 16px; }
+.uploaded-video-controls input[type=range] {
+  flex: 1; min-width: 0; appearance: none; cursor: pointer; border: none; padding: 0; margin: 0;
+  height: 3px; min-height: 0; border-block: 10px solid transparent; box-sizing: content-box;
+  background: linear-gradient(white,white) no-repeat content-box, #ffffff50 content-box;
+}
+.uploaded-video-controls input::-webkit-slider-thumb {
+  appearance: none; width: 10px; height: 10px; background: white; border-radius: 50%;
+}
+.uploaded-video > .xm-handle.source {
+  right: -21px; width: 24px !important; height: 24px !important; display: grid; place-items: center;
+  background: var(--desktop-panel); color: var(--desktop-text); border-radius: 50%;
+}
+.uploaded-video > .xm-handle.source::after { content: '+' / ''; font: 18px/1 system-ui; }
+.uploaded-video-controls input[type=range]:focus { outline: none; box-shadow: none; }
+.uploaded-video-controls input[type=range]:focus-visible { outline: 2px solid #ffffff90; outline-offset: 1px; }

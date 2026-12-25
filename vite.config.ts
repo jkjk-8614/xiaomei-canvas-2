@@ -9,9 +9,9 @@ export default defineConfig({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
-            { name: 'canvas-panels', test: /views[\\/]Canvas(Chat|Codex|Bot|Extra|Toolbar|Workflow|Asset)/ },
-            { name: 'canvas-specialists', test: /views[\\/]Canvas(Advanced|Batch|Clone|Guard|Expert|Storyboard|Reverse|Fusion)/ },
-            { name: 'canvas-editors', test: /views[\\/](Canvas(Image|Long|Sketch|Comparison|Video|Comfy|Upload|Layer)|Layer|layer)/ },
+            { name: 'canvas-panels', test: /views[\\/](?:[\w-]+[\\/])+(?:Canvas(Chat|Codex|Bot|Extra|Toolbar|Workflow|Asset)|useCanvas(?:Bot|Codex)|useBotActions|botProfiles|codexSession)/ },
+            { name: 'canvas-specialists', test: /views[\\/](?:[\w-]+[\\/])+(?:Canvas(Advanced|Batch|Clone|Guard|Expert|Storyboard|Reverse|Fusion)|useBatch(?:Tool|Generation|Items)|use(?:Canvas)?Storyboard|storyboard[\\/]|BatchFontPicker|FontDialog|FontPickerIcons|BatchTool|BatchLoopTool|BatchFields|ImageOperation|ColorTool|TimelineTool|ExpertTool|RetouchPresetEditor|AdvancedFields)/ },
+            { name: 'canvas-editors', test: /views[\\/](?:[\w-]+[\\/])+(Canvas(Image|Long|Sketch|Comparison|Video|Comfy|Upload|Layer)|useLayer|useCanvasVideoNode|useVideo(?:Media|Prompt|Submission)|videoBreakdownModel|Layer|layer)/ },
           ],
         },
       },

@@ -1,0 +1,146 @@
+/* 内联提示词编辑抽屉 */
+.canvas-batch-overview-editor {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--desktop-line);
+  background: var(--desktop-neutral);
+}
+
+.canvas-batch-overview-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-batch-overview-editor-head strong {
+  font-size: 0.63rem;
+  color: var(--desktop-fg);
+}
+
+.canvas-batch-overview-editor-head button {
+  flex-shrink: 0;
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.58rem;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-editor label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.58rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-editor :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--desktop-line);
+  background: var(--desktop-panel);
+  color: var(--desktop-fg);
+  font-size: 0.62rem;
+}
+
+.canvas-batch-overview-editor textarea {
+  resize: vertical;
+}
+
+.canvas-batch-overview-banner {
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.58rem;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.canvas-batch-overview-banner.is-ok {
+  color: #15803d;
+  background: color-mix(in srgb, #15803d 8%, var(--desktop-panel));
+}
+
+.canvas-batch-overview-foot {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 32px 8px 12px;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.57rem;
+  color: var(--desktop-muted);
+}
+
+.canvas-batch-overview-progress {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-batch-overview-progress > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--desktop-accent);
+}
+
+.canvas-batch-overview-progress > i.is-done {
+  background: #16a34a;
+}
+
+.canvas-batch-overview-tip-btn {
+  margin-inline-start: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.57rem;
+  cursor: pointer;
+}
+
+.canvas-batch-overview-tip-btn:hover:not(:disabled) {
+  color: var(--desktop-accent);
+  text-decoration: underline;
+}
+
+.canvas-batch-overview-resize {
+  position: absolute;
+  inset: auto 3px 1px auto;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.canvas-batch-overview-resize::after {
+  content: '';
+  inline-size: 10px;
+  block-size: 5px;
+  border-block: 1px solid currentColor;
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
+.canvas-batch-overview-resize:is(:hover, :focus-visible) {
+  background: var(--desktop-neutral);
+  color: var(--desktop-accent);
+}

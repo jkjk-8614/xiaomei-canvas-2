@@ -1,0 +1,280 @@
+.canvas-stage-full .xm-handle { border-color: #82919b !important; }
+.canvas-stage-full .xm-handle:hover, .canvas-stage-full .xm-handle.valid { border-color: var(--desktop-accent) !important; }
+
+.canvas-picker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  padding: 80px 12px 15px;
+}
+
+.canvas-picker-layer .node-picker-panel {
+  width: min(720px, 100%);
+  max-height: 100%;
+  padding: 10px;
+  border-radius: 14px;
+  border-color: var(--desktop-line);
+  background: var(--desktop-panel);
+  box-shadow: 0 8px 30px #00000014;
+  outline: none;
+  scrollbar-width: thin;
+}
+
+.canvas-picker-layer .node-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.canvas-picker-layer .catalog-card {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: start;
+  justify-items: start;
+  column-gap: 9px;
+  row-gap: 1px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border-color: var(--desktop-line);
+  background: var(--desktop-panel);
+  text-align: left;
+  font-family: inherit;
+}
+
+.canvas-picker-layer .catalog-card:hover, .canvas-picker-layer .catalog-card:focus-visible {
+  border-color: var(--desktop-accent);
+  background: var(--desktop-neutral);
+  transform: none;
+  box-shadow: none;
+}
+
+.canvas-picker-layer .catalog-card:focus-visible {
+  outline: 2px solid var(--desktop-accent);
+  outline-offset: -2px;
+}
+
+.canvas-picker-layer .catalog-icon > svg { stroke-width: 2; }
+.canvas-picker-layer .catalog-icon {
+  color: light-dark(#374151, var(--desktop-icon));
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 0;
+  border-radius: 8px;
+  background: var(--desktop-neutral);
+}
+.canvas-picker-layer .catalog-card strong { color: var(--desktop-fg); font-size: 0.875rem; font-weight: var(--c-weight-semibold); line-height: 1.3; }
+.canvas-picker-layer .catalog-card span { max-width: 100%; color: var(--desktop-muted); font-size: 0.72rem; line-height: 1.35; overflow-wrap: anywhere; }
+
+.canvas-picker-layer .node-picker-panel--connection {
+  width: min(184px, calc(100% - 20px));
+  padding: 6px;
+  overscroll-behavior-y: contain;
+}
+
+.canvas-picker-layer .node-picker-panel--connection .node-picker-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.canvas-picker-layer .node-picker-panel--connection .catalog-card {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 9px;
+  border-color: transparent;
+  border-radius: 6px;
+}
+
+.canvas-picker-layer .node-picker-panel--connection .catalog-icon {
+  grid-row: auto;
+  width: 18px;
+  height: 18px;
+  background: transparent;
+}
+
+.canvas-stage-full .nx-node {
+  border-color: var(--desktop-line);
+  box-shadow: 0 1px 3px #0001;
+}
+.canvas-stage-full :is(.canvas-advanced-node, .canvas-kind-compare_slider, .canvas-kind-comfy_flow, .nx-prompt-node-card, .canvas-group-card),
+.canvas-node-edit-dialog {
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+.canvas-node-tools :is(input, select, textarea, button), .canvas-group-card input { font: inherit; }
+.canvas-node-tools button { font-weight: 500; }
+.canvas-node-tools small, .canvas-kind-compare_slider small { font-size: .75rem; }
+.canvas-node-tools :is(.canvas-input-hint, .canvas-fusion-help, .canvas-slot-empty small),
+:is(.canvas-guard-layout, .canvas-guard-status, .canvas-fusion-settings) small { font-size: .59rem; }
+
+.canvas-stage-full .react-flow__node.selected .nx-node {
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 1px var(--desktop-accent);
+}
+.canvas-stage-full .nx-node.canvas-render-task-card.is-expansion-task {
+  min-height: 168px;
+  gap: 7px;
+  padding: 33px 28px 22px;
+}
+.canvas-stage-full .nx-node.is-expansion-task.has-failed {
+  --render-error: #ff292e;
+  border-color: var(--render-error);
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--render-error) 14%, transparent);
+}
+.is-expansion-task .canvas-render-task-state {
+  inset: auto 5px calc(100% + 6px) auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--render-error) 28%, transparent);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.is-expansion-task > .canvas-render-task-icon {
+  position: absolute;
+  inset: -17px auto auto 50%;
+  translate: -50% 0;
+  width: 42px;
+  height: 42px;
+}
+.is-expansion-task.has-failed > .canvas-render-task-icon > svg {
+  box-sizing: content-box;
+  padding: 2px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.is-expansion-task > .canvas-render-task-model { padding-block: 0; font-size: 10px; }
+.is-expansion-task > .canvas-node-error { max-height: 32px; overflow: auto; padding: 4px 10px; font-size: 12px; }
+.is-expansion-task > small { font-size: 11px; }
+.is-expansion-task > .canvas-render-task-retry {
+  position: absolute;
+  inset: auto auto -15px 50%;
+  translate: -50% 0;
+  min-height: 34px;
+  font-size: 13px;
+}
+.canvas-stage-full .nx-node.canvas-render-task-card.is-paint-failure {
+  --render-error: var(--c-danger, #b91c1c);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 28px 34px;
+  gap: 12px;
+  border: 2px solid var(--render-error);
+  border-radius: 20px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--render-error) 14%, transparent);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--render-error) 10%, var(--desktop-panel)), var(--desktop-panel));
+}
+html[data-theme='dark'] .canvas-stage-full .nx-node.canvas-render-task-card.is-paint-failure {
+  --render-error: #ff6969;
+  --desktop-panel: #171724;
+  --desktop-muted: #b6b1b7;
+  background: linear-gradient(145deg, #401010, #141825);
+}
+html[data-theme='dark'] .is-paint-failure.has-failed > :is(.canvas-render-task-icon, .canvas-render-task-model) {
+  background: #ff38381f;
+}
+html[data-theme='dark'] .is-paint-failure > .canvas-render-task-state { background: #412024; }
+html[data-theme='dark'] .is-paint-failure > .canvas-render-task-retry {
+  background: #262626;
+  border-color: #626262;
+}
+.is-paint-failure > .canvas-render-task-state {
+  inset: auto 5px calc(100% + 7px) auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--render-error) 38%, transparent);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.is-paint-failure > .canvas-render-task-icon { width: 52px; height: 52px; }
+.is-paint-failure > .canvas-render-task-icon > svg {
+  box-sizing: content-box;
+  padding: 2px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+.canvas-render-task-card.is-paint-failure > strong {
+  font-size: 20px;
+  color: color-mix(in srgb, var(--render-error) 65%, var(--desktop-fg));
+}
+.is-paint-failure > .canvas-render-task-model {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 4px 12px;
+  font-weight: 600;
+}
+.is-paint-failure > .canvas-node-error {
+  max-height: 120px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  color: var(--desktop-fg);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.is-paint-failure > small { font-size: 12px; }
+.is-paint-failure > .canvas-render-task-retry {
+  min-height: 44px;
+  padding: 8px 16px;
+  gap: 8px;
+  font-size: 16px;
+  border-radius: 6px;
+}
+.is-paint-failure > .canvas-render-task-retry svg { width: 22px; height: 22px; }
+.canvas-stage-full .nx-node.canvas-render-task-card.is-paint-failure.is-grouped {
+  height: 180px;
+  min-height: 0;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 12px;
+}
+.is-paint-failure.is-grouped > :is(.canvas-render-task-icon, small, strong) { display: none; }
+.is-paint-failure.is-grouped > .canvas-render-task-model { max-width: 125px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-paint-failure.is-grouped > .canvas-node-error { padding: 5px; font-size: 12px; max-height: 78px; }
+.is-paint-failure.is-grouped > .canvas-render-task-retry { min-height: 30px; padding: 3px 8px; font-size: 12px; }
+.canvas-stage-full .is-expansion-task .canvas-magnetic-zone { --magnetic-zone-size: 72px; }
+.canvas-stage-full .is-expansion-task .canvas-output-add { width: 36px; height: 36px; }
+.canvas-stage-full .is-expansion-task .xm-handle.canvas-output-shortcut { right: -22px; }
+.canvas-stage-full .react-flow__node.selected .nx-node.canvas-kind-video_timeline {
+  border-color: var(--desktop-line);
+  box-shadow: 0 1px 3px #0001;
+}
+
+.canvas-stage-full .canvas-resized-node > .nx-node:is(.canvas-advanced-node, .chat-node-card, .canvas-kind-comfy_flow, .canvas-kind-compare_slider, .canvas-reverse-prompt-card, .canvas-video-breakdown-card) {
+  width: 100%; height: 100%; min-height: 0;
+}
+.canvas-resized-node > .nx-node > .nx-node-header { flex: none; }
+.canvas-resized-node > .nx-node > .canvas-node-tools { flex: 1 1 0; min-height: 0; }
+.canvas-resized-node .canvas-kind-ai_render > .canvas-node-tools { grid-template-rows: minmax(0, 1fr); }
+.canvas-resized-node .canvas-render-layout { min-height: 0; }
+.canvas-resized-node .canvas-render-inputs { grid-template-rows: auto minmax(0, 1fr); }
+.canvas-resized-node .canvas-render-inputs textarea { min-height: 54px; }
+.canvas-resized-node .canvas-kind-color_restore > .canvas-node-tools { grid-template-rows: minmax(0, 1fr); }
+.canvas-resized-node .canvas-kind-color_restore .canvas-color-preview { height: auto; min-height: 0; }
+.canvas-resized-node .canvas-kind-multi_table > .canvas-node-tools.canvas-mt-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.canvas-resized-node .canvas-kind-multi_table :is(.canvas-mt-scroll, .canvas-mt-segments) {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+.canvas-resized-node .canvas-kind-video_timeline .canvas-timeline-player { flex: 0 1 160px; min-height: 70px; }
+.canvas-resized-node .canvas-kind-product_retouch > .canvas-node-tools {
+  align-content: start;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.canvas-resized-node .canvas-kind-one_click_clone > .canvas-node-tools {
+  margin-inline: -10px; padding-inline: 26px; overflow-y: auto;
+}

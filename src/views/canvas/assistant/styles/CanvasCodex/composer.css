@@ -1,0 +1,280 @@
+/* ---------- 底部输入区 ---------- */
+.xm-codex-footer {
+  padding: 10px 14px 14px;
+}
+
+.xm-codex-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--codex-line);
+  border-radius: var(--codex-radius-lg);
+  background: var(--codex-card);
+  box-shadow: 0 4px 16px -6px rgb(15 23 42 / 9%);
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.xm-codex-composer:focus-within {
+  border-color: var(--codex-accent);
+  box-shadow:
+    0 6px 20px -8px color-mix(in srgb, var(--codex-accent) 26%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--codex-accent) 12%, transparent);
+}
+
+.xm-codex-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.xm-codex-editor .xm-codex-prediction,
+.xm-codex-panel .xm-codex-composer textarea {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  width: 100%;
+  min-height: 54px;
+  max-height: 168px;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  color: var(--codex-fg);
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding: 0 2px;
+  scrollbar-width: thin;
+}
+
+.xm-codex-editor .xm-codex-prediction {
+  color: var(--codex-muted);
+  opacity: .75;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.xm-codex-prediction span {
+  visibility: hidden;
+}
+
+.xm-codex-prediction kbd {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.xm-codex-panel .xm-codex-composer textarea::placeholder {
+  color: var(--codex-muted);
+  opacity: 0.78;
+}
+
+.xm-codex-panel .xm-codex-composer textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.xm-codex-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---------- Codex 同款一体化「模型 + 推理」触发胶囊 ---------- */
+.xm-codex-panel .xm-codex-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: calc(100% - 42px);
+  height: 32px;
+  padding: 0 11px 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: var(--c-weight-medium);
+  color: var(--codex-fg);
+  background: color-mix(in srgb, var(--codex-soft) 78%, var(--codex-card));
+  border: 1px solid color-mix(in srgb, var(--codex-line) 80%, transparent);
+}
+
+.xm-codex-panel .xm-codex-picker-trigger:not(:disabled):hover {
+  background: var(--codex-soft);
+  border-color: var(--codex-accent-line);
+}
+
+.xm-codex-panel .xm-codex-picker-trigger:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+.xm-codex-panel .xm-codex-picker-trigger.is-open {
+  background: var(--codex-accent-soft);
+  border-color: var(--codex-accent-line);
+}
+
+.xm-codex-panel .xm-codex-picker-trigger:disabled {
+  opacity: 0.52;
+}
+
+.xm-codex-picker-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xm-codex-picker-effort {
+  flex: none;
+  font-size: 12px;
+  font-weight: var(--c-weight-semibold);
+  color: var(--codex-accent);
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--codex-line) 95%, transparent);
+  line-height: 1.1;
+}
+
+.xm-codex-picker-chevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--codex-muted);
+  transition: transform 160ms ease-out;
+}
+
+.xm-codex-picker-trigger.is-open .xm-codex-picker-chevron {
+  transform: rotate(180deg);
+  color: var(--codex-accent);
+}
+
+/* ---------- 弹出式滑块与模型面板 ---------- */
+.xm-codex-picker-popover {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: calc(100% + 10px);
+  max-width: 100%;
+  box-sizing: border-box;
+  width: min(286px, calc(100vw - 24px));
+  padding: 14px 16px 15px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--codex-line) 90%, transparent);
+  background: var(--codex-card);
+  color: var(--codex-fg);
+  box-shadow: var(--codex-shadow-popover);
+  overflow: visible;
+  transform-origin: bottom left;
+}
+
+.xm-codex-picker-popover:has(> .xm-codex-picker-effort-view) {
+  width: min(236px, calc(100vw - 24px));
+  padding: 9px 11px;
+  border-radius: 16px;
+}
+
+.xm-codex-picker-popover:not([hidden]) {
+  animation: xm-codex-pop-fade 150ms ease-out both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xm-codex-picker-popover:not([hidden]) {
+    animation:
+      xm-codex-pop-in 250ms linear(0, 0.45 16%, 1.05 38%, 0.99 64%, 1.01 82%, 1) both,
+      xm-codex-pop-fade 150ms ease-out both;
+  }
+}
+
+.xm-codex-picker-top {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 2px;
+}
+
+.xm-codex-panel .xm-codex-picker-action {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--codex-muted);
+}
+
+.xm-codex-panel .xm-codex-picker-action:not(:disabled):hover {
+  background: var(--codex-soft);
+  color: var(--codex-fg);
+}
+
+.xm-codex-panel .xm-codex-picker-action:not(:disabled):active {
+  transform: scale(0.93);
+}
+
+.xm-codex-panel .xm-codex-picker-action.is-active {
+  color: var(--codex-accent);
+  background: var(--codex-accent-soft);
+}
+
+.xm-codex-panel .xm-codex-picker-action:disabled {
+  opacity: 0.4;
+}
+
+.xm-codex-picker-action.is-spinning svg {
+  animation: xm-codex-spin 760ms linear infinite;
+}
+
+.xm-codex-picker-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.xm-codex-picker-level {
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: var(--c-weight-bold);
+  color: var(--codex-accent);
+  letter-spacing: -0.01em;
+}
+
+.xm-codex-panel .xm-codex-model-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 4px 2px 6px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: var(--c-weight-medium);
+  color: var(--codex-muted);
+}
+
+.xm-codex-model-switch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xm-codex-model-switch svg {
+  flex: none;
+  transition: transform 150ms ease-out;
+}
+
+.xm-codex-panel .xm-codex-model-switch:not(:disabled):hover {
+  background: var(--codex-soft);
+  color: var(--codex-fg);
+}
+
+.xm-codex-panel .xm-codex-model-switch:not(:disabled):hover svg {
+  transform: translateX(2px);
+}

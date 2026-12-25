@@ -6,12 +6,14 @@ import { chromium } from 'playwright-core'
 test('Codex operates the visible canvas, confirms generation and disconnects on exit', async t => {
   const bundle = await build({ configFile:false, define:{'process.env.NODE_ENV':'"production"'}, logLevel:'error',
     plugins:[{name:'stage-fixture',enforce:'pre',transform(code,id){
-      if(id.endsWith('/CanvasView.tsx')) return code.replace('run={node => {', 'run={node => { window.lastRun=node; (window.runs ??= []).push(node.id); return;') + `
+      if(id.endsWith('/CanvasStage.tsx')) return code.replace('run={node => {', 'run={node => { window.lastRun=node; (window.runs ??= []).push(node.id); return;') + `
         import {createRoot} from 'react-dom/client'
-        import '../theme.css'
-        import '../App.css'
-        import '../index.css'
-        import '../DesktopLayout.css'
+        import {ReactFlowProvider} from '@xyflow/react'
+        import {paintRequest} from './paint/paintRequest'
+        import '../../theme.css'
+        import '../../App.css'
+        import '../../index.css'
+        import '../../DesktopLayout.css'
         const fixtureProviders = [
           {id:'test',name:'GPT',baseUrl:'',transport:'http',models:['gpt-image-2'],hasKey:true},
           {id:'fruit',name:'图片平台',baseUrl:'',transport:'http',models:['gemini-nano-banana-3','nano-banana-2','nano-banana-2.1','seedance2_5'],hasKey:true,modelKinds:{seedance2_5:'video'}},
@@ -25,7 +27,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
         window.renderStage = (visible, nodes = []) => root.render(
           <ReactFlowProvider><CanvasStageInner key={nodes[0]?.id ?? 'empty'} canvas={{id:'test',title:'测试画布'}} initialGraph={{nodes,edges:[]}} visible={visible} onBack={()=>{}} /></ReactFlowProvider>)
       `
-    }}],build:{write:false,lib:{entry:'src/views/CanvasView.tsx',name:'stage',formats:['iife']}}})
+    }}],build:{write:false,lib:{entry:'src/views/canvas/CanvasStage.tsx',name:'stage',formats:['iife']}}})
   const browser = await chromium.launch({executablePath:chromium.executablePath()})
   t.after(()=>browser.close())
   const page = await browser.newPage({viewport:{width:1240,height:800}})
@@ -131,6 +133,11 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
           window.images=args.images
           window.sent=args.text
           window.context=args.history
+          if(window.failSend){
+            window.failSend=false
+            args.channel.onmessage({type:'error',text:'模拟发送失败'})
+            return []
+          }
           const id=crypto.randomUUID()
           for(const event of [{type:'tool',text:'get_canvas',success:true},{type:'delta',id,text:'当前'},
             {type:'message',id,text:'当前画布为空'},{type:'done'}]) args.channel.onmessage(event)
@@ -437,13 +444,49 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   await input.press('Enter')
   await page.waitForFunction(()=>window.sent==='图里有什么')
   assert.equal(await page.evaluate(()=>window.images.length),1)
+  const tray=page.locator('.xm-codex-attachments')
+  await tray.waitFor({state:'hidden'})
+  await ghost.waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.predictionImages),[])
+  await page.locator('.react-flow__node[data-id=ref0]').click()
+  await tray.getByAltText('画布选中1').waitFor()
+  await input.fill('再看一次')
+  await click('发送')
+  await page.waitForFunction(()=>window.sent==='再看一次')
+  assert.equal(await page.evaluate(()=>window.images.length),1)
+  await tray.waitFor({state:'hidden'})
+  await ghost.waitFor()
+  await page.locator('.react-flow__pane').click({position:{x:50,y:240}})
+  await page.locator('.react-flow__node[data-id=ref0]').click()
+  await tray.getByAltText('画布选中1').waitFor()
+  assert.equal(await tray.locator('img').count(),1)
   await click('移除画布选中图片1')
+  await tray.waitFor({state:'hidden'})
+  await page.locator('.react-flow__node[data-id=ref0]').click()
+  await tray.getByAltText('画布选中1').waitFor()
+  await click('移除画布选中图片1')
+  await tray.waitFor({state:'hidden'})
   await input.fill('纯文字')
   await click('发送')
   await page.waitForFunction(()=>window.sent==='纯文字')
   assert.deepEqual(await page.evaluate(()=>window.images),[])
   await ghost.waitFor()
   assert.ok(await input.evaluate(el=>document.activeElement===el))
+  await page.locator('.react-flow__node[data-id=ref1]').click()
+  await tray.getByAltText('画布选中1').waitFor()
+  assert.equal(await tray.locator('img').first().evaluate(img=>img.parentElement.title),'second.png')
+  await page.evaluate(()=>window.failSend=true)
+  await input.fill('会失败的消息')
+  await click('发送')
+  await page.getByText('模拟发送失败').waitFor()
+  await tray.getByAltText('画布选中1').waitFor()
+  await click('新建对话')
+  await tray.getByAltText('画布选中1').waitFor()
+  await page.locator('.react-flow__node[data-id=ref0]').click()
+  await tray.getByAltText('画布选中1').waitFor()
+  assert.equal(await tray.locator('img').first().evaluate(img=>img.parentElement.title),'photo.png')
+  await click('移除画布选中图片1')
+  await tray.waitFor({state:'hidden'})
   await page.getByRole('checkbox',{name:'AI 预测'}).uncheck()
   await ghost.waitFor({state:'hidden'})
 
@@ -455,12 +498,25 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   }]))
   await click('连接 MCP')
   await page.getByText('随消息发送 · 12 张').waitFor()
-  const tray=page.locator('.xm-codex-attachments')
   await tray.getByAltText('画布选中12').waitFor()
   assert.deepEqual(await tray.locator('img').evaluateAll(images=>images.map(img=>img.parentElement.title)),
     Array.from({length:12},(_,i)=>(i+1)+'.png'))
   await page.getByRole('checkbox',{name:'AI 预测'}).check()
   await page.waitForFunction(()=>window.predictionImages.length===12)
+  await click('仅选中 1 张')
+  await page.waitForFunction(()=>window.predictionImages.length===1)
+  assert.equal(await tray.locator('img').count(),1)
+  await input.fill('先看第一张')
+  await click('发送')
+  await page.waitForFunction(()=>window.sent==='先看第一张')
+  assert.equal(await page.evaluate(()=>window.images.length),1)
+  await tray.waitFor({state:'hidden'})
+  await page.locator('.react-flow__pane').click({position:{x:450,y:100}})
+  await page.locator('.react-flow__node[data-id=gallery]').click()
+  await page.getByText('随消息发送 · 11 张').waitFor()
+  assert.equal(await tray.locator('header button').count(),0)
+  await click('新建对话')
+  await page.getByText('随消息发送 · 12 张').waitFor()
   await click('仅选中 1 张')
   await page.waitForFunction(()=>window.predictionImages.length===1)
   assert.equal(await tray.locator('img').count(),1)
@@ -471,6 +527,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   await click('发送')
   await page.waitForFunction(()=>window.sent==='处理整个合集')
   assert.equal(await page.evaluate(()=>window.images.length),12)
+  await tray.waitFor({state:'hidden'})
   assert.deepEqual((await call('get_canvas')).data.attachments[11],{source:'gallery',imageIndex:12})
   const pair = async (source, scene) => {
     const target = (await call('create_node',{kind:'paint',text:'图1产品，图2场景'})).data.id
@@ -552,6 +609,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   await input.fill('拆解视频')
   await click('发送')
   await page.waitForFunction(()=>window.sent.includes('采样秒数'))
+  await tray.waitFor({state:'hidden'})
   assert.equal(await page.evaluate(()=>window.sheetSource),'sample.mp4')
   const videoSteps=[
     {kind:'video_analysis',model:'gpt-4o',inputs:[{source:'clip'}]},
@@ -607,8 +665,23 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   await click('发送')
   await page.waitForFunction(()=>window.sent==='处理整个分组')
   assert.equal(await page.evaluate(()=>window.images.length),6)
+  await tray.waitFor({state:'hidden'})
   await page.locator('.react-flow__pane').click({position:{x:450,y:100}})
   await tray.waitFor({state:'hidden'})
   for (let scene=2;scene<=6;scene++) await pair('group',scene)
   await page.getByText('2 输入图',{exact:true}).waitFor()
+
+  await page.evaluate(()=>window.renderStage(true, ['bed','poster','photos'].map((id,i)=>({
+    id,type:'uploadNode',selected:true,position:{x:[720,0,360][i],y:[0,1,3][i]},data:{path:id+'.png'}
+  }))))
+  await click('连接 MCP')
+  await tray.getByAltText('画布选中3').waitFor()
+  const visualOrder = ['poster','photos','bed']
+  assert.deepEqual(await tray.locator('img').evaluateAll(images=>images.map(img=>img.parentElement.title)),
+    visualOrder.map(id=>id+'.png'))
+  await input.fill('按画布顺序看三张图')
+  await click('发送')
+  await page.waitForFunction(()=>window.sent==='按画布顺序看三张图')
+  assert.deepEqual((await call('get_canvas')).data.attachments,
+    visualOrder.map(source=>({source,imageIndex:1})))
 })

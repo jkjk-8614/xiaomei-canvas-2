@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Task } from './types'
-import { loadCanvasNavPrefs, saveCanvasNavPrefs, type CanvasNavPrefs } from './views/canvasNavHelpers'
+import { loadCanvasNavPrefs, saveCanvasNavPrefs, type CanvasNavPrefs } from './views/canvas/canvasNavHelpers'
 
 export const currentControls = {
   box: false, ctrlBox: true, wheelPan: false, ctrlZoom: true,

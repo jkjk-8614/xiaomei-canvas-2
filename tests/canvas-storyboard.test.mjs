@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as story from '../src/views/canvasStoryboardModel.ts'
-import { canvasPorts, canvasPortMatches } from '../src/views/canvasNodePorts.ts'
+import * as story from '../src/views/canvas/video/canvasStoryboardModel.ts'
+import { canvasPorts, canvasPortMatches } from '../src/views/canvas/graph/canvasNodePorts.ts'
 
 const reply = count => JSON.stringify({items: Array.from({length:count}, (_, i) => ({
   title: '镜头 ' + (i + 1), prompt: '动作 ' + (i + 1), duration: 3, panels: [{action:'转身',speaker:'甲',dialogue:'你好'}],

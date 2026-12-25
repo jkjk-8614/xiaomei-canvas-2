@@ -4,17 +4,17 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '../imageTaskFailure' && context.parentURL?.endsWith('/batchLoopPlan.ts')) {
+    if (specifier === '../../../imageTaskFailure' && context.parentURL?.endsWith('/batchLoopPlan.ts')) {
       return next(specifier + '.ts', context)
     }
-    if (['./canvasReferenceImages', './canvasChatUtils', './batchLoopPlan'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
+    if (['../paint/canvasReferenceImages', '../chat/canvasChatUtils', '../batch/batchLoopPlan'].includes(specifier) && context.parentURL?.endsWith('/canvasUpstreamRun.ts')) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)
   },
 })
 
-const { chatNodeInputSignature, shouldRunUpstreamNode, pendingUpstreamDisplayNames } = await import('../src/views/canvasUpstreamRun.ts')
+const { chatNodeInputSignature, shouldRunUpstreamNode, pendingUpstreamDisplayNames } = await import('../src/views/canvas/workflow/canvasUpstreamRun.ts')
 
 const context = {
   promptParts: ['linked product brief'],
@@ -27,7 +27,7 @@ const signature = data => chatNodeInputSignature(data, context.promptParts, [], 
 const needsRun = (data, inputs = context) => shouldRunUpstreamNode({ id: 'chat', type: 'chatNode', data }, inputs)
 
 test('a loop displays both completed images while the third is running', async () => {
-  const { batchGalleryUpdate } = await import('../src/views/batchLoopPlan.ts')
+  const { batchGalleryUpdate } = await import('../src/views/canvas/batch/batchLoopPlan.ts')
   const tasks = new Map([
     ['a', { status: 'succeeded', resultPaths: ['1.jpg'] }],
     ['b', { status: 'succeeded', resultPaths: ['2.jpg'] }],
@@ -49,7 +49,7 @@ test('a loop displays both completed images while the third is running', async (
 })
 
 test('a loop waits for earlier tasks and never replays the last job over the collection', async () => {
-  const { batchPaintPaths } = await import('../src/views/batchLoopPlan.ts')
+  const { batchPaintPaths } = await import('../src/views/canvas/batch/batchLoopPlan.ts')
   const ids = ['a', 'b', 'c', 'd', 'e']
   const node = { id: 'paint', type: 'paintNode', data: { activeTaskIds: ids, lastTaskId: 'e' } }
   const tasks = new Map([...ids, 'old'].reverse().map(id => [id, { status: 'succeeded', resultPaths: [id] }]))
@@ -65,7 +65,7 @@ test('a loop waits for earlier tasks and never replays the last job over the col
   assert.deepEqual(batchPaintPaths(['e'], tasks), [])
 })
 
-const { chatReplyText, splitStreamingThinkContent, buildChatHistoryPayload } = await import('../src/views/canvasChatUtils.ts')
+const { chatReplyText, splitStreamingThinkContent, buildChatHistoryPayload } = await import('../src/views/canvas/chat/canvasChatUtils.ts')
 
 test('image data cannot become a cached prompt or leak from a partial stream', () => {
   const image = '![image]\n(data:image/jpeg;base64,/9j/AAA==)'

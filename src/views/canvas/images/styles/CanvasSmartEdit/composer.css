@@ -1,0 +1,287 @@
+/* ---------- 底部悬浮操作台 ---------- */
+.smart-edit-composer {
+  display: grid;
+  container-type: inline-size;
+  gap: 10px;
+  width: min(760px, calc(100% - 28px));
+  max-height: min(320px, 46vh);
+  margin: 0 auto 14px;
+  padding: 12px 14px 11px;
+  overflow: auto;
+  border: 1px solid var(--se-border);
+  border-radius: var(--se-radius-lg);
+  background: var(--se-surface-bar);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--se-shadow-float);
+  scrollbar-width: thin;
+}
+
+/* 已确认区域胶囊列表 */
+.smart-edit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 82px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.smart-edit-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--se-accent-line);
+  border-radius: 999px;
+  background: var(--se-accent-soft);
+  overflow: hidden;
+}
+
+.smart-edit-chip-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  min-height: 28px;
+  padding: 2px 6px 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--se-text);
+  font-size: var(--c-font-caption);
+  cursor: pointer;
+}
+
+.smart-edit-chip-edit:hover:not(:disabled) {
+  color: var(--se-accent);
+}
+
+.smart-edit-chip-index {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--se-accent);
+  color: var(--se-accent-ink);
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.smart-edit-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smart-edit-chip-remove {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid color-mix(in oklab, var(--se-accent-line) 55%, transparent);
+  background: transparent;
+  color: var(--se-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.smart-edit-chip-remove:hover:not(:disabled) {
+  background: var(--se-danger-soft);
+  color: var(--se-danger);
+}
+
+.smart-edit-chip button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 画笔选区要求输入区 */
+.smart-edit-brush-prompt {
+  display: grid;
+  gap: 5px;
+}
+
+.smart-edit-brush-prompt > span {
+  color: var(--se-muted);
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-medium);
+}
+
+dialog.canvas-smart-edit .smart-edit-brush-prompt textarea {
+  width: 100%;
+  min-height: 38px;
+  max-height: 96px;
+  padding: 8px 11px;
+  border: 1px solid var(--se-accent-line);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-field-bg);
+  color: var(--se-text);
+  line-height: 1.45;
+  field-sizing: content;
+  resize: none;
+}
+
+/* 整图要求与主行动行 */
+.smart-edit-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+dialog.canvas-smart-edit .smart-edit-prompt textarea {
+  width: 100%;
+  min-height: 40px;
+  max-height: 112px;
+  padding: 9px 12px;
+  border: 1px solid var(--se-border-strong);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-field-bg);
+  color: var(--se-text);
+  line-height: 1.45;
+  field-sizing: content;
+  resize: none;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+dialog.canvas-smart-edit .smart-edit-prompt textarea:hover:not(:disabled) {
+  border-color: var(--se-accent-line);
+}
+
+dialog.canvas-smart-edit .smart-edit-prompt textarea:focus {
+  border-color: var(--se-accent);
+}
+
+dialog.canvas-smart-edit textarea::placeholder {
+  color: var(--se-muted);
+  opacity: 0.9;
+}
+
+.smart-edit-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 108px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--se-radius-sm);
+  background: var(--se-accent);
+  color: var(--se-accent-ink);
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.smart-edit-submit:hover:not(:disabled) {
+  background: var(--se-accent-hover);
+}
+
+.smart-edit-submit:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.smart-edit-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+/* 参数选择行 */
+.smart-edit-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--se-border) 75%, transparent);
+  color: var(--se-muted);
+  font-size: var(--c-font-caption);
+}
+
+.smart-edit-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.smart-edit-field > span {
+  flex: none;
+  color: var(--se-muted);
+  font-weight: var(--c-weight-medium);
+}
+
+dialog.canvas-smart-edit .smart-edit-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--se-border-strong);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-field-bg);
+  color: var(--se-text);
+  font-size: var(--c-font-small);
+  font-weight: var(--c-weight-regular);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+dialog.canvas-smart-edit .smart-edit-field select:hover:not(:disabled) {
+  border-color: var(--se-accent-line);
+  background: var(--se-field-hover);
+}
+
+dialog.canvas-smart-edit .smart-edit-field select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+dialog.canvas-smart-edit .smart-edit-field select option {
+  background: var(--se-surface);
+  color: var(--se-text);
+}
+
+dialog.canvas-smart-edit .smart-edit-field.is-compact select {
+  width: 96px;
+}
+
+.smart-edit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--se-border);
+  border-radius: 999px;
+  background: var(--se-soft);
+  color: var(--se-muted);
+  font-size: var(--c-font-caption);
+  font-weight: var(--c-weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 状态引导与报错行 */
+.smart-edit-feedback {
+  display: flex;
+  align-items: center;
+  min-height: 18px;
+  color: var(--se-muted);
+  font-size: var(--c-font-caption);
+  overflow-wrap: anywhere;
+}
+
+.smart-edit-feedback .canvas-node-error {
+  color: var(--se-danger);
+  font-weight: var(--c-weight-medium);
+}

@@ -4,14 +4,14 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ts') && ['./canvasNodePorts', './canvasNodeData', '../api'].includes(specifier)) {
+    if (context.parentURL?.endsWith('.ts') && ['./canvasNodePorts', './canvasNodeData', '../../../api'].includes(specifier)) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)
   },
 })
 
-const { bindCanvasCopy, prepareAltDragNodes, readCanvasGraph, serializeCanvasCopy, serializeCanvasGraph } = await import('../src/views/canvasGraph.ts')
+const { bindCanvasCopy, prepareAltDragNodes, readCanvasGraph, serializeCanvasCopy, serializeCanvasGraph } = await import('../src/views/canvas/graph/canvasGraph.ts')
 
 test('restore only the connected loop output that still points at the last job', () => {
   const position = { x: 0, y: 0 }
@@ -60,9 +60,16 @@ test('specialist and storyboard copies detach running tasks without changing inp
     const data = { ...inputs, ...run, lastTaskId: 'task', activeTaskIds: ['task'], taskIds: ['task'] }
     const node = { id: 'node', type, position: { x: 0, y: 0 }, data }
     const before = structuredClone(data)
-    assert.deepEqual(readCanvasGraph(serializeCanvasCopy([node], [])).nodes[0].data, inputs)
-    assert.deepEqual(prepareAltDragNodes([node], new Set([node.id]))[0].data, inputs)
-    assert.deepEqual(readCanvasGraph(serializeCanvasGraph([node], [])).nodes[0].data, before)
+    // Reading a legacy batch node adds the current detail-page labels.
+    const labels = inputs.kind === 'batch_gen'
+      ? { title: '一键详情', subtitle: '规划并生成商品详情页、主图和 SKU 图' } : {}
+    const copy = serializeCanvasCopy([node], [])
+    const saved = serializeCanvasGraph([node], [])
+    assert.deepEqual(JSON.parse(copy).nodes[0].data, inputs)
+    assert.deepEqual(JSON.parse(saved).nodes[0].data, before)
+    assert.deepEqual(readCanvasGraph(copy).nodes[0].data, { ...inputs, ...labels })
+    assert.deepEqual(prepareAltDragNodes([node], new Set([node.id]))[0].data, { ...inputs, ...labels })
+    assert.deepEqual(readCanvasGraph(saved).nodes[0].data, { ...before, ...labels })
   }
 })
 const paint = {

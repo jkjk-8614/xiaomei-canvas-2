@@ -1,0 +1,337 @@
+/* --- 多月日历面板 --- */
+.hm-calendar-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.9rem;
+  background: var(--desktop-panel);
+}
+
+.hm-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+}
+
+.hm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  color: var(--desktop-muted);
+}
+
+.hm-legend-item i {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.hm-legend-item i.is-has {
+  background: var(--desktop-accent);
+}
+
+.hm-legend-item i.is-none {
+  border: 1.5px solid var(--desktop-line);
+}
+
+.hm-calendar-months {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.hm-month-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.75rem;
+  background: var(--desktop-bg);
+}
+
+.hm-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.hm-week-header {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-size: 0.68rem;
+  color: var(--desktop-muted);
+}
+
+.hm-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.22rem;
+}
+
+.hm-day-empty {
+  min-height: 2.15rem;
+}
+
+.hm-day-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.15rem;
+  padding: 0.12rem;
+  border: 1px solid transparent;
+  border-radius: 0.42rem;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  cursor: default;
+}
+
+.hm-day-cell.has-data {
+  background: color-mix(in srgb, var(--desktop-accent) 14%, var(--desktop-panel));
+  border-color: color-mix(in srgb, var(--desktop-accent) 26%, transparent);
+  color: var(--desktop-accent);
+  cursor: pointer;
+}
+
+.hm-day-cell.has-data:hover {
+  border-color: var(--desktop-accent);
+}
+
+.hm-day-cell.is-picked {
+  background: var(--ui-accent, #0f766e);
+  border-color: var(--ui-accent, #0f766e);
+  color: #fff;
+}
+
+.hm-day-num {
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-medium);
+  line-height: 1.1;
+}
+
+.hm-day-count {
+  font-size: 0.62rem;
+  line-height: 1.1;
+  opacity: 0.88;
+}
+
+/* --- 按日分组与 5 列网格 --- */
+.hm-day-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hm-day-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.hm-day-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--desktop-line);
+  font-size: 0.84rem;
+}
+
+.hm-card-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.7rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hm-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 0.4rem 0 0.75rem;
+}
+
+/* --- 专业全屏历史预览灯箱 --- */
+.hm-lightbox-dialog {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+.hm-lightbox-dialog[open] {
+  display: flex;
+}
+
+.hm-lightbox-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+
+.hm-lightbox-counter {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 78%);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: var(--c-weight-medium);
+  font-variant-numeric: tabular-nums;
+  z-index: 3;
+}
+
+.hm-lightbox-close {
+  position: fixed;
+  top: 1rem;
+  right: 1.2rem;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.7rem;
+  background: rgb(15 23 42 / 78%);
+  color: #fff;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.hm-lightbox-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 3.1rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.65rem;
+  background: rgb(15 23 42 / 72%);
+  color: #fff;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.hm-lightbox-nav.is-prev { left: 1.4rem; }
+.hm-lightbox-nav.is-next { right: 1.4rem; }
+.hm-lightbox-nav:hover,
+.hm-lightbox-close:hover { background: rgb(15 23 42 / 94%); }
+
+.hm-lightbox-canvas {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 4.5rem 5rem 5.5rem;
+}
+
+.hm-lightbox-img {
+  max-width: min(84vw, 1120px);
+  max-height: 78dvh;
+  object-fit: contain;
+  border-radius: 0.85rem;
+  box-shadow: 0 24px 72px rgb(0 0 0 / 50%);
+}
+
+.hm-lightbox-loading {
+  color: #fff;
+  font-size: 0.9rem;
+}
+
+.hm-lightbox-toolbar {
+  position: fixed;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 0.75rem;
+  background: rgb(15 23 42 / 84%);
+  color: #fff;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 35%);
+  z-index: 3;
+}
+
+.hm-lightbox-toolbar button {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.hm-lightbox-toolbar button:hover {
+  background: rgb(255 255 255 / 16%);
+}
+
+.hm-lightbox-zoom-pct {
+  min-width: 3rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: var(--c-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- 响应式收敛 --- */
+@media (max-width: 1240px) {
+  .am-three-col {
+    grid-template-columns: 13.2rem minmax(0, 1fr) 15.2rem;
+  }
+  .hm-card-grid-5 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .skill-card-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 980px) {
+  .am-three-col,
+  .hm-modal-shell,
+  .hm-calendar-months {
+    grid-template-columns: 1fr;
+  }
+  .am-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hm-card-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .skill-card-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
