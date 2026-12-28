@@ -68,12 +68,16 @@ test('reference validation includes planned continuity before the first request'
   assert.deepEqual(refs.allPaths,['a','b','c'])
 })
 
-test('storyboard exposes separate script, subject and style inputs and compatible outputs', () => {
+test('storyboard exposes separate script, subject and style inputs and a unified mixed output', () => {
   const ports = canvasPorts({ type:'specialistNode', data:{kind:'smart_storyboard'} })
   assert.deepEqual(ports.inputs,['image','image:style','prompt'])
-  assert.deepEqual(ports.outputs,['prompt','image'])
-  assert.ok(canvasPortMatches('image','video-input'))
-  assert.ok(canvasPortMatches('prompt','chat-input'))
+  assert.deepEqual(ports.outputs,['mixed'])
+  assert.ok(canvasPortMatches('mixed','video-input'))
+  assert.ok(canvasPortMatches('mixed','chat-input'))
+  assert.ok(canvasPortMatches('mixed','media'))
+  assert.ok(canvasPortMatches('mixed','visual'))
+  assert.ok(canvasPortMatches('mixed','video'))
+  assert.ok(canvasPortMatches('mixed','paint-input'))
 })
 
 
@@ -89,4 +93,15 @@ test('side outputs keep slots when tasks finish out of order and follow restored
   const edited = story.applyItemImageResult(first, id, version('new.png'))
   const restored = story.restoreItemVersion(edited, id, 0)
   assert.deepEqual(story.storyboardOutputs(restored, edited).map(i => i.path), ['six.png'])
+})
+
+test('generated UUID and random asset filenames are stripped instead of polluting subject names', async () => {
+  const { cleanAssetName, isGeneratedAssetName } = await import('../src/views/canvas/video/workshopMentions.ts')
+  assert.equal(isGeneratedAssetName('4726ae53-5913-41ca-9a11-111111111111'), true)
+  assert.equal(isGeneratedAssetName('img_a8f91c2b3d4e'), true)
+  assert.equal(isGeneratedAssetName('20261228191006'), true)
+  assert.equal(isGeneratedAssetName('男主'), false)
+  assert.equal(isGeneratedAssetName('实验室'), false)
+  assert.equal(cleanAssetName('4726ae53-5913-41ca-9a11-111111111111'), '')
+  assert.equal(cleanAssetName('外星人'), '外星人')
 })

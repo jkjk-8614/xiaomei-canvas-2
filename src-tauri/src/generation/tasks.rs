@@ -457,7 +457,11 @@ pub fn remove_canvas_log(conn: &Connection, id: &str, clean_media: bool) -> AppR
     for result in &paths {
         let path = Path::new(result);
         let stem = path.file_stem().and_then(|name| name.to_str()).unwrap_or("");
-        let http_output = matches!(path.extension().and_then(|ext| ext.to_str()), Some("png" | "svg"))
+        // Include the original formats preserved by image_client::output.
+        let http_output = matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("png" | "svg" | "jpg" | "webp" | "gif")
+        )
             && stem.strip_prefix(id).and_then(|suffix| suffix.strip_prefix('-'))
                 .is_some_and(|index| index.parse::<usize>().is_ok());
         let cli_output = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()) == Some(id);
@@ -517,11 +521,15 @@ pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>)
     }
     match outcome {
         Ok(paths) => {
-            conn.execute(
+            // A rejected completion must leave the previous result paths intact.
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE tasks SET result_paths = ?2 WHERE id = ?1",
                 params![id, serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())],
             )?;
-            transition(conn, id, TaskStatus::Succeeded, None)
+            let finished = transition(&tx, id, TaskStatus::Succeeded, None)?;
+            tx.commit()?;
+            Ok(finished)
         }
         Err(message) => transition(conn, id, TaskStatus::Failed, Some(message)),
     }
@@ -841,6 +849,43 @@ mod tests {
         assert!(unrelated.is_file());
         std::fs::remove_file(unrelated).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn canvas_log_accepts_original_image_formats_but_rejects_other_tasks() {
+        let conn = setup();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let paths = ["task-0.jpg", "task-1.webp", "task-2.gif"]
+            .map(|name| dir.join(name).to_string_lossy().into_owned());
+        for path in &paths {
+            std::fs::write(path, b"result").unwrap();
+        }
+        for id in ["other", "task"] {
+            create(&conn, id, text_input("a")).unwrap();
+            claim_next(&conn, false, &[]).unwrap();
+            finish(&conn, id, Ok(paths.to_vec())).unwrap();
+        }
+        assert!(remove_canvas_log(&conn, "other", true).is_err());
+        assert!(paths.iter().all(|path| Path::new(path).is_file()));
+        let cleanup = remove_canvas_log(&conn, "task", true);
+        let removed = paths.iter().all(|path| !Path::new(path).exists());
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+        }
+        std::fs::remove_dir(dir).unwrap();
+        cleanup.unwrap();
+        assert!(removed);
+    }
+
+    #[test]
+    fn duplicate_completion_cannot_replace_saved_results() {
+        let conn = setup();
+        create(&conn, "task", text_input("a")).unwrap();
+        claim_next(&conn, false, &[]).unwrap();
+        finish(&conn, "task", Ok(vec!["first.png".into()])).unwrap();
+        assert!(finish(&conn, "task", Ok(vec!["late.png".into()])).is_err());
+        assert_eq!(get(&conn, "task").unwrap().result_paths, ["first.png"]);
     }
 
     #[test]

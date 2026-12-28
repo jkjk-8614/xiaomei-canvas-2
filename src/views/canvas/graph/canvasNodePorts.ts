@@ -31,9 +31,10 @@ export function canvasUploadImages(data: Record<string, unknown>) {
 
 export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?: Pick<Node, 'type' | 'data'>) {
   if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
-  if (target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
+  const videoTarget = !!target?.data.creativeKind || ['video', 'video_timeline', 'drama_sell', 'drama_remake', 'long_remix'].includes(String(target?.data.kind))
+  if (!videoTarget && target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
       target?.data.kind !== 'one_click_clone' && target?.data.kind !== 'product_retouch' &&
-      target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen' && target?.data.kind !== 'batch_loop') return
+      target?.data.kind !== 'shot_manager' && target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen' && target?.data.kind !== 'batch_loop') return
   const images = canvasUploadImages(source.data)
   return images.length ? images.map(item => item.path) : undefined
 }
@@ -55,9 +56,10 @@ export function canvasPortMatches(source: string | null | undefined, target: str
   const output = portType(source)
   const input = portType(target)
   if (!output || !input) return false
+  if (input === 'visual') return output === 'image' || output === 'video' || output === 'mixed'
   if (output === input) return true
   if (output === 'mixed') {
-    return input === 'image' || input === 'prompt' || input === 'paint-input'
+    return input === 'image' || input === 'video' || input === 'prompt' || input === 'paint-input'
       || input === 'prompt-input' || input === 'chat-input' || input === 'video-input'
       || input === 'fusion-input' || input === 'media' || input === 'table'
   }
@@ -71,11 +73,13 @@ export function canvasPortMatches(source: string | null | undefined, target: str
 }
 
 const imageSlots: Record<string, [string, string][]> = {
+  character_views: [['image', '人物参考图']],
   ai_render: [['image', '白模'], ['image:style', '风格'], ['image:product', '产品']],
   one_click_clone: [['image', '产品图'], ['image:template', '版式模板']],
   product_retouch: [['image', '商品原图']],
   color_restore: [['image', '待恢复图'], ['image:reference', '配色参考图']],
   camera_control: [['image', '参考图']],
+  shot_manager: [['image', '参考图']],
   reverse_prompt: [['image', '源图片']],
   product_guard: [['image', '商品原图']],
   local_fusion: [['image', '原图'], ['image:patch', '修改图']],
@@ -102,7 +106,25 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
       return { inputs: hasInput ? ['image'] : [], outputs: outputs.length ? outputs : pendingOutput ? ['image'] : [] }
     }
     case 'promptNode': return { inputs: ['prompt-input'], outputs: ['prompt'] }
-    case 'chatNode': return { inputs: ['chat-input'], outputs: ['mixed'] }
+    case 'chatNode': {
+      const inputs = ['chat-input']
+      switch (node.data.creativeKind ?? kind) {
+        case 'video_inference': inputs.unshift('video'); break
+        case 'video_remix': {
+          const settings = node.data.creative as { direct?: boolean; strategy?: string } | undefined
+          if (!settings?.direct && settings?.strategy !== '音频卡点') inputs.unshift('image')
+          if (settings?.strategy === '深度复刻') inputs.push('video:depth')
+          inputs.unshift('video')
+          break
+        }
+        case 'precise_remix':
+          inputs.unshift('video', 'image', 'video:frames', 'image:frames')
+          if ((node.data.creative as { referenceMode?: string })?.referenceMode === '深度视频') inputs.push('video:depth')
+          break
+        case 'product_video': inputs.unshift('image'); break
+      }
+      return { inputs, outputs: ['mixed'] }
+    }
     case 'layerOutputNode': return { inputs: ['image'], outputs: ['image'] }
     case 'paintNode':
     case 'generatorNode': return { inputs: node.data.comfyOutcome ? ['image'] : ['paint-input'], outputs: ['image'] }
@@ -113,22 +135,31 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
         case 'compare_slider': return { inputs: ['image'], outputs: [] }
         case 'sketch_board': return { inputs: [], outputs: ['image'] }
         case 'comfy_flow': return { inputs: ['image'], outputs: ['image'] }
+        case 'shot_manager': return { inputs: ['prompt', 'image'], outputs: [] }
         case 'multi_table': return { inputs: ['table'], outputs: ['prompt'] }
         case 'reverse_prompt': return { inputs: slots, outputs: ['prompt'] }
         case 'expert_team': return { inputs: ['chat-input'], outputs: ['mixed'] }
         case 'video': return { inputs: ['video-input'], outputs: ['video'] }
+        case 'video_dub': return { inputs: ['video', 'audio', 'prompt'], outputs: ['video'] }
+        case 'drama_sell':
+        case 'drama_remake': return {
+          inputs: [...(kind === 'drama_remake' ? ['video'] : []), 'image', 'image:person', 'image:product', 'image:fixed', 'chat-input'],
+          outputs: ['video'],
+        }
+        case 'long_remix': return { inputs: ['video', 'image', 'chat-input'], outputs: ['video'] }
         case 'video_breakdown': return { inputs: ['video'], outputs: ['prompt'] }
-        case 'video_timeline': return { inputs: ['media'], outputs: ['video'] }
+        case 'video_timeline': return { inputs: ['visual', 'audio', 'media'], outputs: ['video'] }
         case 'camera_control':
         case 'product_guard': return { inputs: ['image'], outputs: ['mixed'] }
         case 'color_restore': return { inputs: slots, outputs: ['image'] }
+        case 'character_views': return { inputs: ['image', 'prompt'], outputs: ['image:portrait', 'image:views'] }
         case 'ai_render': return { inputs: slots, outputs: ['image'] }
         case 'one_click_clone': return {
           inputs: node.data.pairing === '多款同版' ? [...slots, 'image:other'] : slots, outputs: ['image'],
         }
         case 'local_fusion': return { inputs: ['fusion-input'], outputs: ['image'] }
         case 'product_retouch': return { inputs: ['image'], outputs: ['image'] }
-        case 'smart_storyboard': return { inputs: [...slots, 'prompt'], outputs: ['prompt', 'image'] }
+        case 'smart_storyboard': return { inputs: [...slots, 'prompt'], outputs: ['mixed'] }
         case 'batch_loop': return { inputs: ['paint-input'], outputs: ['image'] }
         case 'batch_gen': {
           const isSku = node.data.generationType === 'SKU' || node.data.generationType === '批量 SKU'

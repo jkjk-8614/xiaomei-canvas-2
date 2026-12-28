@@ -45,7 +45,7 @@ export function CanvasVideoNode({
     prompts, patch, caps, storageChoice, sliderMax, sliderMin, discreteDurations, durationIndex,
     keyframeMode, frames, visibleReferences, model, active, action, files, modeLabel, selectedMode,
     aspect, resolution, duration, flow, runway, prepareFrames, composerRef, findOpen,
-    setExpandedPromptId, savedKeyframes, linked, keyframes, references, switchMode, referencePicker,
+    setExpandedPromptId, linked, keyframes, references, switchMode, referencePicker,
     selectionLocked, reference, mediaIssue, storageNeedsAction, uploadToMediaStorage, needsMediaStorage,
     savedProfileReady, mediaStorage, promptInputRef, setFindIndex, findQuery, setFindQuery, setFindOpen,
     findIndex, providers, modelsByProvider, count, changeDuration, setSeconds, baseStorageInfo,
@@ -107,7 +107,12 @@ export function CanvasVideoNode({
       aria-label="视频节点"
     >
       <ArchivedConnectionPorts data={data} />
-      <NodePorts inputs={ports.inputs} outputs={[]} labels={{ 'video-input': '提示词、图片、视频或音频' }} />
+      <NodePorts inputs={ports.inputs} outputs={[]} />
+      {/* 旧连线保留参考素材和首尾帧的端口语义，统一锚定在中央。 */}
+      {['video', 'audio', 'image:first', 'image:last'].map(port => (
+        <Handle key={port} id={port} type="target" position={Position.Left} className="xm-handle"
+          isConnectable={false} style={{ top: '50%', visibility: 'hidden', pointerEvents: 'none' }} />
+      ))}
       <Handle
         type="source"
         position={Position.Right}
@@ -186,14 +191,14 @@ export function CanvasVideoNode({
               <span>已切换为 {providerDisplayName(active)} · {model}</span>
             </div>
           )}
-          {polling && (remote?.queued || remote?.workbench) && (
+          {running && (
             <button
               type="button"
               className="canvas-render-task-retry nodrag"
-              title={remote.queued ? '已在网页提交的生成可能继续执行' : '停止当前视频任务轮询'}
+              title="停止本地任务。平台已收到的请求可能继续生成并计费"
               onClick={() => void cancelActiveTask()}
             >
-              {remote.queued ? '停止本地任务' : fetchingResult ? '停止取回' : '取消任务'}
+              {polling && !remote?.workbench ? '停止本地任务' : fetchingResult ? '停止取回' : '取消任务'}
             </button>
           )}
           {polling && queryError && (
@@ -217,7 +222,12 @@ export function CanvasVideoNode({
               <button
                 type="button"
                 className="canvas-render-task-retry"
-                onClick={() => patch({ videoStatus: undefined, videoError: null, videoTask: null }, false)}
+                onClick={() => patch({
+                  videoStatus: undefined, videoError: null, videoTask: null,
+                  // Legacy jobs wrote the pending signature over the previous successful one.
+                  ...(data.resultPath && (!data.mediaSignature || (data.videoTask && !data.videoTask.signature && String(data.mediaSignature).startsWith('[[')))
+                    && { mediaSignature: 'unverified' }),
+                }, false)}
               >
                 返回编辑
               </button>
@@ -240,7 +250,7 @@ export function CanvasVideoNode({
         <>
           <div className="nx-node-header canvas-video-card-head">
             <span className="canvas-video-card-title">
-              <IconImageTool tool="video" size={14} />
+              <IconImageTool tool="videoPlay" size={14} />
               <span>{data.title}</span>
             </span>
             {active && (
@@ -391,7 +401,6 @@ export function CanvasVideoNode({
             keyframeMode={keyframeMode}
             frames={frames}
             caps={caps}
-            savedKeyframes={savedKeyframes}
             linked={linked}
             running={running}
             keyframes={keyframes}
@@ -458,7 +467,7 @@ export function CanvasVideoNode({
             <CanvasPromptEditor
               textareaRef={promptInputRef}
               ariaLabel="视频提示词"
-              placeholder="描述画面主体、运镜方式与光影节奏，可点击上方缩略图插入 @图1 引用…"
+              placeholder={data.workshopManaged ? '补充运镜或动作，可点击缩略图插入 @图片1 引用…' : '描述画面主体、运镜方式与光影节奏，可点击上方缩略图插入 @图1 引用…'}
               value={data.request ?? ''}
               expanded={promptExpanded}
               forceExpanded={findOpen}

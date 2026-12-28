@@ -37,7 +37,7 @@ test('本地排版隔离参考字形和文案，旧 AI 模式仍可恢复', () =
   assert.match(original.prompt, /福气满满/)
 })
 
-test('在批量节点选字体、标记商用、换位置，缺字不提交，三种模式都只发商品图', async t => {
+test('在批量节点选字体、标记商用、换位置，缺字不提交，单品套图和批量 SKU 都只发商品图', async t => {
   const bundle = await build({ configFile:false, define:{ 'process.env.NODE_ENV':'"production"' }, logLevel:'error',
     build:{ write:false, lib:{entry:'tests/canvas-navigation-fixture.js',name:'fonts',formats:['iife']} } })
   const browser = await chromium.launch({ executablePath:chromium.executablePath() })
@@ -73,7 +73,7 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
       window.chats.push(input)
       const data = input.systemPrompt.includes('逐张观察')
         ? {images:[{number:1,composition:'居中',lighting:'侧光',palette:'金红',typography:'原图字体'}]}
-        : input.systemPrompt.includes('独立展示的商品主图')
+        : window.chats.length === 3
           ? {...plan, screens:[{...plan.screens[0], title:'商品标题', textPosition:'右上'}]}
           : plan
       return { reply:JSON.stringify(data) }
@@ -110,7 +110,7 @@ test('在批量节点选字体、标记商用、换位置，缺字不提交，�
   await run.click()
   await page.waitForFunction(()=>window.requests.length === 1)
   assert.equal(await page.evaluate(()=>window.chats.length),2)
-  await button('主图').click()
+  assert.equal(await button('主图').count(), 0)
   await analysis.uncheck()
   assert.equal(await page.getByText('重新分析全部参考图').count(),0)
   await button('生成分屏提示词').click()

@@ -178,7 +178,7 @@ export function AssetSettingsDialog({
       const latest = useWorkbench.getState().assetScan
       if (latest.state === 'complete') {
         setDirNotice(
-          `已保存，新增 ${latest.added} 张图片${latest.skipped ? `，${latest.skipped} 项无法读取` : ''}`,
+          `已保存，新增 ${latest.added} 项素材${latest.skipped ? `，${latest.skipped} 项无法读取` : ''}`,
         )
       } else if (latest.state === 'failed') {
         setError(`已保存，但扫描目录失败：${latest.message}。请检查目录后重试。`)
@@ -470,7 +470,7 @@ export function AssetSettingsDialog({
               <div className="row between">
                 <span className="muted" role="status">
                   {dirNotice ||
-                    (assetScan.state === 'scanning' ? '正在扫描目录图片…' : '')}
+                    (assetScan.state === 'scanning' ? '正在扫描素材目录…' : '')}
                 </span>
                 <button
                   type="button"

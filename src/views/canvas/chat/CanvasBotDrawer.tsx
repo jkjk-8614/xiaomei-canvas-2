@@ -1,4 +1,4 @@
-import { IconCheck, IconPlus, IconSparkle, IconX } from '../../../components/NavIcons'
+import { IconCheck, IconGear, IconHistory, IconImageTool, IconPlus, IconSparkle, IconX } from '../../../components/NavIcons'
 import { ProviderSelectOptions } from '../../../components/ProviderSelectOptions'
 import { groupProvidersByChannel, modelDisplayName, providerDisplayName } from '../../../providerCapabilities'
 import {
@@ -80,25 +80,28 @@ export function CanvasBotDrawer({
               type="button"
               className={`cca-icon-btn ${classicSubView === 'settings' ? 'active' : ''}`}
               title="Agent 设置"
+              aria-label="Agent 设置"
               onClick={() => setClassicSubView((v) => (v === 'settings' ? 'chat' : 'settings'))}
             >
-              ⚙
+              <IconGear size={14} />
             </button>
             <button
               type="button"
               className={`cca-icon-btn ${classicSubView === 'skills' ? 'active' : ''}`}
               title="Skill 管理"
+              aria-label="Skill 管理"
               onClick={() => setClassicSubView((v) => (v === 'skills' ? 'chat' : 'skills'))}
             >
-              ⊞
+              <IconImageTool tool="groupFrame" size={14} />
             </button>
             <button
               type="button"
               className={`cca-icon-btn ${classicSubView === 'history' ? 'active' : ''}`}
               title="历史对话"
+              aria-label="历史对话"
               onClick={() => setClassicSubView((v) => (v === 'history' ? 'chat' : 'history'))}
             >
-              ↺
+              <IconHistory size={14} />
             </button>
             <button type="button" className="cca-icon-btn" title="新对话" onClick={handleNewBotSession}>
               <IconPlus size={14} />
@@ -581,7 +584,7 @@ export function CanvasBotDrawer({
               aria-label="Bot 设置"
               onClick={() => (settingsOpen ? setSettingsOpen(false) : openBotSettings(activeBot, 'profile'))}
             >
-              ⚙
+              <IconGear size={14} />
             </button>
             <button
               type="button"
@@ -590,7 +593,7 @@ export function CanvasBotDrawer({
               aria-label="切换到经典画布 Agent"
               onClick={() => setViewMode('classic')}
             >
-              ↩
+              <IconImageTool tool="undo" size={14} />
             </button>
             <button type="button" className="cb-icon-mini" title="关闭工作区" aria-label="关闭工作区" onClick={onClose}>
               <IconX size={14} />

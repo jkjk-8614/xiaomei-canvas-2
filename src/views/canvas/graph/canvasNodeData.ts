@@ -45,15 +45,9 @@ export function useFloatingNodeMetrics(id: string, dragging?: boolean): Floating
 export const DEFAULT_CAMERA = { pitch: 12, yaw: 28, distance: 6.5, fov: 50, roll: 0 }
 export const DEFAULT_COMPOSER_INSETS = { top: 60, bottom: 64, right: 124 }
 export const VIDEO_TIMELINE_DESCRIPTION = '编排画面、配音、字幕并导出成片'
-export const CANVAS_IMAGE_RESOLUTIONS = ['1K', '2K', '4K']
-
-export function sizedRatio(ratio: number, resolution: string) {
-  const max = 1024 * (2 ** Math.max(0, CANVAS_IMAGE_RESOLUTIONS.indexOf(resolution)))
-  const align = (size: number) => Math.max(64, Math.round(size / 64) * 64)
-  return ratio >= 1 ? `${max}x${align(max / ratio)}` : `${align(max * ratio)}x${max}`
-}
+export { CANVAS_IMAGE_RESOLUTIONS, sizedRatio } from './canvasImageSizing'
 export type Camera = typeof DEFAULT_CAMERA
-export type Table = { columns: string[]; rows: string[][]; shotRows?: boolean }
+export type Table = { columns: string[]; rows: string[][]; scriptSpecs?: { ratio?: string; style?: string }; shotRows?: boolean; sections?: { start: number; title: string }[] }
 export type CanvasFusionAlignment = 'auto' | 'crop' | 'manual'
 export type CanvasFusionCrop = { source: string; preview: string; region: CanvasRegion }
 
@@ -144,51 +138,7 @@ export type GuardSettings = {
   textureMatchThreshold?: number
 }
 
-export type Expert = {
-  id: string
-  name: string
-  instructions: string
-  skillId?: string
-  role?: string
-  deliverable?: string
-  model?: ModelConfig
-  review?: boolean
-}
-
-export type ExpertLink = { source: string; target: string }
-export const EXPERT_INPUT = 'input'
-export const EXPERT_OUTPUT = 'output'
-
-export function expertGraphPosition(id: string, expertIndex: number) {
-  if (id === EXPERT_INPUT) return { x: 50, y: 300 }
-  if (id === EXPERT_OUTPUT) return { x: 340 + expertIndex * 300, y: 300 }
-  return { x: 330 + expertIndex * 300, y: 275 }
-}
-
-export function defaultExpertLinks(experts: Expert[]): ExpertLink[] {
-  const ids = [EXPERT_INPUT, ...experts.map(expert => expert.id), EXPERT_OUTPUT]
-  return ids.slice(1).map((target, index) => ({ source: ids[index], target }))
-}
-
-export function expertOrder(experts: Expert[], links: ExpertLink[]): Expert[] {
-  const byId = new Map(experts.map(expert => [expert.id, expert]))
-  const result: Expert[] = []
-  const next = new Map(links.map(link => [link.source, link.target]))
-  const visited = new Set<string>([EXPERT_INPUT])
-  let id = next.get(EXPERT_INPUT)
-  while (id && id !== EXPERT_OUTPUT) {
-    if (visited.has(id)) throw new Error('专家流程存在循环，请重新连接')
-    const expert = byId.get(id)
-    if (!expert) break
-    visited.add(id)
-    result.push(expert)
-    id = next.get(id)
-  }
-  if (id !== EXPERT_OUTPUT || result.length !== experts.length) {
-    throw new Error('请把输入、所有专家和输出连成一条流程')
-  }
-  return result
-}
+export { EXPERT_INPUT, EXPERT_OUTPUT, expertGraphPosition, type Expert, type ExpertLink } from './expertExecution.ts'
 
 export function cameraPrompt(camera: Camera = DEFAULT_CAMERA) {
   return `依据参考图重新取景，保持主体识别特征。相机俯仰 ${camera.pitch}°、偏航 ${camera.yaw}°、距离 ${camera.distance}、视野角 ${camera.fov}°、翻滚 ${camera.roll}°。`

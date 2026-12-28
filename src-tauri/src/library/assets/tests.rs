@@ -1,6 +1,38 @@
 use super::*;
 use crate::db::open_in_memory;
 
+#[test]
+fn phone_jpeg_keeps_portrait_orientation_when_resized_and_cached() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("phone.jpg");
+    let cache = root.join("cache");
+    let pixels = image::RgbImage::from_fn(1600, 800, |x, _| {
+        image::Rgb([if x < 800 { 255 } else { 0 }, 0, 0])
+    });
+    let mut jpeg = Vec::new();
+    JpegEncoder::new(&mut jpeg).encode_image(&pixels).unwrap();
+    // APP1 with a little-endian TIFF orientation tag, 6 = 90 degrees clockwise.
+    let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    jpeg.splice(2..2, exif.iter().copied());
+    fs::write(&path, &jpeg).unwrap();
+    assert_eq!(read_image_metadata(&path).unwrap(), (jpeg.len() as i64, Some(800), Some(1600)));
+    let thumb = preview(&path, true).unwrap();
+    assert_eq!((thumb.width, thumb.height), (800, 1600));
+    for edge in [1200, 256, 256] {
+        let result = canvas_preview(&path, &cache, edge).unwrap();
+        assert_eq!((result.width, result.height), (800, 1600));
+        let data = result.data_url.split_once(',').unwrap().1;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+        let img = image::load_from_memory(&bytes).unwrap().into_rgb8();
+        assert_eq!(img.dimensions(), (edge / 2, edge));
+        assert!(img.get_pixel(10, 10)[0] > 200);
+        assert!(img.get_pixel(10, edge - 10)[0] < 50);
+    }
+    assert_eq!(fs::read(&path).unwrap(), jpeg);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn tiny_png() -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(320, 240)
@@ -185,6 +217,34 @@ fn external_deletion_hides_only_live_files_and_preserves_the_index() {
     fs::remove_file(&path).unwrap();
     assert!(visible()[0].deleted_at.is_some());
     fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn directory_scan_indexes_videos_once_and_preserves_exclusions() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let generated = root.join("生成素材");
+    let outputs = root.join("video_workbench").join("outputs");
+    fs::create_dir_all(&generated).unwrap();
+    fs::create_dir_all(&outputs).unwrap();
+    for ext in ["MP4", "mov", "mkv", "avi", "m4v"] {
+        fs::write(generated.join(format!("clip.{ext}")), b"video").unwrap();
+    }
+    fs::write(outputs.join("result.webm"), b"video").unwrap();
+    fs::write(outputs.join("empty.mp4"), b"").unwrap();
+    let conn = open_in_memory().unwrap();
+    let (files, skipped) = scan_directory(&root, &indexed_paths(&conn).unwrap()).unwrap();
+    assert_eq!(skipped, 1);
+    conn.execute(
+        "INSERT INTO asset_index_exclusions (path) VALUES (?1)",
+        [generated.join("clip.avi").to_string_lossy()],
+    ).unwrap();
+    assert_eq!(register_discovered(&conn, files).unwrap(), 5);
+    let items = list(&conn, false).unwrap();
+    assert_eq!(items.iter().filter(|a| a.folder == "生成素材").count(), 4);
+    assert!(items.iter().any(|a| a.name == "result.webm"));
+    let (rescan, _) = scan_directory(&root, &indexed_paths(&conn).unwrap()).unwrap();
+    assert!(rescan.is_empty());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

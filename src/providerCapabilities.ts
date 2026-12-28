@@ -24,6 +24,46 @@ const LOCAL_CLI_SORT_ORDER: readonly Exclude<CliTransport, 'flow'>[] = [
   'antigravity',
 ]
 
+export type MediaOperation = 'speech' | 'transcribe' | 'dubbing' | 'depthApi'
+export type MediaModel = {
+  id: string; wav?: boolean; voices: string[]; speed: [number, number] | null; instructions: boolean; chinese: boolean
+}
+
+export function mediaServiceOptions(providers: Provider[], operation: MediaOperation, catalogs: Map<string, MediaModel[]>) {
+  return providers.filter(p => providerChannel(p.transport) === 'api' && p.hasKey).map(p => {
+    const prefix = p.baseUrl.replace(/\/+$/, '')
+    const entries = catalogs.get(p.id) ?? stripPlaceholderModels(p.models).map(id => ({
+      id, voices: [], speed: null, instructions: false, chinese: false,
+    }))
+    const options: MediaModel[] = []
+    for (const item of entries) {
+      const id = item.id
+      if (options.some(m => m.id === id)) continue
+      if (prefix === 'https://openrouter.ai/api/v1') {
+        if (catalogs.has(p.id) && (operation === 'transcribe' || (operation === 'speech' && item.voices.length))) options.push(item)
+      } else if (operation === 'speech') {
+        if (/^(tts-1(?:-hd)?(?:-1106)?|gpt-4o-mini-tts(?:-\d{4}-\d\d-\d\d)?)$/.test(id)) {
+          const mini = id.startsWith('gpt-4o-mini-tts')
+          const voices = ['alloy','echo','fable','nova','onyx','shimmer']
+          if (mini) voices.push('ash','ballad','coral','sage','verse','marin','cedar')
+          options.push({ id, voices, speed: [0.5, 2], instructions: mini, chinese: true })
+        } else if (/^https:\/\/ai\.comfly\.org(?:\/v1)?$/.test(prefix) && /^speech-(?:01|02|2\.6|2\.8)-(hd|turbo)$/.test(id)) {
+          options.push({ id, voices: ['male-qn-qingse','female-shaonv','female-yujie','male-qn-jingying','female-chengshu','male-qn-badao','female-tianmei'], speed: [0.5, 2], instructions: false, chinese: true })
+        } else if (prefix === 'https://maas.qianwenaiapi.com/compatible-mode/v1' && id === 'qwen3-tts-flash') {
+          options.push({ id, voices: ['Cherry','Serena','Ethan','Chelsie','Momo','Vivian','Moon','Maia','Kai','Nofish'], speed: null, instructions: false, chinese: true })
+        }
+      } else if (operation === 'transcribe' && /^(whisper-1|gpt-4o-(?:mini-)?transcribe(?:-\d{4}-\d\d-\d\d)?)$/.test(id)) {
+        options.push(item)
+      } else if ((operation === 'dubbing' && /^(video-dub|video-dubbing)$/.test(id))
+        || (operation === 'depthApi' && /^(video-depth|video-depth-anything)$/.test(id))) {
+        options.push(item)
+      }
+    }
+    options.sort((a,b) => Number(b.chinese) - Number(a.chinese) || a.id.localeCompare(b.id))
+    return { id: p.id, name: p.name, options }
+  }).filter(p => p.options.length)
+}
+
 export function providerChannel(transport: ProviderTransport | undefined): ProviderChannel {
   if (!transport || transport === 'http') return 'api'
   if (transport === 'flow') return 'web'

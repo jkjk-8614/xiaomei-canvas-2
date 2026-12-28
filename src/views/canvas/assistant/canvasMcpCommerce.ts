@@ -5,7 +5,7 @@ import { canvasPorts } from '../graph/canvasNodePorts'
 import { newCanvasPaintDefaults } from '../paint/canvasPaintParams'
 import { categories, renderDetails, type DetailSettings } from '../../ecommerce/detailPlanner'
 import { customRows, sceneFields, scenes, type Scene } from '../../ecommerce/customDetailPlan'
-import { BATCH_COPY_MODES, BATCH_LANGUAGES, BATCH_MARKETS, BATCH_MODEL_STYLES, BATCH_COLOR_RHYTHMS,
+import { AMAZON_A_PLUS, defaultDetailRatio, BATCH_COPY_MODES, BATCH_LANGUAGES, BATCH_MARKETS, BATCH_MODEL_STYLES, BATCH_COLOR_RHYTHMS,
   BATCH_TYPOGRAPHIES, CLONE_PAIRINGS, RETOUCH_PRESETS, cloneMissing } from '../canvasCommerceOptions'
 import type { Context, PaintOptions } from './canvasMcpTools'
 import { imageSelection } from './canvasMcpModels'
@@ -72,7 +72,7 @@ function marketFor(s:CommerceStep, detail:boolean) {
   const name = s.market ?? '通用'
   if (/^(淘宝|天猫|淘系)$/.test(name)) return '淘宝 / 天猫'
   if (name === '抖音') return '抖音电商'
-  if (/^(Amazon|亚马逊)$/i.test(name)) return detail ? '亚马逊 · A+ 模块' : '亚马逊 · 主图组'
+  if (/^(Amazon|亚马逊)$/i.test(name)) return detail ? AMAZON_A_PLUS : '亚马逊 · 主图组'
   return BATCH_MARKETS.find(m => m.toLowerCase() === name.toLowerCase()) ?? name
 }
 function batchPlan(s:CommerceStep, type:string, data:Node['data'], products:string[], refs:string[]) {
@@ -102,7 +102,7 @@ function batchPlan(s:CommerceStep, type:string, data:Node['data'], products:stri
     return {...common, giftNote:s.giftNote, skuItems}
   }
   const settings:DetailSettings = {name:s.productName ?? '', category, count, language, copy, font,
-    ratio:s.size ?? s.aspectRatio ?? (type === '详情页' ? '9:16' : '1:1'), richness:'中等', extra:visual,
+    ratio:s.size ?? s.aspectRatio ?? (type === '详情页' ? defaultDetailRatio(market) : '1:1'), richness:'中等', extra:visual,
     models:modelStyle === '无模特' ? 0 : modelStyle === '允许使用模特' ? 2 : -1, pose:'',
     contrast:colorRhythm === '统一' ? 0 : -1, alternate:colorRhythm === '明暗交替', mainImage:type === '主图',
     products:products.length, refs:refs.length, localType:!!data.localFont}
@@ -159,7 +159,7 @@ export function planCommerce(steps:CommerceStep[] | undefined,ctx:Context,config
     const selection = chat ? canvasChatOptions(pool).selection : canvasImageOptions(pool).selection
     if (!selection.providerId || !selection.model) throw Error('未配置适用于该节点的模型')
     const data:Node['data'] = {...entry,request:step.text ?? '',note:'',imageModel:selection}
-    if (batch) Object.assign(data,{generationType:task,batchRatio:task === '详情页' ? '9:16' : '1:1'})
+    if (batch) Object.assign(data,{generationType:task,batchRatio:task === '详情页' ? defaultDetailRatio(marketFor(step, true)) : '1:1'})
     if (clone) Object.assign(data,{pairing,keepMarks:step.keepMarks ?? true,
       textMode:option(step.textMode,['保持原文','识别并修改','替换文案','智能适配'],'保持原文')})
     if (retouch) Object.assign(data,{preset:option(step.preset,RETOUCH_PRESETS,RETOUCH_PRESETS[0]),whiteBackground:step.whiteBackground ?? step.task.includes('白底')})

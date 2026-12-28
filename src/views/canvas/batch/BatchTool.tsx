@@ -20,6 +20,7 @@ import { addNewSkuProducts } from './batchSources'
 import { BatchPlanElapsed, BatchCompactNumber, BatchImageSlotRow } from './BatchFields'
 import { options, IMAGE_QUALITY } from '../graph/advancedOptions'
 import { useBatchToolState } from './useBatchToolState'
+import { useBatchResults } from './useBatchResults'
 import { useBatchItems } from './useBatchItems'
 
 export function BatchTool({ id, data, patch, action }: { id: string; data: AdvancedData; patch: NodePatch; action: ReturnType<typeof useNodeAction> }) {
@@ -34,7 +35,7 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
     giftNoteId, missingSkuProducts, products, chat, product, hasProtection, setMaskOpen, maskOpen,
     eraseMask, setEraseMask, strokes, linkedReferences, localReferences, promptId, visualId,
     generationType, market, screenCountId, copyMode, analyzeReferences, references, refPlan,
-    setForceAnalysisKey, isDetail, reanalyzeRefsId, activeTextModelKey, startCustom, screens,
+    setForceAnalysisKey, isDetail, isAmazonAPlus, reanalyzeRefsId, activeTextModelKey, startCustom, screens,
     replacePlan, setReplacePlan, ratioDisplay, resDisplay, generateSkus, generateScreens, runningBatch,
     working, stop, customIndex, outputSize, setCustomIndex, composeScreens, detailOptions, tasks,
   } = batchToolState
@@ -45,6 +46,11 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
 
   const canGenerate = (!missingInputs || pendingUpstream) && (activeItems.length > 0 || (isSku && pendingUpstream))
   const showOverview = data.batchOverviewOpen ?? (activeItems.length > 0)
+  const results = useBatchResults({
+    items: activeItems, tasks, isSku, locked,
+    onStitched: data.onBatchStitched ? (path, placement) =>
+      data.onBatchStitched?.(id, path, `${data.productName?.trim() || '一键套图'}-${isAmazonAPlus ? 'A+' : '详情'}长图.png`, placement) : undefined,
+  })
   const planButton = (
     <>
       <button
@@ -96,6 +102,20 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
       <div className="canvas-batch-group-head">
         <strong>输出</strong>
         <div className="canvas-batch-head-actions">
+          {isAmazonAPlus && (
+            <button
+              type="button"
+              className="canvas-batch-ghost-btn"
+              title={results.stitchHint}
+              disabled={!results.canStitch}
+              onClick={() => {
+                if (!showOverview) patch({ batchOverviewOpen: true })
+                void results.handleStitch()
+              }}
+            >
+              {results.busyAction === 'stitch' ? '拼接中…' : '拼接长图'}
+            </button>
+          )}
           <button
             type="button"
             className="canvas-batch-ghost-btn"
@@ -650,7 +670,7 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
 
       {customIndex !== null && screens[customIndex]?.detail?.scene && isDetail && (
         <CustomDetailEditor index={customIndex} initial={screens[customIndex]} references={references}
-          images={data.canvasImages ?? []} ratios={BATCH_RATIOS.filter(x => x.includes(':'))}
+          ratios={BATCH_RATIOS.filter(x => x.includes(':'))}
           ratio={customBatchRes ? outputSize : ratioDisplay} local={!!localFont} locked={locked}
           close={() => setCustomIndex(null)}
           preview={row => composeScreens(screens.map((s, i) => i === customIndex ? row : s),
@@ -670,10 +690,9 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
           nodeData={data}
           mode={isSku ? 'sku' : 'screens'}
           localCopyMode={localFont ? isSku ? '每屏需要文案' : copyMode : undefined}
-          items={activeItems}
+          results={results}
           studies={data.detailStudies}
           referencePaths={references}
-          tasks={tasks}
           locked={locked}
           outputSize={outputSize}
           canDragImage={data.canDragImage}
@@ -689,9 +708,7 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
           onGenerateItem={index => void action.run(() => (isSku ? generateSkus([index]) : generateScreens([index])))}
           onDuplicateGroup={data.onDuplicateGroup ? () => data.onDuplicateGroup?.(id) : undefined}
           onSpawnPaint={data.onSpawnBatchPaint ? handleSpawnPaint : undefined}
-          onStitched={data.onBatchStitched ? (path, placement) =>
-            data.onBatchStitched?.(id, path, `${data.productName?.trim() || '一键详情'}-详情长图.png`, placement) : undefined}
-          onSwitchToVerticalRatio={generationType === '详情页' && batchRatioValue !== '9:16'
+          onSwitchToVerticalRatio={isDetail && !isAmazonAPlus && batchRatioValue !== '9:16'
             ? () => patch({ batchRatio: '9:16' }) : undefined}
         />
       )}

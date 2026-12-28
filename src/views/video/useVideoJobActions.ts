@@ -46,6 +46,12 @@ export function useVideoJobActions({ videoWorkbenchViewState }: Inputs) {
     return reply?.reply.trim() || composed
   }
 
+  function showSubmittedJob(incoming: VideoWorkbenchJob) {
+    setJobs(current => current.some(job => job.id === incoming.id)
+      ? current.map(job => job.id === incoming.id ? mergeJobProgress(job, incoming) : job)
+      : [incoming, ...current])
+  }
+
   async function submitSelectedGroups() {
     setError('')
     const targets = groups.filter((g) => selectedGroupIds.includes(g.id))
@@ -86,8 +92,10 @@ export function useVideoJobActions({ videoWorkbenchViewState }: Inputs) {
             subtitles: optSubtitles,
             autoRetry: !yanzu && optAutoRetry,
           },
-        })
-        setJobs((curr) => [created, ...curr.filter((j) => j.id !== created.id)])
+        }, false, showSubmittedJob)
+        // A cancelled job may already have been cleared while the request was in flight.
+        if (created.status !== 'cancelled') showSubmittedJob(created)
+        else setJobs(current => current.map(job => job.id === created.id ? mergeJobProgress(job, created) : job))
         if (created.status === 'failed') {
           failures.push(`「${group.name}」${created.error || '视频生成失败'}`)
         } else if (created.status !== 'cancelled') {
@@ -122,7 +130,7 @@ export function useVideoJobActions({ videoWorkbenchViewState }: Inputs) {
   async function retryVideoJob(id: string) {
     setRetryingJobIds(current => [...current, id])
     try {
-      await updateVideoJob(id, api.retryVideoWorkbenchJob)
+      await updateVideoJob(id, jobId => api.retryVideoWorkbenchJob(jobId, showSubmittedJob))
     } finally {
       setRetryingJobIds(current => current.filter(jobId => jobId !== id))
     }

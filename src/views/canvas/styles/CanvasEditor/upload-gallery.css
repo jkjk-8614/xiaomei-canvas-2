@@ -47,8 +47,28 @@
 .react-flow__node.selected .canvas-uploaded-surface {
   outline: 1px solid var(--desktop-accent); outline-offset: -1px;
 }
-.canvas-uploaded-image > .xm-handle.target {
-  width: 15px !important; height: 15px !important; border: 1px solid var(--desktop-accent) !important; z-index: 3;
+/* Align the hidden target handle's left edge with the image card so incoming wires meet it cleanly. */
+.canvas-stage-full .canvas-uploaded-image > .xm-handle.target {
+  left: 0;
+  transform: translateY(-50%);
+  width: 15px !important;
+  height: 15px !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  z-index: 3;
+}
+.canvas-stage-full .canvas-uploaded-image > .xm-handle.target::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--c-card);
+  border: 1px solid var(--desktop-accent);
+  translate: -50% -50%;
 }
 .canvas-stage-full .canvas-uploaded-image:not(:hover, :focus-within) > .xm-handle:not(.canvas-image-output) { opacity: 0; }
 .canvas-stage-full .react-flow__node.selected .canvas-uploaded-image > .xm-handle,

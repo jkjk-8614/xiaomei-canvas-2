@@ -1,8 +1,10 @@
+import { normalizeStoryboardState } from '../video/canvasStoryboardModel'
+import type { CanvasArrangement } from '../graph/groupLayout'
 import { usePickerPlacement } from './usePickerPlacement'
 import { useMemo } from 'react'
 import { addEdge, type Connection, type Node, type XYPosition } from '@xyflow/react'
 import { canvasChatOptions } from '../../../providerCapabilities'
-import { newCanvasPaintDefaults } from '../paint/canvasPaintParams'
+import { assetPaintDefaults } from '../paint/assetPresets'
 import { canvasPortMatches, canvasPorts, canvasUploadImages } from '../graph/canvasNodePorts'
 import {
   canvasGroupColumns, canvasNodeFrameSize, createCanvasGroup, isCanvasImageNode,
@@ -10,6 +12,7 @@ import {
   type CanvasGraph,
 } from '../graph/canvasGraph'
 import { EMPTY_GROUP_SIZE } from '../graph/canvasDefaults'
+import { isCreative, creativeDefaults } from '../video/videoCreative'
 import { NODE_CATALOG, type NodeCatalogEntry } from '../graph/nodeCatalog'
 import { useCanvasConnections } from './useCanvasConnections'
 import { type CanvasStageProps } from './stageTypes'
@@ -84,7 +87,8 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
           systemPrompt: '',
           userPrompt: '',
           outputText: '',
-          downstreamMode: 'text_and_image',
+          downstreamMode: entry.kind === 'video_inference' ? 'text_only' : 'text_and_image',
+          ...(isCreative(entry.kind) && { creativeKind: entry.kind, creative: { ...creativeDefaults } }),
           providerId: providerId ?? '',
           model,
         },
@@ -99,9 +103,12 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
         data: {
           title: entry.title,
           subtitle: entry.subtitle,
-          ...newCanvasPaintDefaults(imageProviders[0]),
+          ...assetPaintDefaults(entry.kind, imageProviders[0]),
           n: 1,
-          extraPrompt: '',
+          ...(entry.kind === 'prop_asset' ? {
+            propAsset: true,
+            extraPrompt: '提取参考图中的主要道具，在一张纯白背景图上从左到右依次展示正面、侧面、背面。三个视图等比例、底部对齐、完整留白。保持原有造型、材质、配色和纹理，合理补全不可见部分。去除人物、手部和场景，不添加文字标注。',
+          } : {}),
         },
       }
     } else {
@@ -117,6 +124,7 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
           note: '',
           ...(entry.kind === 'one_click_clone' ? { pairing: '一款多版' } : {}),
           ...(entry.kind === 'batch_loop' ? { batchLoop: { selectionMode: 'check' } } : {}),
+          ...(entry.kind === 'smart_storyboard' ? { story: normalizeStoryboardState({ mode: 'film', ratio: '16:9', executionMode: 'fast' }) } : {}),
           ...(entry.kind === 'video_timeline' ? { timelineSubtitle: '' } : {}),
           ...(entry.kind === 'video_breakdown'
             ? { breakdownDimensions: ['storyboard', 'motion', 'music'], breakdownProtocol: 'auto', breakdownPreset: 'default' }
@@ -152,7 +160,7 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
     stageRef.current?.focus({ preventScroll: true })
   }
 
-  function tidyNodes() {
+  function tidyNodes(mode: CanvasArrangement = 'grid') {
     const targets = (nodes.some((node) => node.selected) ? nodes.filter((node) => node.selected) : nodes)
       .filter((node) => !node.parentId)
     if (targets.length < 2) return
@@ -162,7 +170,7 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
       return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
     })
     const allImages = ordered.every(node => isCanvasImageNode(node, imagePathsByNode))
-    const columns = canvasGroupColumns(ordered.length, allImages)
+    const columns = canvasGroupColumns(ordered.length, allImages, mode)
     const gap = 28
     const left = Math.round(Math.min(...ordered.map((node) => node.position.x)))
     const top = Math.round(Math.min(...ordered.map((node) => node.position.y)))

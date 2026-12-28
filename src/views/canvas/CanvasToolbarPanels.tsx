@@ -1,8 +1,7 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { api } from '../../api'
 import { CANVAS_PREVIEW_THUMB_EDGE } from '../../canvasPreviewLoader'
 import { IconImage, IconKeyboard, IconTrash, IconX } from '../../components/NavIcons'
-import { tasksStatePatch, useWorkbench } from '../../store'
+import { useWorkbench } from '../../store'
 import { previewAnchor, zoomPreview } from './images/canvasImagePreview'
 import type { Provider, Task, TaskStatus } from '../../types'
 
@@ -228,8 +227,7 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
   const imageCache = useWorkbench((state) => state.imageCache)
   const canvasPreviewCache = useWorkbench((state) => state.canvasPreviewCache)
   const ensureCanvasPreview = useWorkbench((state) => state.ensureCanvasPreview)
-  const refreshTasks = useWorkbench((state) => state.refreshTasks)
-  const refreshAssets = useWorkbench((state) => state.refreshAssets)
+  const removeCanvasLog = useWorkbench(state => state.removeCanvasLog)
   const [sizes, setSizes] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -267,34 +265,8 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
     setBusy(true)
     setError('')
     try {
-      await api.removeCanvasLog(task.id, cleanMedia)
-      useWorkbench.setState((state) => {
-        const cache = { ...state.imageCache }
-        const previews = { ...state.canvasPreviewCache }
-        if (cleanMedia) {
-          for (const path of task.resultPaths) {
-            delete cache[path]
-            const existing = previews[path]
-            if (existing?.url.startsWith('blob:')) URL.revokeObjectURL(existing.url)
-            delete previews[path]
-          }
-        }
-        return {
-          imageCache: cache,
-          canvasPreviewCache: previews,
-          ...tasksStatePatch(state.tasks.map((current) => current.id === task.id ? {
-            ...current, canvasLogHidden: true,
-            ...(cleanMedia ? { resultPaths: [], svgPaths: undefined } : {}),
-          } : current)),
-        }
-      })
-      await refreshTasks()
-      if (cleanMedia) await refreshAssets()
+      await removeCanvasLog(task, cleanMedia)
     } catch (reason) {
-      if (cleanMedia) {
-        await refreshTasks()
-        await refreshAssets()
-      }
       setError(`无法删除日志。 ${String(reason)}`)
     } finally {
       setBusy(false)

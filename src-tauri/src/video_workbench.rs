@@ -167,9 +167,10 @@ pub fn submit_remote_video_job(
     public_base_url: &str,
     output_dir: &Path,
     uploader: Option<&crate::media_storage::MediaUploader>,
-    record_frames: impl FnOnce(&serde_json::Value) -> Result<(), String>,
+    before_submit: impl FnOnce(Option<serde_json::Value>) -> Result<(), String>,
 ) -> Result<(Option<String>, Option<String>), SubmitError> {
     if let Some(channel) = Channel::from_base(base_url) {
+        before_submit(None)?;
         let id = yanzu::submit(channel, base_url, api_key, job, public_base_url, uploader)?;
         return Ok((Some(id), None));
     }
@@ -191,11 +192,11 @@ pub fn submit_remote_video_job(
                 Ok(())
             },
         )?;
-        if frames {
-            record_frames(&serde_json::json!({
+        before_submit(frames.then(|| {
+            serde_json::json!({
                 "attempt": job.attempts, "frames": verified.into_inner(), "checkedAt": crate::db::now()
-            }))?;
-        }
+            })
+        }))?;
         let response = request.send().map_err(|e| format!("{model} 提交未确认，请先核对平台任务记录再重试：{}", e.without_url()))?;
         let status = response.status();
         let value = response.json::<serde_json::Value>().unwrap_or_default();
@@ -247,6 +248,7 @@ pub fn submit_remote_video_job(
         .build()
         .map_err(|e| format!("初始化请求客户端失败：{e}"))?;
 
+    before_submit(None)?;
     let resp = client
         .post(&endpoint)
         .bearer_auth(api_key)

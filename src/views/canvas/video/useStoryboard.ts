@@ -11,14 +11,14 @@ import * as M from './canvasStoryboardModel'
 type State = M.StoryboardState
 type Draft = M.StoryboardModeDraft
 type Item = M.StoryboardItem
-type Run = { chatId?: string; stopped: boolean; tasks: Set<string> }
+type Run = { batch?: import('../stage/useWorkshopNodes').WorkshopBatch; controller: AbortController; chatId?: string; stopped: boolean; tasks: Set<string> }
 const unique = (paths: string[]) => [...new Set(paths)]
 const pause = () => new Promise(resolve => setTimeout(resolve, 1150))
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePatch) {
   const providers = useWorkbench(store => store.providers)
-  const state = useMemo(() => M.normalizeStoryboardState(data.story), [data.story])
+  const state = useMemo(() => M.normalizeStoryboardState(data.story ?? { mode: 'film', ratio: '16:9', executionMode: 'fast' }), [data.story])
   const { mode } = state
   const draft: Draft = state.modes[mode]
   const chat = canvasChatOptions(providers, state.textModel)
@@ -35,11 +35,11 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
   useLayoutEffect(() => { latest.current = state }, [state])
   useEffect(() => () => { if (running.current) running.current.stopped = true }, [])
 
-  function save(fields: Partial<State>, undo = true) {
+  function save(fields: Partial<State>, undo = true, extra: Record<string, unknown> = {}) {
     const next = { ...latest.current, ...fields }
     latest.current = next
     const active = next.modes[next.mode]
-    patch({ story: next, storyImages: M.getOrderedOutputImages(active),
+    patch({ ...extra, story: next, storyImages: M.getOrderedOutputImages(active),
       outputText: active.items.some(i => i.prompt.trim()) ? M.formatStoryboardScriptMarkdown(next) : '',
       taskIds: M.collectStoryboardTaskIds(next) }, undo)
   }
@@ -47,7 +47,7 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
     const modes = latest.current.modes
     const previous = modes[mode]
     save({ modes: { ...modes, [mode]: { ...modes[mode], ...fields } } }, undo)
-    if (fields.items) {
+    if (fields.items && mode !== 'film') {
       const images = M.storyboardOutputs(latest.current.modes[mode], previous)
       if (images.length) data.onStoryOutput?.(nodeId, mode, latest.current.ratio, images)
     }
@@ -58,6 +58,12 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
   const automatic = useRef(false)
   useWorkflowRunner(async job=>{
     if (running.current) throw Error('分镜正在运行')
+    if (mode === 'film') {
+      if (!M.getOrderedOutputImages(draft).length && !draft.items.some(item => item.clip?.resultPath)) {
+        throw Error('请先在智能分镜工坊核对镜头与素材并确认生成')
+      }
+      return
+    }
     automatic.current = true
     job.signal.addEventListener('abort',cancel,{once:true})
     try {
@@ -76,13 +82,14 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
     const run = running.current
     if (!run) return
     run.stopped = true
+    run.controller.abort()
     setProgress('正在停止…')
     if (run.chatId) void api.cancelCanvasChat(run.chatId).catch(() => undefined)
     for (const id of run.tasks) void api.cancelTask(id).catch(() => undefined)
   }
   async function action(label: string, work: (run: Run) => Promise<void>) {
     if (running.current) return
-    const run = { stopped: false, tasks: new Set<string>() }
+    const run: Run = { controller: new AbortController(), stopped: false, tasks: new Set<string>() }
     running.current = run
     setError('')
     setProgress(label)
@@ -93,6 +100,9 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
       if (!run.stopped) setError(message(e))
       if (automatic.current) throw e
     } finally {
+      run.batch?.release()
+      paused.current = false
+      setWaiting(false)
       running.current = null
       setProgress('')
     }
@@ -101,6 +111,10 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
     const upstream = await data.onEnsureUpstream?.()
     if (!upstream) throw Error('上游没有完成，请检查输入连线')
     const subjects = upstream.connected.image ?? []
+    if (mode === 'film' && (JSON.stringify(subjects) !== JSON.stringify(data.connected.image ?? []) ||
+      JSON.stringify(upstream.connected['image:style'] ?? []) !== JSON.stringify(data.connected['image:style'] ?? []))) {
+      throw Error('上游素材已更新，请核对后重新确认')
+    }
     const styles = unique([...(upstream.connected['image:style'] ?? []), ...state.localStylePaths])
     return { subjects, styles, text: upstream.upstreamText }
   }
@@ -131,34 +145,62 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
     })
   }
 
-  function generate(ids: string[], resume = false) {
+  const paused = useRef(false)
+  const [waiting, setWaiting] = useState(false)
+  function togglePause() {
+    paused.current = !paused.current
+    setWaiting(paused.current)
+  }
+  async function waitForSlot(run: Run) {
+    while (paused.current && !run.stopped) await pause()
+  }
+  async function prepare(run: Run, ids: string[], videoMode: import('./canvasVideoOptions').VideoModeKey, styles: string[]) {
+    if (!data.prepareWorkshop) throw Error('画布暂未就绪')
+    setProgress('正在右侧创建并连接镜头节点…')
+    run.batch = await data.prepareWorkshop(nodeId, { ...latest.current, imageModel:image.selection, resolution }, ids,
+      videoMode, styles, run.controller.signal)
+  }
+  function generate(ids: string[], resume = false, videoMode: import('./canvasVideoOptions').VideoModeKey = 'image') {
     return action('准备开始画图…', async run => {
-      const { providerId } = image.selection
-      if (!provider || !providerId || !model) throw Error('请先在「更多设置」或 API 设置中配好画图模型')
-      if (!ids.length) throw Error('没有需要画的分镜')
-      const { subjects, styles } = await inputs()
-      if (run.stopped) return
-      const sequential = state.executionMode !== 'fast'
-      const refined = !automatic.current && state.executionMode === 'refined'
-      const limits = M.getImageProviderLimits(provider, model)
-      const current = (): Draft => latest.current.modes[mode]
-      for (const id of ids) {
-        const item = current().items.find(i => i.id === id)
-        if (item?.status === 'running') throw Error('还有上次未完成的画图任务，请先点「同步上次画图结果」')
-        if (!item?.prompt.trim()) throw Error('请先生成分镜方案，或为每张卡片填写画面内容')
-      }
-      const check = M.validateGenerationReferences(provider, model, latest.current, ids, subjects, styles,
-        { willUseContinuity: sequential })
-      if (!check.ok) throw Error(check.error)
-      const flowImage = caps.isFlow && model === 'Nano Banana 3'
-        ? { resolution: resolution === '2K' ? '2K' as const : '1K' as const, thinking: 'medium' as const } : undefined
-      const { size } = resolvePaintParams({ paintRatio: state.ratio as PaintRatioKey, paintResolution: resolution, flowImage }, provider, model)
-      const queue = [...ids]
-      let done = 0
-      let failure = ''
-      async function worker() {
-        while (!run.stopped && queue.length && !((sequential || automatic.current) && failure)) {
-          const id = queue.shift()!
+      if (mode !== 'film') return paint(run, ids, resume)
+      const upstream = await inputs()
+      await prepare(run, ids, videoMode, upstream.styles)
+      await paint(run, ids, resume, undefined, upstream)
+    })
+  }
+  async function paint(run: Run, ids: string[], resume = false, ready?: (id: string) => void, upstream?: Awaited<ReturnType<typeof inputs>>) {
+    const { providerId } = image.selection
+    if (!provider || !providerId || !model) throw Error('请先在「更多设置」或 API 设置中配好画图模型')
+    if (!ids.length) throw Error('没有需要画的分镜')
+    const { subjects, styles } = upstream ?? await inputs()
+    if (run.stopped) return
+    const sequential = state.executionMode !== 'fast'
+    const refined = !automatic.current && state.executionMode === 'refined'
+    const limits = M.getImageProviderLimits(provider, model)
+    const current = (): Draft => latest.current.modes[mode]
+    for (const id of ids) {
+      const item = current().items.find(i => i.id === id)
+      if (item?.status === 'running') throw Error('还有上次未完成的画图任务，请先点「同步上次画图结果」')
+      if (!item?.prompt.trim()) throw Error('请先生成分镜方案，或为每张卡片填写画面内容')
+    }
+    const check = M.validateGenerationReferences(provider, model, latest.current, ids, subjects, styles,
+      { willUseContinuity: sequential })
+    if (!check.ok) throw Error(check.error)
+    const flowImage = caps.isFlow && model === 'Nano Banana 3'
+      ? { resolution: resolution === '2K' ? '2K' as const : '1K' as const, thinking: 'medium' as const } : undefined
+    const { size } = resolvePaintParams({ paintRatio: state.ratio as PaintRatioKey, paintResolution: resolution, flowImage }, provider, model)
+    const variants = sequential || mode !== 'film' ? 1 : Math.min(4, Math.max(1, Number(state.movie?.variants) || 1))
+    const queue = [...ids]
+    let done = 0
+    let failure = ''
+    async function worker() {
+      while (!run.stopped && queue.length && !((sequential || automatic.current) && failure)) {
+        await waitForSlot(run)
+        if (run.stopped || !queue.length || (sequential && failure)) return
+        const id = queue.shift()!
+        for (let variant = 0; variant < variants && !run.stopped; variant++) {
+          if (variant) await waitForSlot(run)
+          if (run.stopped) return
           const { items } = current()
           const index = items.findIndex(i => i.id === id)
           const item = items[index]
@@ -166,9 +208,9 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
           const refs = M.resolveItemReferences(state, item, subjects, styles, { continuityPath, includeBaseImage: item.baseOnCurrent })
           let taskId: string | undefined
           try {
-            setProgress(`正在画图 · ${done + 1} / ${ids.length} 张`)
+            setProgress(`正在画图 · ${done + 1} / ${ids.length * variants} 张`)
             if (refs.allPaths.length > limits.maxReferences) throw Error('参考图数量超过当前模型上限，请减少几张参考图')
-            const task = await api.createTask({
+            const task = run.batch ? await run.batch.paint(id) : await api.createTask({
               kind: refs.allPaths.length ? 'image2image' : 'text2image', providerId: providerId!, model: model!,
               prompt: M.buildItemImagePrompt(state, item, index, refs), referencePaths: refs.allPaths,
               params: { size, quality: caps.supportsQuality ? state.quality : undefined, n: 1, concurrentBatch: !sequential, flowImage },
@@ -190,6 +232,7 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
             }), activeItemId: id, awaitingConfirmItemId: refined ? id : null,
               remainingQueueIds: refined ? (resume || ids.length > 1 ? queue.slice() : draft.remainingQueueIds) : [] }, false)
             done++
+            if (variant === variants - 1) ready?.(id)
             if (refined) return
           } catch (e) {
             if (run.stopped) return
@@ -201,18 +244,18 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
           }
         }
       }
-      await Promise.all(Array.from({ length: sequential ? 1 : Math.min(ids.length, limits.concurrency) }, worker))
-      if (run.stopped) {
-        update({ items: current().items.map(i => ids.includes(i.id) && i.status === 'running'
-          ? { ...i, status: 'cancelled' } : i), remainingQueueIds: [] }, false)
-      }
-      void useWorkbench.getState().refreshTasks()
-      if (failure) throw Error(failure)
-      if (!run.stopped && mode === 'grid9' && M.getOrderedOutputImages(current()).length === 9) {
-        setProgress('正在拼版…')
-        await grid()
-      }
-    })
+    }
+    await Promise.all(Array.from({ length: sequential ? 1 : Math.min(ids.length, limits.concurrency, Math.max(1, Number(state.movie?.parallel) || 2)) }, worker))
+    if (run.stopped) {
+      update({ items: current().items.map(i => ids.includes(i.id) && i.status === 'running'
+        ? { ...i, status: 'cancelled' } : i), remainingQueueIds: [] }, false)
+    }
+    void useWorkbench.getState().refreshTasks()
+    if (failure) throw Error(failure)
+    if (!run.stopped && mode === 'grid9' && M.getOrderedOutputImages(current()).length === 9) {
+      setProgress('正在拼版…')
+      await grid()
+    }
   }
   function syncPending() {
     return action('同步已有任务…', async run => {
@@ -258,6 +301,6 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
         scriptMarkdown: M.formatStoryboardScriptMarkdown(state), gridPreviewPath })
     })
   }
-  return { state, draft, syncPending, resolutions, resolution, caps, image, chat, save, update, change, progress, error, setError, cancel,
+  return { action, inputs, prepare, paint, waitForSlot, togglePause, waiting, latest, setProgress, state, draft, syncPending, resolutions, resolution, caps, image, chat, save, update, change, progress, error, setError, cancel,
     plan, generate, confirm, download, preview: () => action('生成拼版…', async () => { await grid() }) }
 }

@@ -40,7 +40,7 @@ export function useStageGestures({
   } = pointerState
   const { imagePathsByNodeRef, imagePathsByNode } = documentState
   const {
-    restoreContextImage, prepareContextImage, startEraser, resolveGalleryTilePayload, canStartAltDrag,
+    openImageMenu, restoreContextImage, prepareContextImage, startEraser, resolveGalleryTilePayload, canStartAltDrag,
     sizeForExtractedUploadItem, stopGalleryAutoScroll, clearGalleryDropMarker,
     updateGalleryDragFeedback, traceEraser, commitGalleryExtract, evaluateGalleryReorder,
     commitGalleryReorder, insertAsset,
@@ -89,7 +89,12 @@ export function useStageGestures({
       event.preventDefault()
       event.stopPropagation()
     } else if (event.target instanceof HTMLImageElement) {
-      prepareContextImage(event.target)
+      if (openImageMenu(event.target, event.clientX, event.clientY)) {
+        event.preventDefault()
+        event.stopPropagation()
+      } else {
+        prepareContextImage(event.target)
+      }
     }
   }
 
@@ -99,8 +104,7 @@ export function useStageGestures({
     window.clearTimeout(contextHoverTimer.current)
     if (event.button !== 2) restoreContextImage()
     setNearbyImageOutput(null)
-    // Right-button press precedes the native contextmenu event; start loading
-    // the original before WebView2 snapshots the image for menu commands.
+    // Only the browser menu needs to preload the original on pointer down.
     if (event.button === 2) prepareContextImage(event.target)
     if (imageSelection && event.target instanceof Element && event.target.closest('.canvas-image-pick-candidate')) {
       event.preventDefault()
@@ -328,7 +332,7 @@ export function useStageGestures({
       if (!current || current.apply !== selection.apply || !paths.length) return
       const invalid = paths.find(path => !acceptsReferenceFile(path, selection.media))
       if (invalid) throw new Error(`当前选择不支持 ${fileName(invalid)}`)
-      const next = selection.media === 'media' ? [...new Set([...current.paths, ...paths])] : paths
+      const next = selection.limit > 1 && selection.media !== 'image' ? [...new Set([...current.paths, ...paths])] : paths
       if (next.length > selection.limit) {
         pushToast({ title: `最多选择 ${selection.limit} ${selection.media === 'image' ? '张图片' : '个文件'}`,
           body: '请减少选择数量后重试', tone: 'error' })

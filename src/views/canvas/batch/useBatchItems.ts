@@ -43,7 +43,7 @@ export function useBatchItems({ batchToolState, patch, data, id, action }: Input
     const nextIndex = screens.length + 1
     if (customPlan) {
       const settings = detailOptions(products.length, references.length)
-      const next = customRows({ ...settings, count: 2 }, '', '')[1]
+      const next = customRows({ ...settings, count: nextIndex }, '', '', references)[nextIndex - 1]
       patch({ screens: composeScreens([...screens, next], settings), screenCount: nextIndex, batchOverviewOpen: true })
       return
     }

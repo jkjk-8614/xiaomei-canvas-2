@@ -1,10 +1,12 @@
-import { Handle, Position } from '@xyflow/react'
+import { useState } from 'react'
+import { StoryboardWorkshop } from './StoryboardWorkshop'
+import { useWorkbench } from '../../../store'
+import { Handle, Position, useReactFlow } from '@xyflow/react'
 import {
   IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCube, IconDoc, IconImageTool,
   IconLink, IconPalette, IconPlus, IconRefresh, IconSliders, IconSparkle, IconTrash, IconUsers,
 } from '../../../components/NavIcons'
 import type { AdvancedData } from '../graph/CanvasAdvancedNodes'
-import { CanvasMagneticAddButton } from '../CanvasMagneticAddButton'
 import { ModelFields, NodeImage, type NodePatch } from '../graph/CanvasNodeTools'
 import { CheckField, ChoiceField, TextField } from './storyboardFields'
 import { MODE_PLACEHOLDERS, toggle } from './storyboardForm'
@@ -14,13 +16,22 @@ import { useStoryboardControls } from './useStoryboardControls'
 import * as M from './canvasStoryboardModel'
 import './CanvasStoryboard.css'
 
-export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
+export function CanvasStoryboard({ id, data, patch }: {
   id: string
   data: AdvancedData
   patch: NodePatch
-  onAddOutput?: (x: number, y: number, sourceHandle?: string) => void
 }) {
+  const [wide, setWide] = useState(false)
+  const flow = useReactFlow()
+  function expandWorkshop(open: boolean) {
+    setWide(open)
+    if (open !== wide) requestAnimationFrame(() => requestAnimationFrame(() => {
+      void flow.fitView({ nodes: [{ id }], padding: 0.17, maxZoom: 1, duration: 180 })
+    }))
+  }
+  const pushToast = useWorkbench(state => state.pushToast)
   const canvasStoryboardState = useCanvasStoryboardState({ id, data, patch })
+  const manager = Boolean(canvasStoryboardState.mode === 'film')
   const storyboardSubjects = useStoryboardSubjects({ canvasStoryboardState, data })
   const storyboardControls = useStoryboardControls({ canvasStoryboardState, storyboardSubjects, data, id })
 
@@ -30,7 +41,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
     linkedSubjects, setShowSubjects, localOnlySubjects, showSubjects, hasCustomSubjectSpec, styleWired,
     styleImages, linkedStyles, localOnlyStyles, grid, meta, setManualGrid, d, update, activeVideoMode,
     picks, editingItem, change, editingIndex, editingPath, selectedIds, hasOutputScript, allPending,
-    totalImages, stalePending, promptOutWired, imageOutWired,
+    totalImages, stalePending,
   } = canvasStoryboardState
   const {
     addSubjectFromLocal, addSubjectFromCanvas, removeSubjectImage, pickLocalFiles, addSubject,
@@ -43,6 +54,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
 
   return (
     <div className="sb-root">
+      {!manager && <>
       {/* 类型切换 */}
       <div className="sb-modes-wrap">
         <div className="sb-modes" role="group" aria-label="选择分镜类型">
@@ -426,11 +438,14 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
         </fieldset>
       </div>
 
+      </>}
       {/* 单一进度 / 错误反馈条 */}
       {statusBanner && <div className="sb-section sb-status-wrap">{statusBanner}</div>}
 
+      {mode === 'film' && <StoryboardWorkshop id={id} data={data} ui={canvasStoryboardState} open={wide} expand={expandWorkshop} />}
+
       {/* 尚未有分镜时：清晰的第一步入口 */}
-      {!hasPlanItems && (
+      {!manager && !hasPlanItems && (
         <div className="sb-section sb-start-wrap">
           <div className="sb-primary-bar">
             <button
@@ -466,7 +481,7 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
       )}
 
       {/* 已有分镜内容时：清爽画廊 + 单张编辑 + 互斥的选图做视频模式 */}
-      {hasPlanItems && (
+      {hasPlanItems && !manager && (
         <div className="sb-section sb-board">
           {activeVideoMode ? (
             <div className="sb-video-banner">
@@ -690,6 +705,23 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
                 </div>
               )}
 
+              {mode === 'film' && (
+                <div className="sb-item-editor-tools">
+                  <button type="button" className="sb-text-btn" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(editingItem.videoPrompt?.trim() || editingItem.prompt)
+                      pushToast({ title: '已复制视频提示词', body: editingItem.title, tone: 'success' })
+                    } catch { c.setError('复制失败，请在动态视频描述中手动复制') }
+                  }}>复制视频提示词</button>
+                  {editingPath && data.onFrameVideo && (
+                    <button type="button" className="sb-text-btn"
+                      onClick={() => data.onFrameVideo?.(id, [editingPath], editingItem.videoPrompt?.trim() || editingItem.prompt)}>
+                      用这张图做视频
+                    </button>
+                  )}
+                </div>
+              )}
+
               {editingItem.stale && (
                 <small className="sb-warn-note">{editingItem.staleReason || '前面的图已改动，可以按需重画这张'}</small>
               )}
@@ -839,44 +871,6 @@ export function CanvasStoryboard({ id, data, patch, onAddOutput }: {
           )}
         </div>
       )}
-
-      {/* 极简右侧输出端口带（保留连线能力，不再重复数字） */}
-      <div className="sb-outputs" aria-label="节点输出端口">
-        <div className="sb-output-row">
-          <span className="sb-output-meta">可连下游对话或文本</span>
-          <span className="sb-output-name">分镜文字</span>
-          <Handle
-            id="prompt"
-            type="source"
-            position={Position.Right}
-            title="输出分镜脚本文本（可连下游提示词或对话节点）"
-            className={`xm-handle sb-port-handle is-right${hasOutputScript || promptOutWired ? ' is-linked' : ''}`}
-          />
-        </div>
-        <div className="sb-output-row">
-          <span className="sb-output-meta">可连下游或直接拖单图</span>
-          <span className="sb-output-name">生成图片</span>
-          <Handle
-            id="image"
-            type="source"
-            position={Position.Right}
-            title="输出分镜成图合集（拖出连线，或点右侧 + 添加下游节点）"
-            className={`xm-handle sb-port-handle is-right${totalImages > 0 || imageOutWired ? ' is-linked' : ''}`}
-          >
-            {onAddOutput && (
-              <CanvasMagneticAddButton
-                ariaLabel="从生成图片添加下游节点"
-                zoneClassName="canvas-output-shortcut-zone"
-                onClick={event => {
-                  event.stopPropagation()
-                  const point = event.currentTarget.getBoundingClientRect()
-                  onAddOutput(point.right + 24, point.top + point.height / 2, 'image')
-                }}
-              />
-            )}
-          </Handle>
-        </div>
-      </div>
     </div>
   )
 }

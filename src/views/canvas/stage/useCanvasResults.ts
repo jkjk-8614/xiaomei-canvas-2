@@ -210,6 +210,7 @@ export function useCanvasResults({
       const skuItems = (node.data.skuItems as { taskId?: string }[] | undefined) ?? []
       return [node.id, [...new Set([...screens, ...skuItems].flatMap(entry => taskById.get(entry.taskId ?? '')?.resultPaths ?? []))]]
     }
+    if (node.data.kind === 'character_views') return [node.id, (node.data.characterPaths as string[] | undefined) ?? []]
     const aiFusion = node.data.kind === 'local_fusion' && node.data.fusionMode === '双图细节修复'
     const localFusion = node.data.kind === 'local_fusion' && !aiFusion
     if (Array.isArray(node.data.activeTaskIds)) {

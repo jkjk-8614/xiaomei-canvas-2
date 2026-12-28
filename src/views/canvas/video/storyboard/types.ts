@@ -71,6 +71,7 @@ export interface StoryboardItem {
   endState?: string
   duration?: number
   videoPrompt?: string
+  clip?: Pick<import('../videoModel').VideoNodeData, 'videoTask' | 'videoRun' | 'videoStatus' | 'videoError' | 'resultPath'> & { source?: string }
 
   // 绘本创作
   isSpread?: boolean
@@ -158,6 +159,14 @@ export interface StoryboardState {
   localStylePaths: string[]
   textModel?: StoryboardModelRef
   imageModel?: StoryboardModelRef
+  movie?: StoryboardModelRef & {
+    mode?: import('../canvasVideoOptions').VideoModeKey
+    resolution?: string
+    aspect?: string
+    direct?: boolean
+    parallel?: number
+    variants?: number
+  }
   ratio: string
   resolution: '1K' | '2K' | '4K'
   quality: NonNullable<TaskParams['quality']>

@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ts') && ['./canvasNodePorts', './canvasNodeData', '../../../api'].includes(specifier)) {
+    if (context.parentURL?.endsWith('.ts') && ['./canvasNodePorts', './canvasNodeData', './canvasImageSizing', '../../../api'].includes(specifier)) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)
@@ -62,7 +62,7 @@ test('specialist and storyboard copies detach running tasks without changing inp
     const before = structuredClone(data)
     // Reading a legacy batch node adds the current detail-page labels.
     const labels = inputs.kind === 'batch_gen'
-      ? { title: '一键详情', subtitle: '规划并生成商品详情页、主图和 SKU 图' } : {}
+      ? { title: '一键套图', subtitle: '规划并生成商品详情页、主图和 SKU 图' } : {}
     const copy = serializeCanvasCopy([node], [])
     const saved = serializeCanvasGraph([node], [])
     assert.deepEqual(JSON.parse(copy).nodes[0].data, inputs)
@@ -218,13 +218,31 @@ test('copying a group uses each member’s displayed image and preserves relativ
 test('旧主图标签下的详情方案归回详情页，复制节点时保留方案但移除任务', () => {
   const screen = { headline: '详情', detail: { reference: 'a.jpg' }, taskId: 'done' }
   const node = { id: 'batch', type: 'specialistNode', position: { x: 0, y: 0 },
-    data: { kind: 'batch_gen', generationType: '主图', screens: [screen], detailStudies: [{path:'a.jpg'}] } }
+    data: { kind: 'batch_gen', title: '一键详情', generationType: '主图', screens: [screen], detailStudies: [{path:'a.jpg'}] } }
   const { nodes } = readCanvasGraph(JSON.stringify({ nodes:[node], edges:[] }))
-  assert.deepEqual(nodes[0].data.screens, [])
-  assert.deepEqual(nodes[0].data.otherPlan.screens, [screen])
-  assert.deepEqual(nodes[0].data.otherPlan.studies, node.data.detailStudies)
+  assert.equal(nodes[0].data.title, '一键套图')
+  assert.equal(nodes[0].data.generationType, '详情页')
+  assert.deepEqual(nodes[0].data.screens, [screen])
+  assert.deepEqual(nodes[0].data.detailStudies, node.data.detailStudies)
   const copy = readCanvasGraph(serializeCanvasCopy(nodes, [])).nodes[0].data
-  assert.equal(copy.otherPlan.screens[0].headline, '详情')
-  assert.equal(copy.otherPlan.screens[0].taskId, undefined)
-  assert.equal(nodes[0].data.otherPlan.screens[0].taskId, 'done')
+  assert.equal(copy.screens[0].headline, '详情')
+  assert.equal(copy.screens[0].taskId, undefined)
+  assert.equal(nodes[0].data.screens[0].taskId, 'done')
+})
+
+test('旧主图节点优先保留当前方案，空方案恢复原详情分屏，保留自定义名称', () => {
+  const load = screens => readCanvasGraph(JSON.stringify({ nodes: [{
+    id: 'batch', type: 'specialistNode', position: { x: 0, y: 0 },
+    data: { kind: 'batch_gen', title: '春联套图', generationType: '主图', screens,
+      otherPlan: { screens: [{ headline: '详情' }], studies: [{ path: 'ref.jpg' }], open: true } },
+  }], edges: [] })).nodes[0].data
+  const active = load([{ headline: '封面' }])
+  assert.equal(active.title, '春联套图')
+  assert.equal(active.screens[0].headline, '封面')
+  assert.equal(active.otherPlan.screens[0].headline, '详情')
+  const restored = load([])
+  assert.equal(restored.generationType, '详情页')
+  assert.equal(restored.screens[0].headline, '详情')
+  assert.equal(restored.detailStudies[0].path, 'ref.jpg')
+  assert.equal(restored.batchOverviewOpen, true)
 })

@@ -10,6 +10,7 @@ import { copyCanvasImage } from './canvasImageClipboard'
 import { applyScrollZoomAnchor, captureScrollZoomAnchor, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
 import { ImageBrushSurface, ImageBrushToolbar } from './CanvasImageBrush'
 import { CanvasImageExpand } from './CanvasImageExpand'
+import { assetGridSize, type AssetKind } from '../paint/assetPresets'
 import { CanvasGridEditor } from '../graph/CanvasGroupGrid'
 import { CanvasImagePanorama } from './CanvasImagePanorama'
 import { CanvasImageComparison } from './CanvasComparison'
@@ -110,7 +111,7 @@ function useMaskBrush() {
 }
 
 function CropEditor({ path, originalPath, initialMode, references, submit, prepareRepair, saveMask, saveBrush, eraseRegion, expandImage, openOcr, openSmartEdit,
-  gridImages, gridGap, outputGrid, preferred, galleryPaths, cancel }: {
+  assetKind, gridImages, gridGap, outputGrid, preferred, galleryPaths, cancel }: {
   path: string
   originalPath?: string
   initialMode: CanvasImageEditorMode
@@ -123,6 +124,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   openOcr?: () => void
   openSmartEdit?: () => void
   gridImages?: string[]
+  assetKind?: AssetKind
   gridGap?: number
   outputGrid?: (paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
   preferred?: { providerId?: string; model?: string }
@@ -150,7 +152,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const [mode, setEditorMode] = useState<CanvasImageEditorMode>(initialMode === 'expand' ? 'crop' : initialMode)
   const [openedGrid, setOpenedGrid] = useState(initialMode === 'grid')
   const pendingExpand = useRef(initialMode === 'expand')
-  const [panorama, setPanorama] = useState(false)
+  const [panorama, setPanorama] = useState(initialMode === 'preview' && assetKind === 'panorama_720')
   const [comparing, setComparing] = useState(false)
   const [splitPosition, setSplitPosition] = useState(50)
   const [missingOriginal, setMissingOriginal] = useState(false)
@@ -414,7 +416,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     {expanding && url && dimensions && <CanvasImageExpand url={url} dimensions={dimensions} preferred={preferred}
       action={action} onExpand={async input => { await expandImage(input); cancel() }} />}
     {openedGrid && outputGrid && <CanvasGridEditor action={action} paths={gridImages?.length ? gridImages : [path]} splitSource={path}
-      hidden={!grid} initialGap={gridGap} onSplit={(paths, gap) => outputGrid(paths, undefined, gap)}
+      hidden={!grid} initialGridSize={assetGridSize(assetKind)} initialGap={gridGap} onSplit={(paths, gap) => outputGrid(paths, undefined, gap)}
       onOutput={(output, layout) => outputGrid([output], layout)} />}
     {!expanding && !grid && <>
     {mode === 'crop' && <div className="canvas-image-crop-ratios" role="group" aria-label="裁剪比例">
@@ -641,6 +643,7 @@ type CanvasImageCropProps = {
   onOpenOcr?: () => void
   onOpenSmartEdit?: () => void
   gridImages?: string[]
+  assetKind?: AssetKind
   gridGap?: number
   onOutputGrid?: (paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
   preferred?: { providerId?: string; model?: string }
@@ -648,7 +651,7 @@ type CanvasImageCropProps = {
 }
 
 export function CanvasImageCrop({ path, originalPath, editorRef, references, onCrop, onPrepareRepair, onSaveMask, onSaveBrush, onEraseRegion, onExpandImage, onOpenOcr, onOpenSmartEdit,
-  gridImages, gridGap, onOutputGrid, preferred, galleryPreview }: CanvasImageCropProps) {
+  assetKind, gridImages, gridGap, onOutputGrid, preferred, galleryPreview }: CanvasImageCropProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pointerDownOutside = useRef(false)
   const startInPreview = !!galleryPreview
@@ -711,7 +714,7 @@ export function CanvasImageCrop({ path, originalPath, editorRef, references, onC
       }}>
       {opened && <CropEditor key={path} path={path} originalPath={originalPath} initialMode={initialMode} references={references} submit={onCrop} prepareRepair={onPrepareRepair}
         saveMask={onSaveMask} saveBrush={onSaveBrush} eraseRegion={onEraseRegion} expandImage={onExpandImage}
-        openOcr={onOpenOcr} openSmartEdit={onOpenSmartEdit} gridImages={gridImages} gridGap={gridGap} outputGrid={onOutputGrid}
+        openOcr={onOpenOcr} openSmartEdit={onOpenSmartEdit} assetKind={assetKind} gridImages={gridImages} gridGap={gridGap} outputGrid={onOutputGrid}
         preferred={preferred} galleryPaths={galleryPreview?.paths} cancel={() => dialog.current?.close()} />}
       {opened && galleryPreview && galleryPreview.paths.length > 1 && <div className="canvas-image-gallery-navigation" role="group" aria-label="切换图片">
         <button type="button" aria-label="上一张" title="上一张" onClick={() => navigate(-1)}><IconChevronLeft size={18} /></button>
@@ -725,9 +728,9 @@ type CanvasNodeImageActions = Pick<UploadNodeData, 'canvasImages' | 'onCrop' | '
   'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onOutputImageGrid' | 'onSaveBrush'>
 
 export function CanvasNodeImageEditor({ id, data, path, ...props }: {
-  id: string; data: CanvasNodeImageActions
+  id: string; data: CanvasNodeImageActions & { assetKind?: AssetKind }
 } & Pick<CanvasImageCropProps, 'path' | 'originalPath' | 'editorRef' | 'galleryPreview' | 'gridImages' | 'gridGap' | 'preferred'>) {
-  return <CanvasImageCrop {...props} path={path} references={data.canvasImages?.filter(item => item.path !== path) ?? []}
+  return <CanvasImageCrop {...props} assetKind={data.assetKind} path={path} references={data.canvasImages?.filter(item => item.path !== path) ?? []}
     onCrop={async region => { await data.onCrop?.(id, path, region) }}
     onPrepareRepair={async repair => { await data.onEditImage?.(id, path, repair) }}
     onSaveMask={async strokes => { await data.onCreateMask?.(id, path, strokes) }}

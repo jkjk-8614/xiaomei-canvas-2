@@ -8,11 +8,10 @@ import type { DetailScreen } from './detailPlanner'
 import { textPositions } from '../canvas/batch/batchTypography'
 import './CustomDetailEditor.css'
 
-export function CustomDetailEditor({ index, initial, references, images, ratios, ratio, local, locked, preview, save, close }: {
+export function CustomDetailEditor({ index, initial, references, ratios, ratio, local, locked, preview, save, close }: {
   index: number
   initial: BatchScreenItem
   references: string[]
-  images: { path: string; label: string }[]
   ratios: string[]
   ratio: string
   local: boolean
@@ -28,7 +27,6 @@ export function CustomDetailEditor({ index, initial, references, images, ratios,
   const item = preview(row)
   const bound = d.singleImage || d.reference
   const update = (patch: Partial<DetailScreen>) => setRow({ ...row, detail: { ...d, ...patch } })
-  const otherImages = images.filter(image => !references.includes(image.path))
   useEffect(() => { dialog.current?.showModal() }, [])
 
   async function pick() {
@@ -52,9 +50,8 @@ export function CustomDetailEditor({ index, initial, references, images, ratios,
             }}>
               <option value="">不使用参考图</option>
               {references.map((path, i) => <option key={i} value={path}>参考图 {i + 1} · {path.split(/[\\/]/).pop()}</option>)}
-              {bound && !references.includes(bound) && !otherImages.some(x => x.path === bound) &&
+              {bound && !references.includes(bound) &&
                 <option value={bound}>{d.singleImage ? bound.split(/[\\/]/).pop() : '原图已断开，请更换'}</option>}
-              {otherImages.map((x, i) => <option key={i} value={x.path}>画布 · {x.label}</option>)}
             </select>
           </label>
           <button type="button" onClick={() => void pick()}>本地图片</button>

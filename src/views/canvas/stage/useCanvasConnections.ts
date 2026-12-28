@@ -105,7 +105,7 @@ export function useCanvasConnections({
       const port = portType(edge.sourceHandle) ?? 'image'
       if (edge.targetHandle === 'archive' || (port !== 'image' && port !== 'mixed')) return []
       const source = nodes.find(node => node.id === edge.source)
-      return source ? linkedOutputImages(source, target, nodes, edges, paths) : []
+      return source ? linkedOutputImages(source, target, nodes, edges, paths, edge.sourceHandle) : []
     }))
   }, [graphRef, imagePathsByNodeRef, setNodes])
 

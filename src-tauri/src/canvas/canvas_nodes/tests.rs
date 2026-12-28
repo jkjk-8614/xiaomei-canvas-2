@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn history_drag_rejects_missing_and_non_image_files() {
+    let file = std::env::temp_dir().join(format!("{}.txt", uuid::Uuid::new_v4()));
+    fs::write(&file, b"text").unwrap();
+    assert!(history_image_file(&file).is_err());
+    fs::remove_file(&file).unwrap();
+    assert!(history_image_file(&file.with_extension("png")).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn history_drag_offers_original_files_at_each_resolution() {
+    use windows::Win32::{
+        System::{
+            Com::{CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL},
+            Ole::{CF_HDROP, OleInitialize, OleUninitialize},
+        },
+        UI::Shell::{IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH},
+    };
+    unsafe { OleInitialize(None).unwrap() };
+    for edge in [1024, 2048, 4096] {
+        let file = std::env::temp_dir().join(format!("原图 {}.png", uuid::Uuid::new_v4()));
+        let height = edge * 9 / 16;
+        image::GrayImage::new(edge, height).save(&file).unwrap();
+        let original = history_image_file(&file).unwrap();
+        let data = history_drag_data(&original).unwrap();
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+            ptd: std::ptr::null_mut(),
+        };
+        let received = unsafe {
+            data.QueryGetData(&format).ok().unwrap();
+            let items: IShellItemArray = SHCreateShellItemArrayFromDataObject(&data).unwrap();
+            assert_eq!(items.GetCount().unwrap(), 1);
+            let name = items.GetItemAt(0).unwrap().GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+            let path = PathBuf::from(name.to_string().unwrap());
+            CoTaskMemFree(Some(name.0.cast()));
+            path
+        };
+        assert_eq!(fs::canonicalize(&received).unwrap(), original);
+        assert_eq!(image::image_dimensions(received).unwrap(), (edge, height));
+        fs::remove_file(file).unwrap();
+    }
+    unsafe { OleUninitialize() };
+}
+
+#[test]
 fn canvas_reads_image_content_even_with_a_png_suffix() {
     let file = std::env::temp_dir().join(format!("canvas-{}.png", uuid::Uuid::new_v4()));
     let path = file.to_str().unwrap();

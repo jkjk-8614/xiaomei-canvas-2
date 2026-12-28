@@ -13,6 +13,7 @@ import { screenInputEdges } from '../graph/screenInputEdges'
 import { uploadedImagePreviewSize } from '../media/uploadGeometry'
 import { canvasResultPosition } from '../graph/resultLayout'
 import { type Table } from '../graph/canvasNodeData'
+import { computeMultiTableCardSize } from '../graph/multiTableModel'
 import { formatStoryboardScriptMarkdown } from '../video/canvasStoryboardModel'
 import { type StoryboardState } from '../video/storyboard/types'
 import { NODE_CATALOG } from '../graph/nodeCatalog'
@@ -70,6 +71,45 @@ export function useFrameActions({
     })
   }, [recordEdit, setNodes])
 
+  const outputWorkshop = useCallback((id: string, timeline: boolean) => {
+    const graph = graphRef.current
+    const source = graph.nodes.find(node => node.id === id)
+    const story = source?.data.story as StoryboardState | undefined
+    if (!source || !story) return
+    const origin = canvasNodePosition(source, graph.nodes)
+    const left = origin.x + (source.measured?.width ?? 1080) + 72
+    const nodes = graph.nodes.slice()
+    const links: typeof graph.edges = []
+    function link(from: string, to: string, handle: string, input: string) {
+      links.push({ id: crypto.randomUUID(), type: 'removable', source: from, target: to,
+        sourceHandle: handle, targetHandle: input })
+    }
+    if (timeline) {
+      const existing = graph.edges.find(e => e.source === id && (e.sourceHandle === 'video' || e.sourceHandle === 'mixed') &&
+        nodes.some(node => node.id === e.target && node.data.kind === 'video_timeline'))
+      if (existing) {
+        void reactFlow.fitView({ nodes: [{ id: existing.target }], maxZoom: 1, duration: 180 })
+        return
+      }
+      const target = crypto.randomUUID()
+      const position = findNonOverlappingPosition({ x: left, y: origin.y }, { width: 600, height: 440 }, nodes, { rightOnly: true })
+      nodes.push({ id: target, type: 'specialistNode', position,
+        data: { ...NODE_CATALOG.find(entry => entry.kind === 'video_timeline'), timelineSubtitle: '' } })
+      link(id, target, 'mixed', 'media')
+    } else {
+      const children = nodes.filter(n => n.data.workshopOwner === id)
+      if (children.length) void reactFlow.fitView({ nodes: children, padding: 0.12, maxZoom: 1, duration: 180 })
+      else pushToast({ title: '尚未创建镜头节点', tone:'error', body: '确认生成后，节点会自动排在工坊右侧' })
+      return
+    }
+    const added = nodes.slice(graph.nodes.length)
+    if (!added.length) return
+    recordEdit()
+    setNodes(current => [...current, ...added])
+    setEdges(current => [...current, ...links])
+    revealCanvasResult(source, graph.nodes, added[0].position, 80, 360, 420)
+  }, [graphRef, reactFlow, recordEdit, revealCanvasResult, setEdges, setNodes, pushToast])
+
   const prepareVideoFrames = useCallback((id: string, both: boolean, patch: Record<string, unknown>) => {
     const graph = graphRef.current
     const target = graph.nodes.find(node => node.id === id && node.data.kind === 'video')
@@ -87,14 +127,16 @@ export function useFrameActions({
   const spawnFrameVideo = useCallback((id: string, frames: string[], request: string) => {
     const current = graphRef.current.nodes
     const source = current.find(node => node.id === id)
-    if (!source || frames.length !== 2) return
+    if (!source || (frames.length !== 1 && frames.length !== 2)) return
     const target = crypto.randomUUID()
     const position = canvasResultPositionBeside(source, current, { width: 360, height: 420 }, 72)
     const entry = NODE_CATALOG.find(item => item.kind === 'video')!
     recordEdit()
     setNodes(nodes => [...nodes, { id: target, type: 'specialistNode', position,
-      data: { ...entry, videoMode: 'keyframes', videoKeyframes: frames, frameSource: id, request } }])
-    setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'image', targetHandle: 'video-input' }, edges))
+      data: { ...entry, request, ...(frames.length === 1
+        ? { videoMode: 'auto', videoReferences: frames }
+        : { videoMode: 'keyframes', videoKeyframes: frames, frameSource: id }) } }])
+    if (frames.length === 2) setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'mixed', targetHandle: 'video-input' }, edges))
     revealCanvasResult(source, current, position, 80, 360, 420)
   }, [graphRef, recordEdit, revealCanvasResult, setEdges, setNodes])
 
@@ -241,7 +283,7 @@ export function useFrameActions({
           },
         },
       ])
-      setEdges((edges) =>
+      if (source.data.kind !== 'multi_table') setEdges((edges) =>
         addEdge(
           {
             source: id,
@@ -255,8 +297,8 @@ export function useFrameActions({
       )
       revealCanvasResult(source, current, position, 80, 460, 520)
       pushToast({
-        title: '已发送到智能分镜',
-        body: shotCount > 0 ? `已导入 ${shotCount} 个影视分镜，可直接生图或转视频` : '已将拉片脚本写入智能分镜草稿',
+        title: '已发送到智能分镜工坊',
+        body: shotCount > 0 ? `已导入 ${shotCount} 个影视分镜，可直接生图或转视频` : '已将拉片脚本写入智能分镜工坊草稿',
         tone: 'success',
       })
     },
@@ -283,9 +325,7 @@ export function useFrameActions({
       const source = current.find((node) => node.id === id)
       if (!source) return
       const targetId = crypto.randomUUID()
-      const size = table.shotRows
-        ? { width: 860, height: Math.max(480, Math.min(620, (rowCount + 1) * 32 + 56)) }
-        : { width: 520, height: 340 }
+      const size = computeMultiTableCardSize(table)
       const position = canvasResultPositionBeside(source, current, size, 96)
       const entry = NODE_CATALOG.find((item) => item.kind === 'multi_table')!
       recordEdit()
@@ -329,7 +369,7 @@ export function useFrameActions({
   )
 
   return {
-    batchOverviewExtraWidth, outputStoryImages, spawnFrameVideo, prepareVideoFrames, spawnBatchPaint,
+    batchOverviewExtraWidth, outputWorkshop, outputStoryImages, spawnFrameVideo, prepareVideoFrames, spawnBatchPaint,
     ensureBatchLoopPaint, duplicateStoryboardGroup, spawnStoryboardFromBreakdown, spawnTableFromBreakdown, spawnBreakdownMedia,
   }
 }

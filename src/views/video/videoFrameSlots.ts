@@ -18,18 +18,23 @@ export function happywanFrameWarnings(aspect: string, sizes: [number, number][],
 }
 
 // Keep the two positions distinct even when only the last frame is supplied.
-export function resolveVideoFrames(saved: string[], linked: string[], reversed = false) {
+export function resolveVideoFrames(saved: string[], linked: string[], reversed = false, linkedSlots = [false, false]) {
+  const fromLink = [...linkedSlots]
   const slots = [saved[0] || '', saved[1] || '']
   for (const path of linked) {
     if (!path || slots.includes(path)) continue
     const index = slots.indexOf('')
     if (index < 0) break
     slots[index] = path
+    fromLink[index] = true
   }
-  if (reversed) slots.reverse()
+  if (reversed) {
+    slots.reverse()
+    fromLink.reverse()
+  }
   const [first, last] = slots
   const frameMode = first ? last ? 'both' : 'first' : last ? 'last' : undefined
-  return { slots, paths: slots.filter(Boolean), frameMode }
+  return { slots, fromLink, paths: slots.filter(Boolean), frameMode }
 }
 
 export function frameRequirement(mode: string | undefined, kind: import('../canvas/video/canvasVideoOptions').VideoCapabilities['frameRequirementKind']) {

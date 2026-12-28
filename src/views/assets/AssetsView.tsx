@@ -464,7 +464,7 @@ export function AssetsView() {
             <div role="status" className="muted asset-scan-status">
               {assetScan.state === 'failed'
                 ? `${assetScan.message}。请检查目录后刷新。`
-                : `新增 ${assetScan.added} 张图片${assetScan.skipped ? `，${assetScan.skipped} 项无法读取` : ''}`}
+                : `新增 ${assetScan.added} 项素材${assetScan.skipped ? `，${assetScan.skipped} 项无法读取` : ''}`}
             </div>
           )}
 

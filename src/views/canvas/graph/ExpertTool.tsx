@@ -5,10 +5,10 @@ import { api } from '../../../api'
 import { IconImageTool } from '../../../components/NavIcons'
 import { canvasChatOptions } from '../../../providerCapabilities'
 import { useWorkbench } from '../../../store'
-import { fileName } from './canvasNodePorts'
+import { defaultExpertLinks, executeExpertTeam, reviewRequired } from './expertExecution'
 import { ModelFields, NodeDialog, NodeError, type NodePatch } from './CanvasNodeTools'
 import {
-  defaultExpertLinks, expertGraphPosition, expertOrder, EXPERT_INPUT, EXPERT_OUTPUT, useNodeAction,
+  expertGraphPosition, EXPERT_INPUT, EXPERT_OUTPUT, useNodeAction,
   type Expert,
 } from './canvasNodeData'
 import { CanvasExpertGraph } from './CanvasExpertGraph'
@@ -19,6 +19,7 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
   const providers = useWorkbench(state => state.providers)
   const skills = useWorkbench(state => state.skills)
   const action = useNodeAction()
+  const busy = action.busy || Boolean(data.running)
   const experts = data.experts ?? []
   const links = data.expertLinks ?? defaultExpertLinks(experts)
   const [open, setOpen] = useState(false)
@@ -33,11 +34,11 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
   const viewedRun = data.expertRuns?.find(run => run.id === runId)
   const viewedResults = viewedRun?.results ?? data.expertResults ?? []
   const resultsById = Object.fromEntries(viewedResults.flatMap(result => result.id ? [[result.id, result]] : []))
-  const planningLocked = action.busy
+  const planningLocked = busy
   const taskPreview = [data.request, data.upstreamText].filter(Boolean).join('\n')
   const latestOutput = viewedRun ? viewedRun.results.at(-1)?.text : data.outputText
   const pendingReview = data.expertReview && data.expertResults?.at(data.expertReview.next - 1)
-  const runStatus = action.busy ? '运行中' : action.error ? '运行失败' : pendingReview ? '待审阅'
+  const runStatus = busy ? '运行中' : action.error ? '运行失败' : pendingReview ? '待审阅'
     : data.outputText ? '已完成' : '未运行'
   const savedPositions = data.expertPositions ?? {}
   const oldPositions = experts.length > 0 && Object.entries(savedPositions).every(([id, position]) => {
@@ -90,56 +91,20 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
 
   async function run(continueReviewed = false, signal?:AbortSignal) {
     setRunId('')
-    if (!experts.length) throw new Error('请打开编排并添加至少一位专家')
-    const route = expertOrder(experts, links)
-    const documents = await Promise.all(files.map(async path => `${fileName(path)}\n${await api.readCanvasTableFile(path)}`))
-    const task = [data.request, data.upstreamText, ...documents].filter(Boolean).join('\n').trim()
-    if (!task && !references.length) throw new Error('请填写任务要求或连接上游素材')
-    const plan = route.map(expert => {
-      const skill = skills.find(item => item.id === expert.skillId)
-      if (expert.skillId && !skill) throw new Error(`${expert.name}关联的 Skill 已移除，请重新选择`)
-      const systemPrompt = [skill?.systemPrompt ?? expert.instructions, expert.role, expert.deliverable && `交付要求：${expert.deliverable}`]
-        .filter(Boolean).join('\n\n')
-      if (!systemPrompt.trim()) throw new Error(`请为${expert.name}填写职责或选择 Skill`)
-      return { expert, systemPrompt, model: selectedTextModel(providers, expert.model ?? data.textModel) }
-    })
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([plan, task, references])))
-    const signature = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
-    const start = continueReviewed ? data.expertReview?.next : 0
-    if (start === undefined || (continueReviewed && data.expertReview?.signature !== signature)) {
-      throw new Error('工作流或上游素材已变更，请结束审阅后重新运行')
-    }
-    const results = continueReviewed ? (data.expertResults ?? []).slice(0, start) : []
-    const startedAt = (continueReviewed && data.expertReview?.startedAt) || new Date().toISOString()
-    patch({ expertResults: [...results], ...(!continueReviewed && { expertReview: null }) }, false)
     try {
-      for (let index = start; index < plan.length; index++) {
-        signal?.throwIfAborted()
-        const { expert, model, systemPrompt } = plan[index]
-        setRunningExpert(expert.id)
-        const userPrompt = [task || '分析所连接的参考图。', ...results.map(item => `${item.name}\n${item.text}`)].join('\n\n')
-        const reply = await api.runMultimodalChat({ ...model, systemPrompt,
-          userPrompt, imagePaths: references })
-        if (!reply.reply.trim()) throw new Error(`${expert.name}未返回结果，请检查模型后重试`)
-        results.push({ id: expert.id, name: expert.name, text: reply.reply, inputText: userPrompt, model: model.model })
-        patch({ expertResults: [...results] }, false)
-        if (expert.review && !signal) {
-          patch({ expertReview: { next: index + 1, signature, startedAt } }, false)
-          setSelectedId(expert.id)
-          return
-        }
+      const paused = await executeExpertTeam(data, references, files, skills,
+        model => selectedTextModel(providers, model), api, patch, continueReviewed, signal, setRunningExpert)
+      if (paused) {
+        setSelectedId(paused.id)
+        if (signal) throw Error(reviewRequired)
       }
-      patch({
-        outputText: results.at(-1)?.text ?? '', expertReview: null,
-        expertRuns: [{ id: crypto.randomUUID(), completedAt: new Date().toISOString(), results }, ...(data.expertRuns ?? [])].slice(0, 20),
-      }, false)
     } finally {
       setRunningExpert(undefined)
     }
   }
   const badges = Object.fromEntries(experts.map(expert => [expert.id,
     runningExpert === expert.id ? '运行中' : resultsById[expert.id] ? '已完成'
-      : !viewedRun && (pendingReview || action.busy) ? '等待上游' : '']))
+      : !viewedRun && (pendingReview || busy) ? '等待上游' : '']))
   const descriptions = Object.fromEntries(experts.map(expert => {
     const skill = skills.find(item => item.id === expert.skillId)?.name
     const model = resultsById[expert.id]?.model ?? expert.model?.model
@@ -147,13 +112,14 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
     return [expert.id, [skill ?? '未选择 Skill', model || '未选择模型'].join(' · ')]
   }))
   useWorkflowRunner(async job=>{
-    if (action.busy) throw Error('专家协作正在运行')
+    if (busy) throw Error('专家协作正在运行')
+    if (data.expertReview) throw Error(reviewRequired)
     await action.run(()=>run(false,job.signal),true)
   })
   const name = data.expertName ?? data.title
-  const runAction = (label: string) => <button type="button" className="primary canvas-expert-run" disabled={action.busy}
+  const runAction = (label: string) => <button type="button" className="primary canvas-expert-run" disabled={busy}
     onClick={() => void action.run(() => run())}>
-    <IconImageTool tool="play" size={13} />{action.busy ? '专家协作中…' : data.expertReview ? '从头运行' : label}
+    <IconImageTool tool="play" size={13} />{busy ? '专家协作中…' : data.expertReview ? '从头运行' : label}
   </button>
 
   return <>
@@ -169,7 +135,13 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
       options('下游输出', ['仅文本', '文本与参考图'], data.downstreamMode === 'text_and_image' ? '文本与参考图' : '仅文本',
         label => patch({ downstreamMode: label === '文本与参考图' ? 'text_and_image' : 'text_only' }))}
     <div className="canvas-expert-card-actions">
-    <NodeDialog title="专家协作流程" className="canvas-expert-dialog" button="打开编排" onOpenChange={setOpen} closeIcon
+    <NodeDialog title="专家协作流程" className="canvas-expert-dialog" button="打开编排" onOpenChange={visible => {
+      setOpen(visible)
+      if (visible && pendingReview?.id) {
+        setRunId('')
+        setSelectedId(pendingReview.id)
+      }
+    }} closeIcon
       icon={<IconImageTool tool="workflow" size={14} />}
       heading={<><span className="expert-icon"><IconImageTool tool="flow" size={19} /></span>
         <input aria-label="流程名称" value={name} placeholder="专家协作" disabled={planningLocked}
@@ -216,8 +188,8 @@ export function ExpertTool({ data, patch }: { data: AdvancedData; patch: NodePat
                   <pre>{resultsById[selected.id].inputText}</pre></details>}
                 {!viewedRun && pendingReview?.id === selected.id ? <>
                   <textarea aria-label="审阅结果" rows={4} placeholder="完成后可在这里修改结果"
-                    value={pendingReview.text} disabled={action.busy} onChange={event => editReview(event.target.value)} />
-                  <button type="button" className="primary" disabled={action.busy}
+                    value={pendingReview.text} disabled={busy} onChange={event => editReview(event.target.value)} />
+                  <button type="button" className="primary" disabled={busy}
                     onClick={() => void action.run(() => run(true))}>从这里继续</button>
                 </> : <textarea aria-label="专家结果" rows={4} readOnly placeholder="完成后在这里查看结果"
                   value={resultsById[selected.id]?.text ?? ''} />}

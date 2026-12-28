@@ -49,6 +49,7 @@ export const PromptNodeCard = memo(function PromptNodeCard({ id, data, selected 
   return <div className={`nx-node nx-prompt-node-card${showLlm && !data.collapsed ? ' is-llm' : ''}`}>
     <ArchivedConnectionPorts data={data} />
     <NodePorts inputs={['prompt-input']} outputs={['prompt']}
+      separateOutputShortcut
       onAddImageOutput={selected && data.onAddFromResult ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
     <div className="canvas-prompt-fold-bar nodrag nopan" data-visible={selected || undefined}>
       <button type="button" className="canvas-prompt-fold" aria-expanded={!data.collapsed}

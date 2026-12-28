@@ -32,6 +32,8 @@ export type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   resultPath?: string
   imageModel?: ModelConfig
   textModel?: ModelConfig
+  workshopLabels?: import('./workshopMentions').WorkshopImageLabel[]
+  workshopRawPrompt?: string
   videoMode?: VideoModeKey | 'reference'
   videoRatio?: string
   videoAspect?: string
@@ -47,10 +49,12 @@ export type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   flowVideos?: string[]
   videoReference?: string | null
   videoReferences?: string[]
+  imageOrder?: string[]
+  excludedLinkedPaths?: string[]
   videoKeyframes?: string[]
   onPrepareVideoFrames?: (id: string, both: boolean, patch: Record<string, unknown>) => void
   videoFramesReversed?: boolean
-  videoTask?: { providerId: string; id: string; queued?: boolean; workbench?: boolean } | null
+  videoTask?: { providerId: string; id: string; queued?: boolean; workbench?: boolean; signature?: string } | null
   videoRun?: VideoRun
   videoStatus?: string
   videoError?: string | null
@@ -125,4 +129,24 @@ export function formatVideoError(raw: string): { summary: string; detail?: strin
     }
   }
   return { summary: trimmed }
+}
+
+export function videoResultPatch(data: Pick<VideoNodeData, 'videoRun' | 'videoTask'>, status: string, path?: string | null,
+  error?: string | null, flowVideos: string[] = []) {
+  const missing = status === 'SUCCEEDED' && !path
+  const videoStatus = missing ? 'FAILED' : status === 'CANCELLED' ? 'CANCELED' : status
+  const finished = TERMINAL_STATES.includes(videoStatus)
+  return {
+    videoStatus,
+    videoError: missing ? '视频任务未返回可播放的文件' : error ?? null,
+    ...(finished && data.videoRun && { videoRun: { ...data.videoRun, finishedAt: Date.now() } }),
+    ...(videoStatus === 'SUCCEEDED' && path && {
+      resultPath: path, flowVideos,
+      ...(data.videoTask?.signature && { mediaSignature: data.videoTask.signature }),
+    }),
+  }
+}
+
+export function missingVideoTask(message: string) {
+  return /视频任务不存在|未找到[：:]\s*(视频任务|任务 |平台 )|视频任务编号无效/.test(message)
 }

@@ -1,3 +1,17 @@
+import { characterResult } from '../graph/characterResults'
+import { characterInput, generateCharacterViews } from '../graph/characterViews.ts'
+import { validateMediaChoice } from '../video/mediaModels'
+import { dubInput, type DubSettings } from '../video/dub'
+import type { AdvancedData } from '../graph/advancedTypes'
+import { selectedModel, selectedTextModel } from '../graph/advancedOptions'
+import { executeExpertTeam, reviewRequired } from '../graph/expertExecution'
+import { pickDefaultBreakdownSelection } from '../video/breakdownSelection'
+import { remixGraph } from '../video/remixGraph'
+import type { RemixExpansion } from '../video/remixPlan'
+import { attachTimeline, creativeFiles, isSegmentPlanner } from '../video/mediaInputs'
+import { waitForWorkflow, type Runner, type WorkflowJob } from '../workflow/canvasWorkflowRun'
+import { canvasFrames, selectedFrames } from '../video/remixPlan'
+import { creativeDefaults, creativeInput, depthRequest } from '../video/videoCreative'
 import { videoBrief, videoSheet } from '../video/canvasVideoAnalysis'
 import {
   buildVideoBreakdownPrompts, breakdownTime, videoBatches, mergeBreakdownParts,
@@ -8,12 +22,11 @@ import {
   normalizeBreakdownProtocol,
   videoBreakdownInputSignature,
 } from '../video/videoBreakdownModel'
-import { type WorkflowJob } from '../workflow/canvasWorkflowRun'
 import { type createPromptRuns } from '../paint/canvasPromptRuns'
 import { useCallback, useRef, type RefObject } from 'react'
 import { addEdge, type Node } from '@xyflow/react'
 import { api } from '../../../api'
-import { canvasChatOptions } from '../../../providerCapabilities'
+import { canvasImageEditProviders, canvasImageOptions, canvasChatOptions, dreaminaOptions } from '../../../providerCapabilities'
 import { useWorkbench } from '../../../store'
 import { type Task } from '../../../types'
 import {
@@ -47,6 +60,8 @@ type Options = Pick<StageBindings,
 > &
   Pick<ReturnType<typeof useCanvasResults>, 'imagePathsByNodeRef' | 'taskByIdRef'> &
   Pick<ReturnType<typeof useUpstreamInputs>, 'collectUpstreamFrom'> & {
+  workflowRunners: Map<string, Runner>
+  setMountWorkflow: (mount: boolean) => void
   activeChatRunIdsRef: RefObject<Map<string, string>>
   promptRuns: ReturnType<typeof createPromptRuns>
   paintNeedsRefresh: (node: Node, task: Task, prompts: string[], images: string[]) => boolean
@@ -56,14 +71,16 @@ export function useNodeExecution({
   activeChatRunIdsRef, graphRef, pushToast, imageProviders, recordEdit, setNodes, setEdges,
   runningNodePromises, imagePathsByNodeRef, collectUpstreamFrom, taskByIdRef, providers,
   patchNodeData, runningNodes, chatStreamBuffersRef, activeCodexRun, promptRuns, refreshTasks,
-  paintNeedsRefresh,
+  paintNeedsRefresh, workflowRunners, setMountWorkflow,
 }: Options) {
 
+  const mediaRuns = useRef(0)
   const preparingBreakdowns = useRef(new Set<string>())
   const cancelChatNode = useCallback(
     async (chatId: string) => {
       const runId = activeChatRunIdsRef.current.get(chatId)
-      if (!runId || preparingBreakdowns.current.delete(runId)) return
+      if (!runId) return
+      preparingBreakdowns.current.delete(runId)
       try {
         await api.cancelCanvasChat(runId)
       } catch {
@@ -72,6 +89,36 @@ export function useNodeExecution({
     },
     [activeChatRunIdsRef],
   )
+
+  const expandRemix = useCallback((id: string, plan: RemixExpansion) => {
+    const current = graphRef.current.nodes
+    const source = current.find(n => n.id === id)
+    if (source?.data.kind !== 'long_remix') return
+    const position = canvasResultPosition(source, current, 430, 90, 1800)
+    const graph = remixGraph(plan, position)
+    recordEdit()
+    setNodes(nodes => [...nodes, ...graph.nodes])
+    setEdges(edges => attachTimeline(edges, id, graph))
+    pushToast({ title: '已展开 ' + plan.clips.length + ' 段', body: '逐段生成视频后可在时间线合片', tone: 'success' })
+  }, [graphRef, recordEdit, setNodes, setEdges, pushToast])
+
+  const spawnVideoFromCreative = useCallback((id: string) => {
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source?.data.creativeKind) return
+    const videoId = crypto.randomUUID()
+    const settings = (source.data as ChatNodeData).creative
+    const position = canvasResultPosition(source, current, 470)
+    recordEdit()
+    setNodes(nodes => [...nodes.map(node => node.selected ? { ...node, selected: false } : node), {
+      id: videoId, type: 'specialistNode', position, selected: true,
+      data: { kind: 'video', title: '视频', note: '', icon: '🎞️',
+        videoMode: source.data.creativeKind === 'video_inference' ? 'text' : 'auto',
+        videoDuration: source.data.creativeKind === 'video_inference' ? undefined : settings?.duration },
+    }])
+    setEdges(edges => addEdge({ source: id, sourceHandle: 'mixed', target: videoId, targetHandle: 'video-input', type: 'removable' }, edges))
+    pushToast({ title: '已连接视频节点', body: '请核对视频模型、参考素材和时长后再生成', tone: 'success' })
+  }, [graphRef, recordEdit, setNodes, setEdges, pushToast])
 
   const spawnPaintFromChat = useCallback(
     (chatId: string) => {
@@ -128,7 +175,7 @@ export function useNodeExecution({
       const promise = (async (): Promise<boolean> => {
         const target = graphRef.current.nodes.find((n) => n.id === chatId)
         if (!target) return false
-        const cData = target.data as ChatNodeData
+        let cData = target.data as ChatNodeData
         const { nodes: currentNodes, edges: currentEdges } = graphRef.current
         const pathsMap = freshPathsByNode ?? imagePathsByNodeRef.current
         const { promptParts, imagePaths, connected } = collectUpstreamFrom(
@@ -161,7 +208,7 @@ export function useNodeExecution({
           patchNodeData(chatId, { chatRun: outcome('failed') }, false)
           throw chatFailure('请在 API 设置中添加对话平台并选择模型')
         }
-        if (!combinedUserPrompt && !connected.file?.length && !connected.video?.length && !orderedImages.length) {
+        if (!cData.creativeKind && !combinedUserPrompt && !connected.file?.length && !connected.video?.length && !orderedImages.length) {
           patchNodeData(chatId, { chatRun: outcome('failed') }, false)
           throw chatFailure('请输入要求或连接提示词节点')
         }
@@ -175,6 +222,7 @@ export function useNodeExecution({
         })
         const history = buildChatHistoryPayload(cData.turns, Boolean(cData.multiTurn), opts.maxContextTurns)
 
+        if (cData.creativeKind) preparingBreakdowns.current.add(runId)
         runningNodes.current.add(chatId)
         activeChatRunIdsRef.current.set(chatId, runId)
         chatStreamBuffersRef.current.set(runId, { nodeId: chatId, rawContent: '', explicitReasoning: '' })
@@ -192,9 +240,43 @@ export function useNodeExecution({
         )
         try {
           const videos = connected.video ?? []
+          const settings = { ...creativeDefaults, ...cData.creative }
+          const frameImages = connected['image:frames']
+          if (cData.creativeKind === 'precise_remix' && frameImages?.length && videos.length === 1) {
+            settings.frames = canvasFrames(frameImages, (await api.canvasVideoProbe(videos[0])).durationSeconds)
+            settings.frameSource = videos[0]
+          }
+          const depthMode = (cData.creativeKind === 'precise_remix' && settings.referenceMode === '深度视频')
+            || (cData.creativeKind === 'video_remix' && settings.strategy === '深度复刻')
+          const depthInputs = connected['video:depth']
+          if (depthMode && videos.length === 1 && depthInputs?.length) {
+            if (depthInputs.length !== 1 || depthInputs[0] === videos[0]) throw Error('请连接一条独立的深度视频')
+            const [original, depth] = await Promise.all([api.canvasVideoProbe(videos[0]), api.canvasVideoProbe(depthInputs[0])])
+            if (Math.abs(original.durationSeconds - depth.durationSeconds) > .5) throw Error('深度视频与原片时长不匹配')
+            settings.depth = depthInputs[0]
+            settings.depthSource = videos[0]
+          }
+          if (depthMode && videos.length === 1 && (!settings.depth || (settings.depthSource && settings.depthSource !== videos[0]))) {
+            // Validate the remaining inputs before starting potentially billable processing.
+            creativeInput(cData.creativeKind!, { ...settings, depth: 'pending', depthSource: videos[0] }, videos, orderedImages.length)
+            const request = depthRequest(settings, videos[0], runId)
+            if (request.operation === 'depthApi') await validateMediaChoice('depthApi', request)
+            if (!preparingBreakdowns.current.has(runId)) throw Error('已停止深度处理')
+            const depth = await api.canvasProcessVideo(request)
+            if (!preparingBreakdowns.current.has(runId)) throw Error('已停止深度处理')
+            settings.depth = depth
+            settings.depthSource = videos[0]
+            cData = { ...cData, creative: { ...creativeDefaults, ...cData.creative, depthMode: settings.depthMode ?? 'local', depth, depthSource: videos[0] } }
+            patchNodeData(chatId, { creative: cData.creative }, false)
+          }
+          const creative = cData.creativeKind
+            ? creativeInput(cData.creativeKind, settings, videos, orderedImages.length)
+            : undefined
+          if (cData.creativeKind === 'precise_remix') orderedImages.unshift(...selectedFrames(settings.frames))
+          if (creative) combinedUserPrompt = [creative.prompt, combinedUserPrompt].filter(Boolean).join('\n')
           if (target.data.videoAnalysis && !videos.length) throw Error('请接入有可用视频的素材或视频节点')
           if (videos.length && !combinedUserPrompt) combinedUserPrompt = videoBrief
-          for (const path of videos) {
+          for (const path of creative?.direct ? [] : videos) {
             const sheet = await videoSheet(path)
             if (activeCodexRun.current?.targets.has(chatId)) activeCodexRun.current.signal.throwIfAborted()
             orderedImages.push(sheet.path)
@@ -215,7 +297,16 @@ export function useNodeExecution({
           combinedUserPrompt = [combinedUserPrompt, ...files].filter(Boolean).join('\n\n')
           const voice = cData.systemPrompt === CHAT_SYSTEM_PLACEHOLDER ? '' : cData.systemPrompt?.trim()
           const skill = useWorkbench.getState().skills.find((item) => item.id === cData.skillId)
-          const response = await api.runCanvasChatStream({
+          if (creative && !preparingBreakdowns.current.delete(runId)) {
+            patchNodeData(chatId, { outputText: previousOutput, chatRun: outcome('cancelled') }, false)
+            return false
+          }
+          const response = creative?.direct
+            ? await api.runCanvasVideoBreakdownStream({
+              providerId, model, videoPath: videos[0], protocol: 'auto', userPrompt: combinedUserPrompt,
+              runId, temperature: opts.temperature, maxTokens: opts.maxTokens,
+            })
+            : await api.runCanvasChatStream({
             providerId,
             model,
             systemPrompt: [voice, skill?.systemPrompt].filter(Boolean).join('\n\n'),
@@ -230,6 +321,9 @@ export function useNodeExecution({
             ...response,
             reply: chatReplyText(response.reply),
             reasoning: response.reasoning && chatReplyText(response.reasoning),
+          }
+          if (creative && !res.cancelled && (!res.reply.trim() || (videos.length && missingVideoInput(res.reply)))) {
+            throw Error('未获得有效分析，请检查所选模型是否支持当前素材')
           }
           if (!res.cancelled && videos.length && !res.reply.trim()) throw Error('视频分析未返回文字，请检查识图模型')
           if (!res.cancelled && !res.reply.trim() && response.reply.trim()) throw new Error(CHAT_IMAGE_ONLY)
@@ -275,7 +369,7 @@ export function useNodeExecution({
               thinkingActive: false,
               chatRun: { status: 'succeeded', seconds: finalSeconds },
               chatRunSignature: chatNodeInputSignature(
-                { ...cData, turns: nextTurns, userPrompt: completedPrompt }, promptParts, imagePaths, [...(connected.file ?? []), ...(connected.video ?? [])],
+                { ...cData, turns: nextTurns, userPrompt: completedPrompt }, promptParts, imagePaths, creativeFiles(connected),
               ),
               turns: nextTurns,
               ...(cData.multiTurn && current.userPrompt === cData.userPrompt ? { userPrompt: completedPrompt } : {}),
@@ -304,6 +398,7 @@ export function useNodeExecution({
           if (activeChatRunIdsRef.current.get(chatId) === runId) {
             activeChatRunIdsRef.current.delete(chatId)
           }
+          preparingBreakdowns.current.delete(runId)
           runningNodes.current.delete(chatId)
           patchNodeData(
             chatId,
@@ -326,6 +421,7 @@ export function useNodeExecution({
 
   const recordPaintTask = useCallback((paintId: string, taskId: string, activeTaskIds?: string[]) => patchNodeData(paintId, data => ({
     lastTaskId: taskId,
+    ...(data.workshopManaged ? { workshopImage: undefined } : {}),
     activeTaskIds,
     paintSubmissionError: undefined,
     resultReplacements: undefined,
@@ -494,20 +590,9 @@ export function useNodeExecution({
         }
 
         const savedModel = target.data.textModel as ModelConfig | undefined
-        const chatOpts = canvasChatOptions(providers, savedModel)
-        const httpProviders = chatOpts.providers.filter((item) => item.transport === 'http')
-        const pool = httpProviders.length ? httpProviders : chatOpts.providers
-        let providerId = savedModel?.providerId
-        let model = savedModel?.model?.trim() ?? ''
-        const chosenProvider = pool.find((item) => item.id === providerId)
-          ?? pool.find((item) => item.models.some((m) => m.toLowerCase().includes('gemini')))
-          ?? pool[0]
-        providerId = chosenProvider?.id
-        if (chosenProvider && (!model || !chosenProvider.models.includes(model))) {
-          model = chosenProvider.models.find((m) => m.toLowerCase().includes('gemini'))
-            ?? chosenProvider.models[0]
-            ?? model
-        }
+        const options = pickDefaultBreakdownSelection(providers, savedModel)
+        const { providerId, model } = options.selection
+        const chosenProvider = options.providers.find(item => item.id === providerId)
         if (!providerId || !model) {
           const msg = '请先在 API 设置中配置支持视频直传的对话平台与模型（如 Gemini）'
           patchNodeData(breakdownId, { breakdownError: msg }, false)
@@ -734,49 +819,22 @@ export function useNodeExecution({
       const promise = (async (): Promise<boolean> => {
         const target = graphRef.current.nodes.find((n) => n.id === expertNodeId)
         if (!target || target.type !== 'specialistNode' || target.data.kind !== 'expert_team') return false
-        type ExpertEntry = { id: string; name: string; instructions: string; role?: string; skillId?: string; textModel?: ModelConfig; pauseAfter?: boolean }
-        const experts = (Array.isArray(target.data.experts) ? target.data.experts : []) as ExpertEntry[]
-        if (!experts.length) return false
-        const { nodes: currentNodes, edges: currentEdges } = graphRef.current
-        const { promptParts, imagePaths } = collectUpstreamFrom(
-          expertNodeId,
-          currentNodes,
-          currentEdges,
-          freshPathsByNode,
-          taskByIdRef.current,
+        const data = target.data as AdvancedData
+        const { promptParts, connected } = collectUpstreamFrom(
+          expertNodeId, graphRef.current.nodes, graphRef.current.edges, freshPathsByNode, taskByIdRef.current,
         )
-        const taskText = [promptParts.join('\n'), String(target.data.request ?? '')].map((s) => s.trim()).filter(Boolean).join('\n')
-        const skills = useWorkbench.getState().skills
         runningNodes.current.add(expertNodeId)
         patchNodeData(expertNodeId, { running: true }, false)
         try {
-          const results: { id: string; name: string; text: string; input: string }[] = []
-          for (const expert of experts) {
-            const selection = canvasChatOptions(providers, expert.textModel ?? (target.data.textModel as ModelConfig | undefined)).selection
-            if (!selection.providerId || !selection.model) {
-              throw new Error(`专家「${expert.name || '未命名'}」未配置可用对话模型`)
-            }
-            const skill = skills.find((item) => item.id === expert.skillId)
-            const systemPrompt = [expert.role && `你的角色是：${expert.role}`, skill?.systemPrompt, expert.instructions]
-              .filter(Boolean).join('\n\n') || `你是${expert.name || '专业助手'}，按要求输出结果。`
-            const userPrompt = [taskText || '分析所连接的参考图。', ...results.map((item) => `${item.name}结果：\n${item.text}`)]
-              .filter(Boolean).join('\n\n')
-            const reply = await api.runMultimodalChat({
-              providerId: selection.providerId,
-              model: selection.model,
-              systemPrompt,
-              userPrompt,
-              imagePaths,
-            })
-            results.push({ id: expert.id, name: expert.name, text: reply.reply, input: userPrompt })
-            if (expert.pauseAfter) {
-              patchNodeData(expertNodeId, { outputText: reply.reply, expertReview: { nextIndex: results.length, results } }, false)
-              throw new Error(`上游「专家协作」在「${expert.name || '专家'}」处已暂停待审阅，请审阅后再运行下游`)
-            }
-          }
-          const finalText = results.at(-1)?.text ?? ''
-          patchNodeData(expertNodeId, { outputText: finalText, expertReview: null }, false)
-          return Boolean(finalText.trim())
+          if (data.expertReview) throw Error(reviewRequired)
+          const references = [...new Set([...(connected.image ?? []), ...(data.referencePaths ?? [])])]
+          const paused = await executeExpertTeam(
+            { ...data, upstreamText: promptParts.join('\n') }, references, connected.file ?? [],
+            useWorkbench.getState().skills, model => selectedTextModel(providers, model), api,
+            (update) => patchNodeData(expertNodeId, update, false),
+          )
+          if (paused) throw Error(reviewRequired)
+          return true
         } catch (error) {
           useWorkbench.setState({ bannerError: error instanceof Error ? error.message : String(error) })
           return false
@@ -867,10 +925,162 @@ export function useNodeExecution({
     [runningNodes, runningNodePromises, graphRef, taskByIdRef, collectUpstreamFrom, imageProviders, patchNodeData, recordPaintTask, refreshTasks],
   )
 
+  const executeDubOnly = useCallback(async (id: string, fresh?: Map<string, string[]>) => {
+    const existing = runningNodePromises.current.get(id)
+    if (existing) return existing
+    const job = (async () => {
+      const { nodes, edges } = graphRef.current
+      const target = nodes.find(n => n.id === id && n.data.kind === 'video_dub')
+      if (!target) return false
+      const runId = crypto.randomUUID()
+      try {
+        const { connected, promptParts } = collectUpstreamFrom(id, nodes, edges, fresh ?? imagePathsByNodeRef.current, taskByIdRef.current)
+        const input = dubInput(target.data.dub as DubSettings, connected.video, connected.audio, promptParts)
+        if (!input.video) throw Error('请选择或连接原片')
+        if (!input.providerId || !input.model) throw Error('请选择已配置的 API 平台和配音模型')
+        if (input.operation === 'speech' && (!input.text || !input.voice)) throw Error('请填写音色和台词，或连接上游文字')
+        activeChatRunIdsRef.current.set(id, runId)
+        runningNodes.current.add(id)
+        patchNodeData(id, { running: true, dubError: '' }, false)
+        preparingBreakdowns.current.add(runId)
+        const dubSignature = JSON.stringify(input)
+        const option = await validateMediaChoice(input.operation, input)
+        if (!preparingBreakdowns.current.delete(runId)) throw Error('已停止配音')
+        if (input.operation === 'speech') {
+          if (!option.voices.includes(input.voice)) throw Error('当前音色不可用，请重新选择')
+          if (option.speed && (input.speed < option.speed[0] || input.speed > option.speed[1])) throw Error('请调整语速至模型允许的范围')
+          if (!option.speed) input.speed = 1
+          if (!option.instructions) input.prompt = ''
+        }
+        const resultPath = await api.canvasProcessVideo({ ...input, runId, wav: option.wav })
+        patchNodeData(id, { resultPath, dubSignature, running: false }, false)
+        return true
+      } catch (error) {
+        const dubError = error instanceof Error ? error.message : String(error)
+        patchNodeData(id, { running: false, dubError }, false)
+        useWorkbench.setState({ bannerError: dubError })
+        return false
+      } finally {
+        preparingBreakdowns.current.delete(runId)
+        activeChatRunIdsRef.current.delete(id)
+        runningNodes.current.delete(id)
+      }
+    })()
+    runningNodePromises.current.set(id, job)
+    try { return await job } finally { runningNodePromises.current.delete(id) }
+  }, [activeChatRunIdsRef, collectUpstreamFrom, graphRef, imagePathsByNodeRef, patchNodeData, runningNodePromises, runningNodes, taskByIdRef])
+
+  const runMediaUpstream = useCallback(async (node: Node) => {
+    const id = node.id
+    const signal = activeCodexRun.current?.signal ?? new AbortController().signal
+    const job: WorkflowJob = {
+      signal, startedAt: Date.now(), track() {},
+      read(key = id) {
+        const current = graphRef.current.nodes.find(n => n.id === key)
+        if (!current) throw Error('上游节点已删除')
+        return current
+      },
+      wait: (probe, timeout) => waitForWorkflow(signal, probe, timeout),
+    }
+    if (++mediaRuns.current === 1) setMountWorkflow(true)
+    try {
+      await job.wait(() => workflowRunners.has(id), 10000)
+      const data = job.read().data
+      if (data.kind === 'video' && data.videoTask && !['SUCCEEDED','FAILED','CANCELED'].includes(String(data.videoStatus))) {
+        await job.wait(() => {
+          const current = job.read().data
+          if (['FAILED','CANCELED'].includes(String(current.videoStatus))) throw Error(String(current.videoError || '上游视频未完成'))
+          return current.videoStatus === 'SUCCEEDED' && !!current.resultPath
+        })
+      } else {
+        await workflowRunners.get(id)!(job)
+        await job.wait(() => {
+          const current = job.read().data
+          return !!current.resultPath && (current.resultPath !== data.resultPath || current.mediaSignature !== data.mediaSignature ||
+            (current.videoRun !== data.videoRun && current.videoStatus === 'SUCCEEDED'))
+        }, 10000)
+      }
+      // Validate before resolving the shared promise so concurrent consumers also stop.
+      if (data.kind === 'video') {
+        const current = job.read()
+        const { nodes, edges } = graphRef.current
+        const pathsByNode = imagePathsByNodeRef.current
+        const inputs = collectUpstreamFrom(id, nodes, edges, pathsByNode, taskByIdRef.current)
+        if (shouldRunUpstreamNode(current, {
+          ...inputs, providers, connectedFiles: creativeFiles(inputs.connected),
+          pathsByNode, taskById: taskByIdRef.current,
+        })) throw Error('等待期间上游视频输入已变化，请确认后重新运行')
+      }
+      return true
+    } finally {
+      if (--mediaRuns.current === 0 && !activeCodexRun.current) setMountWorkflow(false)
+    }
+  }, [activeCodexRun, graphRef, setMountWorkflow, workflowRunners, collectUpstreamFrom, providers, taskByIdRef, imagePathsByNodeRef])
+
+  const characterRuns = useRef(new Map<string, { controller: AbortController; result: Promise<string[]>; outputs: Promise<string[]>[] }>())
+  const runCharacter = useCallback((id: string, upstream: Map<string, string[]> | (() => Promise<Map<string, string[]>>), slot: 0 | 1 | 'both' = 'both') => {
+    const existing = characterRuns.current.get(id)
+    if (existing) return slot === 'both' ? existing.result : Promise.race([existing.outputs[slot], existing.result])
+    const publish: ((paths: string[]) => void)[] = []
+    const outputs = [0, 1].map(() => new Promise<string[]>(resolve => { publish.push(resolve) }))
+    const controller = new AbortController()
+    const { signal } = controller
+    const result = (async () => {
+      patchNodeData(id, { running: true, characterError: undefined }, false)
+      const fresh = typeof upstream === 'function' ? await upstream() : upstream
+      signal.throwIfAborted()
+      const { nodes, edges } = graphRef.current
+      const node = nodes.find(item => item.id === id)
+      if (!node) throw Error('人物节点已删除')
+      const data = node.data as AdvancedData
+      const { promptParts, imagePaths } = collectUpstreamFrom(id, nodes, edges, fresh, taskByIdRef.current)
+      const input = characterInput(data, promptParts, imagePaths)
+      const options = canvasImageOptions(canvasImageEditProviders(providers, { includeDreamina: true }), data.imageModel)
+      const model = selectedModel(options.selection)
+      const dreamina = options.providers.find(provider => provider.id === model.providerId)?.transport === 'dreamina_canvas'
+      return generateCharacterViews(input, model, data, signal, {
+        createTask: request => {
+          const explicit = dreamina && dreaminaOptions(model.model, request.kind === 'image2image').resolutions.includes(input.resolution)
+          return api.createTask(explicit
+            ? { ...request, params: { ...request.params, dreaminaCanvasResolution: input.resolution } }
+            : request)
+        },
+        getTask: api.getTask, cancelTask: api.cancelTask,
+        exists: () => graphRef.current.nodes.some(item => item.id === id),
+        track: task => useWorkbench.getState().trackSubmittedTask(task),
+        update: (paths, completed) => {
+          const current = graphRef.current
+          const source = current.nodes.find(item => item.id === id)
+          if (!source) return
+          const output = characterResult(source, current.nodes, current.edges, paths, completed)
+          recordEdit()
+          patchNodeData(id, { characterPaths: paths, characterSignature: input.signature, characterExpanded: true }, false)
+          const latest = graphRef.current
+          graphRef.current = { ...latest, nodes: [...latest.nodes, output.node], edges: [...latest.edges, output.edge] }
+          setNodes(list => [...list, output.node])
+          setEdges(list => [...list, output.edge])
+          void useWorkbench.getState().ensureCanvasPreview(paths[completed], 'image', { priority: 'high', maxEdge: 600 })
+          publish[completed](paths)
+        },
+      })
+    })().catch(error => {
+      const message = signal.aborted ? '已取消生成' : error instanceof Error ? error.message : String(error)
+      patchNodeData(id, { characterError: message }, false)
+      throw Error(message)
+    }).finally(() => {
+      characterRuns.current.delete(id)
+      patchNodeData(id, { running: false }, false)
+      void refreshTasks()
+    })
+    characterRuns.current.set(id, { controller, result, outputs })
+    return slot === 'both' ? result : Promise.race([outputs[slot], result])
+  }, [collectUpstreamFrom, graphRef, patchNodeData, providers, refreshTasks, taskByIdRef, recordEdit, setNodes, setEdges])
+
   const ensureUpstreamExecuted = useCallback(
     async (targetId: string, waitingNodeId = targetId): Promise<Map<string, string[]>> => {
       const freshPathsByNode = new Map(imagePathsByNodeRef.current)
-      const ancestors = collectTopologicalUpstream(targetId, graphRef.current.nodes, graphRef.current.edges)
+      const characterSlots = new Map<string, 0 | 1 | 'both'>()
+      const ancestors = collectTopologicalUpstream(targetId, graphRef.current.nodes, graphRef.current.edges, characterSlots)
       if (!ancestors.length) return freshPathsByNode
       try {
         for (const ancestor of ancestors) {
@@ -931,10 +1141,16 @@ export function useNodeExecution({
             freshPathsByNode,
             taskByIdRef.current,
           )
+          if (isSegmentPlanner(latestNode.data.kind) && !connected['video:result']?.length) {
+            throw Error('请先在「' + nodeDisplayName(latestNode) + '」展开分段并连接合片时间线')
+          }
+          const characterSlot = characterSlots.get(latestNode.id)
           const needsRun = shouldRunUpstreamNode(latestNode, {
+            characterSlot,
+            providers,
             promptParts,
             imagePaths,
-            connectedFiles: [...(connected.file ?? []), ...(connected.video ?? [])],
+            connected, connectedFiles: creativeFiles(connected),
             pathsByNode: freshPathsByNode,
             taskById: taskByIdRef.current,
             paintNeedsRefresh,
@@ -942,7 +1158,13 @@ export function useNodeExecution({
           if (!needsRun) continue
           patchNodeData(waitingNodeId, { upstreamWaitingLabel: waitingLabel }, false)
           let ok = true
-          if (latestNode.type === 'chatNode') {
+          if (latestNode.data.kind === 'character_views') {
+            freshPathsByNode.set(latestNode.id, await runCharacter(latestNode.id, freshPathsByNode, characterSlot))
+          } else if (latestNode.type === 'specialistNode' && ['video', 'video_timeline'].includes(String(latestNode.data.kind))) {
+            const run = runMediaUpstream(latestNode)
+            runningNodePromises.current.set(latestNode.id, run)
+            try { ok = await run } finally { runningNodePromises.current.delete(latestNode.id) }
+          } else if (latestNode.type === 'chatNode') {
             ok = await executeChatNodeOnly(latestNode.id, freshPathsByNode)
           } else if (latestNode.type === 'promptNode') {
             ok = await executePromptLlmOnly(latestNode.id, freshPathsByNode)
@@ -950,6 +1172,8 @@ export function useNodeExecution({
             ok = await executeReversePromptOnly(latestNode.id, freshPathsByNode)
           } else if (latestNode.type === 'specialistNode' && latestNode.data.kind === 'video_breakdown') {
             ok = await executeVideoBreakdownOnly(latestNode.id, freshPathsByNode)
+          } else if (latestNode.type === 'specialistNode' && latestNode.data.kind === 'video_dub') {
+            ok = await executeDubOnly(latestNode.id, freshPathsByNode)
           } else if (latestNode.type === 'specialistNode' && latestNode.data.kind === 'expert_team') {
             ok = await executeExpertTeamOnly(latestNode.id, freshPathsByNode)
           } else if (latestNode.type === 'paintNode' || latestNode.type === 'generatorNode') {
@@ -965,18 +1189,23 @@ export function useNodeExecution({
         patchNodeData(waitingNodeId, { upstreamWaitingLabel: undefined }, false)
       }
     },
-    [activeCodexRun, imagePathsByNodeRef, graphRef, runningNodePromises, taskByIdRef,
+    [activeCodexRun, imagePathsByNodeRef, graphRef, runningNodePromises, taskByIdRef, providers,
       collectUpstreamFrom,
       executeChatNodeOnly,
       executeExpertTeamOnly,
       executePromptLlmOnly,
       executeReversePromptOnly,
-      executeVideoBreakdownOnly,
-      executeUpstreamPaintOnly,
+      executeVideoBreakdownOnly, executeDubOnly, runMediaUpstream,
+      executeUpstreamPaintOnly, runCharacter,
       patchNodeData,
       paintNeedsRefresh,
     ],
   )
+
+  const onCharacterRun = useCallback((id: string, cancel = false) => {
+    if (cancel) characterRuns.current.get(id)?.controller.abort()
+    else void runCharacter(id, () => ensureUpstreamExecuted(id)).catch(() => { /* Shown on the node. */ })
+  }, [ensureUpstreamExecuted, runCharacter])
 
   const ensureUpstreamForInteractiveNode = useCallback(
     async (nodeId: string) => {
@@ -1096,8 +1325,8 @@ export function useNodeExecution({
   )
 
   return {
-    ensureUpstreamExecuted, recordPaintTask, ensureUpstreamForInteractiveNode, runPaintNode,
-    executePromptLlmOnly, runChatNode, cancelChatNode, spawnPaintFromChat, executeChatNodeOnly,
-    executeReversePromptOnly, executeVideoBreakdownOnly, runVideoBreakdownNode,
+    onCharacterRun, ensureUpstreamExecuted, recordPaintTask, ensureUpstreamForInteractiveNode, runPaintNode,
+    executePromptLlmOnly, runChatNode, cancelChatNode, spawnPaintFromChat, spawnVideoFromCreative, expandRemix, executeChatNodeOnly,
+    executeReversePromptOnly, executeVideoBreakdownOnly, runVideoBreakdownNode, executeDubOnly,
   }
 }

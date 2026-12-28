@@ -125,6 +125,10 @@ export interface ChatNodeData extends Record<string, unknown>, CanvasNodeResizeD
   onAddFromResult?: (id: string, left: number, top: number, sourceHandle?: string) => void
   onRunChat?: (id: string) => void
   onCancelChat?: (id: string) => void
+  onEnsureUpstream?: () => Promise<{ imagePaths: string[]; upstreamText: string; connected: ConnectedInputs } | null>
+  creativeKind?: import('../video/videoCreative').CreativeKind
+  creative?: import('../video/videoCreative').CreativeSettings
+  onSpawnVideoFromCreative?: (id: string) => void
   onSpawnPaintFromChat?: (id: string) => void
   onDelete?: (id: string) => void
 }
@@ -150,6 +154,8 @@ export interface PaintNodeData extends Record<string, unknown> {
   paintRatioH?: number
   outputFormat?: TaskParams['outputFormat']
   n: number
+  assetKind?: import('../paint/assetPresets').AssetKind
+  propAsset?: boolean
   extraPrompt: string
   lastTaskId?: string
   activeTaskIds?: string[]

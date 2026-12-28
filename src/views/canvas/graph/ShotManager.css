@@ -1,0 +1,11 @@
+.canvas-stage-full .canvas-advanced-node.canvas-kind-shot_manager { width: 420px; }
+.shot-manager { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); font-size: 13px; }
+.shot-manager > span, .shot-manager small { opacity: .75; line-height: 1.6; }
+.shot-scroll { max-height: 270px; overflow: auto; overscroll-behavior: contain; }
+.shot-scroll details { border-block-end: 1px solid var(--desktop-line); padding: 7px 2px; }
+.shot-scroll summary { overflow-wrap: anywhere; cursor: pointer; }
+.shot-asset { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; padding: 8px 0; }
+.shot-scroll summary img { display: inline-block; vertical-align: middle; margin-inline: 6px; width: 40px; height: 40px; object-fit: contain; }
+.shot-manager label.shot-line { display: flex; gap: 8px; align-items: center; padding: 6px 0; cursor: pointer; }
+.shot-line span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot-manager button.primary { min-height: 34px; flex: 1; }

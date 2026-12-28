@@ -195,7 +195,32 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
         setEdges(current => current.filter((edge: ScreenInputEdge) =>
           edge.target !== id || !edge.screenInputPath || !excluded.has(edge.screenInputPath)))
       }
+      const story = typeof patch === 'function' ? undefined : patch.story as import('../video/storyboard/types').StoryboardState | undefined
       const applyPatch = (curr: Node[]) => curr.map(n => {
+        if (story?.mode === 'film' && n.data.workshopManaged && n.data.workshopOwner === id && n.type === 'paintNode') {
+          const row = story.modes.film.items.find(item => item.id === n.data.workshopRow)
+          const path = row?.imageHistory[row.activeVersionIndex]?.path
+          if (path && n.data.workshopImage !== path) return { ...n, data:{...n.data,workshopImage:path} }
+        }
+        if (story?.mode === 'film' && !n.data.workshopManaged && n.data.workshopOwner === id) {
+          const row = story.modes.film.items.find(item => item.id === n.data.workshopRow)
+          if (!row) return n
+          const path = row.imageHistory[row.activeVersionIndex]?.path
+          if (n.type === 'uploadNode' && path && n.data.path === n.data.workshopPath && path !== n.data.path) {
+            return { ...n, data: { ...n.data, path, workshopPath: path } }
+          }
+          if (n.data.kind === 'video' && n.data.resultPath === n.data.workshopPath &&
+            n.data.request === n.data.workshopRequest && !n.data.videoTask) {
+            const request = row.videoPrompt?.trim() || row.prompt
+            const resultPath = row.clip?.resultPath
+            if (request !== n.data.request || resultPath !== n.data.resultPath || path !== n.data.workshopImage) {
+              return { ...n, data: { ...n.data, request, workshopRequest: request, resultPath,
+                workshopPath: resultPath, workshopImage: path, videoDuration: row.duration,
+                videoStatus: resultPath ? 'SUCCEEDED' : undefined,
+                ...(n.data.videoMode === 'image' && { videoReferences: path ? [path] : [] }) } }
+            }
+          }
+        }
         if (n.id !== id) return n
         const change = typeof patch === 'function' ? patch(n.data) : patch
         const resetSize = (n.type === 'uploadNode' || n.type === 'assetNode') && typeof change.path === 'string'

@@ -463,6 +463,32 @@
   color: var(--c-warning-text, #b45309);
 }
 
+.canvas-vb-install {
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.canvas-vb-install button {
+  background: transparent;
+  border: none;
+  padding: 3px 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.canvas-vb-install button.canvas-vb-install-action {
+  width: 100%;
+  background: var(--desktop-fg);
+  color: var(--desktop-panel);
+  border-radius: 7px;
+  text-decoration: none;
+  padding: 8px;
+  font-weight: 600;
+}
+
 .canvas-vb-upstream-banner {
   display: flex;
   align-items: center;

@@ -12,6 +12,8 @@ api.getCanvasWorkspace = async () => ({
 })
 api.pickImageFiles = async () => ['一.png', '二.png']
 api.saveCanvasAsset = async (name, folder, collectionProjectId) => {
+  // Allow React to commit the busy state before the simulated disk write completes.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   const id = String(saved.length)
   const item = { id, path: 'C:/canvas-favorites/' + id + '.png', folder, collectionProjectId, name, deletedAt: null }
   saved.push(item)

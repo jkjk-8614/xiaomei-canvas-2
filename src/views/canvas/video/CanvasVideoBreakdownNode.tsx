@@ -8,12 +8,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { api, type CanvasVideoProbe } from '../../../api'
+import { useVideoTools } from './useVideoTools'
 import {
   IconArrowRight,
   IconCheck,
   IconChevronDown,
   IconEdit,
-  IconFilm,
   IconGear,
   IconImageTool,
   IconTrash,
@@ -21,9 +21,8 @@ import {
   IconX,
 } from '../../../components/NavIcons'
 import { ProviderSelectOptions } from '../../../components/ProviderSelectOptions'
-import { canvasChatOptions } from '../../../providerCapabilities'
+import { pickDefaultBreakdownSelection } from './breakdownSelection'
 import { useWorkbench } from '../../../store'
-import type { Provider } from '../../../types'
 import { ArchivedConnectionPorts } from '../media/CanvasImportedMedia'
 import { CanvasNodeResize, type CanvasNodeResizeData } from '../graph/CanvasNodeResize'
 import {
@@ -57,6 +56,7 @@ import {
   type VideoBreakdownDimension,
   type VideoBreakdownPreset,
   type VideoBreakdownProtocol,
+  needsVideoToolInstall,
 } from './videoBreakdownModel'
 
 export type VideoBreakdownNodeData = Record<string, unknown> & CanvasNodeResizeData & {
@@ -132,37 +132,6 @@ function DimensionIcon({ id }: { id: VideoBreakdownDimension }) {
   )
 }
 
-function pickDefaultBreakdownSelection(
-  providers: Provider[],
-  saved: ModelConfig | undefined,
-): { providers: Provider[]; selection: { providerId?: string; model: string } } {
-  const base = canvasChatOptions(providers, saved)
-  const httpProviders = base.providers.filter((p) => p.transport === 'http')
-  const list = httpProviders.length ? httpProviders : base.providers
-
-  if (saved?.providerId) {
-    const exact = list.find((p) => p.id === saved.providerId)
-    if (exact) {
-      const chosen = saved.model?.trim() ?? ''
-      const model = exact.models.includes(chosen) ? chosen : (exact.models[0] ?? chosen)
-      return { providers: list, selection: { providerId: exact.id, model } }
-    }
-  }
-
-  for (const provider of list) {
-    const geminiModel = provider.models.find((m) => m.toLowerCase().includes('gemini'))
-    if (geminiModel) {
-      return { providers: list, selection: { providerId: provider.id, model: geminiModel } }
-    }
-  }
-
-  const fallback = list[0]
-  return {
-    providers: list,
-    selection: { providerId: fallback?.id, model: fallback?.models[0] ?? '' },
-  }
-}
-
 export function CanvasVideoBreakdownNode({
   id,
   data,
@@ -185,6 +154,8 @@ export function CanvasVideoBreakdownNode({
   const seekNonceRef = useRef(0)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [downloadFailed, setDownloadFailed] = useState(false)
+  const tools = useVideoTools()
   const [playingPath, setPlayingPath] = useState<string | null>(null)
   const [seekRequest, setSeekRequest] = useState<{ seconds: number; token: number } | null>(null)
   const [editingResultState, setEditingResultState] = useState(false)
@@ -236,6 +207,8 @@ export function CanvasVideoBreakdownNode({
   const editingResult = !running && editingResultState
   const probe = probeState?.path === activeVideoPath ? probeState.info : null
   const probeError = probeState?.path === activeVideoPath ? probeState.error : null
+  const probeUnavailable = needsVideoToolInstall(probeError)
+  const needsProbe = sampling && probeUnavailable
   const isPortraitVideo = Boolean(probe && probe.height > probe.width)
   const elapsedSeconds = running
     ? Math.max(
@@ -275,7 +248,16 @@ export function CanvasVideoBreakdownNode({
     return () => {
       active = false
     }
-  }, [activeVideoPath, ensureCanvasPreview])
+  }, [activeVideoPath, ensureCanvasPreview, tools.revision])
+
+  const lastInstall = useRef(tools.revision)
+  useEffect(() => {
+    if (lastInstall.current === tools.revision) return
+    lastInstall.current = tools.revision
+    if (needsVideoToolInstall(data.breakdownError)) {
+      data.onChange?.(id, { breakdownError: undefined }, false)
+    }
+  }, [tools.revision, data, id])
 
   useEffect(() => {
     if (!running) return
@@ -363,6 +345,7 @@ export function CanvasVideoBreakdownNode({
       data.onCancelVideoBreakdown?.(id)
       return
     }
+    if (needsProbe || (showInstall && tools.installing)) return
     setSettingsOpen(false)
     setEditingResultState(false)
     setClockTick(Date.now())
@@ -432,7 +415,7 @@ export function CanvasVideoBreakdownNode({
     const story = breakdownToStoryboardState(parsedResult, outputText, probe)
     const shotCount = story.modes.film.items.length
     data.onSpawnStoryboardFromBreakdown?.(id, story, shotCount)
-    announce(shotCount > 0 ? `已生成 ${shotCount} 个影视分镜` : '已发送到智能分镜节点')
+    announce(shotCount > 0 ? `已生成 ${shotCount} 个影视分镜` : '已发送到智能分镜工坊节点')
   }
 
   function sendToTable() {
@@ -457,7 +440,9 @@ export function CanvasVideoBreakdownNode({
   const hasResultSection = running || Boolean(outputText.trim()) || Boolean(reasoningText.trim())
   const shotCount = parsedResult?.shots.length ?? 0
   const combinedError = localAction.error || (typeof data.breakdownError === 'string' ? data.breakdownError : '')
-  const runDisabled = !running && (!activeProvider || !selectedModel.trim())
+  const installError = needsVideoToolInstall(combinedError)
+  const showInstall = !running && (probeUnavailable || installError)
+  const runDisabled = !running && (needsProbe || (showInstall && tools.installing) || !activeProvider || !selectedModel.trim())
   const providerIsNotHttp = Boolean(activeProvider && activeProvider.transport !== 'http')
   const showExportFooter = (!activeVideoPath || sourceMatches) && !running && !isMissingVideo && !resultCollapsed && Boolean(outputText.trim())
 
@@ -483,6 +468,7 @@ export function CanvasVideoBreakdownNode({
         inputs={['video']}
         outputs={shotCount ? [] : ['prompt']}
         labels={{ video: '视频', prompt: '分镜文本' }}
+        separateOutputShortcut
         onAddImageOutput={
           selected && data.onAddFromResult
             ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle)
@@ -492,7 +478,7 @@ export function CanvasVideoBreakdownNode({
 
       <div className="canvas-vb-top-label" title="按住拖动移动节点">
         <span className="canvas-vb-top-title">
-          <IconFilm size={14} />
+          <IconImageTool tool="videoBreakdown" size={14} />
           <span>{data.title || '逐帧拉片'}</span>
         </span>
         <button
@@ -511,7 +497,7 @@ export function CanvasVideoBreakdownNode({
           <div className="canvas-vb-left-col">
           <div ref={settingsRef}>
             <div className="canvas-vb-heading">
-              <IconFilm size={17} /><strong>逐帧拉片</strong>
+              <IconImageTool tool="videoBreakdown" size={17} /><strong>逐帧拉片</strong>
               <button type="button" className="canvas-vb-model-badge" aria-expanded={settingsOpen}
                 title={selectedModel || '选择分析模型'} onClick={() => setSettingsOpen(!settingsOpen)}>
                 {selectedModel || '选择模型'}
@@ -739,7 +725,7 @@ export function CanvasVideoBreakdownNode({
             ) : (
               <div className="canvas-vb-empty">
                 <span className="canvas-vb-empty-icon" aria-hidden="true">
-                  <IconFilm size={20} />
+                  <IconImageTool tool="videoBreakdown" size={20} />
                 </span>
                 <p>连接左侧视频节点，或选择素材开始逐帧拉片</p>
                 <div className="canvas-vb-empty-actions">
@@ -778,9 +764,9 @@ export function CanvasVideoBreakdownNode({
           <div className="canvas-vb-section">
             <div className="canvas-vb-section-head">
               <span className="canvas-vb-label">拆解维度</span>
-              {probeError && activeVideoPath ? (
+              {showInstall ? null : probeError && activeVideoPath ? (
                 <span className="canvas-vb-subtle-note" title={probeError}>
-                  {sampling ? '抽帧需安装 FFmpeg' : '未检出 FFprobe，直接直传'}
+                  无法读取视频信息
                 </span>
               ) : data.breakdownSegmented !== false && activeVideoPath ? (
                 <span className="canvas-vb-subtle-note" title="可在设置中关闭本地切镜，切换为单次分析">
@@ -830,6 +816,31 @@ export function CanvasVideoBreakdownNode({
             </div>
           )}
 
+          {showInstall && (
+            <div className="canvas-vb-inline-note is-warn canvas-vb-install nodrag" role="status">
+              <strong>{!tools.installing ? '请安装 FFmpeg（含 FFprobe）'
+                : tools.percent === 100 ? '正在校验并安装 FFmpeg…'
+                : `正在下载 FFmpeg · ${tools.percent}%`}</strong>
+              <span>下载 Gyan Windows 版（约 114 MB），仅供小美画布使用。无需配置环境变量或重启。</span>
+              {!tools.installing && (
+                <button type="button" className="canvas-vb-install-action" onClick={() => void tools.install()}>
+                  {tools.error ? '重试安装' : '一键安装 FFmpeg'}
+                </button>
+              )}
+              {!tools.installing && tools.error && (
+                <>
+                  <span>{tools.error}</span>
+                  <button type="button" onClick={() => {
+                    setDownloadFailed(false)
+                    void api.openExternalUrl('https://ffmpeg.org/download.html#build-windows', true)
+                      .catch(() => setDownloadFailed(true))
+                  }}>打开 FFmpeg 官方下载页 ↗</button>
+                  {downloadFailed && <span>打开失败，请在浏览器访问 https://ffmpeg.org/download.html</span>}
+                </>
+              )}
+            </div>
+          )}
+
           <div className="canvas-vb-composer">
             <div className="canvas-vb-run-row">
               <button
@@ -839,6 +850,7 @@ export function CanvasVideoBreakdownNode({
                 title={
                   running
                     ? '停止本次拉片（保留已输出内容）'
+                    : needsProbe ? '请先安装 FFmpeg（含 FFprobe）'
                     : providerIsNotHttp
                       ? '请先在齿轮设置中切换为 HTTP API 平台'
                       : '开始逐帧拉片（Ctrl+Enter）'
@@ -869,7 +881,7 @@ export function CanvasVideoBreakdownNode({
           ) : null}
 
           {!running && outputText && !sourceMatches && <p className="canvas-vb-inline-note">素材已更换，请重新拉片后再提取镜头。</p>}
-          {combinedError && <NodeError error={combinedError} />}
+          {combinedError && !installError && <NodeError error={combinedError} />}
         </div>
 
         {/* 拉片结果展示与下游工作流流转区 */}
@@ -990,10 +1002,10 @@ export function CanvasVideoBreakdownNode({
                       type="button"
                       className="canvas-vb-export-btn"
                       onClick={sendToStoryboard}
-                      title="解析全部镜头并生成下游「智能分镜」节点"
+                      title="解析全部镜头并生成下游「智能分镜工坊」节点"
                     >
                       <IconImageTool tool="grid" size={13} />
-                      <span>发往智能分镜</span>
+                      <span>发往智能分镜工坊</span>
                       {shotCount > 0 && <em className="canvas-vb-export-count">{shotCount}</em>}
                       <IconArrowRight size={12} />
                     </button>

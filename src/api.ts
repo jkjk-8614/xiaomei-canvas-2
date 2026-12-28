@@ -1,4 +1,5 @@
 import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
+import { imageTaskFailureReason } from './imageTaskFailure.ts'
 import { CANVAS_PREVIEW_PROTOCOL, resolveCanvasPreviewPayload, type CanvasPreviewPayload } from './canvasPreviewLoader.ts'
 import type { ComfyFormField, ComfyGraph, ComfyImage, ComfyRunStatus, ComfyWorkflow } from './views/comfy/comfyTypes'
 import type {
@@ -401,6 +402,11 @@ export interface DreaminaQuote {
   team: string | null
 }
 
+function localizedTask(task: Task): Task {
+  if (task.kind === 'video' || !task.error) return task
+  return { ...task, error: imageTaskFailureReason(task.error) }
+}
+
 export const api = {
   doubaoOptions: (kind: DoubaoKind) => call<DoubaoOptions | null>('doubao_controls', { kind, selection: null }),
   prepareDoubao: (kind: DoubaoKind, selection: {model: string; ratio: string; seconds: number}) =>
@@ -459,15 +465,15 @@ export const api = {
 
   taskActivity: () => call<Pick<Task, 'id' | 'status' | 'attempts' | 'updatedAt'>[]>('task_activity'),
   listTasks: (status?: TaskStatus) =>
-    call<Task[]>('list_tasks', status ? { status } : {}),
-  createTask: (input: TaskInput) => call<Task>('create_task', { input }),
+    call<Task[]>('list_tasks', status ? { status } : {}).then(tasks => tasks.map(localizedTask)),
+  createTask: (input: TaskInput) => call<Task>('create_task', { input }).then(localizedTask),
   listCanvasFonts: () => call<LocalFont[]>('list_canvas_fonts'),
   checkCanvasFonts: (items: LocalTypography[]) => call<void>('check_canvas_fonts', { items }),
   dreaminaPendingQuote: () => call<DreaminaQuote | null>('dreamina_pending_quote'),
   answerDreaminaQuote: (id: string, approved: boolean) =>
     call<void>('answer_dreamina_quote', { id, approved }),
-  cancelTask: (id: string) => call<Task>('cancel_task', { id }),
-  retryTask: (id: string) => call<Task>('retry_task', { id }),
+  cancelTask: (id: string) => call<Task>('cancel_task', { id }).then(localizedTask),
+  retryTask: (id: string) => call<Task>('retry_task', { id }).then(localizedTask),
   deleteTask: (id: string) => call<void>('delete_task', { id }),
   removeCanvasLog: (id: string, cleanMedia: boolean) =>
     call<void>('remove_canvas_log', { id, cleanMedia }),
@@ -484,8 +490,11 @@ export const api = {
   readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
   saveCanvasClipboardImage: (data: string) => call<string>('save_canvas_clipboard_image', { data }),
   pickCanvasFiles: (multiple: boolean) => call<string[]>('pick_canvas_files', { multiple }),
-  saveCanvasFiles: (paths: string[]) => call<number>('save_canvas_files', { paths }),
+  copyCanvasImage: (path: string) => call<void>('copy_canvas_image', { path }),
+  saveCanvasFiles: (paths: string[], screens?: { number: number, title: string }[]) =>
+    call<number>('save_canvas_files', { paths, screens }),
   openCanvasFile: (path: string) => call<void>('open_canvas_file', { path }),
+  dragHistoryImage: (path: string) => call<void>('drag_history_image', { path }),
   readCanvasMedia: (path: string) => call<ArrayBuffer>('read_canvas_media', { path }),
   registerMainMediaDownload: (blobUrl: string, path: string) =>
     isTauri() ? call<void>('register_main_media_download', { blobUrl, path }) : Promise.resolve(),
@@ -529,14 +538,26 @@ export const api = {
   openCanvasLayerPhotoshop: (source: CanvasLayerSource, jobId: string, selected: number[]) =>
     call<void>('open_canvas_layer_photoshop', { source, jobId, selected }),
   canvasVideoSheet: (path:string) => call<{path:string;seconds:number;times:number[];columns:number}>('canvas_video_sheet',{path}),
+  canvasDialoguePauses: (path: string) => call<number[]>('canvas_dialogue_pauses', { path }),
+  canvasMediaModels: (providerId: string, operation: string) =>
+    call<import('./providerCapabilities').MediaModel[]>('canvas_media_models', { providerId, operation }),
+  canvasProcessVideo: (input: {
+    operation: 'speech' | 'transcribe' | 'dubbing' | 'depthApi' | 'depthLocal'
+    video: string; runId: string; providerId?: string; model?: string; voice?: string
+    wav?: boolean; text?: string; prompt?: string; reference?: string; originalVolume?: number
+    speed?: number; fps?: number; invert?: boolean
+  }) => call<string>('canvas_process_video', { input }),
   canvasVideoCuts: (path: string) => call<number[]>('canvas_video_cuts', { path }),
-  canvasVideoSegment: (path: string, times: number[], mode: 'sheet' | 'clip' | 'frame' | 'preview') =>
+  canvasVideoSegment: (path: string, times: number[], mode: 'sheet' | 'clip' | 'frame' | 'still' | 'preview') =>
     call<string>('canvas_video_segment', { path, times, mode }),
+  installVideoTools: (onProgress: (percent: number) => void) =>
+    call<void>('install_video_tools', { progress: new Channel<number>(onProgress) }),
   canvasVideoProbe: (path: string) => call<CanvasVideoProbe>('canvas_video_probe', { path }),
   canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
   exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
-  getTask: (id: string) => call<Task>('get_task', { id }),
-  startCanvasVideo: (input: CanvasVideoInput) => call<string>('start_canvas_video', { input }),
+  getTask: (id: string) => call<Task>('get_task', { id }).then(localizedTask),
+  startCanvasVideo: (input: CanvasVideoInput, requestId?: string) => call<string>('start_canvas_video', { input, requestId }),
+  cancelCanvasVideoSubmission: (requestId: string) => call<void>('cancel_canvas_video_submission', { requestId }),
   canvasVideoStatus: (providerId: string, taskId: string) =>
     call<{ status: string; path: string | null; error: string | null }>('canvas_video_status', { providerId, taskId }),
 
@@ -696,10 +717,15 @@ export const api = {
   deleteVideoGroup: (id: string) => call<void>('delete_video_group', { id }),
   scanVideoGroups: () => call<number>('scan_video_groups'),
   listVideoJobs: () => call<import('./types').VideoWorkbenchJob[]>('list_video_jobs'),
-  submitVideoWorkbenchJob: (input: import('./types').CreateVideoJobInput) =>
-    call<import('./types').VideoWorkbenchJob>('submit_video_workbench_job', { input }),
-  retryVideoWorkbenchJob: (id: string) =>
-    call<import('./types').VideoWorkbenchJob>('retry_video_workbench_job', { id }),
+  submitVideoWorkbenchJob: (input: import('./types').CreateVideoJobInput, background = false,
+    onQueued?: (job: import('./types').VideoWorkbenchJob) => void) =>
+    call<import('./types').VideoWorkbenchJob>('submit_video_workbench_job', {
+      input, background, queued: onQueued ? new Channel(onQueued) : null,
+    }),
+  retryVideoWorkbenchJob: (id: string, onQueued?: (job: import('./types').VideoWorkbenchJob) => void) =>
+    call<import('./types').VideoWorkbenchJob>('retry_video_workbench_job', {
+      id, queued: onQueued ? new Channel(onQueued) : null,
+    }),
   pollVideoWorkbenchJob: (id: string) =>
     call<import('./types').VideoWorkbenchJob>('poll_video_workbench_job', { id }),
   cancelVideoWorkbenchJob: (id: string) =>

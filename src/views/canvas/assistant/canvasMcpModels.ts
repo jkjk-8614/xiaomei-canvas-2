@@ -5,6 +5,7 @@ import { BATCH_RATIOS } from '../canvasCommerceOptions'
 import { canvasVideoOptions, type VideoModeKey } from '../video/canvasVideoOptions'
 import { normalizeStoryboardState, STORYBOARD_RATIOS, STORYBOARD_RESOLUTIONS } from '../video/canvasStoryboardModel'
 import { normalizeChatOptions } from '../chat/canvasChatUtils'
+import { RETOUCH_RATIOS, resolveRetouchRatio, resolveRetouchResolution } from '../graph/retouchSizing'
 
 type Saved = { providerId?: string; model?: string }
 type Data = Record<string, unknown>
@@ -188,7 +189,8 @@ export function specialistOptions(data: Data) {
       customWidth:data.batchCustomWidth, customHeight:data.batchCustomHeight, ratioW:data.batchCustomRatioW, ratioH:data.batchCustomRatioH}),
     ...(kind === 'ai_render' && {aspectRatio:(data.followRenderSource ?? !data.size) ? 'match_input' : data.renderRatio ?? '1:1', resolution:data.renderResolution, count:data.count ?? 1}),
     ...(kind === 'one_click_clone' && {resolution:data.renderResolution, size:data.templateSize === false ? data.size : 'match_input'}),
-    ...(['product_retouch','local_fusion'].includes(kind) && {size:data.size}) }
+    ...(kind === 'product_retouch' && {aspectRatio:resolveRetouchRatio(data), resolution:resolveRetouchResolution(data)}),
+    ...(kind === 'local_fusion' && {size:data.size}) }
 }
 
 export function specialistPatch(providers: Provider[], data: Data, args: ModelOptions & {size?: string;quality?: string}) {
@@ -224,7 +226,11 @@ export function specialistPatch(providers: Provider[], data: Data, args: ModelOp
     if (!STORYBOARD_RESOLUTIONS.some(r => r === res)) throw Error('该节点仅支持 1K、2K、4K')
     if (story) patch.resolution = res
     else if (kind === 'batch_gen') patch.batchResolution = res
-    else if (kind === 'product_retouch') patch.size = { '1K':'1024x1024','2K':'2048x2048','4K':'4096x4096' }[res]
+    else if (kind === 'product_retouch') {
+      patch.retouchResolution = res
+      patch.retouchRatio = resolveRetouchRatio(data)
+      patch.size = undefined
+    }
     else if (kind === 'ai_render' || kind === 'one_click_clone') patch.renderResolution = res
     else throw Error('请指定像素尺寸')
   }
@@ -240,6 +246,10 @@ export function specialistPatch(providers: Provider[], data: Data, args: ModelOp
     } else if (kind === 'one_click_clone' && (ratio === 'match_input' || Object.hasOwn(cloneSizes,ratio))) {
       patch.templateSize = ratio === 'match_input'
       if (!patch.templateSize) patch.size = cloneSizes[ratio as keyof typeof cloneSizes]
+    } else if (kind === 'product_retouch' && RETOUCH_RATIOS.includes(ratio)) {
+      patch.retouchRatio = ratio
+      patch.retouchResolution = (patch.retouchResolution as string | undefined) ?? resolveRetouchResolution(data)
+      patch.size = undefined
     } else throw Error('该节点不支持指定比例')
   }
   if (args.size !== undefined) {

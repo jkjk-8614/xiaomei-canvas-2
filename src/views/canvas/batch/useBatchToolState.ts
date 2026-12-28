@@ -1,6 +1,6 @@
 import { useWorkflowRunner } from '../workflow/useWorkflowRunner'
 import type { WorkflowJob } from '../workflow/canvasWorkflowRun'
-import { BATCH_RATIOS } from '../canvasCommerceOptions'
+import { AMAZON_A_PLUS, BATCH_RATIOS, defaultDetailRatio } from '../canvasCommerceOptions'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
 import { canvasChatOptions, canvasImageOptions } from '../../../providerCapabilities'
@@ -57,6 +57,10 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
   const isSku = generationType === '批量 SKU'
   const isDetail = generationType === '详情页'
   const market = data.market ?? (isDetail ? '通用' : '亚马逊 · 主图组')
+  const isAmazonAPlus = isDetail && market === AMAZON_A_PLUS
+  const continuity = isAmazonAPlus
+    ? '亚马逊 A+ 各屏将按顺序等宽纵向拼接。统一色板、光线、版心和左右边距，相邻屏底部与顶部用相同底色自然过渡，无外框或白边。主体和文字完整留在各自屏内。'
+    : ''
   const copyMode = data.copyMode ?? (isDetail ? '每屏需要文案' : '每屏可加短标题')
   const localFont = data.localFont
   const lettering = (item: Screen) => localText(item, localFont, isSku ? '每屏需要文案' : copyMode, data.styling ?? '中等')
@@ -94,7 +98,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
 
   const customBatchRatio = data.batchRatio === '自定义比例'
   const customBatchRes = data.batchResolution === '自定义尺寸'
-  const batchRatioValue = data.batchRatio ?? (isDetail && !data.size ? '9:16' : '1:1')
+  const batchRatioValue = data.batchRatio ?? (isDetail && !data.size ? defaultDetailRatio(market) : '1:1')
   const batchResolutionValue = data.batchResolution ?? '1K'
   const [ratioWidth, ratioHeight] = customBatchRatio
     ? [Math.max(1, data.batchCustomRatioW ?? 1), Math.max(1, data.batchCustomRatioH ?? 1)]
@@ -141,7 +145,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       return
     }
     setReplacePlan(false)
-    const rows = customRows(settings, data.request ?? '', data.upstreamText)
+    const rows = customRows(settings, data.request ?? '', data.upstreamText, references)
     patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
   }
 
@@ -220,7 +224,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
         `图中文字：${copyMode}，语种：${data.textLanguage ?? '中文'}${localFont ? '' : '，字体：' + (data.typography ?? '自动判断（跟首屏）')}。`,
         `画面信息量：${data.styling ?? '中等'}。`,
         data.modelStyle && `人物模特：${data.modelStyle}。`, !useReferences && data.colorRhythm && `色彩节奏：${data.colorRhythm}。`,
-        data.visual].filter(Boolean).join('\n')
+        data.visual, continuity].filter(Boolean).join('\n')
     if (useReferences) {
       const shouldForce = forceAnalysis
       const workingCache = new Map(studyCache)
@@ -375,7 +379,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
     return (job: ArtworkJob, concurrentBatch: boolean) => api.createTask({
       kind: job.paths.length ? 'image2image' : 'text2image',
       ...model,
-      prompt: job.prompt,
+      prompt: continuity ? job.prompt + '\n' + continuity + '仅生成当前一屏，不生成多屏拼图。' : job.prompt,
       referencePaths: job.paths,
       params: { size: job.size ?? outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined,
         ...(job.localTypography ? { localTypography: job.localTypography } : {}) },
@@ -470,7 +474,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
     skuTemplateChoices, productNameId, giftNoteId, chat, product, hasProtection, setMaskOpen, maskOpen,
     eraseMask, setEraseMask, strokes, linkedReferences, localReferences, promptId, visualId,
     generationType, market, screenCountId, copyMode, analyzeReferences, refPlan, setForceAnalysisKey,
-    isDetail, reanalyzeRefsId, activeTextModelKey, startCustom, replacePlan, setReplacePlan,
+    isDetail, isAmazonAPlus, reanalyzeRefsId, activeTextModelKey, startCustom, replacePlan, setReplacePlan,
     ratioDisplay, resDisplay, generateSkus, generateScreens, runningBatch, working, stop, customIndex,
     outputSize, setCustomIndex, tasks,
   }

@@ -193,8 +193,8 @@ export function useStoryboardControls({ canvasStoryboardState, storyboardSubject
               <ChoiceField label="景别" value={item.shotSize} choices={M.FILM_SHOT_SIZES} onChange={shotSize => edit({ shotSize })} />
               <ChoiceField label="拍摄角度" value={item.cameraAngle} choices={M.FILM_CAMERA_ANGLES} onChange={cameraAngle => edit({ cameraAngle })} />
               <ChoiceField label="镜头运动" value={item.cameraMove} choices={M.FILM_CAMERA_MOVES} onChange={cameraMove => edit({ cameraMove })} />
-              <NumberField label="时长（秒）" value={item.duration ?? 4} min={0.5} max={120} step={0.5}
-                onChange={duration => edit({ duration })} />
+              <NumberField label="时长（秒）" value={item.duration ?? 4} min={1} max={120} step={1}
+                onChange={duration => edit({ duration: Math.max(1, Math.round(duration)) })} />
             </div>
             <TextField label="主体动作" value={item.subjectAction} onChange={subjectAction => edit({ subjectAction })} />
             <TextField label="动态视频描述" value={item.videoPrompt} rows={2} onChange={videoPrompt => edit({ videoPrompt })} />

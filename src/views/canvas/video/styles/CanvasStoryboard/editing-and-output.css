@@ -180,42 +180,6 @@
   background: color-mix(in srgb, var(--desktop-line) 76%, transparent);
 }
 
-/* 极简右侧输出端口带 */
-.canvas-stage-full .canvas-kind-smart_storyboard .sb-outputs {
-  display: grid;
-  padding: 5px 0 7px;
-  border-top: 1px solid color-mix(in srgb, var(--desktop-line) 72%, transparent);
-  background: color-mix(in srgb, var(--desktop-neutral) 34%, var(--desktop-panel));
-  border-radius: 0 0 15px 15px;
-}
-
-html[data-theme='pink'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-outputs {
-  border-radius: 0 0 19px 19px;
-}
-
-.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-height: 26px;
-  padding: 0 14px;
-}
-
-.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-meta {
-  font-size: 0.6875rem;
-  color: var(--desktop-muted);
-  margin-inline-end: auto;
-}
-
-.canvas-stage-full .canvas-kind-smart_storyboard .sb-output-name {
-  font-size: 0.75rem;
-  font-weight: var(--c-weight-semibold);
-  color: var(--desktop-fg);
-  white-space: nowrap;
-}
-
 /* 暗色主题下浅高亮强调色配深墨色文字，确保主 CTA 与徽标达到高对比度 */
 html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard button.primary,
 html[data-theme='dark'] .canvas-stage-full .canvas-kind-smart_storyboard .sb-tile-pick.is-checked,

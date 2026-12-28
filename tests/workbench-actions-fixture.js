@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from '../src/api.ts'
 import { tasksStatePatch, useWorkbench } from '../src/store.ts'
+import { DeepSeekView } from '../src/views/deepseek/DeepSeekView.tsx'
 import { HistoryView } from '../src/views/history/HistoryView.tsx'
 import { AssetsView } from '../src/views/assets/AssetsView.tsx'
 import { GenerateView } from '../src/views/generate/GenerateView.tsx'
@@ -11,7 +12,7 @@ const root = createRoot(document.getElementById('root'))
 window.app = {
   api, store: useWorkbench, tasksStatePatch, trackOpenCanvas,
   show(page) {
-    root.render(createElement({ history: HistoryView, assets: AssetsView, generate: GenerateView }[page]))
+    root.render(createElement({ history: HistoryView, deepseek: DeepSeekView, assets: AssetsView, generate: GenerateView }[page], { onClose: useWorkbench.getState().closeHistory }))
   },
 }
 api.listVideoJobs = api.listChatSessions = async () => []

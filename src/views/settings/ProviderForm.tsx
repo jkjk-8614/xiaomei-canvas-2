@@ -415,7 +415,7 @@ export function ProviderForm({
               {channel === 'standard' && (
                 <div className="row">
                   <button type="button" className="api-button" disabled={busy}
-                    onClick={() => void api.openExternalUrl('https://api.yanzuai.xyz/keys')}>获取 Key</button>
+                    onClick={() => void api.openExternalUrl('https://api.yanzuai.xyz/sign-up?aff=sn0G')}>获取 Key</button>
                   <button type="button" className="api-button" disabled={busy} onClick={onPersonalVideo}>配置专用视频</button>
                 </div>
               )}

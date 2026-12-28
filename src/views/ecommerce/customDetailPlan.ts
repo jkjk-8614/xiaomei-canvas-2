@@ -21,7 +21,7 @@ export function sceneFields(scene: Scene) {
   return { scene, layout, subject }
 }
 
-export function customRows(settings: DetailSettings, request: string, upstream = '') {
+export function customRows(settings: DetailSettings, request: string, upstream = '', references: string[] = []) {
   const count = Math.min(20, Math.max(1, Math.trunc(settings.count) || 1))
   const points = [request, upstream].join('\n').split(/[\n；;]+/).map(s => s.trim()).filter(Boolean)
   const category = Object.hasOwn(categories, settings.category)
@@ -29,7 +29,7 @@ export function customRows(settings: DetailSettings, request: string, upstream =
   return Array.from({ length: count }, (_, i) => {
     const scene = i === 0 ? '首屏主视觉图' : i === count - 1 ? '产品信息' : middle[(i - 1) % middle.length]
     const detail: DetailScreen = {
-      ...sceneFields(scene), category, reference: null, visible: true,
+      ...sceneFields(scene), category, reference: references[i] ?? null, visible: true,
       art: '围绕商品固有色组织背景，保持全套材质、光向和文字层级一致',
       subtitle: '', tags: '', specs: '',
     }

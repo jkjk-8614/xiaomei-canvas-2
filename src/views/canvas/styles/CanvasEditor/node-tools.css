@@ -1,5 +1,5 @@
 .canvas-stage-full .canvas-advanced-node { width: 360px; }
-.canvas-stage-full :is(:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop), .canvas-kind-video_timeline, .canvas-kind-multi_table) { width: 420px; }
+.canvas-stage-full :is(:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop), .canvas-kind-multi_table) { width: 420px; }
 .canvas-node-tools { display: grid; gap: 9px; min-width: 0; }
 .canvas-node-tools, .canvas-sketch, .canvas-node-edit-dialog { accent-color: var(--desktop-accent); }
 .canvas-node-tools.canvas-tool-row { display: flex; }
@@ -198,3 +198,10 @@
 @media (prefers-reduced-motion: reduce) {
   .canvas-comfy-elapsed::after { animation-duration: 8s; }
 }
+
+.canvas-stage-full .canvas-advanced-node.canvas-kind-character_views { width: 420px; }
+.canvas-kind-character_views :is(.canvas-image-slot .canvas-tool-row, .character-description-label) { position: relative; }
+/* Align with the card border through its padding and the image slot inset. */
+.canvas-kind-character_views .character-description-label > .xm-handle { left: -15px; }
+.canvas-kind-character_views .canvas-image-slot .canvas-tool-row > .xm-handle { left: -22px; }
+.character-outputs { display: flex; justify-content: space-between; gap: 8px; }

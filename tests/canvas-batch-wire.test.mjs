@@ -13,6 +13,9 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
         import '../../theme.css'
         import '../../App.css'
         import '../../index.css'
+        import './CanvasWorkspace.css'
+        // Browser fixtures have no Tauri persistence. Keep autosave from raising an unrelated alert.
+        api.updateCanvasGraph = async () => {}
         const completed = {id:'screen-task',status:'succeeded',resultPaths:['screen.png']}
         useWorkbench.setState({tasks:[completed],tasksById:{[completed.id]:completed}})
         window.renderStage = initialGraph => createRoot(document.getElementById('root')).render(
@@ -121,13 +124,9 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
       await order.click()
       assert.equal(await order.innerText(), '并发')
       const mode = page.locator('.canvas-batch-mode-bar')
-      await mode.getByText('主图', { exact:true }).click()
-      await page.locator('.canvas-batch-overview').waitFor({state:'detached'})
-      assert.match(await page.locator('.canvas-batch-heading').innerText(), /0 屏/)
-      assert.match(await page.locator('.canvas-batch-ref-plan').innerText(), /读图 6 次/)
-      assert.match(await page.locator('.canvas-kind-batch_gen').innerText(), /商品品类/)
-      assert.equal(await page.locator('.canvas-kind-batch_gen select:disabled option').getByText('跟随参考图').count(),1)
-      await mode.getByText('详情页', { exact:true }).click()
+      assert.deepEqual(await mode.locator('button').allTextContents(), ['单品套图', '批量 SKU'])
+      await mode.getByText('批量 SKU', { exact:true }).click()
+      await mode.getByText('单品套图', { exact:true }).click()
       await page.locator('.canvas-batch-overview').waitFor()
       assert.match(await page.locator('.canvas-batch-heading').innerText(), /11 屏/)
     }
@@ -147,6 +146,10 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
     await page.mouse.down()
     await page.mouse.move(before.x + 164, before.y + before.height / 2 + 63, {steps:10})
     await page.mouse.up()
+    await page.waitForFunction(({ x, y }) => {
+      const box = document.querySelector('.canvas-batch-overview-head')?.getBoundingClientRect()
+      return box && Math.abs(box.x - x - 94) < 1 && Math.abs(box.y - y - 63) < 1
+    }, before)
     const after = await header.boundingBox()
     assert.ok(Math.abs(after.x - before.x - 94) < 1 && Math.abs(after.y - before.y - 63) < 1)
     assert.deepEqual(await batch.boundingBox(), original)

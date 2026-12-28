@@ -21,7 +21,7 @@ export function useHistoryViewState() {
     refreshAssets,
     importAsset,
     pushToast,
-    setTab,
+    openChatSession,
   } = useWorkbench()
 
   // 抽屉状态
@@ -157,7 +157,7 @@ export function useHistoryViewState() {
     setDeleting, setVideoJobs, setChatSessions, cleaning, setCleaning, manageDialogRef, refreshAssets,
     setLightboxList, setLightboxIndex, setLightboxView, lightboxList, ensureImageUrl, bookmarking,
     bookmarkedIds, setBookmarking, importAsset, setBookmarkedIds, setRetrying, ratedIds, setRatedIds,
-    selectMode, setManageOpen, setTab, reuseTaskToDraft, retrying, activeLightbox, imageCache,
+    selectMode, setManageOpen, openChatSession, reuseTaskToDraft, retrying, activeLightbox, imageCache,
     canvasPreviewCache, setQuery, setLimit, setCategory, cards, limit, manageDismiss, setQuickFilter,
     setSourceFilter, setProjectFilter, feedback, setManageLimit, setMediaFilter, setSortOrder,
     setDateGroupOpen, manageOpen, lightboxDialogRef, lightboxDismiss, lightboxIndex, lightboxCanvasRef,

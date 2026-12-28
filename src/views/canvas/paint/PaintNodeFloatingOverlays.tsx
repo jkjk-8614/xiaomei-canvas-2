@@ -194,7 +194,7 @@ export function PaintNodeFloatingOverlays({
             ? (data.batchLoopSource.rotatePrompts
               ? '输入公共提示词（将与上游批量轮换提示词合并）...'
               : '描述你想生成的图片，将依次应用到批量队列的每一项...')
-            : '描述你想生成或编辑的图片...'}
+            : data.assetKind === 'multi_angle_grid' ? '填写九格共同的编辑或拍摄要求，留空自动安排九个视角' : '描述你想生成或编辑的图片...'}
           value={promptText}
           expanded={promptExpanded}
           forceExpanded={findOpen}
@@ -269,11 +269,11 @@ export function PaintNodeFloatingOverlays({
               rememberDefaults={!data.renderResult && !data.fusionCropOrigin}
               onPatch={patch => data.onChange?.(id, patch)}
             />
-            <CanvasPaintCount
+            {data.assetKind !== 'multi_angle_grid' && <CanvasPaintCount
               count={data.n ?? 1}
               max={activeProvider?.transport === 'flow' ? 4 : 8}
               onChange={n => data.onChange?.(id, { n })}
-            /></>}
+            />}</>}
           </div>
 
           <div className="row composer-actions">

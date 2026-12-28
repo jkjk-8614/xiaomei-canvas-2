@@ -22,7 +22,13 @@ import { type ChatNodeData } from '../graph/nodeTypes'
 import { CHAT_SYSTEM_PLACEHOLDER } from '../graph/canvasDefaults'
 import { CanvasSkillInstaller } from './CanvasSkills'
 
-export const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: NodeProps<Node<ChatNodeData>>) {
+import { VideoCreativeCard } from '../video/VideoCreativeCard'
+
+export const ChatNodeCard = memo(function ChatNodeCard(props: NodeProps<Node<ChatNodeData>>) {
+  return props.data.creativeKind ? <VideoCreativeCard {...props} /> : <StandardChatCard {...props} />
+}, areCanvasNodePropsEqual)
+
+function StandardChatCard({ id, data, selected }: NodeProps<Node<ChatNodeData>>) {
   const allProviders = useWorkbench(state => state.providers)
   const skills = useWorkbench(state => state.skills)
   const [skillOpen, setSkillOpen] = useState(false)
@@ -319,7 +325,11 @@ export const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: N
             className="nodrag white-box"
             rows={6}
             value={imageOnly ? '' : outputText}
-            onChange={(e) => data.onChange?.(id, { outputText: e.target.value, chatRunSignature: undefined })}
+            onChange={(e) => data.onChange?.(id, {
+              outputText: e.target.value,
+              chatRunSignature: undefined,
+              chatRun: data.chatRun?.status === 'succeeded' ? data.chatRun : undefined,
+            })}
             placeholder={data.running ? '正在流式生成中…' : imageOnly ? CHAT_IMAGE_ONLY : '运行后输出到这里'}
           />
         </div>
@@ -418,4 +428,4 @@ export const ChatNodeCard = memo(function ChatNodeCard({ id, data, selected }: N
       )}
     </div>
   )
-}, areCanvasNodePropsEqual)
+}

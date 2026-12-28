@@ -1,3 +1,5 @@
+import { CanvasArrangeMenu } from './CanvasArrangeMenu'
+import type { CanvasArrangement } from './groupLayout'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Position, getBezierPath, useStore, type Connection, type Node, type XYPosition } from '@xyflow/react'
 import { IconImageTool, IconLayers } from '../../../components/NavIcons'
@@ -29,7 +31,7 @@ export function CanvasSelectionOverlay({
   nodes: Node[]
   imagePaths: string[]
   canFold: boolean
-  onArrange: () => void
+  onArrange: (mode: CanvasArrangement) => void
   onGroup: () => void
   onFold: () => void
   onRetouch: () => void
@@ -370,7 +372,7 @@ export function CanvasSelectionOverlay({
             onClick={() => setCollapsedBar(false)}>›</button>
         ) : (
           <>
-            <button type="button" onClick={onArrange}><IconImageTool tool="grid" size={13} />整理</button>
+            <CanvasArrangeMenu label="整理" onArrange={onArrange} />
             <button type="button" onClick={onGroup}><IconImageTool tool="groupFrame" size={13} />打组</button>
             <button type="button" disabled={!canFold} onClick={onFold}><IconLayers size={13} />折叠</button>
             <button type="button" disabled={!imagePaths.length} onClick={onRetouch}>

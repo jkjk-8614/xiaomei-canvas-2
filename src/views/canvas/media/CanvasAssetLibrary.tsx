@@ -174,8 +174,14 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   const [cloudCategory, setCloudCategory] = useState('')
   const [search, setSearch] = useState('')
   const [newest, setNewest] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const saving = useRef(false)
+  const [operation, setOperation] = useState<'save' | 'edit' | null>(null)
+  const busy = operation !== null
+  // Imperative drops can arrive after a write resolves but before React renders again.
+  const busyRef = useRef(false)
+  function setBusy(value: boolean, kind: 'save' | 'edit' = 'edit') {
+    busyRef.current = value
+    setOperation(value ? kind : null)
+  }
   const [error, setError] = useState('')
 
   const [workspace, setWorkspace] = useState<CanvasWorkspace | null>(null)
@@ -338,12 +344,11 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   const destination = activeProject?.title ?? (activeScope === 'unassigned' ? '未归属' : '本地素材')
 
   async function saveImages(paths?: string[], target?: Element | null) {
-    if (busy || saving.current) return
+    if (busyRef.current) return
     const scope = target?.closest<HTMLElement>('[data-collection-scope]')?.dataset.collectionScope ?? activeScope
     const project = localProjects.items.find(p => scope === `project:${p.id}`)
     const label = project?.title ?? (scope === 'unassigned' ? '未归属' : '本地素材')
-    saving.current = true
-    setBusy(true)
+    setBusy(true, 'save')
     setError('')
     try {
       const images = paths ?? await api.pickImageFiles(true)
@@ -376,7 +381,6 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
     } catch (reason) {
       setError(`无法打开图片选择器。 ${String(reason)}`)
     } finally {
-      saving.current = false
       setBusy(false)
     }
   }
@@ -408,7 +412,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   }
 
   async function saveAssetRename() {
-    if (busy || !editAsset || !name.trim()) return
+    if (busyRef.current || !editAsset || !name.trim()) return
     setBusy(true)
     setEditError('')
     try {
@@ -427,7 +431,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   }
 
   async function toggleFavorite(asset: Asset) {
-    if (busy) return
+    if (busyRef.current) return
     setBusy(true)
     setError('')
     try {
@@ -445,7 +449,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
   }
 
   async function trash(asset: Asset) {
-    if (busy || !window.confirm(`将「${asset.name}」移入素材回收站？`)) return
+    if (busyRef.current || !window.confirm(`将「${asset.name}」移入素材回收站？`)) return
     setBusy(true)
     setError('')
     try {
@@ -854,7 +858,7 @@ export const CanvasAssetLibrary = memo(function CanvasAssetLibrary({
       <div className="canvas-assets-drop" data-drag-over={dragOver}>
         <IconImage size={14} />
         <span>
-          {busy && saving.current
+          {operation === 'save'
             ? '正在保存图片…'
             : dragOver
               ? '松开保存到当前分类，或拖到左侧分类名'

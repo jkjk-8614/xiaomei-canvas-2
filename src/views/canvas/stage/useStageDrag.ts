@@ -140,13 +140,13 @@ export function useStageDrag({
   })
 
   const {
-    restoreContextImage, prepareContextImage, hoverContextImage,
+    openImageMenu, restoreContextImage, prepareContextImage, hoverContextImage,
   } = useContextPreview({
     contextHoverTimer, contextMenuTarget, contextSwap,
   })
 
   return {
-    restoreContextImage, prepareContextImage, startEraser, resolveGalleryTilePayload, canStartAltDrag,
+    openImageMenu, restoreContextImage, prepareContextImage, startEraser, resolveGalleryTilePayload, canStartAltDrag,
     sizeForExtractedUploadItem, stopGalleryAutoScroll, clearGalleryDropMarker,
     updateGalleryDragFeedback, traceEraser, commitGalleryExtract, evaluateGalleryReorder,
     commitGalleryReorder, insertAsset, announceGalleryReorder, closeShortcuts, closeFavorites,

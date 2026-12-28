@@ -209,7 +209,7 @@ export function CanvasNavDock({
               type="button"
               className="canvas-nav-tidy-btn"
               title="将选中的节点按网格整齐排列"
-              onClick={onTidySelected}
+              onClick={() => onTidySelected()}
             >
               <IconImageTool tool="grid" size={13} />
               <span>整理选中</span>

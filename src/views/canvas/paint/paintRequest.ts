@@ -4,6 +4,7 @@ import { canvasImageEditProviders, supportsNanoBanana3Output } from '../../../pr
 import { useWorkbench } from '../../../store'
 import { type Provider, type Task, type TaskInput, type TaskParams } from '../../../types'
 import { resolveOrderedReferenceImages } from './canvasReferenceImages'
+import { multiAngleGridPrompt } from './assetPresets'
 import { type SmartEdit } from '../images/CanvasSmartEdit'
 import {
   is8KPaintSize, paintCapabilities, pickDefaultImageModel, resolvePaintParams, smartEditDimensions,
@@ -13,8 +14,15 @@ import { type GuardSettings } from '../graph/canvasNodeData'
 import { type PaintNodeData } from '../graph/nodeTypes'
 
 export function buildPaintRequest(data: PaintNodeData, providers: Provider[], prompts: string[], images: string[], referenceSize?: PaintInputSize): TaskInput {
+  if ((data.assetKind || data.propAsset) && !paintReferenceImages(data, images).length) {
+    throw new Error(data.propAsset ? '请添加或连接道具参考图' : '请添加或连接参考图')
+  }
+  // Saved grids may still contain the old role-preservation template.
+  const gridPrompt = data.assetKind === 'multi_angle_grid'
+    ? multiAngleGridPrompt([...prompts, data.extraPrompt])
+    : undefined
   if (data.doubaoImage) {
-    const prompt = [...prompts, data.renderBasePrompt, data.extraPrompt].filter(Boolean).join('\n').trim()
+    const prompt = gridPrompt ?? [...prompts, data.renderBasePrompt, data.extraPrompt].filter(Boolean).join('\n').trim()
     if (!prompt) throw new Error('请输入豆包提示词或连接提示词节点')
     const referencePaths = paintReferenceImages(data, images)
     return { providerId:'doubao', model:data.doubaoImage.model, prompt, referencePaths,
@@ -23,7 +31,7 @@ export function buildPaintRequest(data: PaintNodeData, providers: Provider[], pr
   if (data.providerId === 'dreamina') throw new Error('旧版即梦 CLI 已移除，请重新选择即梦画布 CLI 和图片模型')
   const provider = providers.find(item => item.id === data.providerId) ?? providers[0]
   if (!provider) throw new Error('请先在 API 设置中添加生图平台')
-  const prompt = [...prompts, data.renderBasePrompt, data.extraPrompt?.trim()].filter(Boolean).join('\n')
+  const prompt = gridPrompt ?? [...prompts, data.renderBasePrompt, data.extraPrompt?.trim()].filter(Boolean).join('\n')
   if (!prompt) throw new Error('请输入绘画提示词或连接提示词节点')
   if (data.smartEdit) {
     const { source, sourceSize, mask, strokes } = data.smartEdit
@@ -76,7 +84,7 @@ export function buildPaintRequest(data: PaintNodeData, providers: Provider[], pr
     model,
     prompt,
     referencePaths,
-    params: { size: size || '1024x1024', n: caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1,
+    params: { size: size || '1024x1024', n: data.assetKind === 'multi_angle_grid' ? 1 : caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1,
       ...(data.localTypography ? { localTypography: data.localTypography } : {}),
       ...(provider.transport === 'doubao_cli' && data.doubaoDispatchModel ? { doubaoDispatchModel: data.doubaoDispatchModel } : {}),
       ...(resolved?.canvasResolution ? { dreaminaCanvasResolution: resolved.canvasResolution } : {}),

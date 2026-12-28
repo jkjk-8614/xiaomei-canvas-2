@@ -1,5 +1,25 @@
 use super::*;
 
+pub fn register_video_result(conn: &Connection, path: &Path) -> AppResult<()> {
+    let size = fs::metadata(path)?.len();
+    if size > 0 {
+        conn.execute(
+            "INSERT INTO assets (id, path, name, folder, size, imported_at)
+             SELECT ?1, ?2, ?3, '生成素材/视频工作台', ?4, ?5
+             WHERE NOT EXISTS (SELECT 1 FROM asset_index_exclusions WHERE path = ?2)
+             ON CONFLICT(path) DO NOTHING",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                path.to_string_lossy(),
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                size as i64,
+                now()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn scan_directory(
     root: &Path,
     indexed: &HashSet<PathBuf>,
@@ -48,6 +68,7 @@ pub fn scan_directory(
             if !matches!(
                 ext.to_ascii_lowercase().as_str(),
                 "png" | "jpg" | "jpeg" | "webp" | "gif"
+                    | "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"
             ) {
                 continue;
             }

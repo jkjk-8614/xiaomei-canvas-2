@@ -42,4 +42,3 @@ export const CLONE_RATIOS = [
   ['768x960', '4:5'], ['576x1024', '9:16'], ['1024x576', '16:9'],
 ]
 export const RENDER_LIMITS = { image: 1, 'image:style': 1, 'image:product': 4 }
-export const SQUARE_SIZES = ['1024x1024', '2048x2048', '4096x4096']

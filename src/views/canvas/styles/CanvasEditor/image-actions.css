@@ -282,7 +282,8 @@
   cursor: nwse-resize;
   touch-action: none;
 }
-.canvas-stage-full .xm-handle.canvas-output-shortcut { right: -22px; background: transparent !important; border-color: transparent !important; }
+/* React Flow anchors wires to the handle's outer edge; offset only the add button zone. */
+.canvas-stage-full .xm-handle.canvas-output-shortcut { background: transparent !important; border-color: transparent !important; }
 .canvas-magnetic-zone {
   --magnetic-zone-size: 68px;
   --magnetic-x: 0px;
@@ -298,20 +299,20 @@
 .canvas-magnetic-zone.canvas-output-shortcut-zone {
   position: absolute;
   top: 50%;
-  left: 50%;
+  left: calc(50% + 22px);
   translate: -50% -50%;
 }
-.canvas-magnetic-zone.canvas-output-shortcut-zone {
-  left: calc(50% + 22px);
-}
 .canvas-stage-full .xm-handle.canvas-image-output {
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 3;
   background: transparent !important;
   border-color: transparent !important;
 }
 .canvas-image-output > .canvas-magnetic-zone {
   position: absolute;
   top: 50%;
-  left: calc(50% + 22px);
+  left: calc(100% + 22px);
   translate: -50% -50%;
   pointer-events: none;
 }

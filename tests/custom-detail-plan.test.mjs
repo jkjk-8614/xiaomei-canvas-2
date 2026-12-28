@@ -17,6 +17,11 @@ test('自定义策划按屏数选场景并保留空文案', () => {
   }
 })
 
+test('七屏两张参考图只分配给前两屏', () => {
+  const rows = customRows({ count: 7 }, '', '', ['a.png', 'b.png'])
+  assert.deepEqual(rows.map(row => row.detail.reference), ['a.png', 'b.png', null, null, null, null, null])
+})
+
 test('七屏十一图本地策划，第二屏可取消、保存和独立生图', async t => {
   const bundle = await build({ configFile: false, logLevel: 'error',
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -59,13 +64,16 @@ test('七屏十一图本地策划，第二屏可取消、保存和独立生图',
   assert.equal(await edit.count(), 7)
   await edit.nth(1).click()
   const drawer = page.getByRole('dialog', { name: '编辑第 2 屏' })
+  const reference = drawer.getByLabel('本屏参考图', { exact: true })
+  assert.equal(await reference.inputValue(), '1.png')
+  assert.equal(await reference.locator('option').count(), 12)
   const title = drawer.getByLabel('主标题', { exact: true })
   await title.fill('草稿取消')
   await drawer.getByRole('button', { name: '关闭' }).click()
   await edit.nth(1).click()
   assert.equal(await title.inputValue(), '')
   await title.fill('烫金迎春')
-  await drawer.getByLabel('本屏参考图', { exact: true }).selectOption('2.png')
+  await reference.selectOption('2.png')
   await drawer.getByLabel('页面比例').selectOption('1:1')
   await drawer.getByLabel('本屏模特').selectOption('隐藏')
   if (process.env.XM_SHOT) await page.screenshot({ path: process.env.XM_SHOT })
@@ -74,6 +82,7 @@ test('七屏十一图本地策划，第二屏可取消、保存和独立生图',
   await button('自定义策划').click()
   await edit.nth(1).click()
   assert.equal(await title.inputValue(), '烫金迎春')
+  assert.equal(await reference.inputValue(), '2.png')
   assert.deepEqual(await page.evaluate(() => window.requests), [])
   await title.fill('烫金新春')
   await button('生成本屏').click()
@@ -83,4 +92,15 @@ test('七屏十一图本地策划，第二屏可取消、保存和独立生图',
   assert.deepEqual(requests[0].referencePaths, ['goods.png', '2.png'])
   assert.equal(requests[0].params.size, '1024x1024')
   assert.match(requests[0].prompt, /烫金新春/)
+  await page.evaluate(() => {
+    window.api.saveCanvasFiles = async (paths, screens) => {
+      window.downloaded = { paths, screens }
+      return paths.length
+    }
+    window.workbench.setState({ tasks: [{ id: 'test', status: 'succeeded', resultPaths: ['random.png'] }] })
+  })
+  await page.getByTitle('批量下载已完成结果图').click()
+  assert.deepEqual(await page.evaluate(() => window.downloaded), {
+    paths: ['random.png'], screens: [{ number: 2, title: '烫金新春' }],
+  })
 })

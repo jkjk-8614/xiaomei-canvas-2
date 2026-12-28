@@ -171,7 +171,6 @@
 .canvas-clone-pending-result .paint-result-toolbar > button { min-height: 24px; gap: 4px; font-size: var(--c-font-small); }
 .canvas-clone-pending-result > .node-close { position: absolute; z-index: 2; inset: 8px 8px auto auto; }
 .canvas-clone-pending-result:not(:hover, :focus-within) > .node-close { opacity: 0; }
-.canvas-stage-full .canvas-clone-result .xm-handle.canvas-output-shortcut { right: -22px; }
 .canvas-clone-result .canvas-magnetic-zone { --magnetic-zone-size: 72px; }
 .canvas-clone-result .canvas-output-add { width: 36px; height: 36px; }
 .canvas-clone-result .canvas-output-add:hover { color: var(--desktop-panel); background: var(--desktop-accent); }

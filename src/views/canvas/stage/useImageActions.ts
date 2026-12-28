@@ -69,7 +69,7 @@ export function useImageActions({
     const target = crypto.randomUUID()
     const outputs = imagePathsByNodeRef.current.get(id)
     const connected = !path || (!multipleSourceImages && outputs?.length === 1 && outputs[0] === path && canvasPorts(source).outputs.includes('image'))
-    const position = path ? canvasResultPositionBeside(source, current, { width: 400, height: 472 }, 60)
+    const position = path ? canvasResultPositionBeside(source, current, { width: 400, height: 536 }, 60)
       : { x: origin.x + (source.measured?.width ?? 398) + 62, y: origin.y }
     recordEdit()
     setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), {
@@ -78,7 +78,7 @@ export function useImageActions({
         ...(path && !connected && { slotPaths: { image: [path] } }) },
     }])
     if (connected) setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges))
-    if (path) revealCanvasResult(source, current, position, 80, 400, 472)
+    if (path) revealCanvasResult(source, current, position, 80, 400, 536)
   }, [imagePathsByNodeRef, graphRef, recordEdit, revealCanvasResult, setEdges, setNodes])
 
   const editLayerOutput = useCallback(

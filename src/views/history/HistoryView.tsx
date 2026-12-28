@@ -20,7 +20,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   const historyActions = useHistoryActions({ historyViewState, historyFilters })
 
   const {
-    bookmarkedIds, ratedIds, selectMode, setManageOpen, setTab, notify, bookmarking, reuseTaskToDraft,
+    bookmarkedIds, ratedIds, selectMode, setManageOpen, openChatSession, notify, bookmarking, reuseTaskToDraft,
     retrying, deleting, activeLightbox, imageCache, canvasPreviewCache, query, setQuery, setLimit,
     setSelectMode, setSelectedIds, category, setCategory, cards, limit, manageDialogRef, setFeedback,
     manageDismiss, quickFilter, sourceFilter, projectFilter, setQuickFilter, setSourceFilter,
@@ -50,6 +50,19 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     const isRated = ratedIds.includes(item.id)
     const deferClass = isManageView && index >= 10 ? 'hm-card-deferred' : ''
 
+    function preview() {
+      if (item.kind === 'chat_session') {
+        setManageOpen(false)
+        onClose()
+        openChatSession(item.session.id)
+      } else if (item.mediaType === 'video' && item.downloadPaths.length) {
+        void api.openCanvasFile(item.downloadPaths[0]).catch(error =>
+          notify({ title: '打开视频失败', body: String(error), tone: 'error' }))
+      } else {
+        openLightboxFor(item, listSource)
+      }
+    }
+
     return (
       <li
         key={item.id}
@@ -61,7 +74,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
         }}
       >
         <HistoryMedia
-          key={item.thumbPath}
+          key={item.mediaType === 'video' ? item.downloadPaths[0] : item.thumbPath}
           item={item}
           selecting={isManageView && selectMode}
           checked={checked}
@@ -70,17 +83,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
               toggleSelect(item.id)
               return
             }
-            if (item.kind === 'chat_session') {
-              setManageOpen(false)
-              onClose()
-              setTab('deepseek')
-              return
-            }
-            if (item.mediaType === 'video' && item.downloadPaths.length) {
-              void api.openCanvasFile(item.downloadPaths[0])
-            } else if (item.thumbPath) {
-              openLightboxFor(item, listSource)
-            }
+            preview()
           }}
         />
 
@@ -104,17 +107,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             title="预览"
             aria-label="预览"
             disabled={item.kind !== 'chat_session' && !item.thumbPath && !(item.mediaType === 'video' && item.downloadPaths.length)}
-            onClick={() => {
-              if (item.kind === 'chat_session') {
-                setManageOpen(false)
-                onClose()
-                setTab('deepseek')
-              } else if (item.mediaType === 'video' && item.downloadPaths.length) {
-                void api.openCanvasFile(item.downloadPaths[0])
-              } else {
-                openLightboxFor(item, listSource)
-              }
-            }}
+            onClick={preview}
           >
             <IconImageTool tool="expand" size={13} />
           </button>
@@ -125,36 +118,45 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             title={item.kind === 'image_task' && item.task.svgPaths?.length ? '下载 SVG 和 PNG 预览' : '下载'}
             aria-label={item.kind === 'image_task' && item.task.svgPaths?.length ? '下载 SVG 和 PNG 预览' : '下载'}
             disabled={item.downloadPaths.length === 0}
-            onClick={() => void api.saveCanvasFiles(item.downloadPaths)}
+            onClick={() => void api.saveCanvasFiles(item.downloadPaths).catch(error =>
+              notify({ title: '下载失败', body: String(error), tone: 'error' }))}
           >
             <IconDownload size={13} />
           </button>
 
-          <button
-            type="button"
-            className="history-icon-act"
-            title="复制图片"
-            aria-label="复制图片"
-            disabled={item.kind === 'chat_session' || !item.thumbPath}
-            onClick={() => void handleCopyImage(item.thumbPath)}
-          >
-            <IconImage size={13} />
-          </button>
+          {item.mediaType !== 'video' && (
+            <button
+              type="button"
+              className="history-icon-act"
+              title="复制图片"
+              aria-label="复制图片"
+              disabled={item.kind === 'chat_session' || !item.thumbPath}
+              onClick={() => void handleCopyImage(item.thumbPath)}
+            >
+              <IconImage size={13} />
+            </button>
+          )}
 
           <button
             type="button"
             className="history-icon-act"
             title="复制提示词"
             aria-label="复制提示词"
-            onClick={() => {
-              const text = item.kind === 'video_job' ? item.job.prompt : item.title
-              void navigator.clipboard.writeText(text).then(() => {
-                notify({
-                  title: '已复制提示词',
-                  body: text.slice(0, 48),
-                  tone: 'success',
-                })
-              }, error => notify({ title: '复制提示词失败', body: String(error), tone: 'error' }))
+            onClick={async () => {
+              try {
+                const text = item.kind === 'chat_session'
+                  ? (await api.listChatMessages(item.session.id))
+                    .findLast(message => message.role === 'user' && message.content.trim())?.content
+                  : item.kind === 'video_job' ? item.job.prompt : item.task.prompt
+                if (!text?.trim()) {
+                  notify({ title: '没有可复制的提示词', body: '', tone: 'error' })
+                  return
+                }
+                await navigator.clipboard.writeText(text)
+                notify({ title: '已复制提示词', body: text.slice(0, 48), tone: 'success' })
+              } catch (error) {
+                notify({ title: '复制提示词失败', body: String(error), tone: 'error' })
+              }
             }}
           >
             <IconImageTool tool="copy" size={13} />
@@ -218,7 +220,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             <IconClock size={20} /> 历史记录
           </h1>
           <p className="muted">
-            查看、下载和管理所有生成图片和视频；图片拖到画布保留原图，拖到外部会自动压缩。
+            查看、下载和管理生成的图片和视频。可将原图拖到画布、桌面或其他应用。
           </p>
         </div>
 
@@ -435,7 +437,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             </div>
 
             <p className="hm-sidebar-foot">
-              图片可拖到画布继续使用，拖到外部应用会自动压缩副本。
+              拖出原图时保留原始分辨率和文件格式。
             </p>
           </aside>
 

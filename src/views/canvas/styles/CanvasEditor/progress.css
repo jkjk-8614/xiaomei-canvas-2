@@ -234,7 +234,6 @@
   .canvas-floating-top .canvas-toolbar-actions { margin-inline-start: auto; }
   .canvas-shortcuts { max-height: min(560px, calc(100dvh - 136px)); }
   .canvas-picker-layer { padding-top: 112px; }
-  .canvas-picker-layer .catalog-card { padding: 8px; }
   .canvas-stage-full .xiaomei-mascot-orb { right: 14px; bottom: 78px; width: 54px; height: 54px; }
   .canvas-stage-full:has(.paint-composer) .xiaomei-mascot-orb { visibility: hidden; }
 }
@@ -244,5 +243,4 @@
   .canvas-floating-top .canvas-toolbar-actions { gap: 4px; }
   .canvas-floating-top .top-pill-btn { padding-inline: 7px; }
   .canvas-shortcuts { max-height: min(560px, calc(100dvh - 150px)); }
-  .canvas-picker-layer .node-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -69,7 +69,7 @@ function hasSettings(args: PaintOptions) {
 
 function normalizeSettings(args: PaintOptions, video: boolean) {
   const ratio = args.aspectRatio?.normalize('NFKC').replace(/\s/g,'')
-  const ratios: Record<string,string> = {竖版:'9:16',竖屏:'9:16',横版:'16:9',横屏:'16:9',方图:'1:1',正方形:'1:1',方形:'1:1',原比例:'match_input',适配输入:'match_input',跟原图一样:'match_input',保持原比例:'match_input'}
+  const ratios: Record<string,string> = {竖版:'9:16',竖屏:'9:16',横版:'16:9',横屏:'16:9',方图:'1:1',正方形:'1:1',方形:'1:1',原比例:'match_input',适配输入:'match_input',跟随原图:'match_input',跟原图一样:'match_input',保持原比例:'match_input'}
   const res = args.resolution?.normalize('NFKC').trim()
   const levels: Record<string,string> = {原图尺寸:'source',自动:'auto',高清:video?'1080P':'2K',超清:'4K',最高分辨率:'max'}
   const qualities: Record<string,string> = {自动:'auto',高:'high',中:'medium',低:'low',最高画质:'high',高画质:'high'}

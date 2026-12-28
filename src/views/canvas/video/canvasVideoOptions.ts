@@ -1,6 +1,6 @@
 import type { Provider } from '../../../types'
-import { isRunwayProvider } from '../../../providerCapabilities'
-import { yanzuVideoOptions } from '../../../yanzu'
+import { isRunwayProvider } from '../../../providerCapabilities.ts'
+import { yanzuVideoOptions } from '../../../yanzu.ts'
 
 const VIDEO_ASPECTS_6 = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const
 const VIDEO_ASPECTS_8 = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '3:2', '2:3'] as const

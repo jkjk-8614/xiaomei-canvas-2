@@ -40,7 +40,7 @@ export function serializeCanvasCopy(nodes: Node[], edges: Edge[]) {
     else if (node.type === 'layerOutputNode') fields = layerRunFields
     else if (node.type === 'specialistNode' || node.type === 'storyboardNode') {
       fields = specialistRunFields
-      if (node.data.kind === 'video') fields = [...fields, ...videoRunFields]
+      if (node.data.kind === 'video' || node.data.kind === 'video_timeline') fields = [...fields, ...videoRunFields, 'mediaSignature']
       if (node.data.kind === 'comfy_flow') fields = [...fields, 'resultPaths']
       if (node.data.kind === 'batch_gen') fields = [...fields, 'resultPath']
     }

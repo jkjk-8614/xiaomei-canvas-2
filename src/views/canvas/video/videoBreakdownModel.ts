@@ -198,6 +198,10 @@ export function formatFileSizeShort(bytes: number): string {
   return `${bytes} B`
 }
 
+export function needsVideoToolInstall(error?: string | null) {
+  return /(?:需要|请安装)\s*FF(?:probe|mpeg)/i.test(error ?? '')
+}
+
 export function usesVideoFrames(protocol: VideoBreakdownProtocol, model: string) {
   return protocol === 'frames' || (protocol === 'auto' && /(?:^|\/)gpt(?:-|$)/i.test(model.trim()))
 }
@@ -695,9 +699,24 @@ export function shotOutput(kind: unknown, table: Table | undefined, text: string
   if (single) {
     const index = Number(handle?.slice('prompt:shot:'.length))
     if (!hasShotRows(table) || !Number.isInteger(index) || index < 0 || handle !== shotHandle(index) || !table.rows[index]) return ''
-    table = { ...table, rows: [table.rows[index]] }
+    // 分段脚本保留原行号和切片归属，避免后段单镜被归入第一段。
+    if (!table.sections?.length) table = { ...table, rows: [table.rows[index]] }
   }
-  const { columns } = table
+  const { columns, sections } = table
+  if (sections?.length) {
+    const lines: string[] = []
+    sections.forEach(({ start, title }, i) => {
+      const shots = table.rows.slice(start, sections[i + 1]?.start)
+        .filter((row, offset) => (!single || handle === shotHandle(start + offset)) && row.slice(1).some(value => value.trim()))
+        .map(row => columns.map((name, j) => {
+          const value = row[j]?.trim()
+          if (!value) return ''
+          return name + '：' + value + (j === 5 && /^\d+(?:\.\d+)?$/.test(value) ? '秒' : '')
+        }).filter(Boolean).join('；'))
+      if (shots.length) lines.push('【切片 ' + (i + 1) + (title ? ' · ' + title : '') + '】', ...shots)
+    })
+    return lines.join('\n')
+  }
   return table.rows.filter(row => row.some(value => value.trim())).map(row =>
     columns.map((column, index) => row[index]?.trim() ? `${column}：${row[index]}` : '').filter(Boolean).join('；'),
   ).join('\n')

@@ -2,6 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
+import { canvasPorts, canvasPortMatches } from '../src/views/canvas/graph/canvasNodePorts.ts'
+
+test('视频节点只开放一个通用输入，拒绝文档连线', () => {
+  const { inputs } = canvasPorts({ type: 'specialistNode', data: { kind: 'video' } })
+  assert.deepEqual(inputs, ['video-input'])
+  for (const source of ['prompt', 'image', 'video', 'audio', 'mixed']) {
+    assert.ok(canvasPortMatches(source, inputs[0]))
+  }
+  assert.equal(canvasPortMatches('file', inputs[0]), false)
+})
 
 async function mountVideoNode(t, { providers, initialData }) {
   const bundle = await build({
@@ -496,6 +506,10 @@ test('通用 HTTP 视频平台可在画布直接提交、透传节点级图床�
 
   await page.getByRole('button', { name: /运行/ }).click()
   await page.waitForFunction(() => window.latestNodeData.resultPath === 'D:\\outputs\\async.mp4')
+  const inputs = page.locator('.canvas-kind-video .react-flow__handle-left:visible')
+  assert.equal(await inputs.count(), 1)
+  assert.equal(await inputs.getAttribute('data-handleid'), 'video-input')
+  assert.equal(await inputs.evaluate(el => el.style.top), '50%')
 
   const submitted = await page.evaluate(() => window.submittedJobs)
   assert.equal(submitted.length, 1)
@@ -592,4 +606,173 @@ test('Runway 首尾帧仅选首帧时不传空尾帧，Veo 3.1 按离散秒数�
   const veoData = await page.evaluate(() => window.latestNodeData)
   assert.equal(veoData.videoDuration, 4)
   assert.equal(veoData.videoMode, 'keyframes')
+})
+
+for (const transport of ['flow', 'doubao_cli']) {
+  test(transport + ' 入队期间点击取消会停止新建的任务', async t => {
+    const model = transport === 'flow' ? 'Omni 1.2 Flash' : 'seedance'
+    const provider = { ...provider6789, id: transport, transport, baseUrl: '', models: [model], modelKinds: { [model]: 'video' } }
+    const p = await mountVideoNode(t, { providers: [provider], initialData: {
+      ...frameNode, imageModel: { providerId: transport, model }, videoMode: 'auto', connected: { image: ['ref.png'] },
+    } })
+    await p.evaluate(() => {
+      window.fixture.api.createTask = () => new Promise(resolve => { window.enqueued = resolve })
+      window.fixture.api.cancelTask = async id => {
+        window.cancelledId = id
+        return { id, status: 'cancelled' }
+      }
+    })
+    await p.getByRole('button', { name: /运行/ }).click({ timeout: 4000 })
+    await p.waitForFunction(() => !!window.enqueued, null, { timeout: 4000 })
+    await p.getByText('取消任务', { exact: true }).click()
+    await p.evaluate(() => window.enqueued({ id: 'local', status: 'queued' }))
+    await p.waitForFunction(() => window.latestNodeData.videoStatus === 'CANCELED')
+    assert.equal(await p.evaluate(() => window.cancelledId), 'local')
+  })
+}
+
+test('Runway 提交与轮询时均能停止，迟到的编号不会覆盖取消', async t => {
+  const provider = { ...provider6789, id: 'runway', name: 'Runway', baseUrl: 'https://api.dev.runwayml.com/v1',
+    models: ['seedance2_5'], modelKinds: { seedance2_5: 'video' } }
+  const p = await mountVideoNode(t, { providers: [provider], initialData: {
+    ...frameNode, imageModel: { providerId: 'runway', model: 'seedance2_5' }, videoMode: 'text',
+  } })
+  await p.evaluate(() => {
+    window.fixture.api.startCanvasVideo = (_, id) => new Promise(resolve => {
+      window.requestId = id
+      window.submitted = resolve
+    })
+    window.fixture.api.cancelCanvasVideoSubmission = async id => { window.cancelledId = id }
+    window.fixture.api.canvasVideoStatus = async () => ({ status: 'RUNNING' })
+  })
+  await p.getByRole('button', { name: /运行/ }).click()
+  await p.waitForFunction(() => !!window.requestId)
+  await p.getByText('取消任务', { exact: true }).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'CANCELED')
+  assert.ok(await p.evaluate(() => window.requestId === window.cancelledId))
+  await p.evaluate(() => window.submitted('late'))
+  await p.getByText('返回编辑', { exact: true }).click()
+  await p.evaluate(() => window.setNodeData({ videoTask: { id: 'current', providerId: 'runway' }, videoStatus: 'RUNNING' }))
+  await p.getByText('停止本地任务', { exact: true }).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'CANCELED')
+})
+
+test('Happywan 读取参考图尺寸时取消不会提交视频', async t => {
+  const p = await mountVideoNode(t, {
+    providers: [happyProvider],
+    initialData: { ...happyData, videoMode: 'keyframes', connected: { image: ['first.png'] } },
+  })
+  await p.evaluate(() => {
+    window.fixture.api.canvasImageSize = () => new Promise(resolve => { window.finishSize = resolve })
+  })
+  await p.getByRole('button', { name: /运行/ }).click()
+  await p.waitForFunction(() => !!window.finishSize)
+  await p.getByText('取消任务', { exact: true }).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'CANCELED')
+  await p.evaluate(() => window.finishSize([1280, 720]))
+  assert.equal(await p.evaluate(() => window.submittedJobs.length), 0)
+})
+
+test('视频提交中可取消本地队列，迟到的查询不会恢复生成', async t => {
+  const p = await mountVideoNode(t, { providers: [frameProvider], initialData: {
+    ...frameNode, videoKeyframes: ['a.png', 'b.png'], resultPath: 'old.mp4',
+  } })
+  await p.evaluate(() => {
+    const { api } = window.fixture
+    api.submitVideoWorkbenchJob = async (_, background) => {
+      window.background = background
+      return { id: 'pending', status: 'queued' }
+    }
+    api.pollVideoWorkbenchJob = () => new Promise(resolve => { window.finishPoll = resolve })
+    api.cancelVideoWorkbenchJob = async id => {
+      window.cancelledId = id
+      return { status: 'cancelled' }
+    }
+  })
+  await p.getByRole('button', { name: /运行/ }).click()
+  await p.waitForFunction(() => !!window.finishPoll)
+  await p.getByText('正在提交视频…', { exact: true }).waitFor()
+  await p.getByText('取消任务', { exact: true }).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'CANCELED')
+  await p.evaluate(() => window.finishPoll({ status: 'running' }))
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await p.evaluate(() => [window.background, window.cancelledId,
+    window.latestNodeData.videoStatus, window.latestNodeData.resultPath]), [true, 'pending', 'CANCELED', 'old.mp4'])
+})
+
+test('失败保留旧成片及其输入，取消按实际终态收片', async t => {
+  const p = await mountVideoNode(t, {providers:[frameProvider], initialData:{...frameNode,
+    videoKeyframes:['a.png','b.png'], resultPath:'old.mp4', mediaSignature:'previous'}})
+  await p.evaluate(() => { window.fixture.api.pollVideoWorkbenchJob = async () => ({status:'failed'}) })
+  await p.getByRole('button',{name:/运行/}).click()
+  await p.getByText('返回编辑',{exact:true}).click()
+  assert.deepEqual(await p.evaluate(() => [window.latestNodeData.resultPath,window.latestNodeData.mediaSignature]), ['old.mp4','previous'])
+  await p.evaluate(() => {
+    window.fixture.api.pollVideoWorkbenchJob = async () => ({status:'running'})
+    window.fixture.api.cancelVideoWorkbenchJob = async () => ({status:'succeeded',resultPath:'done.mp4'})
+  })
+  await p.getByRole('button',{name:/运行/}).click()
+  await p.getByText('取消任务',{exact:true}).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
+  const result = await p.evaluate(() => window.latestNodeData)
+  assert.equal(result.resultPath,'done.mp4')
+  assert.notEqual(result.mediaSignature,'previous')
+})
+
+test('同图连线按位置锁定并可交换，任务不存在结束轮询', async t => {
+  const p = await mountVideoNode(t,{providers:[frameProvider],initialData:{...frameNode,
+    videoKeyframes:['a.png','b.png'],connected:{image:['a.png'],'frame:first':['a.png'],'frame:connected':['source']}}})
+  assert.ok(await p.getByRole('button',{name:'首帧来自连线'}).isDisabled())
+  await p.getByRole('button',{name:'互换首尾帧'}).click()
+  assert.ok(await p.getByRole('button',{name:'尾帧来自连线'}).isDisabled())
+  await p.evaluate(() => {
+    window.fixture.api.pollVideoWorkbenchJob = async () => { throw Error('未找到：视频任务不存在') }
+    window.setNodeData({connected:{image:['new.png'],'frame:first':['new.png'],'frame:connected':['source']}})
+  })
+  await p.getByRole('button',{name:/运行/}).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'FAILED')
+  assert.deepEqual(await p.evaluate(() => window.submittedJobs[0].imagePaths),['b.png','new.png'])
+  assert.equal(await p.getByText('立即查询').count(),0)
+})
+
+test('网络连续出错暂停，手动查询复用同一任务并保留提交时输入', async t => {
+  const p = await mountVideoNode(t,{providers:[frameProvider],initialData:{...frameNode,
+    videoKeyframes:['a.png','b.png']}})
+  await p.evaluate(() => {
+    const delay = window.setTimeout.bind(window)
+    window.setTimeout = (fn, ms, ...args) => delay(fn, ms === 10000 ? 10 : ms, ...args)
+    window.fixture.api.pollVideoWorkbenchJob = async id => {
+      window.polledJobIds.push(id)
+      if (window.polledJobIds.length <= 4) throw Error('网络连接中断')
+      return {status:'succeeded',resultPath:'restored.mp4'}
+    }
+  })
+  await p.getByRole('button',{name:/运行/}).click()
+  await p.getByText('查询中断',{exact:true}).waitFor()
+  const submitted = await p.evaluate(() => window.latestNodeData.videoTask.signature)
+  await p.evaluate(() => window.setNodeData({request:'改稿'}))
+  await p.getByRole('button',{name:'继续查询'}).click()
+  await p.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
+  const [result, jobs, ids] = await p.evaluate(() => [window.latestNodeData,window.submittedJobs,window.polledJobIds])
+  assert.equal(result.mediaSignature, submitted)
+  assert.equal(result.resultPath,'restored.mp4')
+  assert.equal(jobs.length,1)
+  assert.deepEqual(ids,Array(5).fill('job-async-1'))
+})
+
+test('迟到的取消响应不能改写后续任务', async t => {
+  const p = await mountVideoNode(t,{providers:[frameProvider],initialData:frameNode})
+  await p.waitForFunction(() => !!window.setNodeData)
+  await p.evaluate(() => {
+    window.fixture.api.pollVideoWorkbenchJob = async () => ({status:'running'})
+    window.fixture.api.cancelVideoWorkbenchJob = () => new Promise(resolve => { window.finishCancel = resolve })
+    window.setNodeData({videoTask:{providerId:'yanzu',id:'old',workbench:true},videoStatus:'RUNNING'})
+  })
+  await p.getByText('取消任务',{exact:true}).click()
+  await p.waitForFunction(() => !!window.finishCancel)
+  await p.evaluate(() => window.setNodeData({videoTask:{providerId:'yanzu',id:'new',workbench:true},videoStatus:'RUNNING'}))
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await p.evaluate(() => window.finishCancel({status:'cancelled'}))
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await p.evaluate(() => window.latestNodeData.videoStatus),'RUNNING')
 })

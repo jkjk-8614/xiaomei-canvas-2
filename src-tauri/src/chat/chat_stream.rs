@@ -140,10 +140,16 @@ fn reqwest_root_cause(err: &reqwest::Error) -> String {
     }
 }
 
+fn tls_closed(detail: &str) -> bool {
+    detail.contains("close_notify") || detail.contains("rustls") && detail.contains("unexpected-eof")
+}
+
 fn format_send_error(err: &reqwest::Error) -> String {
     let detail = reqwest_root_cause(err);
     log::warn!("对话流式请求发送失败：{detail}");
-    if err.is_timeout() {
+    if tls_closed(&detail) {
+        "对话连接意外断开，未收到平台响应。请先查看平台请求记录，避免重复计费。若反复出现，请检查网络代理或切换对话平台。".into()
+    } else if err.is_timeout() {
         format!("对话请求超时（{detail}），请稍后重试或减少附图数量。")
     } else if err.is_connect() {
         format!("无法连接对话服务（{detail}），请检查网络连接、系统代理或 API 地址。")
@@ -314,6 +320,38 @@ pub fn consume_stream<R: BufRead>(
     })
 }
 
+// 只处理已编码的附图，避免重试时读到用户刚替换的素材。
+fn compact_retry_images(payload: &mut Value, cancel: &AtomicBool) {
+    let urls: Vec<_> = payload
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|msg| msg.get_mut("content").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|part| part.pointer_mut("/image_url/url"))
+        .filter_map(|value| match value {
+            Value::String(url) if url.starts_with("data:image/") => Some(url),
+            _ => None,
+        })
+        .collect();
+    const TARGET: usize = 768 * 1024;
+    if urls.iter().map(|url| url.len()).sum::<usize>() <= TARGET {
+        return;
+    }
+    let budget = (TARGET / urls.len()).max(96 * 1024);
+    for url in urls {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if url.len() > budget
+            && let Some(smaller) = crate::chat_client::compact_retry_image(url, budget)
+        {
+            *url = smaller;
+        }
+    }
+}
+
 pub fn stream_completion_with_options(
     base_url: &str,
     api_key: &str,
@@ -346,7 +384,7 @@ pub fn stream_completion_with_options(
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
     let endpoint = crate::chat_client::chat_endpoint(base_url);
-    let send = |payload: &Value| -> Result<Option<reqwest::blocking::Response>, String> {
+    let send = |payload: &mut Value| -> Result<Option<reqwest::blocking::Response>, String> {
         const FAST_RETRY_WINDOW: Duration = Duration::from_secs(25);
         for attempt in 0..2 {
             if cancel.load(Ordering::Relaxed) {
@@ -367,6 +405,9 @@ pub fn stream_completion_with_options(
                     let transient =
                         !err.is_builder() && (err.is_connect() || started.elapsed() < FAST_RETRY_WINDOW);
                     if attempt == 0 && transient {
+                        if !err.is_connect() {
+                            compact_retry_images(payload, cancel);
+                        }
                         log::warn!(
                             "对话请求首次发送中断，准备重试一次：{}",
                             reqwest_root_cause(&err)
@@ -381,7 +422,7 @@ pub fn stream_completion_with_options(
         unreachable!()
     };
 
-    let Some(mut resp) = send(&payload)? else {
+    let Some(mut resp) = send(&mut payload)? else {
         return Ok(StreamOutcome {
             cancelled: true,
             ..Default::default()
@@ -396,7 +437,7 @@ pub fn stream_completion_with_options(
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");
             }
-            let Some(retry_resp) = send(&payload)? else {
+            let Some(retry_resp) = send(&mut payload)? else {
                 return Ok(StreamOutcome {
                     cancelled: true,
                     ..Default::default()
@@ -586,6 +627,33 @@ mod tests {
             "对话接口返回 401：密钥无效"
         );
         assert_eq!(error_message("", 503), "对话接口返回 503");
+    }
+
+    #[test]
+    fn retry_preserves_four_references_and_text() {
+        use base64::Engine;
+        let mut png = std::io::Cursor::new(Vec::new());
+        let pixels = image::RgbImage::from_fn(400, 400, |x, y| {
+            let n = (x + y * 400).wrapping_mul(2654435761);
+            image::Rgb([n as u8, (n >> 12) as u8, (n >> 24) as u8])
+        });
+        image::DynamicImage::ImageRgb8(pixels)
+            .write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()));
+        let images = vec![url.clone(), "https://example.org/a".into(), url.clone(), url];
+        let messages = crate::chat_client::build_multimodal_messages("", &[], "策划", &images);
+        let mut payload = json!({"messages": messages});
+        let original = payload.clone();
+        compact_retry_images(&mut payload, &AtomicBool::new(true));
+        assert_eq!(payload, original);
+        compact_retry_images(&mut payload, &AtomicBool::new(false));
+        let parts = payload["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(parts[0]["text"], "策划");
+        assert_eq!(parts[2]["image_url"]["url"], images[1]);
+        assert!(parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;"));
+        assert!(payload.to_string().len() < original.to_string().len());
+        assert!(tls_closed("peer closed connection without sending TLS close_notify"));
     }
 
     fn serve_completion(

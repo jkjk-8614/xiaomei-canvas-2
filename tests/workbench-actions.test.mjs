@@ -201,3 +201,125 @@ test('folder tree selects nested assets and reflects saved empty folders, errors
   await page.getByTitle('改名', { exact: true }).waitFor({ state: 'detached' })
   assert.deepEqual(await page.evaluate(() => window.trash), { name: '本地素材\\改名', ids: [] })
 })
+
+test('history matches all outputs to projects and reports failed downloads only', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, tasksStatePatch, show } = window.app
+    const tasks = [
+      ['multi', 'text2image', ['D:/one.png', 'D:/two.png', 'D:/three.png']],
+      ['movie', 'video', ['D:/clip.mp4']],
+      ['other', 'video', ['D:/other.mp4']],
+    ].map(([id, kind, resultPaths]) => ({
+      id, kind, model: 'model', prompt: id, status: 'succeeded', createdAt: 1, resultPaths,
+    }))
+    store.setState({ ...tasksStatePatch(tasks), imageCache: { 'D:/one.png': 'data:,' } })
+    api.getCanvasWorkspace = async () => ({
+      folders: [{ id: 'p', title: 'Demo', deletedAt: null }],
+      canvases: [{ id: 'c', folderId: 'p', deletedAt: null, graphJson: JSON.stringify({
+        nodes: ['d:/TWO.png', 'D:/three.png', 'D:/clip.mp4'].map(path => ({ data: { path } })),
+      }) }],
+    })
+    api.listVideoJobs = async () => [{
+      id: 'job', groupName: 'video', prompt: 'export', model: 'model', status: 'succeeded',
+      createdAt: 1, imagePaths: ['D:/one.png'], resultPath: 'D:/clip.mp4',
+    }]
+    api.saveCanvasFiles = async () => 0
+    show('history')
+  })
+  await page.getByText('管理历史', { exact: true }).click()
+  const dialog = page.locator('dialog.hm-modal-dialog')
+  const project = dialog.locator('.hm-side-item').filter({ hasText: 'Demo' })
+  await project.click()
+  assert.equal(await project.locator('.hm-side-count').textContent(), '3')
+  const titles = dialog.locator('.history-visual-title')
+  assert.deepEqual((await titles.allTextContents()).sort(), ['movie', 'multi', 'video · export'])
+  const download = dialog.getByLabel('下载', { exact: true }).first()
+  await download.click()
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  await page.evaluate(() => {
+    window.app.api.saveCanvasFiles = async () => { throw Error('missing file') }
+  })
+  await download.click()
+  await dialog.getByRole('alert').filter({ hasText: 'missing file' }).waitFor()
+  await dialog.getByText('未归属项目').click()
+  assert.deepEqual(await titles.allTextContents(), ['other'])
+})
+
+test('history copies the last user prompt and opens the selected older chat', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, show } = window.app
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
+    api.listChatSessions = async () => ['recent', 'older'].map(id => ({
+      id, title: id, groupName: '', model: 'chat', updatedAt: 1, createdAt: 1,
+    }))
+    api.chatSessionUsage = async () => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 })
+    api.listChatMessages = async id => id === 'recent' ? [] :
+      ['first prompt', 'second prompt', 'reply'].map((content, i) => ({
+        id: String(i), sessionId: id, role: i === 2 ? 'assistant' : 'user', content,
+        attachments: [], status: 'done', createdAt: 1, usage: { totalTokens: 0 },
+      }))
+    show('history')
+  })
+  const card = title => page.locator('.history-card-grid li').filter({ hasText: title })
+  await card('older').getByLabel('复制提示词').click()
+  await page.waitForFunction(() => window.copied === 'second prompt')
+  await card('recent').getByLabel('复制提示词').click()
+  await page.waitForFunction(() => window.app.store.getState().toasts.at(-1)?.title === '没有可复制的提示词')
+  assert.equal(await page.evaluate(() => window.copied), 'second prompt')
+  await card('older').getByLabel('预览').click()
+  assert.equal(await page.evaluate(() => window.app.store.getState().tab), 'deepseek')
+  await page.evaluate(() => window.app.show('deepseek'))
+  await page.getByText('second prompt', { exact: true }).waitFor()
+  await page.waitForFunction(() => !window.app.store.getState().pendingChatSessionId)
+  await page.evaluate(() => window.app.store.getState().openChatSession('recent'))
+  await page.getByText('second prompt', { exact: true }).waitFor({ state: 'detached' })
+  await page.locator('.ds-mode-chip').click()
+  await page.locator('.ds-mode-chip').waitFor({ state: 'detached' })
+  await page.evaluate(() => window.app.store.getState().openChatSession('older'))
+  await page.getByText('second prompt', { exact: true }).waitFor()
+})
+
+test('chat ignores repeated Enter while creating a session and preserves edits on failure', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show } = window.app
+    store.setState({ providers: [{ id: 'test', name: 'Test', transport: 'http', hasKey: true,
+      models: ['gpt-4o'], modelKinds: { 'gpt-4o': 'chat' } }] })
+    window.creations = 0
+    window.created = Promise.withResolvers()
+    window.sent = Promise.withResolvers()
+    api.createChatSession = async () => { window.creations++; return window.created.promise }
+    api.listChatMessages = async () => []
+    api.chatSessionUsage = async () => ({ totalTokens: 0 })
+    api.sendChatMessage = async input => { window.request = input; return window.sent.promise }
+    show('deepseek')
+  })
+  const input = page.getByLabel('输入消息')
+  await input.fill('first')
+  await input.press('Enter')
+  await input.press('Enter')
+  assert.equal(await page.evaluate(() => window.creations), 1)
+  await page.evaluate(() => window.created.resolve({ id: 'new', title: 'new', model: 'gpt-4o', providerId: 'test' }))
+  await page.waitForFunction(() => window.request?.content === 'first')
+  await input.fill('next draft')
+  await page.evaluate(() => window.sent.reject(Error('offline')))
+  await page.waitForFunction(() => window.app.store.getState().toasts.at(-1)?.title === '发送失败')
+  assert.equal(await input.inputValue(), 'next draft')
+  assert.equal(await page.getByLabel('发送消息').isEnabled(), true)
+  await page.evaluate(() => {
+    window.sent = Promise.withResolvers()
+    window.request = null
+    window.app.api.listChatSessions = async () => [await window.created.promise]
+  })
+  await input.press('Enter')
+  await page.waitForFunction(() => window.request?.content === 'next draft')
+  await page.evaluate(() => window.sent.resolve({
+    id: 'reply', sessionId: 'new', seq: 2, role: 'assistant', status: 'streaming',
+    content: '', attachments: [], usage: { totalTokens: 0 }, createdAt: 1,
+  }))
+  await page.locator('.ds-messages').getByText('next draft', { exact: true }).waitFor()
+  assert.equal(await input.inputValue(), '')
+  assert.equal(await page.evaluate(() => window.creations), 1)
+})

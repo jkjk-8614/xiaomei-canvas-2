@@ -257,14 +257,20 @@
   background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-panel));
   border: 1px solid color-mix(in srgb, var(--desktop-accent) 28%, var(--desktop-line));
 }
+.canvas-retouch-size-hint {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+}
 .canvas-retouch-preset {
   display: flex;
   align-items: stretch;
   gap: 7px;
   min-width: 0;
 }
-.canvas-retouch-preset > select {
-  flex: 1 1 auto;
+.canvas-retouch-preset > select,
+.canvas-retouch-select {
   min-width: 0;
   min-height: 34px;
   padding-inline: 10px 26px;
@@ -275,8 +281,21 @@
   font-size: 12.5px;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
-.canvas-retouch-preset > select:hover:not(:disabled) {
+.canvas-retouch-preset > select {
+  flex: 1 1 auto;
+}
+.canvas-retouch-select {
+  width: 100%;
+}
+.canvas-retouch-preset > select:hover:not(:disabled),
+.canvas-retouch-select:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--desktop-accent) 45%, var(--desktop-line));
+}
+.canvas-retouch-preset > select:focus-visible,
+.canvas-retouch-select:focus-visible {
+  outline: none;
+  border-color: var(--desktop-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--desktop-accent) 22%, transparent);
 }
 .canvas-retouch-custom-btn {
   display: inline-flex;

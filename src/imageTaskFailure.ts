@@ -12,7 +12,7 @@ const HTTP_FAILURES: Record<string, string> = {
 }
 
 export function imageTaskFailureReason(error?: string | null): string {
-  const message = error?.trim() ?? ''
+  const message = (error ?? '').trim().replace(/\s*\(request[_ ]id\s*:\s*[^)]*\)$/i, '')
   if (message.includes('Protocol error (DOM.setFileInputFiles): Not allowed')) {
     return '浏览器扩展拒绝了 Flow 参考图上传，生成尚未提交。请重启画布后重试。'
   }
@@ -31,7 +31,7 @@ export function imageTaskFailureReason(error?: string | null): string {
   if (message.includes('Protocol error (Target.attachToBrowserTarget): Not allowed')) {
     return '浏览器扩展未能下载 Flow 原图。请先到 Flow 项目查看并下载结果，避免重复生成。'
   }
-  const http = /^接口返回\s+(\d{3})\s*[：:]\s*([\s\S]*)/.exec(message)
+  const http = /^(?:接口返回|HTTP)\s+(\d{3})(?:\s*[：:]\s*|\s+|$)([\s\S]*)/i.exec(message)
   const raw = http ? http[2].trim() : message
   // Saved tasks can contain an HTML error page with a Chinese title.
   const html = /<(?:!doctype\s+html|html|head|title|body|style|script)\b/i.test(raw)
@@ -59,6 +59,10 @@ export function imageTaskFailureReason(error?: string | null): string {
   const imageUploadLimit = /\bimage upload field exceeds the (\d+)\s*(MiB|MB)\b/i.exec(detail)
   if ((http?.[1] === '400' || http?.[1] === '413') && imageUploadLimit) {
     return `参考图超过平台的 ${imageUploadLimit[1]} ${imageUploadLimit[2]} 上传上限，请压缩参考图后重试（HTTP ${http[1]}）。`
+  }
+  if (/\b(?:upstream error|do request failed)\b/i.test(detail) && (!http || http[1].startsWith('5'))) {
+    const code = http ? `（错误码 ${http[1]}）` : ''
+    return `生图平台未能完成对上游服务的请求${code}。请稍后重试。若多次失败，请切换生图平台或联系平台客服。`
   }
   if (/\p{Script=Han}/u.test(detail)) return message
 

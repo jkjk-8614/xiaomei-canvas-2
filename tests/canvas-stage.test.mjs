@@ -11,6 +11,28 @@ after(() => server.close())
 const { createNodeSelector, createBatchSelector } =
   await server.ssrLoadModule('/src/views/canvas/stage/nodeSelectors.ts')
 const { orderedCodexImages } = await server.ssrLoadModule('/src/views/canvas/assistant/codexImageOrder.ts')
+const { canvasResultPosition } = await server.ssrLoadModule('/src/views/canvas/graph/resultLayout.ts')
+
+test('ComfyUI repeats stay on their own row even with pending results and adjacent workflows', () => {
+  const source = { id: 'flow', data: { kind: 'comfy_flow' }, position: { x: 10, y: 20 } }
+  const result = (id, x, y) => ({ id, position: { x, y }, data: { comfyOutcome: {} } })
+  const nodes = [source, result('lower', 1064, 540), result('hidden', 520, 20)]
+  nodes[2].hidden = true
+  const next = () => canvasResultPosition(source, nodes, 430, 80, 520)
+  assert.deepEqual(next(), { x: 520, y: 20 })
+  nodes.push(result('first', 520, 20))
+  assert.deepEqual(next(), { x: 1064, y: 20 })
+  nodes.unshift({ ...result('second', 1064, 20), measured: { width: 600, height: 800 } })
+  const before = structuredClone(nodes)
+  assert.deepEqual(next(), { x: 1688, y: 20 })
+  assert.deepEqual(nodes, before)
+})
+
+test('ordinary render results still stack vertically', () => {
+  const source = { id: 'render', data: {}, position: { x: 0, y: 0 } }
+  const prior = { id: 'prior', data: {}, position: { x: 516, y: 0 } }
+  assert.deepEqual(canvasResultPosition(source, [source, prior], 430), { x: 516, y: 464 })
+})
 
 test('Codex attachments follow canvas rows even after dragging and with grouped children', () => {
   const parent = { id: 'parent', position: { x: 300, y: 100 } }
@@ -57,4 +79,58 @@ test('batch input order stays stable while dragging and updates on release', () 
   assert.equal(select(nodes, moved, edges, paths, true), initial)
   assert.deepEqual(select(nodes, moved, edges, paths, false).get('loop'), ['b.png', 'a.png'])
   assert.equal(select([], [], [], paths, false).size, 0)
+})
+
+test('downstream execution reuses video analysis, submits the displayed fallback and respects pending reviews', async t => {
+  const { createElement } = await import('react')
+  const { renderToString } = await import('react-dom/server')
+  const { useNodeExecution } = await server.ssrLoadModule('/src/views/canvas/stage/useNodeExecution.ts')
+  const { api } = await server.ssrLoadModule('/src/api.ts')
+  const calls = []
+  t.mock.method(api, 'canvasVideoProbe', async () => null)
+  for (const method of ['runCanvasVideoBreakdownStream', 'runMultimodalChat']) {
+    t.mock.method(api, method, async input => {
+      calls.push(input.model)
+      return { reply: 'shot one' }
+    })
+  }
+  const data = {
+    kind: 'video_breakdown', breakdownSegmented: false, breakdownProtocol: 'compatible',
+    slotPaths: { video: ['demo.mp4'] },
+  }
+  const nodes = [{ type: 'specialistNode', id: 'source', data }, { type: 'paintNode', id: 'target', data: {} }]
+  const map = () => ({ current: new Map() })
+  const options = {
+    providers: [{ id: 'p', name: 'test', baseUrl: 'https://example.invalid', transport: 'http', models: ['gpt-4o', 'gemini-2.5-pro'] }],
+    graphRef: { current: { nodes, edges: [{ source: 'source', target: 'target' }] } },
+    activeCodexRun: { current: null }, runningNodes: { current: new Set() },
+    activeChatRunIdsRef: map(), chatStreamBuffersRef: map(), runningNodePromises: map(),
+    taskByIdRef: map(), imagePathsByNodeRef: map(),
+    pushToast() {},
+    patchNodeData(id, patch) { Object.assign(nodes.find(n => n.id === id).data, patch) },
+    collectUpstreamFrom() { return { promptParts: [], connected: {}, imagePaths: [] } },
+  }
+  let hook
+  function Stage() {
+    hook = useNodeExecution(options)
+    return null
+  }
+  renderToString(createElement(Stage))
+  const next = () => hook.ensureUpstreamExecuted('target')
+  await next()
+  await next()
+  assert.deepEqual(calls, ['gemini-2.5-pro'])
+  data.textModel = { providerId: 'p', model: 'removed' }
+  await next()
+  await next()
+  assert.deepEqual(calls, ['gemini-2.5-pro', 'gpt-4o'])
+
+  nodes[0].data = {
+    kind: 'expert_team', request: 'task',
+    experts: [{ id: 'a', name: 'A', instructions: 'A', review: true, model: { providerId: 'p', model: 'gemini-2.5-pro' } }],
+  }
+  await assert.rejects(next(), /审阅/)
+  await assert.rejects(next(), /审阅/)
+  assert.deepEqual(calls, ['gemini-2.5-pro', 'gpt-4o', 'gemini-2.5-pro'])
+  assert.equal(nodes[0].data.expertReview.next, 1)
 })

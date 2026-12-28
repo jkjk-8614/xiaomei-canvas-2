@@ -1,21 +1,31 @@
 import { useWorkflowRunner } from './useWorkflowRunner'
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
-import { IconCheck, IconImage, IconImageTool, IconTrash } from '../../../components/NavIcons'
+import { IconChevronDown, IconImage, IconImageTool, IconTrash } from '../../../components/NavIcons'
 import { useWorkbench } from '../../../store'
-import { describeComfyFields, type ComfyFieldValue, type ComfyOutcome, type ComfyRun, type ComfyWorkflow } from '../../comfy/comfyTypes'
+import {
+  describeComfyFields,
+  generateRandomComfySeed,
+  isComfyPromptInput,
+  isComfySeedInput,
+  partitionComfyFields,
+  type ComfyFieldValue,
+  type ComfyOutcome,
+  type ComfyRun,
+  type ComfyWorkflow,
+  type DescribedComfyField,
+} from '../../comfy/comfyTypes'
 import { fileName } from '../graph/canvasNodePorts'
 import { useNodeAction } from '../graph/canvasNodeData'
 import { NodeImage } from '../graph/CanvasNodeTools'
 import { useComfyPoll } from '../../comfy/useComfyPoll'
-
-type Parameter = ReturnType<typeof describeComfyFields>[number]
 
 function deadlineAfter(seconds: number) {
   return Date.now() + seconds * 1000
 }
 
 export interface CanvasComfyData {
+  title?: string
   workflowId?: string
   comfyRun?: ComfyRun | null
   comfyFields?: Record<string, Record<string, ComfyFieldValue>>
@@ -39,7 +49,7 @@ const ComfyInlineResultImage = memo(function ComfyInlineResultImage({ path, inde
   const url = preview?.url ?? fallback
   useEffect(() => { void ensureCanvasPreview(path) }, [path, ensureCanvasPreview])
   if (!url) return null
-  return <img src={url} alt={`工作流结果 ${index + 1}`} className="paint-result-img"
+  return <img src={url} alt={`生成结果 ${index + 1}`} className="paint-result-img"
     draggable={false} decoding="async" data-original-image={path} data-canvas-image={canDrag ? path : undefined} />
 })
 
@@ -58,24 +68,34 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
   const [watching, setWatching] = useState(() => !!data.comfyRun && data.comfyRun.deadline > Date.now())
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const fieldIdPrefix = useId()
   const save = useNodeAction()
   const setTab = useWorkbench((state) => state.setTab)
   const tab = useWorkbench((state) => state.tab)
   const run = data.comfyRun
   const latest = latestComfyResult?.outcome
   const workflow = data.workflowId === undefined ? workflows[0] : workflows.find(item => item.id === data.workflowId)
-  const parameters = workflow ? describeComfyFields(workflow) : []
-  const configured = workflow?.formFields != null
-  const loaders = parameters.filter(field => field.image)
-  const core = configured ? parameters : loaders
-  const advanced = configured ? [] : parameters.filter(field => !field.image)
-  const formHeight = Math.min(720, Math.max(410, 262 + parameters.length * 46)) - 63
-  const busy = submitting || watching || latest?.phase === 'waiting' || latest?.phase === 'submitting' && latestComfyResult?.submitting
+  const parameters = useMemo(() => (workflow ? describeComfyFields(workflow) : []), [workflow])
+  const loaders = useMemo(() => parameters.filter(field => field.image), [parameters])
+  const { primary, advanced } = useMemo(() => partitionComfyFields(parameters), [parameters])
+  const isWaiting = watching || latest?.phase === 'waiting'
+  const isSubmitting = submitting || (latest?.phase === 'submitting' && Boolean(latestComfyResult?.submitting))
+  const busy = isSubmitting || isWaiting
+  const isPaused = !busy && (latest?.phase === 'paused' || (Boolean(run) && !watching))
   const inlinePaths = latestComfyResult ? [] : data.resultPaths ?? []
-  const status = watching || latest?.phase === 'waiting' ? '等待 ComfyUI 返回结果…'
-    : latest?.phase === 'submitting' ? busy ? '正在提交工作流…' : '运行失败，查看结果卡'
-      : latest?.phase === 'finished' ? latest.paths.length ? '已完成' : '运行完成，工作流未输出图片。'
-        : latest?.phase === 'failed' ? '运行失败，查看结果卡' : latest?.phase === 'paused' ? '已停止等待' : notice
+
+  // 单一信号：运行中状态由主按钮直接呈现，这里只承接需要用户知悉或处理的结果状态
+  const statusNotice = busy
+    ? ''
+    : latest?.phase === 'submitting'
+      ? '未能提交，请查看右侧结果卡'
+      : latest?.phase === 'finished'
+        ? (latest.paths.length ? '' : '已生成完，但没有输出图片')
+        : latest?.phase === 'failed'
+          ? '生成失败，请查看右侧结果卡'
+          : latest?.phase === 'paused'
+            ? '已暂停等待，后台可能仍在生成'
+            : notice
 
   useEffect(() => {
     if (tab !== 'canvas') return
@@ -90,7 +110,7 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
   useComfyPoll(watching ? run : undefined, result => {
     if (result.phase === 'finished') {
       onChange({ comfyRun: null, resultPaths: result.paths })
-      setNotice(result.paths.length ? '运行完成' : '运行完成，工作流未输出图片。')
+      setNotice(result.paths.length ? '' : '已生成完，但没有输出图片')
     } else if (result.phase === 'failed') {
       setError(result.message)
       onChange({ comfyRun: null })
@@ -100,7 +120,7 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
     setWatching(false)
   })
 
-  async function submit(startedAt: number, reuseId?: string, signal?:AbortSignal) {
+  async function submit(startedAt: number, reuseId?: string, signal?: AbortSignal) {
     if (!workflow || busy || submission.current) return
     submission.current = true
     setSubmitting(true)
@@ -114,7 +134,9 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
       const url = prefs.comfyServerUrl
       const inputs = loaders.flatMap(({ nodeId }, index) => {
         const chosen = data.comfyImages?.[nodeId]
-        if (chosen && !images.includes(chosen)) throw new Error('指定的上游图片已断开，请重新选择图片输入')
+        if (chosen && !images.includes(chosen)) {
+          throw new Error('连入的图片已断开，请重新连线或在图片选项里切换来源。')
+        }
         const path = chosen === null ? undefined : chosen ?? images[index]
         return path ? [{ nodeId, path }] : []
       })
@@ -139,11 +161,12 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
       setSubmitting(false)
     }
   }
-  useWorkflowRunner(loading ? undefined : async job=>{
-    if (!workflow || busy || submission.current) throw Error('ComfyUI 工作流不可用或正在运行')
+
+  useWorkflowRunner(loading ? undefined : async job => {
+    if (!workflow || busy || submission.current) throw Error('当前工作流暂不可用或正在生成')
     const output = await submit(job.startedAt, undefined, job.signal)
-    if (!output) throw Error('未能提交 ComfyUI 工作流')
-    await job.wait(()=>{
+    if (!output) throw Error('未能提交生成任务')
+    await job.wait(() => {
       const state = job.read(output).data.comfyOutcome as ComfyOutcome | undefined
       if (state?.phase === 'failed' || state?.phase === 'paused') throw Error(state.message)
       return state?.phase === 'finished' && !!state.paths.length
@@ -156,8 +179,11 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
 
   function resume() {
     if (latest?.phase === 'paused' && latestComfyResult) {
-      onUpdateComfyResult?.(latestComfyResult.id, { startedAt: latest.startedAt, phase: 'waiting',
-        run: { ...latest.run, deadline: deadlineAfter(180) } })
+      onUpdateComfyResult?.(latestComfyResult.id, {
+        startedAt: latest.startedAt,
+        phase: 'waiting',
+        run: { ...latest.run, deadline: deadlineAfter(180) },
+      })
       return
     }
     if (!run || busy) return
@@ -169,10 +195,14 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
 
   function stopWaiting() {
     if (latest?.phase === 'waiting' && latestComfyResult) {
-      onUpdateComfyResult?.(latestComfyResult.id, { ...latest, phase: 'paused', message: '已停止本地查询。' })
+      onUpdateComfyResult?.(latestComfyResult.id, {
+        ...latest,
+        phase: 'paused',
+        message: '已暂停等待，后台可能仍在生成。',
+      })
     } else {
       setWatching(false)
-      setNotice('已停止等待')
+      setNotice('已暂停等待，后台可能仍在生成')
     }
   }
 
@@ -183,131 +213,323 @@ export function CanvasComfyNode({ data, images, onChange, canDragImage, onDelete
     })
   }
 
-  function renderField({ nodeId: id, input: key, value: base, title, label, node }: Parameter) {
+  function renderImageField(field: DescribedComfyField) {
+    const { nodeId: id, node, label: title } = field
+    const index = loaders.indexOf(field)
+    const chosen = data.comfyImages?.[id]
+    const path = chosen === null ? undefined : chosen ?? images[index]
+    const disconnected = !!path && !images.includes(path)
+    const connected = Boolean(path && !disconnected)
+    const original = data.comfyFields?.[id]?.image ?? node.inputs.image
+    const sourceSelectId = `${fieldIdPrefix}-img-${id}`
+    const originalInputId = `${fieldIdPrefix}-orig-${id}`
+    const uniqueImages = [...new Set(images)]
+
+    return (
+      <div className="canvas-comfy-param is-full-span" key={`img/${id}`}>
+        <div className="canvas-comfy-param-head">
+          <span className="canvas-comfy-param-label">{title}</span>
+          {disconnected && <span className="canvas-comfy-param-warn">已断开</span>}
+        </div>
+        <details className="canvas-comfy-image-slot">
+          <summary
+            className={`canvas-comfy-image-trigger${connected ? ' is-connected' : ''}${disconnected ? ' is-disconnected' : ''}`}
+          >
+            {connected && path ? (
+              <>
+                <NodeImage path={path} label={title} />
+                <span className="canvas-comfy-image-name" title={fileName(path)}>{fileName(path)}</span>
+                <span className="canvas-comfy-image-switch" aria-hidden="true">
+                  <span>更换</span>
+                  <IconChevronDown size={12} />
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="canvas-comfy-image-icon" aria-hidden="true">
+                  {chosen === null ? <IconImage size={15} /> : <IconImageTool tool="cornerArrow" size={14} />}
+                </span>
+                <span className="canvas-comfy-image-placeholder">
+                  {disconnected
+                    ? '连入的图片已断开，点此切换'
+                    : chosen === null
+                      ? '使用模板自带图片'
+                      : '从左侧圆点连入图片'}
+                </span>
+                <span className="canvas-comfy-image-switch" aria-hidden="true">
+                  <IconChevronDown size={12} />
+                </span>
+              </>
+            )}
+          </summary>
+          <div className="canvas-comfy-image-panel">
+            {!images.length && chosen !== null && (
+              <p className="canvas-comfy-hint">把图片节点右侧圆点连到本节点左侧圆点即可。</p>
+            )}
+            <div className="canvas-comfy-sub-field">
+              <label htmlFor={sourceSelectId}>图片来源</label>
+              <select
+                id={sourceSelectId}
+                disabled={busy}
+                value={chosen === null ? 'original' : chosen ?? ''}
+                onChange={event => {
+                  const value = event.target.value
+                  const next = { ...data.comfyImages }
+                  if (!value) delete next[id]
+                  else next[id] = value === 'original' ? null : value
+                  onChange({ comfyImages: next, workflowId: workflow?.id })
+                }}
+              >
+                <option value="">
+                  {images[index] ? `自动（${fileName(images[index])}）` : '自动（等待连入图片）'}
+                </option>
+                <option value="original">改用模板自带图片</option>
+                {chosen && !images.includes(chosen) && <option value={chosen} disabled>原图片已断开</option>}
+                {uniqueImages.map(item => <option key={item} value={item}>{fileName(item)}</option>)}
+              </select>
+            </div>
+            {chosen === null && typeof original === 'string' && (
+              <div className="canvas-comfy-sub-field">
+                <label htmlFor={originalInputId}>模板自带图片名</label>
+                <input
+                  id={originalInputId}
+                  value={original}
+                  disabled={busy}
+                  onChange={event => changeField(id, 'image', event.target.value)}
+                />
+              </div>
+            )}
+          </div>
+        </details>
+      </div>
+    )
+  }
+
+  function renderField(field: DescribedComfyField, inAdvanced = false) {
+    if (field.image) return renderImageField(field)
+    const { nodeId: id, input: key, value: base, label, node } = field
     const value = data.comfyFields?.[id]?.[key] ?? base
     const change = (next: ComfyFieldValue) => changeField(id, key, next)
-    const inputLabel = configured ? label : `${title} · ${key}`
-    const seed = key === 'seed' || key === 'noise_seed'
+    const seed = isComfySeedInput(key)
+    const prompt = isComfyPromptInput(key, base)
     const dimension = node.class_type === 'ImageScale' && (key === 'width' || key === 'height')
-    return <div key={`${id}/${key}`} className="canvas-comfy-field" title={`#${id} ${inputLabel}`}>
-      <div className="canvas-comfy-field-heading"><strong><IconImageTool tool="settings" size={12} />{label}</strong>
-        <small>{typeof base === 'boolean' ? '开关' : typeof base === 'number' ? '数值' : '文本'}</small></div>
-      {typeof base === 'boolean'
-        ? <input aria-label={inputLabel} type="checkbox" checked={value === true} disabled={busy} onChange={event => change(event.target.checked)} />
-        : typeof base === 'number'
-          ? <div className="canvas-comfy-number">
-            <input key={String(value)} aria-label={inputLabel} type="number" step={dimension ? 1 : 'any'}
-              min={dimension ? 0 : undefined} max={dimension ? 16384 : undefined} disabled={busy} defaultValue={String(value)}
-            onBlur={event => {
-              const parsed = event.target.valueAsNumber
-              if (!Number.isFinite(parsed) || !event.target.validity.valid) event.target.value = String(value)
-              else if (parsed !== value) change(parsed)
-            }} />
-            {seed && <button type="button" aria-label={`更换${inputLabel}的随机种子`} title="随机种子" disabled={busy}
-              onClick={() => {
-                const [high, low] = crypto.getRandomValues(new Uint32Array(2))
-                change((high & 0x1fffff) * 0x100000000 + low)
-              }}><IconImageTool tool="dice" size={14} /></button>}
+    const inputId = `${fieldIdPrefix}-${id}-${key}`
+    const fullSpan = !inAdvanced || seed || prompt || typeof base === 'boolean'
+
+    if (typeof base === 'boolean') {
+      return (
+        <label key={`${id}/${key}`} htmlFor={inputId} className="canvas-comfy-toggle is-full-span">
+          <input
+            id={inputId}
+            type="checkbox"
+            checked={value === true}
+            disabled={busy}
+            onChange={event => change(event.target.checked)}
+          />
+          <span>{label}</span>
+        </label>
+      )
+    }
+
+    return (
+      <div
+        key={`${id}/${key}`}
+        className={`canvas-comfy-param${fullSpan ? ' is-full-span' : ''}`}
+      >
+        <label htmlFor={inputId} className="canvas-comfy-param-label">{label}</label>
+        {typeof base === 'number' ? (
+          <div className="canvas-comfy-number">
+            <input
+              id={inputId}
+              key={String(value)}
+              type="number"
+              step={dimension || seed ? 1 : 'any'}
+              min={dimension ? 0 : undefined}
+              max={dimension ? 16384 : undefined}
+              disabled={busy}
+              defaultValue={String(value)}
+              onBlur={event => {
+                const parsed = event.target.valueAsNumber
+                if (!Number.isFinite(parsed) || !event.target.validity.valid) event.target.value = String(value)
+                else if (parsed !== value) change(parsed)
+              }}
+            />
+            {seed && (
+              <button
+                type="button"
+                className="canvas-comfy-dice-btn"
+                aria-label={`随机换一个${label}`}
+                title="随机换一个"
+                disabled={busy}
+                onClick={() => change(generateRandomComfySeed())}
+              >
+                <IconImageTool tool="dice" size={14} />
+              </button>
+            )}
           </div>
-          : key === 'text' || key === 'prompt'
-            ? <textarea aria-label={inputLabel} rows={3} value={String(value)} disabled={busy}
-              onChange={event => change(event.target.value)} />
-            : <input aria-label={inputLabel} value={String(value)} disabled={busy}
-              onChange={event => change(event.target.value)} />}
-    </div>
+        ) : prompt ? (
+          <textarea
+            id={inputId}
+            rows={3}
+            value={String(value)}
+            disabled={busy}
+            placeholder="写下想要的效果或画面描述…"
+            onChange={event => change(event.target.value)}
+          />
+        ) : (
+          <input
+            id={inputId}
+            value={String(value)}
+            disabled={busy}
+            onChange={event => change(event.target.value)}
+          />
+        )}
+      </div>
+    )
   }
 
   return (
     <>
       <div className="nx-node-header">
-        <span title={workflow?.title}>{workflow?.title ?? 'ComfyUI'}</span>
-        <button type="button" className="node-close nodrag" aria-label="删除 ComfyUI 节点" onClick={onDelete}><IconTrash size={12} /></button>
+        <span className="canvas-comfy-brand">
+          <IconImageTool tool="workflow" size={14} />
+          <span>工作流</span>
+        </span>
+        <button
+          type="button"
+          className="node-close nodrag"
+          aria-label="删除工作流节点"
+          title="删除节点"
+          onClick={onDelete}
+        >
+          <IconTrash size={13} />
+        </button>
       </div>
-      <div className={`canvas-comfy-node canvas-node-tools nodrag nopan${configured ? ' is-configured' : ''}`}
-        style={configured ? { '--comfy-form-height': `${formHeight}px` } as CSSProperties : undefined}>
-        <header className="canvas-comfy-heading">
-          <span><IconImageTool tool="workflow" size={17} /></span>
-          <label>COMFYUI 工作流<select aria-label="ComfyUI 工作流" value={workflow?.id ?? ''} disabled={busy || loading}
-            onChange={(event) => onChange({ workflowId: event.target.value, comfyFields: {}, comfyImages: {} })}>
-            <option value="">{loading ? '读取工作流…' : '选择工作流'}</option>
-            {workflows.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select></label>
-          {workflow && <small className="canvas-comfy-ready"
-            title={busy ? undefined : '已通过导入检查，运行时连接本地 ComfyUI'}>{busy ? '运行中' : '可运行'}</small>}
-        </header>
-        {!loading && workflows.length === 0 && <button type="button" className="btn small" onClick={() => setTab('comfyui')}>前往 ComfyUI 导入工作流</button>}
-        {workflow && <>
-          <div className="canvas-comfy-status">
-            <span>参数 {parameters.length} 个 · 素材 {loaders.length} 项</span><span>· 本地工作流</span>
+
+      <div className="canvas-comfy-node canvas-node-tools nodrag nopan">
+        {(loading || workflows.length > 0) && (
+          <select
+            className="canvas-comfy-workflow-select"
+            aria-label="选择工作流"
+            title={workflow?.title || undefined}
+            value={workflow?.id ?? ''}
+            disabled={busy || loading}
+            onChange={(event) => {
+              const nextId = event.target.value
+              const nextWorkflow = workflows.find(item => item.id === nextId)
+              onChange({
+                workflowId: nextId,
+                ...(nextWorkflow ? { title: nextWorkflow.title } : {}),
+                comfyFields: {},
+                comfyImages: {},
+              })
+            }}
+          >
+            {(!workflow || loading) && (
+              <option value="">{loading ? '正在读取…' : '选一个工作流'}</option>
+            )}
+            {workflows.map((item) => (
+              <option key={item.id} value={item.id}>{item.title}</option>
+            ))}
+          </select>
+        )}
+
+        {!loading && workflows.length === 0 && (
+          <div className="canvas-comfy-empty">
+            <p>还没有可用的工作流</p>
+            <button
+              type="button"
+              className="primary canvas-comfy-primary-btn"
+              onClick={() => setTab('comfyui')}
+            >
+              去导入工作流
+            </button>
           </div>
-          <p className="canvas-comfy-status">工作流检查通过，可以运行</p>
+        )}
+
+        {workflow && (
           <div className="canvas-comfy-parameters nowheel" key={workflow.id}>
-            {!!core.length && <div className="canvas-comfy-section">
-              <strong>核心参数</strong><small>{core.length}</small>
-            </div>}
-            {core.map(field => {
-              if (!field.image) return renderField(field)
-              const { nodeId: id, node, label: title } = field
-              const index = loaders.indexOf(field)
-              const chosen = data.comfyImages?.[id]
-              const path = chosen === null ? undefined : chosen ?? images[index]
-              const disconnected = !!path && !images.includes(path)
-              const original = data.comfyFields?.[id]?.image ?? node.inputs.image
-              return <div className="canvas-comfy-field" key={id}>
-                <div className="canvas-comfy-field-heading"><strong><IconImage size={12} />{title}</strong><small>可选输入</small></div>
-                <details className="canvas-comfy-input">
-                  <summary className={path && !disconnected ? 'is-connected' : undefined}>
-                    {path && !disconnected ? <>
-                      <NodeImage path={path} label={`${title}缩略图`} />
-                      <span><strong>已连接</strong><small title={fileName(path)}>{fileName(path)}</small></span>
-                    </> : <>
-                      <IconImageTool tool="cornerArrow" size={14} />
-                      <span>{disconnected ? '上游图片已断开' : chosen === null ? '使用工作流中的图片' : '连接上游图片'}</span>
-                    </>}
-                  </summary>
-                  {!images.length && <p>从图片节点的输出端口连线到此节点的输入端口。</p>}
-                  <select aria-label={`${title}的图片来源`} disabled={busy} value={chosen === null ? 'original' : chosen ?? ''} onChange={event => {
-                    const value = event.target.value
-                    const next = { ...data.comfyImages }
-                    if (!value) delete next[id]
-                    else next[id] = value === 'original' ? null : value
-                    onChange({ comfyImages: next, workflowId: workflow.id })
-                  }}>
-                    <option value="">{images[index] ? `自动 · ${fileName(images[index])}` : '自动 · 暂无上游图片'}</option>
-                    <option value="original">使用工作流中的图片</option>
-                    {chosen && !images.includes(chosen) && <option value={chosen} disabled>上游图片已断开</option>}
-                    {[...new Set(images)].map(path => <option key={path} value={path}>{fileName(path)}</option>)}
-                  </select>
-                  {!path && typeof original === 'string' && <label>工作流图片文件名
-                    <input value={original} disabled={busy} onChange={event => changeField(id, 'image', event.target.value)} />
-                  </label>}
-                </details>
-              </div>
-            })}
-            {advanced.length > 0 && <details>
-              <summary className="canvas-comfy-section canvas-comfy-advanced"><strong>高级参数</strong><small>{advanced.length}</small></summary>
-              <div className="canvas-comfy-fields">{advanced.map(renderField)}</div>
-            </details>}
+            {primary.map(field => renderField(field, false))}
+
+            {primary.length === 0 && advanced.length === 0 && (
+              <p className="canvas-comfy-no-params">无需额外设置，直接点击下方开始生成</p>
+            )}
+
+            {advanced.length > 0 && (
+              <details className="canvas-comfy-more">
+                <summary className="canvas-comfy-more-summary">
+                  <IconChevronDown size={13} />
+                  <span>更多设置</span>
+                  <small>{advanced.length} 项</small>
+                </summary>
+                <div className="canvas-comfy-more-body">
+                  {advanced.map(field => renderField(field, true))}
+                </div>
+              </details>
+            )}
           </div>
-        </>}
-        {inlinePaths.length ? <div className={`paint-result-grid ${inlinePaths.length > 1 ? 'multiple' : ''}`}>
-          {inlinePaths.map((path, index) => <ComfyInlineResultImage key={path} path={path} index={index} canDrag={canDragImage} />)}
-        </div> : null}
-        {error && <p className="error-line" role="alert">{error}</p>}
-        {save.error && <p className="error-line" role="alert">{save.error}</p>}
-        {status && <span role="status" className="muted">{status}</span>}
-        {(workflow || run || inlinePaths.length) ? <div className="canvas-comfy-actions">
-          {workflow && <>
-            <span><IconCheck size={12} />参数自动保存</span>
-            <button type="button" className="primary" disabled={busy}
-              onClick={() => void submit(Date.now())}><IconImageTool tool="play" size={15} />{submitting ? '正在提交…' : '运行工作流'}</button>
-          </>}
-          {(run || latest?.phase === 'waiting' || latest?.phase === 'paused') &&
-            (watching || latest?.phase === 'waiting' ? <button type="button" onClick={stopWaiting}>停止等待</button>
-              : <button type="button" onClick={resume}>继续查询</button>)}
-          {!!inlinePaths.length && <button type="button" disabled={save.busy} onClick={() =>
-            void save.run(async () => { await api.saveCanvasFiles(inlinePaths) })}>下载结果</button>}
-        </div> : null}
+        )}
+
+        {inlinePaths.length > 0 && (
+          <div className={`paint-result-grid ${inlinePaths.length > 1 ? 'multiple' : ''}`}>
+            {inlinePaths.map((path, index) => (
+              <ComfyInlineResultImage key={path} path={path} index={index} canDrag={canDragImage} />
+            ))}
+          </div>
+        )}
+
+        {error && <p className="error-line canvas-comfy-alert" role="alert">{error}</p>}
+        {save.error && <p className="error-line canvas-comfy-alert" role="alert">{save.error}</p>}
+        {statusNotice && !error && !save.error && (
+          <p role="status" className="canvas-comfy-notice">{statusNotice}</p>
+        )}
+
+        {(workflow || run || inlinePaths.length > 0) && (
+          <div className="canvas-comfy-actions">
+            {isWaiting && (
+              <button type="button" className="canvas-comfy-ghost-btn" onClick={stopWaiting}>
+                先不等了
+              </button>
+            )}
+            {isPaused && workflow && (
+              <button
+                type="button"
+                className="canvas-comfy-ghost-btn"
+                onClick={() => void submit(Date.now())}
+              >
+                重新生成
+              </button>
+            )}
+            {!isWaiting && !isPaused && inlinePaths.length > 0 && (
+              <button
+                type="button"
+                className="canvas-comfy-ghost-btn"
+                disabled={save.busy}
+                onClick={() => void save.run(async () => { await api.saveCanvasFiles(inlinePaths) })}
+              >
+                {save.busy ? '正在保存…' : '保存图片'}
+              </button>
+            )}
+
+            {isPaused ? (
+              <button type="button" className="primary canvas-comfy-primary-btn" onClick={resume}>
+                继续查看结果
+              </button>
+            ) : workflow ? (
+              <button
+                type="button"
+                className="primary canvas-comfy-primary-btn"
+                disabled={busy}
+                onClick={() => void submit(Date.now())}
+              >
+                {busy
+                  ? <span className="canvas-comfy-pulse-dot" aria-hidden="true" />
+                  : <IconImageTool tool="play" size={14} />}
+                <span>{isSubmitting ? '正在提交…' : isWaiting ? '正在生成…' : '开始生成'}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
       </div>
     </>
   )

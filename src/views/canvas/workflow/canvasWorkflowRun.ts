@@ -1,9 +1,10 @@
+import { isSegmentPlanner } from '../video/mediaInputs.ts'
 import type { Node } from '@xyflow/react'
 import type { CanvasGraph } from '../graph/canvasGraph'
 import { isResultLinkEdge } from './canvasUpstreamRun'
 import type { Task } from '../../../types'
 
-const kinds = new Set(['batch_loop','batch_gen','one_click_clone','product_retouch','ai_render','reverse_prompt','video_breakdown','expert_team',
+const kinds = new Set(['batch_loop','batch_gen','one_click_clone','product_retouch','ai_render','reverse_prompt','video_dub','video_breakdown','expert_team',
   'smart_storyboard','video','video_timeline','local_fusion','product_guard','color_restore','comfy_flow'])
 export function canRunWorkflowNode(n:Node) {
   if (n.type === 'specialistNode') return kinds.has(String(n.data.kind))
@@ -25,6 +26,7 @@ export function workflowOrder(graph:CanvasGraph, ids:string[], hasOutput:(n:Node
     visiting.add(id)
     for (const e of graph.edges) {
       if (e.target !== id || e.sourceHandle === 'archive' || e.targetHandle === 'archive') continue
+      if (isSegmentPlanner(node.data.kind) && e.targetHandle !== 'video:result') continue
       const source = byId.get(e.source)
       if (!source || isResultLinkEdge(source,node)) continue
       visit(source.id)

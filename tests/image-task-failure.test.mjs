@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { imageTaskFailureReason } from '../src/imageTaskFailure.ts'
+import { api } from '../src/api.ts'
+
+test('单次查询和历史列表均转换生图错误，保留原始记录', async () => {
+  const task = { kind: 'image2image', status: 'failed', error: '接口返回 500：upstream error: do request failed' }
+  const invoke = async cmd => cmd === 'list_tasks' ? [task] : task
+  globalThis.isTauri = true
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } }
+  try {
+    const current = await api.getTask('example')
+    assert.match(current.error, /上游服务.*500/)
+    assert.equal((await api.listTasks())[0].error, current.error)
+    assert.match(task.error, /upstream error/)
+  } finally {
+    delete globalThis.window
+    delete globalThis.isTauri
+  }
+})
+
+test('上游请求失败时只展示中文原因、错误码和建议', () => {
+  for (const prefix of ['接口返回 500：', 'HTTP 500: ']) {
+    const reason = imageTaskFailureReason(prefix + 'upstream error: do request failed\n(request id: example)')
+    assert.match(reason, /上游服务.*500.*稍后重试/)
+    assert.doesNotMatch(reason, /[a-z]/i)
+    assert.equal(imageTaskFailureReason(reason), reason)
+  }
+  assert.equal(imageTaskFailureReason('接口返回 400：参考图过大 (request id: example)'), '接口返回 400：参考图过大')
+})
 
 test('Flow reference upload failures are distinguished from post-generation failures', () => {
   assert.match(imageTaskFailureReason('fileChooser.setFiles: Protocol error (DOM.setFileInputFiles): Not allowed'), /参考图上传.*尚未提交/)

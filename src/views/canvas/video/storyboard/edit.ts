@@ -141,6 +141,7 @@ export function collectStoryboardTaskIds(state: StoryboardState | undefined): st
   for (const mode of Object.keys(state.modes) as StoryboardMode[]) {
     for (const item of state.modes[mode].items) {
       if (item.taskId) ids.add(item.taskId)
+      if (item.clip?.videoTask?.queued) ids.add(item.clip.videoTask.id)
       for (const ver of item.imageHistory) {
         if (ver.taskId) ids.add(ver.taskId)
       }
@@ -162,6 +163,7 @@ export function stripStoryboardTransientForCopy(raw: unknown): StoryboardState {
     videoPickIds: [],
     items: draft.items.map((item) => ({
       ...item,
+      clip: undefined,
       taskId: undefined,
       status: 'idle',
       error: undefined,

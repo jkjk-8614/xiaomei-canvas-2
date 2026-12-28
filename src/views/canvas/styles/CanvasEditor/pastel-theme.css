@@ -8,12 +8,24 @@ html[data-theme='pink'] :is(
   .canvas-stage-full .paint-composer,
   .canvas-stage-full .react-flow__node-group,
   .canvas-image-pick-toolbar,
-  .node-picker-panel
+  .node-picker-panel,
+  .node-picker-submenu
 ) {
   border-color: rgb(240 218 231 / 92%);
   border-radius: 22px;
   background: rgb(255 255 255 / 94%);
   box-shadow: var(--c-shadow-card);
+}
+
+html[data-theme='pink'] :is(.node-picker-panel, .node-picker-submenu) {
+  border-radius: 18px;
+  background: rgb(255 253 254 / 97%);
+  box-shadow: var(--c-shadow-float);
+}
+
+html[data-theme='pink'] .canvas-picker-layer .node-picker-highlight {
+  background: color-mix(in oklab, var(--picker-accent) 10%, #fceef5);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--picker-accent) 11%, transparent);
 }
 
 html[data-theme='pink'] .canvas-stage-full .paint-composer {
@@ -44,7 +56,9 @@ html[data-theme='pink'] :is(
   .canvas-chat-template-detail > footer button.primary,
   .canvas-loop-submit-btn,
   .canvas-stage-full .canvas-vb-run-btn:not(.is-stop),
-  .canvas-stage-full .canvas-vb-recovery-primary
+  .canvas-stage-full .canvas-vb-recovery-primary,
+  .canvas-stage-full .video-creative button.vc-action:not(.is-stop),
+  .canvas-stage-full .canvas-kind-video_timeline button.canvas-timeline-export
 ) {
   border-color: transparent;
   border-radius: 12px;
@@ -65,7 +79,9 @@ html[data-theme='pink'] :is(
   .canvas-chat-template-detail > footer button.primary,
   .canvas-loop-submit-btn,
   .canvas-stage-full .canvas-vb-run-btn:not(.is-stop),
-  .canvas-stage-full .canvas-vb-recovery-primary
+  .canvas-stage-full .canvas-vb-recovery-primary,
+  .canvas-stage-full .video-creative button.vc-action:not(.is-stop),
+  .canvas-stage-full .canvas-kind-video_timeline button.canvas-timeline-export
 ):hover:not(:disabled) {
   background: var(--c-pink-primary-hover-bg);
 }
@@ -203,4 +219,107 @@ html[data-theme='pink'] .canvas-mt-footer {
 html[data-theme='pink'] .canvas-mt-scroll,
 html[data-theme='pink'] .canvas-mt-segments {
   --mt-scroll-thumb: color-mix(in oklab, var(--c-muted) 48%, transparent);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-mt-rail-pill {
+  border-color: rgb(236 208 223 / 95%);
+  border-radius: 11px;
+  background: #ffffff;
+  box-shadow:
+    0 3px 10px -4px rgb(179 112 148 / 24%),
+    0 1px 2px rgb(179 112 148 / 10%);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-mt-shot-rail .canvas-mt-rail-all {
+  border-color: rgb(236 208 223 / 95%) !important;
+  border-radius: 10px;
+  background: #ffffff !important;
+  box-shadow:
+    0 3px 9px -4px rgb(179 112 148 / 22%),
+    0 1px 2px rgb(179 112 148 / 10%);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-mt-shot-rail .canvas-mt-rail-port {
+  background: color-mix(in oklab, var(--c-soft) 52%, #ffffff) !important;
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-mt-rail-solo-add {
+  border-color: rgb(231 190 212 / 96%);
+  background: #ffffff;
+  box-shadow:
+    0 3px 9px -4px rgb(179 112 148 / 24%),
+    0 1px 2px rgb(179 112 148 / 10%);
+}
+html[data-theme='pink'] .canvas-mt-table .mt-script-section,
+html[data-theme='pink'] .mt-script-section.is-segment-section {
+  background: color-mix(in oklab, var(--c-soft) 52%, #ffffff);
+}
+
+/* ---------- 视频创作与时间线节点：奶油粉彩轻拟物精致适配 ---------- */
+html[data-theme='pink'] .canvas-stage-full .nx-node:is(.video-creative, .canvas-kind-video_timeline) {
+  border-radius: 22px;
+}
+html[data-theme='pink'] .canvas-stage-full .nx-node:is(.video-creative, .canvas-kind-video_timeline) > .nx-node-header {
+  border-radius: 21px 21px 0 0;
+  border-bottom-color: rgb(240 218 231 / 85%);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) :is(.vc-source-bar, details) {
+  border-radius: 14px;
+  border-color: rgb(238 214 228 / 92%);
+  background: color-mix(in oklab, var(--c-soft) 56%, #ffffff);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) .vc-source-bar.has-media {
+  border-color: color-mix(in oklab, var(--desktop-accent) 32%, rgb(238 214 228));
+  background: color-mix(in oklab, var(--desktop-accent) 7%, #ffffff);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) :is(input:not([type='range']):not([type='checkbox']), select, textarea) {
+  border-radius: 10px;
+  border-color: rgb(228 197 215 / 92%);
+  background: rgb(255 255 255 / 94%);
+  box-shadow: var(--c-pink-well-shadow);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) button:not(.vc-action):not(.canvas-timeline-export):not(.vc-delete):not(.vc-ghost-btn):not(.vc-link-btn):not(.dr-asset-remove):not([aria-pressed='true']) {
+  border-radius: 10px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) button:not(.vc-action):not(.canvas-timeline-export):not(.vc-delete):not(.vc-ghost-btn):not(.vc-link-btn):not(.dr-asset-remove):not([aria-pressed='true']):enabled:hover {
+  border-color: var(--c-accent-line);
+  background: linear-gradient(180deg var(--in-oklab), #ffffff 0%, #fff0f7 100%);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative, .canvas-kind-video_timeline) button[aria-pressed='true'] {
+  border-color: color-mix(in oklab, var(--desktop-accent) 44%, rgb(235 206 222));
+  background: color-mix(in oklab, var(--desktop-accent) 12%, #ffffff);
+  color: var(--desktop-accent);
+  box-shadow: 0 2px 6px -2px color-mix(in oklab, var(--desktop-accent) 20%, transparent);
+}
+html[data-theme='pink'] .canvas-stage-full :is(.video-creative button.vc-action, .canvas-kind-video_timeline button.canvas-timeline-export):disabled {
+  box-shadow: none;
+}
+
+/* ---------- ComfyUI 工作流节点：奶油粉彩柔圆无套框适配 ---------- */
+html[data-theme='pink'] .canvas-stage-full .nx-node.canvas-kind-comfy_flow {
+  border-radius: 22px;
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node {
+  --comfy-field-bg: color-mix(in oklab, var(--c-soft) 68%, #ffffff);
+  --comfy-select-bg: color-mix(in oklab, var(--c-soft) 68%, #ffffff);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node :is(input:not([type='checkbox']), select, textarea) {
+  border-color: rgb(232 204 220 / 92%);
+  border-radius: 12px;
+  box-shadow: var(--c-pink-well-shadow);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node .canvas-comfy-image-trigger {
+  border-radius: 12px;
+  border-color: color-mix(in oklab, var(--desktop-accent) 30%, rgb(232 204 220));
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node button.canvas-comfy-dice-btn {
+  border-radius: 12px;
+  border-color: var(--c-line);
+  background: var(--c-pink-btn-surface);
+  box-shadow: var(--c-pink-btn-shadow);
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node button.canvas-comfy-primary-btn {
+  border-radius: 13px;
+}
+html[data-theme='pink'] .canvas-stage-full .canvas-comfy-node button.canvas-comfy-primary-btn:disabled {
+  box-shadow: none;
 }

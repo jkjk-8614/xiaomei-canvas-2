@@ -12,7 +12,7 @@ type Options = Pick<StageBindings,
   'activeCodexRun' | 'graphRef' | 'runningNodes' | 'runningNodePromises' | 'refreshTasks'
 > &
   Pick<ReturnType<typeof useCanvasResults>, 'taskByIdRef' | 'imagePathsByNodeRef'> &
-  Pick<ReturnType<typeof useNodeExecution>, 'runPaintNode' | 'ensureUpstreamExecuted' | 'executeChatNodeOnly' | 'executePromptLlmOnly' | 'executeReversePromptOnly' | 'executeVideoBreakdownOnly'> &
+  Pick<ReturnType<typeof useNodeExecution>, 'runPaintNode' | 'ensureUpstreamExecuted' | 'executeChatNodeOnly' | 'executePromptLlmOnly' | 'executeReversePromptOnly' | 'executeVideoBreakdownOnly' | 'executeDubOnly'> &
   Pick<ReturnType<typeof useBatchExecution>, 'triggerCanvasBatchLoop'> & {
   setMountWorkflow: Dispatch<SetStateAction<boolean>>
   workflowRunners: Map<string, Runner>
@@ -21,7 +21,7 @@ type Options = Pick<StageBindings,
 export function useAssistantWorkflow({
   activeCodexRun, setMountWorkflow, graphRef, runningNodes, runningNodePromises,
   triggerCanvasBatchLoop, runPaintNode, ensureUpstreamExecuted, executeChatNodeOnly,
-  executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, workflowRunners, taskByIdRef, refreshTasks,
+  executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, workflowRunners, taskByIdRef, refreshTasks,
   imagePathsByNodeRef,
 }: Options) {
 
@@ -69,9 +69,10 @@ export function useAssistantWorkflow({
         } else {
           const fresh = await ensureUpstreamExecuted(id)
           signal.throwIfAborted()
-          if (node.type==='chatNode' || node.type==='promptNode' || kind==='reverse_prompt' || kind==='video_breakdown') {
+          if (node.type==='chatNode' || node.type==='promptNode' || kind==='reverse_prompt' || kind==='video_breakdown' || kind==='video_dub') {
             const execute = node.type==='chatNode' ? executeChatNodeOnly
               : node.type==='promptNode' ? executePromptLlmOnly
+              : kind==='video_dub' ? executeDubOnly
               : kind==='video_breakdown' ? executeVideoBreakdownOnly
               : executeReversePromptOnly
             if (!await execute(id,fresh)) throw Error(useWorkbench.getState().bannerError || '分析未完成')

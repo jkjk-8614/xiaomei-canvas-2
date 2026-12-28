@@ -8,6 +8,7 @@ mod db;
 mod error;
 mod generation;
 mod library;
+mod video_tools;
 mod network;
 mod platforms;
 mod updates;
@@ -135,6 +136,7 @@ pub fn run() {
       #[cfg(all(windows, target_arch = "x86_64"))]
       updates::cleanup_installed_package(app.handle());
       let data_dir = app.path().app_data_dir()?;
+      video_tools::init(app.path().app_local_data_dir()?);
       google_flow::init(app.path().app_local_data_dir()?);
       let conn = db::open(&data_dir.join("xiaomei-canvas.sqlite"))?;
       let running = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
@@ -233,8 +235,10 @@ pub fn run() {
       canvas_fonts::check_canvas_fonts,
       canvas_workflow_zip::read_canvas_workflow_zip,
       canvas_nodes::pick_canvas_files,
+      canvas_nodes::copy_canvas_image,
       canvas_nodes::save_canvas_files,
       canvas_nodes::open_canvas_file,
+      canvas_nodes::drag_history_image,
       canvas_nodes::read_canvas_media,
       browser::main_download::register_main_media_download,
       browser::main_download::unregister_main_media_download,
@@ -265,11 +269,16 @@ pub fn run() {
       canvas_layers::open_canvas_layer_photoshop,
       canvas_nodes::canvas_image_size,
       canvas_video_analysis::segments::canvas_video_cuts,
+      canvas_video_analysis::processing::canvas_process_video,
+      canvas_video_analysis::processing::media_catalog::canvas_media_models,
+      canvas_video_analysis::segments::canvas_dialogue_pauses,
       canvas_video_analysis::segments::canvas_video_segment,
       canvas_video_analysis::canvas_video_sheet,
       canvas_video_analysis::canvas_video_probe,
+      video_tools::install_video_tools,
       canvas_nodes::export_canvas_timeline,
       canvas_nodes::start_canvas_video,
+      canvas_nodes::cancel_canvas_video_submission,
       canvas_nodes::canvas_video_status,
       commands::list_prompt_templates,
       commands::create_prompt_template,

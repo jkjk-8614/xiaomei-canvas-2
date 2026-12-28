@@ -44,10 +44,10 @@ export function ComfyEditor({ url, visible }: { url: string; visible: boolean })
     <div ref={host} className="comfy-frame-wrap" hidden={!visible}>
       {native ? (
         <div className="nx-desktop-empty" role="status">
-          {error || '正在加载 ComfyUI 编辑器…'}
+          {error || '正在打开 ComfyUI 专业界面…'}
         </div>
       ) : (
-        <iframe className="comfy-frame" src={url} title="ComfyUI 工作台"
+        <iframe className="comfy-frame" src={url} title="ComfyUI 专业界面"
           allow="clipboard-read; clipboard-write; fullscreen" />
       )}
     </div>

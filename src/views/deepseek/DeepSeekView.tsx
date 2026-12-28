@@ -6,6 +6,8 @@ import { DeepSeekWorkbench } from './DeepSeekWorkbench'
 
 export function DeepSeekView() {
   const [mode, setMode] = useState<'workbench' | 'standard'>('workbench')
+  const pendingSession = useWorkbench(s => s.pendingChatSessionId)
+  if (pendingSession && mode === 'standard') setMode('workbench')
   if (mode === 'workbench') {
     return <DeepSeekWorkbench onStandardMode={() => setMode('standard')} />
   }

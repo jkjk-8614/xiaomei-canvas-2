@@ -1,15 +1,24 @@
+import { characterOutput } from '../graph/characterViews.ts'
 import { type Edge, type Node } from '@xyflow/react'
 import { resolveOrderedReferenceImages } from '../paint/canvasReferenceImages'
 import { type ConnectedInputs } from '../graph/CanvasNodeTools'
 import { type GuardSettings } from '../graph/canvasNodeData'
 import { canvasUploadImages, linkedGalleryPaths, portType } from '../graph/canvasNodePorts'
 import { canvasNodePosition } from '../graph/canvasGraph'
+import { selectedFrames } from '../video/remixPlan'
 import { type ChatNodeData } from '../graph/nodeTypes'
 
 export function linkedOutputImages(
-  src: Node, target: Node | undefined, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>,
+  src: Node, target: Node | undefined, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>, handle?: string | null,
 ): string[] {
+  if (src.data.kind === 'character_views') return characterOutput(pathsByNode.get(src.id) ?? [], handle)
   if (src.data.batchLoopOutput && Array.isArray(src.data.activeTaskIds)) return pathsByNode.get(src.id) ?? []
+  if (src.data.kind === 'smart_storyboard' && target?.data.workshopOwner === src.id) {
+    const story = src.data.story as import('../video/storyboard/types').StoryboardState | undefined
+    const item = story?.modes.film.items.find(row => row.id === target.data.workshopRow)
+    const path = item?.imageHistory[item.activeVersionIndex]?.path
+    return path ? [path] : []
+  }
   if (src.data.kind === 'smart_storyboard' && target?.data.frameSource === src.id) {
     return (target.data.videoKeyframes as string[] | undefined) ?? []
   }
@@ -33,20 +42,30 @@ export function collectOutputImages(
   const isChat = node.type === 'chatNode'
   const forwardsAnalysis = isChat || kind === 'expert_team'
   const forwardsReference = kind === 'camera_control' || kind === 'product_guard'
+  if (kind === 'character_views') return (pathsByNode.get(node.id) ?? []).filter(Boolean)
   if (!forwardsAnalysis && !forwardsReference) return pathsByNode.get(node.id) ?? []
   if (forwardsAnalysis && (node.data.downstreamMode ?? (isChat ? 'text_and_image' : 'text_only')) !== 'text_and_image') return []
 
   visited.add(node.id)
+  const linkedFrames: string[] = []
   const inputs = edges.filter(edge => edge.target === node.id && edge.targetHandle !== 'archive' &&
     ((portType(edge.sourceHandle) ?? 'image') === 'image' || portType(edge.sourceHandle) === 'mixed'))
     .flatMap(edge => {
       const source = nodes.find(item => item.id === edge.source)
-      return source ? collectOutputImages(source, nodes, edges, pathsByNode, visited) : []
+      if (!source) return []
+      const paths = source.data.kind === 'character_views' ? characterOutput(pathsByNode.get(source.id) ?? [], edge.sourceHandle)
+        : linkedGalleryPaths(source, node) ?? collectOutputImages(source, nodes, edges, pathsByNode, visited)
+      if (edge.targetHandle === 'image:frames') {
+        linkedFrames.push(...paths)
+        return []
+      }
+      return paths
     })
   visited.delete(node.id)
   if (forwardsAnalysis) {
     const cData = node.data as ChatNodeData
-    return resolveOrderedReferenceImages(inputs, cData.referencePaths, cData.imageOrder, cData.excludedLinkedPaths)
+    const refs = resolveOrderedReferenceImages(inputs, cData.referencePaths, cData.imageOrder, cData.excludedLinkedPaths)
+    return cData.creativeKind === 'precise_remix' ? [...new Set(linkedFrames.length ? linkedFrames : selectedFrames(cData.creative?.frames)), ...refs] : refs
   }
   const original = inputs.length ? inputs : (node.data.slotPaths as ConnectedInputs | undefined)?.image ?? []
   const reference = node.data.resultSource === original[0] ? pathsByNode.get(node.id) ?? [] : []

@@ -16,7 +16,7 @@ pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
     }
     static RENDERING: Mutex<()> = Mutex::new(());
     let _permit = RENDERING.lock().unwrap_or_else(|err| err.into_inner());
-    let mut ffmpeg = Command::new("ffmpeg");
+    let mut ffmpeg = crate::video_tools::command("ffmpeg");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -74,18 +74,21 @@ pub fn preview(path: &Path, thumbnail: bool) -> AppResult<AssetPreview> {
     let render_error =
         |err| AppError::Invalid(format!("无法预览图片（{}）：{err}", path.display()));
     let edge = if thumbnail { 256 } else { 1200 };
+    let ((width, height), orientation) =
+        display_geometry(ImageReader::open(path)?.with_guessed_format()?).map_err(render_error)?;
     let image = reader.decode().map_err(render_error)?;
     let mut bytes = Cursor::new(Vec::new());
-    image
-        .thumbnail(edge, edge)
+    let mut scaled = image.thumbnail(edge, edge);
+    scaled.apply_orientation(orientation);
+    scaled
         .write_to(&mut bytes, ImageFormat::Png)
         .map_err(render_error)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
     Ok(AssetPreview {
         data_url: format!("data:image/png;base64,{encoded}"),
         preview_token: None,
-        width: image.width(),
-        height: image.height(),
+        width,
+        height,
         file_size_bytes: None,
     })
 }
@@ -120,7 +123,7 @@ fn has_transparent_pixel(image: &image::DynamicImage) -> bool {
     image.to_rgba8().pixels().any(|pixel| pixel[3] < 255)
 }
 
-fn preview_cache_key(path: &Path, size: u64, mtime_nanos: u128, max_edge: u32) -> String {
+fn preview_cache_key(path: &Path, size: u64, mtime_nanos: u128, max_edge: u32, orientation: Orientation) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
@@ -128,6 +131,9 @@ fn preview_cache_key(path: &Path, size: u64, mtime_nanos: u128, max_edge: u32) -
     hasher.update(size.to_le_bytes());
     hasher.update(mtime_nanos.to_le_bytes());
     hasher.update(max_edge.to_le_bytes());
+    if orientation != Orientation::NoTransforms {
+        hasher.update([orientation.to_exif()]);
+    }
     let digest = hasher.finalize();
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
@@ -173,23 +179,25 @@ fn decode_preview_source(
     mtime_nanos: u128,
     max_edge: u32,
     large_png: bool,
-) -> Result<image::DynamicImage, image::ImageError> {
+    orientation: Orientation,
+) -> image::ImageResult<(image::DynamicImage, Orientation)> {
     // 缩略档位优先复用已存在的 1200px 缓存，避免重新解码 4K 原图。
     if max_edge < FULL_PREVIEW_EDGE {
-        let full_key = preview_cache_key(path, file_size, mtime_nanos, FULL_PREVIEW_EDGE);
+        let full_key = preview_cache_key(path, file_size, mtime_nanos, FULL_PREVIEW_EDGE, orientation);
         for ext in ["jpg", "png"] {
             let candidate = cache_dir.join(format!("{full_key}.{ext}"));
             if is_non_empty_file(&candidate)
                 && let Ok(decoded) = decode_image_with_limits(&candidate)
             {
-                return Ok(decoded);
+                // The cached pixels already have the source orientation applied.
+                return Ok((decoded, Orientation::NoTransforms));
             }
         }
     }
     if large_png && let Some(preview) = png_preview::read_scaled(path, max_edge)? {
-        return Ok(preview);
+        return Ok((preview, orientation));
     }
-    decode_image_with_limits(path)
+    Ok((decode_image_with_limits(path)?, orientation))
 }
 
 fn preview_file_version(path: &Path) -> AppResult<(u64, u128)> {
@@ -209,7 +217,7 @@ pub fn register_canvas_original(path: &Path, registry: &PreviewRegistry) -> AppR
     let (size, modified) = preview_file_version(path)?;
     let format = ImageReader::open(path)?.with_guessed_format()?.format();
     let mime = image_mime_for_path(path, format);
-    let key = preview_cache_key(path, size, modified, 0);
+    let key = preview_cache_key(path, size, modified, 0, Orientation::NoTransforms);
     let token = format!("original-{key}.{}", extension_for_mime(mime));
     registry.register(token.clone(), PreviewFileEntry { path: path.to_owned(), mime });
     Ok(token)
@@ -225,9 +233,9 @@ fn canvas_preview_outcome(
     let format = reader.format();
     let render_error =
         |err| AppError::Invalid(format!("无法预览图片（{}）：{err}", path.display()));
-    let (orig_w, orig_h) = reader.into_dimensions().map_err(render_error)?;
+    let ((orig_w, orig_h), orientation) = display_geometry(reader).map_err(render_error)?;
     let max_edge = canvas_preview_edge(orig_w, orig_h, max_edge);
-    let key = preview_cache_key(path, file_size, mtime_nanos, max_edge);
+    let key = preview_cache_key(path, file_size, mtime_nanos, max_edge, orientation);
 
     if matches!(format, Some(ImageFormat::Gif))
         || (orig_w <= max_edge && orig_h <= max_edge && file_size <= 512 * 1024)
@@ -275,14 +283,15 @@ fn canvas_preview_outcome(
 
     let large_png = format == Some(ImageFormat::Png)
         && u64::from(orig_w) * u64::from(orig_h) > MAX_PREVIEW_PIXELS;
-    let decoded = decode_preview_source(path, cache_dir, file_size, mtime_nanos, max_edge, large_png)
+    let (decoded, pending_orientation) = decode_preview_source(path, cache_dir, file_size, mtime_nanos, max_edge, large_png, orientation)
         .map_err(render_error)?;
-    let resized = if decoded.width() > max_edge || decoded.height() > max_edge {
+    let mut resized = if decoded.width() > max_edge || decoded.height() > max_edge {
         decoded.resize(max_edge, max_edge, image::imageops::FilterType::Triangle)
     } else {
         decoded
     };
 
+    resized.apply_orientation(pending_orientation);
     let mut bytes = Vec::new();
     let (mime, ext, target_path) = if has_transparent_pixel(&resized) {
         let mut cursor = Cursor::new(&mut bytes);

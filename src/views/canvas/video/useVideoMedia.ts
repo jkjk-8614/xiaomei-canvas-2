@@ -52,7 +52,10 @@ export function useVideoMedia({ canvasVideoNodeState, data }: Inputs) {
     const next = button.closest('li')?.nextElementSibling?.querySelector<HTMLButtonElement>('.canvas-video-reference-remove')
     const focus = next ?? referencePicker.current
     focus?.focus({ preventScroll: true })
-    patch({ videoReference: null, videoReferences: saved.filter((item) => item !== path) })
+    patch({ videoReference: null, videoReferences: saved.filter(item => item !== path),
+      imageOrder: data.imageOrder?.filter(item => item !== path),
+      ...(data.connected.image?.includes(path) && { excludedLinkedPaths: [...(data.excludedLinkedPaths ?? []), path] }),
+    })
   }
 
   function applyStorageChoice(value: StorageChoice) {

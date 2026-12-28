@@ -169,6 +169,7 @@ test('a saved image group closes gaps before scaling at half zoom and undoes in 
   assert.deepEqual(await restored.boundingBox(), { ...before, width: 350, height: 590 })
   await restored.click({ position: { x: 140, y: 8 } })
   await restored.getByRole('button', { name: '整理排列' }).click()
+  await restored.getByRole('button', { name: '宫格排列' }).click()
   assert.equal((await reopened.locator('[data-id="0"] .paint-result-frame').boundingBox()).width, 110)
   await restored.getByRole('button', { name: '解散分组' }).click()
   const original = await reopened.locator('[data-id="13"] .canvas-uploaded-image').boundingBox()
@@ -237,11 +238,14 @@ test('vertical stitches match the moved batch overview and keep their size on re
   }))
   const batch = {
     id: 'batch', type: 'specialistNode', position: { x: 200, y: 360 },
-    data: { kind: 'batch_gen', title: '批量生图', screens, batchRatio: '9:16',
+    data: { kind: 'batch_gen', title: '批量生图', screens, market: '亚马逊 · A+ 模块', batchOverviewOpen: false,
       batchOverviewWidth: 976, batchOverviewOffset: { x: 93, y: -213 } },
   }
   const zoom = 0.29
   const page = await openCanvas(t, { nodes: [batch], zoom })
+  const stitchLong = page.getByRole('button', { name: '拼接长图', exact: true })
+  assert.ok(await stitchLong.isDisabled())
+  assert.equal(await page.locator('.canvas-batch-group.is-output label').filter({ hasText: '画幅比例' }).locator('select').inputValue(), '21:9')
   await page.evaluate(screens => {
     const tasks = screens.map(({ taskId: id }) => ({
       id, status: 'succeeded', resultPaths: [id + '.png'], referencePaths: [], params: {},
@@ -268,7 +272,12 @@ test('vertical stitches match the moved batch overview and keep their size on re
   const button = overview.getByRole('button', { name: '拼接', exact: true })
   const results = page.locator('.canvas-uploaded-image')
   async function stitch(index) {
-    await button.click()
+    if (index === 0) {
+      assert.equal(await overview.count(), 0)
+      await stitchLong.click()
+      await overview.waitFor()
+      assert.equal(await overview.getByText('切换为 9:16').count(), 0)
+    } else await button.click()
     await results.nth(index).locator('img').waitFor()
     const panel = await overview.boundingBox()
     const image = await results.nth(index).boundingBox()
@@ -560,4 +569,54 @@ test('comparison divider can be dragged repeatedly in a node and zoomed preview'
       assert.ok(Math.abs(after[axis] + fraction * after[dimension] - coord) < 1)
     }
   }
+})
+
+test('arrangement menu switches between rows, columns and grid and supports undo', async t => {
+  const images = Array.from({ length: 4 }, (_, i) => ({
+    id: String(i), type: 'uploadNode', data: { path: 'sample.png' },
+    position: { x: 12 + i % 2 * 128, y: 36 + Math.floor(i / 2) * 128 },
+  }))
+  const group = { id: 'group', type: 'group', data: { groupImageEdge: 120 },
+    position: { x: 360, y: 180 }, style: { width: 272, height: 296 } }
+  const page = await openCanvas(t, { nodes: [group, ...images.map(node => ({ ...node, parentId: group.id }))] })
+  const frame = page.locator('.react-flow__node-group')
+  await frame.click({ position: { x: 140, y: 8 } })
+  const choose = async (label, option) => {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await page.getByRole('button', { name: option, exact: true }).click()
+  }
+  const check = async (width, height) => {
+    await page.waitForFunction(([w, h]) => {
+      const el = document.querySelector('.react-flow__node-group')
+      return el.offsetWidth === w && el.offsetHeight === h
+    }, [width, height])
+  }
+  await choose('整理排列', '水平排列')
+  await check(528, 168)
+  await choose('整理排列', '垂直排列')
+  await check(144, 552)
+  await page.waitForFunction(() => window.savedGraph?.nodes[0].data.arrangement === 'vertical')
+  const reopened = await openCanvas(t, { nodes: await page.evaluate(() => window.savedGraph.nodes) })
+  const savedFrame = reopened.locator('.react-flow__node-group')
+  await savedFrame.click({ position: { x: 60, y: 8 } })
+  await savedFrame.locator('.canvas-group-corner-grip').press('ArrowRight')
+  await reopened.waitForFunction(() => {
+    const el = document.querySelector('.react-flow__node-group')
+    return el.offsetWidth === 160 && el.offsetHeight === 616
+  })
+  await page.keyboard.press('Control+z')
+  await check(528, 168)
+  await choose('整理排列', '宫格排列')
+  await check(272, 296)
+  await frame.getByRole('button', { name: '解散分组' }).click()
+  await frame.waitFor({ state: 'detached' })
+  await page.keyboard.press('Control+a')
+  await choose('整理', '垂直排列')
+  const tiles = await page.locator('.react-flow__node-uploadNode').evaluateAll(nodes => nodes.map(node => {
+    const { x, y } = node.getBoundingClientRect()
+    return { x, y }
+  }))
+  assert.equal(tiles.length, 4)
+  assert.equal(new Set(tiles.map(tile => tile.x)).size, 1)
+  assert.equal(new Set(tiles.map(tile => tile.y)).size, 4)
 })

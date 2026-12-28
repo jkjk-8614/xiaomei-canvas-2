@@ -12,7 +12,7 @@ import { emptyRotation, type RotationPreview } from '../media/uploadGeometry'
 
 export function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRotation, style, tallImage, gridImages, gridFold, downloadPaths, svgPath }: {
   id: string; path: string; originalPath?: string
-  data: Pick<PaintNodeData, 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onRefineImage' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
+  data: Pick<PaintNodeData, 'assetKind' | 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onRefineImage' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
     & { providerId?: string; model?: string; groupCutoutBusy?: boolean }
   onReplace: (path: string) => void
   onPreviewRotation: (preview?: RotationPreview) => void
@@ -116,6 +116,13 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
           pushToast({ title: '已保存旋转结果', body: '', tone: 'success' })
         })}><IconImageTool tool="save" />{action.busy ? '保存中…' : '保存'}</button>
       </> : <>
+      {data.assetKind === 'multi_angle_grid' && data.onOutputImageGrid && <button type="button"
+        disabled={action.busy} onClick={() => void action.run(async () => {
+          const cuts = [1 / 3, 2 / 3]
+          const paths = await api.splitCanvasGrid(path, cuts, cuts, 0)
+          if (paths.length !== 9) throw new Error('未能切出九张图片，请检查原图后重试')
+          data.onOutputImageGrid?.(id, paths, undefined, 0)
+        })}><IconImageTool tool="grid" />拆分为九张</button>}
       {gridFold && <button type="button" aria-expanded={!gridFold.folded} onClick={gridFold.toggle}>
         <IconLayers size={14} />{gridFold.folded ? '展开' : '折叠'}</button>}
       <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {

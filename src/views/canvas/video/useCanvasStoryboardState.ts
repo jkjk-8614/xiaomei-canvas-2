@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useNodeConnections, useUpdateNodeInternals } from '@xyflow/react'
+import { clipPending } from './workshopPlan'
 import { useStoryboard } from './useStoryboard'
 import type { CanvasStoryboard } from './CanvasStoryboard'
 import * as M from './canvasStoryboardModel'
@@ -17,7 +18,6 @@ export function useCanvasStoryboardState({ id, data, patch }: Inputs) {
   const c = useStoryboard(id, data, patch)
   const updateNodeInternals = useUpdateNodeInternals()
   const targetConnections = useNodeConnections({ id, handleType: 'target' })
-  const sourceConnections = useNodeConnections({ id, handleType: 'source' })
   const scriptInputId = useId()
   const exportMenuId = useId()
   const exportMenuRef = useRef<HTMLDivElement>(null)
@@ -25,7 +25,7 @@ export function useCanvasStoryboardState({ id, data, patch }: Inputs) {
   const { state: s, draft: d, change, save, update, progress } = c
   const { mode, modes } = s
   const meta = M.STORYBOARD_MODE_MAP[mode]
-  const busy = !!progress
+  const busy = !!progress || d.items.some(clipPending)
   const grid = mode === 'grid9'
   const product = mode === 'ecommerce'
 
@@ -41,8 +41,6 @@ export function useCanvasStoryboardState({ id, data, patch }: Inputs) {
   const promptWired = targetConnections.some(conn => conn.targetHandle === 'prompt') || Boolean(data.upstreamText)
   const subjectWired = targetConnections.some(conn => conn.targetHandle === 'image') || linkedSubjects.length > 0
   const styleWired = targetConnections.some(conn => conn.targetHandle === 'image:style') || linkedStyles.length > 0
-  const promptOutWired = sourceConnections.some(conn => conn.sourceHandle === 'prompt')
-  const imageOutWired = sourceConnections.some(conn => conn.sourceHandle === 'image')
 
   const subjectImages = [...new Set([...linkedSubjects, ...s.subjects.flatMap(sub => sub.imagePaths)])]
   const localOnlySubjects = (() => {
@@ -113,6 +111,6 @@ export function useCanvasStoryboardState({ id, data, patch }: Inputs) {
     scriptInputId, showUpstream, setShowUpstream, hasPlanItems, subjectWired, subjectImages,
     linkedSubjects, setShowSubjects, localOnlySubjects, showSubjects, hasCustomSubjectSpec, styleWired,
     linkedStyles, localOnlyStyles, setManualGrid, activeVideoMode, picks, editingItem, editingIndex,
-    editingPath, hasOutputScript, allPending, stalePending, promptOutWired, imageOutWired,
+    editingPath, hasOutputScript, allPending, stalePending,
   }
 }

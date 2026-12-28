@@ -203,6 +203,7 @@ export function CanvasReversePromptNode({ id, data, selected }: {
         inputs={['image']}
         outputs={['prompt']}
         labels={{ image: '源图片' }}
+        separateOutputShortcut
         onAddImageOutput={selected && data.onAddFromResult ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       />
 

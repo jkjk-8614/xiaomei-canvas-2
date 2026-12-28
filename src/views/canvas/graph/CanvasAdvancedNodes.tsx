@@ -1,13 +1,15 @@
 import { BATCH_GENERATION_TYPES } from '../canvasCommerceOptions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
-import { IconImageTool, IconTrash } from '../../../components/NavIcons'
+import { IconImagesStack, IconImageTool, IconTrash } from '../../../components/NavIcons'
 import { useWorkbench } from '../../../store'
 import { canvasImageSlots, canvasPorts } from './canvasNodePorts'
 import { hasShotRows } from '../video/videoBreakdownModel'
-import { ShotOutputs, NodeChoices, NodePorts, type NodePatch } from './CanvasNodeTools'
+import { NodeChoices, NodePorts, type NodePatch } from './CanvasNodeTools'
+import { ShotManager } from './ShotManager'
 import { CanvasMultiTableCard } from './CanvasMultiTable'
-import { useNodeAction } from './canvasNodeData'
+import { computeMultiTableCardSize, normalizeMultiTable } from './multiTableModel'
+import { useNodeAction, type Table } from './canvasNodeData'
 import { ArchivedConnectionPorts } from '../media/CanvasImportedMedia'
 import { CloneRunBadge } from '../paint/CanvasCloneRun'
 import { CanvasNodeImageEditor } from '../images/CanvasImageCrop'
@@ -20,10 +22,14 @@ import { CanvasVideoNode } from '../video/CanvasVideoNode'
 import { canvasNodeMinimumSize } from './canvasGraph'
 import { type AdvancedData } from './advancedTypes'
 import { retouchSourcePaths } from './retouchSourcePaths'
+import { CharacterViews } from './CharacterViewsCard'
 import { ImageOperation } from './ImageOperation'
 import { ExpertTool } from './ExpertTool'
 import { BatchLoopTool } from '../batch/BatchLoopTool'
 import { BatchTool } from '../batch/BatchTool'
+import { DubNode } from '../video/DubNode'
+import { DramaNode } from '../video/DramaNode'
+import { LongRemixNode } from '../video/LongRemixNode'
 import { TimelineTool } from '../video/TimelineTool'
 import { ColorTool } from './ColorTool'
 import '../batch/CanvasBatchNode.css'
@@ -39,13 +45,14 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const cardRef = useRef<HTMLDivElement>(null)
   const [guardFull, setGuardFull] = useState(false)
   const [colorPreview, setColorPreview] = useState<{ path: string; originalPath?: string }>()
+  const [tablePreview, setTablePreview] = useState<Table>()
   const batchAction = useNodeAction()
   const batchLoop = data.kind === 'batch_loop'
   const batchIsSku = data.kind === 'batch_gen' && (data.generationType === 'SKU' || data.generationType === '批量 SKU')
   const storyboard = data.kind === 'smart_storyboard'
   const storySummary = useMemo(() => {
     if (!storyboard) return ''
-    const state = normalizeStoryboardState(data.story)
+    const state = normalizeStoryboardState(data.story ?? { mode: 'film' })
     const meta = STORYBOARD_MODE_MAP[state.mode]
     const draft = state.modes[state.mode]
     const done = getOrderedOutputImages(draft).length
@@ -53,15 +60,24 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       ? Boolean(draft.lastPlannedAt || draft.items.some(item => item.prompt.trim() || item.imageHistory.length > 0))
       : draft.items.length > 0
     if (hasPlan) {
-      const duration = state.mode === 'film' ? ` · ${getModeTotalDuration(state.modes.film)}s` : ''
+      const totalSeconds = state.mode === 'film' ? getModeTotalDuration(state.modes.film) : 0
+      const duration = totalSeconds > 0 ? ` · ${totalSeconds} 秒` : ''
+      if (state.mode === 'film') {
+        const videoDone = draft.items.filter(item => item.clip?.resultPath).length
+        const parts = [`${draft.items.length} 个镜头`]
+        if (totalSeconds > 0) parts.push(`${totalSeconds} 秒`)
+        if (done > 0) parts.push(`${done} 张图`)
+        if (videoDone > 0) parts.push(`${videoDone} 段视频`)
+        return parts.join(' · ')
+      }
       if (done === 0) return `${meta.shortLabel} · 已规划 ${draft.items.length} ${meta.unit}${duration}`
       if (done >= draft.items.length) return `${meta.shortLabel} · 已完成 ${done} ${meta.unit}${duration}`
       return `${meta.shortLabel} · 已画 ${done}/${draft.items.length} ${meta.unit}${duration}`
     }
+    if (state.mode === 'film') return '连入脚本即可整理镜头与生成'
     const targetCount = state.mode === 'comic'
       ? `${state.modes.comic.settings.pageCount} 页`
-      : state.mode === 'film'
-        ? `${state.modes.film.settings.shotCount} 镜`
+
         : state.mode === 'picture_book'
           ? `${state.modes.picture_book.settings.pageCount} 页`
           : state.mode === 'ecommerce'
@@ -70,11 +86,11 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     return `${meta.shortLabel} · 计划 ${targetCount}`
   }, [storyboard, data.story])
   useEffect(() => {
-    if (data.kind === 'batch_gen' || storyboard) updateNodeInternals(id)
+    if (data.kind === 'batch_gen' || storyboard || data.kind === 'character_views') updateNodeInternals(id)
   }, [id, data.kind, batchIsSku, storyboard, updateNodeInternals])
   useEffect(() => {
     const el = cardRef.current
-    if (!el || (!storyboard && data.kind !== 'batch_gen') || typeof ResizeObserver === 'undefined') return
+    if (!el || (!storyboard && data.kind !== 'batch_gen' && data.kind !== 'character_views') || typeof ResizeObserver === 'undefined') return
     let raf = 0
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(raf)
@@ -82,12 +98,15 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     })
     observer.observe(el)
     // Image rows can wrap and move the prompt port without resizing the card.
-    el.querySelectorAll('.canvas-batch-prompt-input, .canvas-batch-slot-row').forEach(row => observer.observe(row))
+    el.querySelectorAll('.canvas-batch-prompt-input, .canvas-batch-slot-row, .canvas-image-slot').forEach(row => observer.observe(row))
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
     }
   }, [id, data.kind, batchIsSku, storyboard, updateNodeInternals])
+  if (data.kind === 'video_dub') return <DubNode id={id} data={data} />
+  if (data.kind === 'drama_sell' || data.kind === 'drama_remake') return <DramaNode id={id} data={data} />
+  if (data.kind === 'long_remix') return <LongRemixNode id={id} data={data} />
   if (data.kind === 'video') return <CanvasVideoNode id={id} data={data} selected={selected} dragging={dragging} />
   if (data.kind === 'reverse_prompt') {
     return <CanvasReversePromptNode id={id} data={data as unknown as ReversePromptNodeData} selected={selected} />
@@ -110,7 +129,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
-    && (render || clone || color || camera || expert || batch || batchLoop || storyboard || fusion || data.kind === 'product_guard' || retouch)
+    && (data.kind === 'video_timeline' || data.kind === 'character_views' || render || clone || color || camera || expert || batch || batchLoop || storyboard || fusion || data.kind === 'product_guard' || retouch)
   const batchSlotKeys = batchIsSku ? ['image', 'image:gift', 'image:style'] : ['image', 'image:reference']
   const batchSourceCount = batch ? new Set([
     ...batchSlotKeys.flatMap(slot => connected[slot]?.length ? connected[slot] : data.slotPaths?.[slot] ?? []),
@@ -121,17 +140,16 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     const t = entry.taskId ? tasksById[entry.taskId] : undefined
     return t && (t.status === 'queued' || t.status === 'running')
   })
-  const batchRawType = batch ? String(data.generationType ?? '详情页') : '详情页'
-  const batchGenerationType = batchRawType === 'SKU' ? '批量 SKU' : batchRawType
-  const batchGenerationChoices = BATCH_GENERATION_TYPES.includes(batchGenerationType)
-    ? BATCH_GENERATION_TYPES
-    : [...BATCH_GENERATION_TYPES, batchGenerationType]
+  const batchGenerationType = batchIsSku ? '批量 SKU' : '详情页'
   const batchHasDone = batch && batchEntries.some(entry => {
     const t = entry.taskId ? tasksById[entry.taskId] : undefined
     return Boolean(t?.resultPaths.length)
   })
-  const shots = data.kind === 'multi_table' && hasShotRows(data.table) ? data.table?.rows : undefined
-  const multiTableWide = data.kind === 'multi_table' && ((data.table?.columns?.length ?? 0) >= 4 || Boolean(shots?.length))
+  const activeMultiTable = data.kind === 'multi_table' ? (tablePreview ?? data.table) : undefined
+  const normalizedMultiTable = data.kind === 'multi_table' ? normalizeMultiTable(activeMultiTable) : undefined
+  const shots = data.kind === 'multi_table' && hasShotRows(normalizedMultiTable) ? normalizedMultiTable?.rows : undefined
+  const hasMultiTableRail = data.kind === 'multi_table' && Boolean(shots?.length || normalizedMultiTable?.sections?.length)
+  const multiTableWide = data.kind === 'multi_table' && ((normalizedMultiTable?.columns?.length ?? 0) >= 4 || Boolean(shots?.length))
   const minimum = canvasNodeMinimumSize(data.kind)
   const colorSource = color ? (connected.image?.[0] ?? data.slotPaths?.image?.[0]) : undefined
   const activeColorPreview = color && colorPreview
@@ -139,14 +157,10 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
     ? colorPreview
     : undefined
   const multiTableStyle = data.kind === 'multi_table' && !data.cardSized
-    ? (shots?.length
-      ? { height: Math.max(480, Math.min(620, (shots.length + 1) * 32 + 56)) }
-      : multiTableWide
-        ? { height: 480 }
-        : undefined)
+    ? computeMultiTableCardSize(activeMultiTable)
     : undefined
   return <>
-    <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${batchLoop ? ' is-batch-loop' : ''}${multiTableWide ? ' is-wide-table' : ''}`}
+    <div ref={cardRef} className={`nx-node specialist-node-card canvas-advanced-node canvas-kind-${data.kind}${data.kind === 'video_timeline' ? ' video-creative' : ''}${batchLoop ? ' is-batch-loop' : ''}${multiTableWide ? ' is-wide-table' : ''}`}
     style={multiTableStyle}
     data-clone-status={data.cloneRun?.state}>
     {data.cloneRun && <CloneRunBadge run={data.cloneRun} />}
@@ -156,14 +170,21 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
       .filter(port => !ports.inputs.includes(port))
       .map(port => <Handle key={port} type="target" id={port} position={Position.Left}
         isConnectable={false} style={{ visibility: 'hidden' }} />)}
-    {!!shots?.length && <ShotOutputs id={id} titles={shots.map(row => row.slice(0, 2).join(' · '))} />}
-    <NodePorts inputs={storyboard || batch ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
-      outputs={storyboard || shots?.length ? [] : ports.outputs} labels={Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
+    <NodePorts inputs={data.kind === 'video_timeline' ? ['media'] : storyboard || batch || data.kind === 'character_views' ? [] : render || color || clone ? ports.inputs.filter(port => !port.startsWith('image')) : ports.inputs}
+      outputs={hasMultiTableRail ? [] : ports.outputs}
+      labels={data.kind === 'shot_manager'
+        ? { prompt: '分镜表 · 全部', image: '参考图' }
+        : storyboard
+          ? { ...Object.fromEntries(canvasImageSlots(data.kind)), mixed: '分镜内容（自动匹配下游文字、图片或视频）' }
+          : Object.fromEntries(canvasImageSlots(batchIsSku ? 'batch_gen_sku' : data.kind))}
       onAddImageOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined}
       imageOutputTop={clone ? 178 : retouch ? 148 : undefined}
-      separateOutputShortcut={retouch ? 'image' : undefined} />
+      separateOutputShortcut={!color} />
     {data.kind === 'multi_table' ? (
       <CanvasMultiTableCard
+        nodeId={id}
+        cardRef={cardRef}
+        data={data}
         title={data.title}
         table={data.table}
         upstreamText={data.upstreamText ?? ''}
@@ -171,6 +192,14 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         patch={patch}
         onDelete={data.onDelete ? () => data.onDelete?.(id) : undefined}
         hasShotPorts={Boolean(shots?.length)}
+        onPreviewTable={setTablePreview}
+      />
+    ) : data.kind === 'video_timeline' ? (
+      <TimelineTool
+        title={data.title}
+        data={data}
+        patch={patch}
+        onDelete={data.onDelete ? () => data.onDelete?.(id) : undefined}
       />
     ) : (
       <>
@@ -198,27 +227,29 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
           </button>
         </div>
       </> : render ? <div className="canvas-render-heading">
-        <IconImageTool tool="generate" size={17} />
+        <IconImageTool tool="aiRender" size={17} />
         <span><strong>{data.title === 'AI 渲染' ? '商品视觉渲染' : data.title}</strong><small>白模决定成图中的商品及数量</small></span>
       </div> : retouch ? <div className="canvas-retouch-heading">
-        <span><IconImageTool tool="generate" size={15} /></span>
+        <span><IconImageTool tool="retouchWand" size={15} /></span>
         <div>
           <strong>{data.title}</strong>
           <small>{retouchCount > 1 ? `批量精修 · ${retouchCount} 张商品图` : '光影材质提质 · 保留结构与文字'}</small>
         </div>
-      </div> : color ? <span className="canvas-color-heading"><b aria-hidden="true">C</b>{data.title}</span>
-        : clone ? <span className="canvas-clone-heading"><IconImageTool tool="copy" size={17} />{data.title}</span>
+      </div> : color ? <span className="canvas-color-heading"><span className="canvas-color-heading-icon" aria-hidden="true"><IconImageTool tool="eyedropper" size={13} /></span>{data.title}</span>
+        : clone ? <span className="canvas-clone-heading"><IconImageTool tool="cloneStamp" size={17} />{data.title}</span>
         : expert ? <div className="canvas-expert-heading"><span><IconImageTool tool="flow" size={19} /></span>
           <div><strong>{data.expertName?.trim() || data.title}</strong><small>{data.experts?.length ?? 0} 位专家 · {data.expertReview ? '待审阅' : data.outputText ? '已完成' : '未运行'}</small></div>
-        </div> : batch ? <div className="canvas-batch-heading"><span><IconImageTool tool="copy" size={14} /></span>
+        </div> : batch ? <div className="canvas-batch-heading"><span><IconImagesStack size={14} /></span>
           <div><strong>{data.title}</strong>
             <small>{batchIsSku ? `${data.skuItems?.length ?? 0} 款 SKU` : `${data.screens?.length ?? 0} 屏`} · {batchSourceCount} 张素材</small></div>
-        </div> : storyboard ? <div className="canvas-storyboard-heading"><span><IconImageTool tool="grid" size={15} /></span>
+        </div> : storyboard ? <div className="canvas-storyboard-heading"><span><IconImageTool tool="storyboardStrip" size={15} /></span>
           <div><strong>{data.title}</strong><small>{storySummary}</small></div>
         </div> : guard ? <div className="canvas-guard-heading">
           <span><IconImageTool tool="shield" size={14} /></span>
           <strong>{data.title}</strong>
-        </div> : <span>{repairMode ? '细节修复' : data.title}</span>}
+        </div> : fusion ? <span className="canvas-inline-node-heading"><IconImageTool tool="localFusion" size={14} />{repairMode ? '细节修复' : data.title}</span>
+        : data.kind === 'character_views' ? <span className="canvas-inline-node-heading"><IconImageTool tool="portraitFrame" size={14} />{data.title}</span>
+        : <span>{data.title}</span>}
       {guard && (
         <div className="canvas-guard-header-actions nodrag nopan">
           <NodeChoices label="保护设置范围" values={['简洁', '全部设置']} value={guardFull ? '全部设置' : '简洁'}
@@ -230,22 +261,15 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
           <div className="canvas-batch-mode-bar nodrag nopan">
             <NodeChoices
               label="生成类型"
-              values={batchGenerationChoices}
+              values={BATCH_GENERATION_TYPES}
+              display={type => type === '详情页' ? '单品套图' : type}
               value={batchGenerationType}
               disabled={batchWorking || batchAction.busy}
               onChange={nextType => {
                 if (nextType === batchGenerationType) return
-                // Keep screens as the active output for downstream nodes. SKU has its own list.
-                const swap = (batchGenerationType === '主图') !== (nextType === '主图')
-                const next = swap ? data.otherPlan?.screens : data.screens
                 patch({
                   generationType: nextType,
-                  ...(swap && {
-                    otherPlan: { screens: data.screens ?? [], studies: data.detailStudies ?? [], open: data.batchOverviewOpen },
-                    screens: next ?? [], detailStudies: data.otherPlan?.studies ?? [],
-                  }),
-                  batchOverviewOpen: nextType === '批量 SKU' ? !!data.skuItems?.length
-                    : (swap ? data.otherPlan?.open : undefined) ?? !!next?.length,
+                  batchOverviewOpen: nextType === '批量 SKU' ? !!data.skuItems?.length : !!data.screens?.length,
                 })
               }}
             />
@@ -266,20 +290,19 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
         </div>
         </>
       ) : !batchLoop && <button type="button" aria-label={`删除${data.title}节点`} title={`删除${data.title}节点`} className="node-close nodrag"
-        onClick={() => data.onDelete?.(id)}>{clone || render || color || storyboard || data.kind === 'video_timeline'
+        onClick={() => data.onDelete?.(id)}>{clone || render || color || storyboard
           || data.kind === 'product_retouch' || data.kind === 'product_guard' || expert || fusion
           ? <IconTrash size={12} /> : '×'}</button>}</div>}
         <div className={`canvas-node-tools nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
-          {data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
-            : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch}
-              onAddOutput={hasOutputShortcut ? (x, y, handle) => data.onAddFromResult?.(id, x, y, handle) : undefined} />
+          {data.kind === 'shot_manager' ? <ShotManager data={data} patch={patch} />
+            : data.kind === 'expert_team' ? <ExpertTool data={data} patch={patch} />
+            : data.kind === 'character_views' ? <CharacterViews id={id} data={data} patch={patch} />
+            : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch} />
             : batchLoop ? <BatchLoopTool action={batchAction} id={id} data={data} patch={patch} />
             : data.kind === 'batch_gen' ? <BatchTool action={batchAction} id={id} data={data} patch={patch} />
-            : data.kind === 'video_timeline' ? <TimelineTool data={data} patch={patch} />
             : color ? <ColorTool data={data} patch={patch} onPreview={setColorPreview} />
               : <ImageOperation id={id} data={data} patch={patch} guardFull={guardFull} />}
         </div>
-        {data.kind === 'video_timeline' && <div className="nx-node-foot">连接图片、视频和音频后导出成片</div>}
       </>
     )}
     {minimum && selected && data.onFirstResize && data.onSizeChange &&

@@ -50,6 +50,22 @@
   cursor: pointer;
 }
 
+.history-visual-media:disabled {
+  cursor: default;
+}
+
+.history-video-play {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: white;
+  background: rgb(15 23 42 / 74%);
+  pointer-events: none;
+}
+
 .history-media-state {
   display: grid;
   gap: 0.3rem;

@@ -1,7 +1,7 @@
 import type { Node, XYPosition } from '@xyflow/react'
 import {
   canvasGroupChrome, canvasGroupGrid, canvasNodeFrameSize, prepareMemberForImageGroup, isCanvasImageNode,
-  orderedGroupImages, canvasGroupColumns, imageGroupGrid, canvasGroupImageSize, hasMemberSize, styleLength,
+  orderedGroupImages, groupArrangement, canvasGroupColumns, imageGroupGrid, canvasGroupImageSize, hasMemberSize, styleLength,
   type CanvasImagePathMap,
 } from './groupLayout.ts'
 import { canvasNodePosition } from './geometry.ts'
@@ -56,7 +56,7 @@ export function ungroupCanvasMembers(
     return positions
   }
   const ordered = orderedGroupImages(members)
-  const columns = canvasGroupColumns(ordered.length, true)
+  const columns = canvasGroupColumns(ordered.length, true, groupArrangement(group))
   const gap = 28
   const origin = canvasNodePosition(group, allNodes)
   const sizes = ordered.map(getExpandedSize)
@@ -89,7 +89,7 @@ export function fitCanvasGroups(nodes: Node[], imagePathsByNode?: CanvasImagePat
     const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
     if (imageGroup) {
       // 拖出或删除首图、中间图片时，外框大小可能不变，仍需逐格补位。
-      const { positions, size } = imageGroupGrid(orderedGroupImages(members), canvasGroupImageSize(group).width)
+      const { positions, size } = imageGroupGrid(orderedGroupImages(members), canvasGroupImageSize(group).width, groupArrangement(group))
       if (group.style?.width !== size.width || group.style?.height !== size.height ||
         group.width !== undefined || group.height !== undefined) {
         patches.set(group.id, { ...group, width: undefined, height: undefined, style: { ...group.style, ...size } })

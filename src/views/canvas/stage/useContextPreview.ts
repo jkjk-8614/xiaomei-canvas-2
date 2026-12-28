@@ -1,8 +1,57 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { LogicalPosition } from '@tauri-apps/api/dpi'
+import { Menu } from '@tauri-apps/api/menu'
+import { api } from '../../../api'
 import { type PointerEvent, type RefObject } from 'react'
 import { canDisplayCanvasOriginal } from '../../../canvasPreviewLoader'
 import { useWorkbench } from '../../../store'
-import { canvasFileKind } from '../graph/canvasNodePorts'
+import { canvasFileKind, fileName } from '../graph/canvasNodePorts'
 import { loadContextOriginal, cachedContextOriginal } from '../media/contextOriginal'
+
+// Reuse the native menu and its IPC handlers for the lifetime of this WebView.
+let imageMenu: Promise<Menu> | undefined
+let menuPath = ''
+let copying = false
+let nextCopy: string | undefined
+
+function reportError(title: string, error: unknown) {
+  useWorkbench.getState().pushToast({ title, body: String(error), tone: 'error' })
+}
+
+async function copyOriginal(path: string) {
+  if (copying) {
+    nextCopy = path
+    return
+  }
+  copying = true
+  try {
+    await api.copyCanvasImage(path)
+    if (!nextCopy || nextCopy === path) useWorkbench.getState().pushToast({ title: '已复制图像', body: fileName(path), tone: 'success' })
+  } catch (error) {
+    reportError('复制图像失败', error)
+  } finally {
+    copying = false
+    const pending = nextCopy
+    nextCopy = undefined
+    if (pending && pending !== path) void copyOriginal(pending)
+  }
+}
+
+async function showImageMenu(path: string, x: number, y: number) {
+  menuPath = path
+  try {
+    imageMenu ??= Menu.new({ items: [
+      { text: '复制图像', action: () => void copyOriginal(menuPath) },
+      { text: '图像另存为…', action: () => {
+        void api.saveCanvasFiles([menuPath]).catch(error => reportError('另存为失败', error))
+      } },
+    ] })
+    await (await imageMenu).popup(new LogicalPosition(x, y))
+  } catch (error) {
+    imageMenu = undefined
+    reportError('无法打开图片菜单', error)
+  }
+}
 
 type Options = {
   contextHoverTimer: RefObject<number>
@@ -14,7 +63,17 @@ export function useContextPreview({
   contextHoverTimer, contextMenuTarget, contextSwap,
 }: Options) {
 
+  const nativeMenu = isTauri() && navigator.userAgent.includes('Windows')
+
+  function openImageMenu(target: HTMLImageElement, x: number, y: number) {
+    const path = target.dataset.originalImage
+    if (!nativeMenu || !path || canvasFileKind(path) !== 'image') return false
+    void showImageMenu(path, x, y)
+    return true
+  }
+
   function hoverContextImage(event: PointerEvent<HTMLDivElement>) {
+    if (nativeMenu) return
     window.clearTimeout(contextHoverTimer.current)
     if (!(event.target instanceof HTMLImageElement) || event.buttons !== 0) return
     const target = event.target
@@ -45,6 +104,7 @@ export function useContextPreview({
   }
 
   function prepareContextImage(target: EventTarget | null) {
+    if (nativeMenu) return
     if (contextMenuTarget.current !== target) restoreContextImage()
     if (!(target instanceof HTMLImageElement)) return
     const path = target.dataset.originalImage
@@ -58,6 +118,6 @@ export function useContextPreview({
   }
 
   return {
-    restoreContextImage, prepareContextImage, hoverContextImage,
+    openImageMenu, restoreContextImage, prepareContextImage, hoverContextImage,
   }
 }

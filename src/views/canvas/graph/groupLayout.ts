@@ -142,7 +142,16 @@ export function canvasGroupChrome(members: Node[], imagePathsByNode?: CanvasImag
   return { imageGroup, padding, header: imageGroup ? GROUP_IMAGE_HEADER_HEIGHT : GROUP_HEADER_HEIGHT }
 }
 
-export function canvasGroupColumns(count: number, imageGroup: boolean) {
+export type CanvasArrangement = 'grid' | 'horizontal' | 'vertical'
+
+export function groupArrangement(group?: Node): CanvasArrangement {
+  const mode = group?.data.arrangement
+  return mode === 'horizontal' || mode === 'vertical' ? mode : 'grid'
+}
+
+export function canvasGroupColumns(count: number, imageGroup: boolean, mode: CanvasArrangement = 'grid') {
+  if (mode === 'vertical') return 1
+  if (mode === 'horizontal') return Math.max(1, count)
   if (count <= 1) return 1
   if (imageGroup) return count <= 3 ? count : Math.min(3, Math.ceil(Math.sqrt(count)))
   return Math.min(3, count)
@@ -155,8 +164,8 @@ export function orderedGroupImages(members: Node[]) {
   })
 }
 
-export function imageGroupGrid(members: Node[], edge: number) {
-  const columns = canvasGroupColumns(members.length, true)
+export function imageGroupGrid(members: Node[], edge: number, mode: CanvasArrangement = 'grid') {
+  const columns = canvasGroupColumns(members.length, true, mode)
   const rows = Math.ceil(members.length / columns)
   const pitch = edge + GROUP_IMAGE_GAP
   const positions = new Map(members.map(({ id }, index) => [id, {
@@ -170,10 +179,10 @@ export function imageGroupGrid(members: Node[], edge: number) {
   return { positions, size }
 }
 
-export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImagePathMap, group?: Node) {
+export function canvasGroupGrid(members: Node[], imagePathsByNode?: CanvasImagePathMap, group?: Node, mode = groupArrangement(group)) {
   const { imageGroup, padding, header } = canvasGroupChrome(members, imagePathsByNode)
-  if (imageGroup) return { ...imageGroupGrid(members, canvasGroupImageSize(group).width), imageGroup }
-  const columns = canvasGroupColumns(members.length, false)
+  if (imageGroup) return { ...imageGroupGrid(members, canvasGroupImageSize(group).width, mode), imageGroup }
+  const columns = canvasGroupColumns(members.length, false, mode)
   const gap = 16
   const sizes = members.map(node => canvasNodeFrameSize(node, imagePathsByNode, group))
   const cellWidth = Math.max(...sizes.map(size => size.width))
@@ -203,13 +212,14 @@ export function createCanvasGroupResize(group: Node, members: Node[], imagePaths
 
   const edge = canvasGroupImageSize(group).width
   const ordered = orderedGroupImages(members)
-  const columns = canvasGroupColumns(members.length, true)
+  const mode = groupArrangement(group)
+  const columns = canvasGroupColumns(members.length, true, mode)
   const rows = Math.ceil(members.length / columns)
   return (dx: number, dy: number) => {
     const deltaX = dx / columns
     const deltaY = dy / rows
     const delta = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : deltaY
     const nextEdge = clampGroupImageEdge(edge + delta)
-    return { ...imageGroupGrid(ordered, nextEdge), imageEdge: nextEdge }
+    return { ...imageGroupGrid(ordered, nextEdge, mode), imageEdge: nextEdge }
   }
 }

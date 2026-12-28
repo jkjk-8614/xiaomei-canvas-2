@@ -1,4 +1,4 @@
-/* 一键详情与批量执行节点 */
+/* 一键套图与批量执行节点 */
 /* 注：CanvasEditor.css 在 CanvasBatchNode.css 之后引入，此处通过 .canvas-stage-full .nx-node:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop) 锁定优先级。 */
 
 .canvas-stage-full .nx-node:is(.canvas-kind-batch_gen, .canvas-kind-batch_loop).canvas-advanced-node {

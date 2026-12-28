@@ -14,13 +14,14 @@ import {
   IconChevronDown,
   IconHistory,
   IconComfy,
-  IconDoc,
+  IconFolder,
   IconNotebook,
   IconGear,
   IconLayers,
   IconLink,
+  IconPalette,
   IconRefresh,
-  IconSun,
+  IconSliders,
   IconTray,
 } from './components/NavIcons'
 import { ToastHost } from './components/ToastHost'
@@ -281,14 +282,14 @@ export function App() {
                 aria-haspopup="dialog"
                 onClick={() => assetSettingsDialog.current?.showModal()}
               >
-                <IconSun /> 资产管理设置
+                <IconFolder size={16} /> 资产管理设置
               </button>
               <button
                 type="button"
                 className={`footer-action ${tab === 'comfy_settings' ? 'active' : ''}`}
                 onClick={() => setTab('comfy_settings')}
               >
-                <IconDoc /> ComfyUI 设置
+                <IconSliders size={16} /> ComfyUI 设置
               </button>
               <button
                 type="button"
@@ -296,7 +297,7 @@ export function App() {
                 aria-haspopup="dialog"
                 onClick={() => appearanceDialog.current?.showModal()}
               >
-                <IconGear /> 全局设置
+                <IconPalette size={16} /> 全局设置
               </button>
               <button
                 type="button"

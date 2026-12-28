@@ -46,7 +46,7 @@ export type UnifiedHistoryItem =
       model: string
       status: VideoWorkbenchJob['status']
       createdAt: number
-      thumbPath?: string
+      thumbPath?: undefined
       downloadPaths: string[]
       job: VideoWorkbenchJob
     }

@@ -97,7 +97,7 @@ export function resolveItemReferences(
   const bound = new Set(state.subjects.flatMap(s => s.imagePaths))
   const subjectPathsRaw = [
     ...matchedSubjects.flatMap(s => s.imagePaths),
-    ...linkedSubjectPaths.filter(path => !bound.has(path)),
+    ...linkedSubjectPaths.filter(path => !bound.has(path) && state.mode !== 'film'),
   ]
   const subjectPaths = [...new Set(subjectPathsRaw.filter(Boolean))]
   const activeStylePaths = item.useStyleRef ? [...new Set(stylePaths.filter(Boolean))] : []

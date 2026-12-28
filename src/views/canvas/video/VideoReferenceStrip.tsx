@@ -3,27 +3,32 @@ import { IconImageTool, IconX } from '../../../components/NavIcons'
 import { NodeImage } from '../graph/CanvasNodeTools'
 import { useFloatingNodeMetrics } from '../graph/canvasNodeData'
 import { canvasFileKind, fileName } from '../graph/canvasNodePorts'
+import { move } from '../graph/advancedOptions'
 import { REFERENCE_BADGES } from './videoModel'
 
 export function VideoReferenceStrip({
   paths,
   linked,
+  imageBadge = REFERENCE_BADGES.image,
   onInsertMention,
   onRemove,
+  onReorder,
 }: {
   paths: string[]
   linked: string[]
+  imageBadge?: string
   onInsertMention?: (token: string) => void
+  onReorder?: (paths: string[]) => void
   onRemove?: (path: string, button: HTMLButtonElement) => void
 }) {
   const counts = { image: 0, video: 0, audio: 0 }
   return (
     <ul className="canvas-video-references nowheel" aria-label="视频参考素材">
-      {paths.map((path) => {
+      {paths.map((path, index) => {
         const kind = canvasFileKind(path)
         if (kind === 'file') return null
         const number = ++counts[kind]
-        const badge = REFERENCE_BADGES[kind] + number
+        const badge = (kind === 'image' ? imageBadge : REFERENCE_BADGES[kind]) + number
         const name = fileName(path)
         const isLinked = linked.includes(path)
         return (
@@ -45,7 +50,13 @@ export function VideoReferenceStrip({
               <span className="canvas-video-reference-kind">{badge}</span>
             </button>
             <span className="canvas-video-reference-name">{name}</span>
-            {onRemove && !isLinked && (
+            {onReorder && paths.length > 1 && <span className="vc-reference-order">
+              <button type="button" disabled={!index} aria-label={'前移 ' + name}
+                onClick={() => onReorder(move(paths, index, -1))}>←</button>
+              <button type="button" disabled={index === paths.length - 1} aria-label={'后移 ' + name}
+                onClick={() => onReorder(move(paths, index, 1))}>→</button>
+            </span>}
+            {onRemove && (!isLinked || kind === 'image') && (
               <button
                 type="button"
                 className="canvas-video-reference-remove"

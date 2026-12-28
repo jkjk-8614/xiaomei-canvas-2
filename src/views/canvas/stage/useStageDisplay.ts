@@ -1,3 +1,4 @@
+import { creativeFiles } from '../video/mediaInputs'
 import { type WorkflowJob } from '../workflow/canvasWorkflowRun'
 import { useMemo } from 'react'
 import { type Edge, type Node } from '@xyflow/react'
@@ -19,6 +20,7 @@ import {
 import { pendingUpstreamDisplayNames } from '../workflow/canvasUpstreamRun'
 import { type PaintNodeData } from '../graph/nodeTypes'
 import { isBatchLoopTarget, selectableCanvasPaths } from '../graph/nodeInputs'
+import { managedShots } from '../graph/shotManagerModel'
 import { createBatchSelector, createNodeSelector, type NodeSpec } from './nodeSelectors'
 import { type useStageGraph } from './useStageGraph'
 import { type useStagePanels } from './useStagePanels'
@@ -38,7 +40,7 @@ export function useStageDisplay({
   graphState, panels, pointerState, documentState, actions,
 }: Inputs) {
   const {
-    nodes, edges, imageSelection, openImageSelection, paintNeedsRefresh, composerInsets,
+    nodes, edges, imageSelection, openImageSelection, paintNeedsRefresh, providers, composerInsets,
     groupCutoutBusy, openImageOcr, openSmartEdit, registerComfyRetry, retryComfy, promptRuns,
     openLongSlices, recordEdit, setNodeSize,
   } = graphState
@@ -53,14 +55,14 @@ export function useStageDisplay({
     collectUpstreamFrom, runningBatchLoopIds, triggerCanvasBatchLoop, focusCanvasNode,
     stopCanvasBatchLoop, ensureUpstreamForInteractiveNode, arrangeGroup, startGroupResize,
     outputCanvasGrid, ungroupByIds, deleteGroupById, cropUpload, createImageMask, eraseImageRegion,
-    expandImage, saveImageBrush, addDetailRepair, editPaintResult, addFromPaintResult, runPaintNode,
+    expandImage, saveImageBrush, addDetailRepair, editPaintResult, addFromPaintResult, runPaintNode, onCharacterRun,
     attachRenderResult, runCloneBatch, retryCloneJob, cancelCloneBatch, attachFusionResult,
     attachComfyResult, updateComfyOutcome, attachRetouchResults, replaceRetouchSource,
-    viewRetouchSource, retryRetouchUpload, outputStoryImages, spawnFrameVideo, prepareVideoFrames,
-    spawnBatchPaint, addEditedResult, ensureBatchLoopPaint, executePromptLlmOnly,
-    ensureUpstreamExecuted, runChatNode, cancelChatNode, spawnPaintFromChat, runStoryboardScreen,
+    viewRetouchSource, retryRetouchUpload, outputWorkshop, outputStoryImages, spawnFrameVideo, prepareVideoFrames,
+    spawnTablePaint, spawnBatchPaint, addEditedResult, ensureBatchLoopPaint, executePromptLlmOnly,
+    ensureUpstreamExecuted, runChatNode, cancelChatNode, spawnPaintFromChat, spawnVideoFromCreative, expandRemix, runStoryboardScreen,
     spawnPaintFromScreen, duplicateStoryboardGroup, addImageRetouch, openLayers, editLayerOutput,
-    publishLayerOutput, extractLayerNodes, removeSingleImageBackground, runVideoBreakdownNode,
+    publishLayerOutput, extractLayerNodes, removeSingleImageBackground, runVideoBreakdownNode, executeDubOnly,
     spawnStoryboardFromBreakdown, spawnTableFromBreakdown, spawnBreakdownMedia,
   } = actions
 
@@ -176,7 +178,7 @@ export function useStageDisplay({
       const foldedImageGroup = Boolean(n.type === 'group' && n.data.collapsed && groupImagePaths?.length)
       const tracksPendingUpstream = (n.type === 'paintNode' || n.type === 'generatorNode')
         || n.type === 'chatNode'
-        || (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'video_breakdown' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
+        || (n.type === 'specialistNode' && (['drama_remake', 'long_remix'].includes(String(n.data.kind)) || n.data.kind === 'video_timeline' || n.data.kind === 'video' || n.data.kind === 'video_dub' || n.data.kind === 'video_breakdown' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
       const pendingUpstreamNames = tracksPendingUpstream
         ? pendingUpstreamDisplayNames(
             n.id,
@@ -186,12 +188,12 @@ export function useStageDisplay({
             taskById,
             (nodeId) => {
               const res = collectUpstreamFrom(nodeId, structuralNodes, edges, imagePathsByNode, taskById, nodeById, incomingByTarget)
-              return { promptParts: res.promptParts, imagePaths: res.imagePaths, connectedFiles: [...(res.connected.file ?? []), ...(res.connected.video ?? [])] }
+              return { promptParts: res.promptParts, imagePaths: res.imagePaths, connected: res.connected, connectedFiles: creativeFiles(res.connected) }
             },
-            paintNeedsRefresh,
+            paintNeedsRefresh, providers,
           )
         : undefined
-      const needsEnsureUpstream = (n.type === 'specialistNode' && (n.data.kind === 'video' || n.data.kind === 'video_breakdown' || n.data.kind === 'reverse_prompt' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
+      const needsEnsureUpstream = n.data.kind === 'multi_table' || n.data.creativeKind === 'precise_remix' || n.data.creativeKind === 'video_remix' || n.data.kind === 'drama_sell' || n.data.kind === 'drama_remake' || n.data.kind === 'long_remix' || (n.type === 'specialistNode' && (n.data.kind === 'video_timeline' || n.data.kind === 'video' || n.data.kind === 'video_dub' || n.data.kind === 'video_breakdown' || n.data.kind === 'reverse_prompt' || n.data.kind === 'smart_storyboard' || n.data.kind === 'batch_gen' || n.data.kind === 'batch_loop'))
 
       return [n.id, {
         width: foldedUpload ? undefined : n.width,
@@ -204,6 +206,14 @@ export function useStageDisplay({
             : foldedPrompt || videoResult ? { ...n.style, height: 'auto' } : n.style,
         data: {
           ...n.data,
+          ...((n.data.kind === 'shot_manager' || n.data.kind === 'smart_storyboard') && {
+            shotTables: incoming.flatMap(edge => {
+              const src = nodeById.get(edge.source)
+              return src?.data.kind === 'multi_table' && edge.sourceHandle === 'prompt' && src.data.table ? [src.data.table] : []
+            }),
+            shotChildren: managedShots(n, nodeById, taskById),
+            runShot: runPaintNode,
+          }),
           batchPending: isBatchLoopTarget(n) && batchPaintPending((n.data as PaintNodeData).activeTaskIds, taskById),
           batchLoopSource,
           onRunBatchLoop: batchLoopSource ? (batchId: string) => { void triggerCanvasBatchLoop(batchId, n.id) } : undefined,
@@ -247,6 +257,7 @@ export function useStageDisplay({
           pickCanvasImages,
           canDragImage: showFavorites,
           onChange: patchNodeData,
+          onCharacterRun: n.data.kind === 'character_views' ? onCharacterRun : undefined,
           onRun: runPaintNode,
           onRenderQueued: n.data.kind === 'ai_render' ? (task: Task, prompt: RenderResultPrompt) => attachRenderResult(n.id, task, prompt) : undefined,
           cloneResult: cloneRuns.batches.get(n.id),
@@ -275,6 +286,8 @@ export function useStageDisplay({
             ? edges.some(edge => edge.source === n.id && edge.sourceHandle === 'image'
               && structuralNodes.some(candidate => candidate.id === edge.target && isBatchLoopTarget(candidate)))
             : undefined,
+          prepareWorkshop: n.data.kind === 'smart_storyboard' ? actions.prepareWorkshop : undefined,
+          onWorkshopOutput: n.data.kind === 'smart_storyboard' ? outputWorkshop : undefined,
           onStoryOutput: n.data.kind === 'smart_storyboard' ? outputStoryImages : undefined,
           onFrameVideo: n.data.kind === 'smart_storyboard' ? spawnFrameVideo : undefined,
           onPrepareVideoFrames: n.data.kind === 'video' ? prepareVideoFrames : undefined,
@@ -285,9 +298,17 @@ export function useStageDisplay({
           onCancelPrompt: promptRuns.cancel,
           onRunChat: runChatNode,
           onCancelChat: cancelChatNode,
+          onExpandRemix: n.data.kind === 'long_remix' ? expandRemix : undefined,
+          onSpawnVideoFromCreative: n.data.creativeKind ? spawnVideoFromCreative : undefined,
           onSpawnPaintFromChat: spawnPaintFromChat,
+          onDub: n.data.kind === 'video_dub' ? executeDubOnly : undefined,
+          stopDub: n.data.kind === 'video_dub' ? cancelChatNode : undefined,
           onRunVideoBreakdown: n.data.kind === 'video_breakdown' ? runVideoBreakdownNode : undefined,
           onCancelVideoBreakdown: n.data.kind === 'video_breakdown' ? cancelChatNode : undefined,
+          onTablePaint: n.data.kind === 'multi_table' || n.data.kind === 'shot_manager' ? (request: import('../graph/tableStoryboard').TablePaintRequest) => spawnTablePaint(n.id, request) : undefined,
+          onTableStory: n.data.kind === 'multi_table'
+            ? (story: import('../video/storyboard/types').StoryboardState) => spawnStoryboardFromBreakdown(n.id, story, story.modes.film.items.length)
+            : undefined,
           onSpawnStoryboardFromBreakdown: n.data.kind === 'video_breakdown' ? spawnStoryboardFromBreakdown : undefined,
           onSpawnBreakdownMedia: n.data.kind === 'video_breakdown' ? spawnBreakdownMedia : undefined,
           onSpawnTableFromBreakdown: n.data.kind === 'video_breakdown' ? spawnTableFromBreakdown : undefined,
@@ -348,9 +369,9 @@ export function useStageDisplay({
     canvasImages,
     showFavorites,
     collectUpstreamFrom,
-    paintNeedsRefresh,
+    paintNeedsRefresh, providers,
     patchNodeData,
-    runPaintNode,
+    runPaintNode, onCharacterRun,
     attachRenderResult,
     attachFusionResult,
     attachComfyResult,
@@ -373,10 +394,12 @@ export function useStageDisplay({
     focusCanvasNode,
     runningBatchLoopIds,
     batchLoopPositionImagesById,
+    actions.prepareWorkshop,
+    outputWorkshop,
     outputStoryImages,
     spawnFrameVideo,
     prepareVideoFrames,
-    spawnBatchPaint,
+    spawnTablePaint, spawnBatchPaint,
     addEditedResult,
     ensureBatchLoopPaint,
     ensureUpstreamForInteractiveNode,
@@ -385,8 +408,8 @@ export function useStageDisplay({
     promptRuns,
     runChatNode,
     cancelChatNode,
-    spawnPaintFromChat,
-    runVideoBreakdownNode,
+    spawnPaintFromChat, spawnVideoFromCreative, expandRemix,
+    runVideoBreakdownNode, executeDubOnly,
     spawnStoryboardFromBreakdown,
     spawnTableFromBreakdown, spawnBreakdownMedia,
     runStoryboardScreen,

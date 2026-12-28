@@ -42,18 +42,25 @@
   pointer-events: none;
 }
 
-.smart-edit-surface {
+/* 框选按钮只接收输入，避免悬停或按下时按钮底色遮住原图。 */
+dialog.canvas-smart-edit .smart-edit-surface {
   position: absolute;
   inset: 0;
   width: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--se-radius);
-  background: transparent;
+  appearance: none;
+  opacity: 0;
   cursor: crosshair;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.smart-edit-image:has(> .smart-edit-surface:focus-visible) {
+  outline: 2px solid var(--se-accent);
+  outline-offset: 2px;
 }
 
 .smart-edit-surface:disabled {

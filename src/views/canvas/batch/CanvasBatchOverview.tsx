@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
-import { flushSync } from 'react-dom'
-import { EdgeLabelRenderer, getBezierPath, Position, useReactFlow, useStore, useUpdateNodeInternals, type Rect, type XYPosition } from '@xyflow/react'
+import { EdgeLabelRenderer, getBezierPath, Position, useReactFlow, useStore, useUpdateNodeInternals, type XYPosition } from '@xyflow/react'
 import { ArchivedConnectionPorts } from '../media/CanvasImportedMedia'
-import { api } from '../../../api'
 import { IconCheck, IconImage, IconImageTool, IconTrash } from '../../../components/NavIcons'
 import { imageTaskFailureReason } from '../../../imageTaskFailure'
-import type { Task } from '../../../types'
 import { CanvasNodeImageEditor } from '../images/CanvasImageCrop'
 import { NodeError, NodeImage } from '../graph/CanvasNodeTools'
 import { DetailReferenceFields } from '../../ecommerce/DetailReferenceFields'
 import { referenceLabel, type ReferenceStudy } from '../../ecommerce/detailReferences'
 import { layouts, type DetailScreen } from '../../ecommerce/detailPlanner'
 import { copyEnabled, textPosition, textPositions } from './batchTypography'
+import type { useBatchResults } from './useBatchResults'
 import { formatChatElapsed } from '../chat/canvasChatUtils'
 
 export type BatchScreenItem = {
@@ -57,8 +55,6 @@ type BatchOverviewProps = {
   localCopyMode?: string
   studies?: ReferenceStudy[]
   referencePaths?: string[]
-  items: BatchScreenItem[]
-  tasks: Task[]
   locked: boolean
   outputSize: string
   canDragImage?: boolean
@@ -74,7 +70,7 @@ type BatchOverviewProps = {
   onGenerateItem: (index: number) => void
   onDuplicateGroup?: () => void
   onSpawnPaint?: (index: number, resultPath?: string) => void
-  onStitched?: (path: string, placement?: Rect) => void
+  results: ReturnType<typeof useBatchResults>
   onSwitchToVerticalRatio?: () => void
 }
 
@@ -83,10 +79,8 @@ export function CanvasBatchOverview({
   nodeData,
   mode,
   localCopyMode,
-  items,
   studies = [],
   referencePaths = [],
-  tasks,
   locked,
   outputSize,
   canDragImage,
@@ -102,11 +96,14 @@ export function CanvasBatchOverview({
   onGenerateItem,
   onDuplicateGroup,
   onSpawnPaint,
-  onStitched,
+  results,
   onSwitchToVerticalRatio,
 }: BatchOverviewProps) {
+  const {
+    panel, entries, completedPaths, doneCount, totalCount, canDownload, canStitch, stitchHint,
+    busyAction, actionError, actionNotice, handleDownloadAll, handleStitch,
+  } = results
   const flow = useReactFlow()
-  const panel = useRef<HTMLElement>(null)
   const move = useRef<{ pointerId: number; start: XYPosition; next?: XYPosition } | null>(null)
   const [dragOffset, setDragOffset] = useState<XYPosition>()
   const { x, y } = dragOffset ?? offset
@@ -119,7 +116,7 @@ export function CanvasBatchOverview({
       observer.disconnect()
       refresh()
     }
-  }, [nodeId, updateNodeInternals])
+  }, [nodeId, panel, updateNodeInternals])
   useEffect(() => {
     updateNodeInternals(nodeId)
   }, [nodeId, updateNodeInternals, x, y])
@@ -142,22 +139,11 @@ export function CanvasBatchOverview({
   const [dragSize, setDragSize] = useState<OverviewSize>()
   const [previewPath, setPreviewPath] = useState<string>()
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
-  const [busyAction, setBusyAction] = useState<'download' | 'stitch' | null>(null)
-  const [actionError, setActionError] = useState('')
-  const [actionNotice, setActionNotice] = useState('')
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
   const isSku = mode === 'sku'
   const localText = !!localCopyMode && copyEnabled(localCopyMode)
   const itemUnit = isSku ? '款' : '屏'
-
-  const entries = items.map((item, index) => {
-    const task = item.taskId ? tasks.find(candidate => candidate.id === item.taskId) : undefined
-    const status = task?.status
-    const resultPath = task?.status === 'succeeded' ? task.resultPaths[0] : undefined
-    const isWorking = status === 'queued' || status === 'running'
-    return { item, index, task, resultPath, status, isWorking }
-  })
 
   const hasActivePreviews = entries.some(entry => entry.isWorking && !entry.resultPath)
   useEffect(() => {
@@ -168,19 +154,10 @@ export function CanvasBatchOverview({
     return () => window.clearInterval(timer)
   }, [hasActivePreviews])
 
-  const completedPaths = entries.flatMap(entry => entry.resultPath ? [entry.resultPath] : [])
-  const unfinished = entries.flatMap(({ index, resultPath }) => resultPath ? [] : [index + 1])
-  const doneCount = completedPaths.length
-  const totalCount = items.length
   const [previewWidth, previewHeight] = outputSize.toLowerCase().split('x').map(Number)
   const previewRatio = previewWidth > 0 && previewHeight > 0 && Number.isFinite(previewWidth / previewHeight)
     ? `${previewWidth} / ${previewHeight}`
     : '1 / 1'
-  const canDownload = doneCount > 0 && !busyAction
-  const canStitch = Boolean(onStitched) && !isSku && totalCount >= 2 && unfinished.length === 0 && !locked && !busyAction
-  const stitchHint = totalCount < 2
-    ? '至少需要两屏才能拼接长图'
-    : unfinished.length ? `第 ${unfinished.join('、')} 屏尚未完成，请先生成或重试` : '可将全部分屏按顺序拼接为长图'
   const panelSize = dragSize ?? size
   const canScroll = panelSize.width !== undefined || panelSize.height !== undefined
 
@@ -197,48 +174,6 @@ export function CanvasBatchOverview({
     if (size.width !== undefined || size.height !== undefined) onSizeChange({})
   }
 
-  async function handleDownloadAll() {
-    if (!completedPaths.length) return
-    setBusyAction('download')
-    setActionError('')
-    setActionNotice('')
-    try {
-      const saved = await api.saveCanvasFiles(completedPaths)
-      if (saved > 0) setActionNotice(`已保存 ${saved} 张结果图`)
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleStitch() {
-    if (!onStitched || !canStitch) return
-    setBusyAction('stitch')
-    setActionError('')
-    setActionNotice('')
-    try {
-      const path = await api.editCanvasImage({ operation: 'stitch_vertical', sources: completedPaths })
-      const dimensions = await api.canvasImageSize(path).catch(() => null)
-      // 完成提示会撑高自动布局的总览，等面板恢复最终布局再量取右上角和高度。
-      flushSync(() => {
-        setBusyAction(null)
-        setActionNotice('已生成详情长图并投放到画布右侧')
-      })
-      const bounds = panel.current?.getBoundingClientRect()
-      if (!bounds?.height || !dimensions || dimensions[0] <= 0 || dimensions[1] <= 0) {
-        onStitched(path)
-        return
-      }
-      const anchor = flow.screenToFlowPosition({ x: bounds.right, y: bounds.top }, { snapToGrid: false })
-      const height = bounds.height / flow.getZoom()
-      onStitched(path, { ...anchor, height, width: height * dimensions[0] / dimensions[1] })
-    } catch (error) {
-      setActionNotice('')
-      setActionError(error instanceof Error ? error.message : String(error))
-      setBusyAction(null)
-    }
-  }
 
   return (
     <aside

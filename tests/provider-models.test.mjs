@@ -78,6 +78,69 @@ test('an accepted paint task is immediately cancellable even if an older history
   assert.deepEqual(useWorkbench.getState().tasks, [queued])
 })
 
+test('confirmed cancellation survives a failed refresh and a late running snapshot', async t => {
+  const running = { id: 'paint', status: 'running', attempts: 1, resultPaths: [] }
+  const cancelled = { ...running, status: 'cancelled' }
+  useWorkbench.setState({ tasks: [running], tasksById: { paint: running } })
+  const slow = Promise.withResolvers()
+  const list = t.mock.method(api, 'listTasks', async () => { throw new Error('offline') })
+  list.mock.mockImplementationOnce(() => slow.promise)
+  t.mock.method(api, 'cancelTask', async () => cancelled)
+  const pending = useWorkbench.getState().refreshTasks()
+  await useWorkbench.getState().cancelTask('paint')
+  slow.resolve([running])
+  await pending
+  assert.equal(useWorkbench.getState().tasksById.paint, cancelled)
+  assert.deepEqual(useWorkbench.getState().tasks, [cancelled])
+})
+
+test('partial log cleanup releases only deleted previews and preserves files for retry', async t => {
+  const task = { id: 'paint', status: 'succeeded', resultPaths: ['one.jpg', 'two.png'], svgPaths: ['two.svg'] }
+  const remaining = { ...task, resultPaths: ['two.png'] }
+  const kept = { url: 'blob:kept' }
+  useWorkbench.setState({
+    tasks: [task], tasksById: { paint: task },
+    imageCache: { 'one.jpg': 'old', 'two.png': 'keep', 'two.svg': 'svg' },
+    canvasPreviewCache: { 'one.jpg': { url: 'blob:full', thumbUrl: 'blob:thumb' }, 'two.png': kept },
+  })
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {})
+  t.mock.method(api, 'removeCanvasLog', async () => { throw new Error('locked') })
+  t.mock.method(api, 'listTasks', async () => [remaining])
+  t.mock.method(api, 'listAssets', async () => [])
+  await assert.rejects(useWorkbench.getState().removeCanvasLog(task, true), /locked/)
+  assert.deepEqual(useWorkbench.getState().imageCache, { 'two.png': 'keep', 'two.svg': 'svg' })
+  assert.deepEqual(useWorkbench.getState().canvasPreviewCache, { 'two.png': kept })
+  assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), ['blob:full', 'blob:thumb'])
+})
+
+test('hiding a log preserves media and cleaning it releases PNG and SVG even offline', async t => {
+  const task = { id: 'paint', status: 'succeeded', resultPaths: ['one.png'], svgPaths: ['one.svg'] }
+  const cache = { 'one.png': 'image', 'one.svg': 'vector' }
+  useWorkbench.setState({
+    tasks: [task], tasksById: { paint: task }, imageCache: cache,
+    canvasPreviewCache: {
+      'one.png': { url: 'blob:one', thumbUrl: 'blob:one' },
+      'one.svg': { url: 'blob:vector' },
+    },
+  })
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {})
+  t.mock.method(api, 'removeCanvasLog', async () => {})
+  t.mock.method(api, 'listTasks', async () => { throw new Error('offline') })
+  const assets = t.mock.method(api, 'listAssets', async () => [])
+  const { removeCanvasLog } = useWorkbench.getState()
+  await removeCanvasLog(task, false)
+  assert.equal(useWorkbench.getState().tasksById.paint.canvasLogHidden, true)
+  assert.equal(useWorkbench.getState().imageCache, cache)
+  assert.equal(revoke.mock.callCount(), 0)
+  assert.equal(assets.mock.callCount(), 0)
+  await removeCanvasLog(task, true)
+  assert.deepEqual(useWorkbench.getState().tasksById.paint.resultPaths, [])
+  assert.deepEqual(useWorkbench.getState().imageCache, {})
+  assert.deepEqual(useWorkbench.getState().canvasPreviewCache, {})
+  assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), ['blob:one', 'blob:vector'])
+  assert.equal(assets.mock.callCount(), 1)
+})
+
 test('polls avoid overlapping reads and leave unchanged task and canvas state alone', async t => {
   const running = { id: 'task', model: 'demo', status: 'running', attempts: 1, updatedAt: 2, resultPaths: [] }
   const done = { ...running, status: 'succeeded', resultPaths: ['1.png', '2.png'] }
@@ -225,3 +288,43 @@ test('Dreamina Canvas uses the refreshed image catalog and never supplies chat o
   assert.equal(canvasVideoProviders([enabled]).length, 0)
   assert.equal(canvasImageEditProviders([enabled], { includeDreamina: true }).length, 1)
 })
+
+
+for (const [field, refresh, list] of [
+  ['prompts', 'refreshPrompts', 'listPromptTemplates'],
+  ['skills', 'refreshSkills', 'listSkills'],
+]) {
+  test(`late ${field} reads cannot restore deleted items or obsolete errors`, async t => {
+    const old = Promise.withResolvers()
+    const failed = Promise.withResolvers()
+    const read = t.mock.method(api, list, async () => [])
+    read.mock.mockImplementationOnce(() => old.promise)
+    read.mock.mockImplementationOnce(() => failed.promise)
+    useWorkbench.setState({ bannerError: null })
+    const reload = useWorkbench.getState()[refresh]
+    const pending = [reload(), reload()]
+    await reload()
+    old.resolve([{ id: 'deleted' }])
+    failed.reject(new Error('obsolete'))
+    await Promise.all(pending)
+    assert.deepEqual(useWorkbench.getState()[field], [])
+    assert.equal(useWorkbench.getState().bannerError, null)
+  })
+}
+
+for (const retry of [false, true]) {
+  test(`a queued ${retry ? 'retry' : 'draft'} remains observable when history fails`, async t => {
+    const queued = { id: 'draft', status: 'queued', attempts: retry ? 1 : 0, resultPaths: [] }
+    const previous = { ...queued, status: 'failed' }
+    t.mock.method(api, retry ? 'retryTask' : 'createTask', async () => queued)
+    t.mock.method(api, 'listTasks', async () => { throw new Error('history unavailable') })
+    useWorkbench.setState({ providers: [provider], tasks: retry ? [previous] : [], tasksById: retry ? { draft: previous } : {} })
+    const store = useWorkbench.getState()
+    store.patchDraft({ providerId: provider.id, model: 'seedream-5.5' })
+    if (retry) await store.retryTask(queued.id)
+    else await store.submitDraftTask()
+    assert.deepEqual(useWorkbench.getState().tasks, [queued])
+    assert.equal(useWorkbench.getState().tasksById.draft, queued)
+    assert.equal(useWorkbench.getState().bannerError, 'history unavailable')
+  })
+}

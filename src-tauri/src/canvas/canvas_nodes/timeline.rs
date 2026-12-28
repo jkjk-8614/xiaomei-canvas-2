@@ -92,7 +92,7 @@ pub(super) fn run_encoder(command: &mut Command) -> AppResult<()> {
 }
 
 pub(super) fn has_audio(path: &Path) -> AppResult<bool> {
-    let mut command = Command::new("ffprobe");
+    let mut command = crate::video_tools::command("ffprobe");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -164,7 +164,7 @@ pub(super) fn timeline_export(input: Timeline, output: &Path, work: &Path) -> Ap
     let mut has_clip_audio = false;
     for (index, clip) in clips.iter().enumerate() {
         let path = std::path::absolute(&clip.path)?;
-        let mut encoder = Command::new("ffmpeg");
+        let mut encoder = crate::video_tools::command("ffmpeg");
         encoder
             .current_dir(work)
             .args(["-nostdin", "-loglevel", "error", "-y"]);
@@ -234,7 +234,7 @@ pub(super) fn timeline_export(input: Timeline, output: &Path, work: &Path) -> Ap
         manifest.push_str(&format!("file '{file}'\n"));
     }
     fs::write(work.join("clips.txt"), manifest)?;
-    let mut encoder = Command::new("ffmpeg");
+    let mut encoder = crate::video_tools::command("ffmpeg");
     encoder.current_dir(work).args([
         "-nostdin",
         "-loglevel",

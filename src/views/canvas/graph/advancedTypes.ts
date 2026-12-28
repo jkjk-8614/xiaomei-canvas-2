@@ -47,6 +47,21 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   upstreamText?: string
   upstreamWaitingLabel?: string
   pendingUpstreamNames?: string[]
+  dub?: import('../video/dub').DubSettings
+  dubSignature?: string
+  dubError?: string
+  onCharacterRun?: (id: string, cancel?: boolean) => void
+  characterSignature?: string
+  eraseViewsFace?: boolean
+  characterPaths?: string[]
+  characterError?: string
+  onDub?: (id: string) => void
+  stopDub?: (id: string) => void
+  drama?: import('../video/dramaPlan').DramaDraft
+  remixPlan?: import('../video/remixPlan').RemixPlan
+  onExpandRemix?: (id: string, plan: import('../video/remixPlan').RemixExpansion) => void
+  prepareWorkshop?: import('../stage/useWorkshopNodes').PrepareWorkshop
+  onWorkshopOutput?: (id: string, timeline: boolean) => void
   onStoryOutput?: (id: string, mode: string, ratio: string, images: import('../video/canvasStoryboardModel').StoryboardOutput[]) => void
   onFrameVideo?: (id: string, paths: string[], request: string) => void
   onEnsureUpstream?: () => Promise<{ upstreamText: string; imagePaths: string[]; connected: ConnectedInputs; replacements?: Map<string, string> } | null>
@@ -63,6 +78,17 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   pickCanvasImages?: PickCanvasImages
   camera?: Camera
   cameraView?: string
+  workshopScript?: string
+  workshopLinked?: string[]
+  shotTables?: Table[]
+  shotChildren?: ReturnType<typeof import('./shotManagerModel').managedShots>
+  shotBindings?: Record<string, import('./shotManagerModel').ShotBinding>
+  shotExcluded?: string[]
+  shotResolution?: '1K' | '2K' | '4K'
+  shotRatio?: string
+  runShot?: (id: string) => Promise<void>
+  onTablePaint?: (request: import('./tableStoryboard').TablePaintRequest) => void
+  onTableStory?: (story: import('../video/storyboard/types').StoryboardState) => void
   table?: Table
   resultPath?: string
   colorResultKey?: string
@@ -98,6 +124,8 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   retouchPresets?: RetouchPreset[]
   whiteBackground?: boolean
   retouchInputs?: string[]
+  retouchRatio?: string
+  retouchResolution?: string
   guardMode?: string
   guardSettings?: GuardSettings
   guardAngle?: string
@@ -123,7 +151,10 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   repairProductSource?: string
   croppedPath?: string
   croppedSource?: string
+  timelineMedia?: string[]
   audio?: string[]
+  imageOrder?: string[]
+  excludedLinkedPaths?: string[]
   clips?: string[]
   plannedClips?: {seconds?:number;start?:number}[]
   durations?: Record<string, number>
@@ -140,6 +171,7 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   expertPositions?: Record<string, XYPosition>
   expertResults?: ExpertResult[]
   expertRuns?: ExpertRun[]
+  expertRunSignature?: string
   expertReview?: { next: number; signature: string; startedAt?: string }
   referencePaths?: string[]
   downstreamMode?: 'text_only' | 'text_and_image'

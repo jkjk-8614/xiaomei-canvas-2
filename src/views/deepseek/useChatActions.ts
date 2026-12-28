@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { api } from '../../api'
+import { readChatClipboardImage, takeChatImages } from './chatClipboard'
 import type { ChatMessage, ChatSession } from '../../types'
 import { EMPTY_USAGE, GROUP_MAP_KEY, CUSTOM_GROUPS_KEY, saveJson, DEFAULT_GROUPS } from './chatPreferences'
 import type { useDeepSeekWorkbenchState } from './useDeepSeekWorkbenchState'
@@ -11,10 +13,13 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
   const {
     sessionGroupMap, setSessionGroupMap, customGroups, setCustomGroups, activeSession, composerTarget,
     pushToast, setSessions, setActiveId, defaultTarget, setDraft, setPendingImages, setMainTab,
-    textareaRef, draft, pendingImages, streaming, stickToBottom, setMessages, refreshSessions,
+    textareaRef, draft, pendingImages, streaming, followReply, setMessages, refreshSessions,
     modelOptions, setModelOverride, skills, renaming, setRenaming, sessions, activeId, pickImageFiles,
-    ensureImageUrl, messages,
+    ensureImageUrl, messages, activeRef,
   } = deepSeekWorkbenchState
+  const [pasteCount, setPasteCount] = useState(0)
+  const [submitting, setSubmitting] = useState(false)
+  const pasting = pasteCount > 0
 
   function assignSessionGroup(sessionId: string, groupName: string) {
     const next = { ...sessionGroupMap, [sessionId]: groupName }
@@ -90,16 +95,15 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
 
   async function submit() {
     const content = draft.trim()
-    if ((!content && pendingImages.length === 0) || streaming) return
-    const session = await ensureSession()
-    if (!session) return
-    const target = composerTarget
-    setDraft('')
-    const images = pendingImages
-    setPendingImages([])
-    stickToBottom.current = true
-    setMainTab('chat')
+    if ((!content && pendingImages.length === 0) || streaming || pasting || submitting) return
+    setSubmitting(true)
     try {
+      const session = await ensureSession()
+      if (!session) return
+      const target = composerTarget
+      const images = pendingImages
+      followReply()
+      setMainTab('chat')
       const placeholder = await api.sendChatMessage({
         sessionId: session.id,
         content,
@@ -107,7 +111,10 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
         providerId: target.providerId,
         model: target.model,
       })
-      setMessages((current) => {
+      // Only consume the submitted draft once the backend accepts it.
+      setDraft(current => current === draft ? '' : current)
+      setPendingImages(current => current.filter(path => !images.includes(path)))
+      setMessages(session.id, (current) => {
         const now = Math.floor(Date.now() / 1000)
         const user: ChatMessage = {
           id: `local-${Date.now()}`,
@@ -124,6 +131,9 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
           createdAt: now,
         }
         const existing = current.findIndex((message) => message.id === placeholder.id)
+        if (current.some(m => m.role === 'user' && m.seq === user.seq)) {
+          return existing >= 0 ? current : [...current, placeholder]
+        }
         if (existing >= 0) {
           return [...current.slice(0, existing), user, ...current.slice(existing)]
         }
@@ -131,13 +141,13 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
       })
       void refreshSessions()
     } catch (err) {
-      setDraft(content)
-      setPendingImages(images)
       pushToast({
         title: '发送失败',
         body: err instanceof Error ? err.message : String(err),
         tone: 'error',
       })
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -145,7 +155,7 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
     if (streaming) return
     try {
       const placeholder = await api.retryChatMessage(message.id)
-      setMessages((current) =>
+      setMessages(message.sessionId, (current) =>
         current.map((item) => (item.id === message.id ? placeholder : item)),
       )
     } catch (err) {
@@ -262,7 +272,33 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
   }
 
   async function handlePickImages() {
-    const picked = await pickImageFiles(true)
+    attachImages(await pickImageFiles(true))
+  }
+
+  async function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const images = takeChatImages(event)
+    if (!images.length) return
+    setPasteCount(count => count + 1)
+    try {
+      for (const file of images) {
+        if (activeRef.current !== activeId) break
+        try {
+          const path = await api.saveCanvasClipboardImage(await readChatClipboardImage(file))
+          if (activeRef.current === activeId) attachImages([path])
+        } catch (err) {
+          pushToast({
+            title: '粘贴图片失败',
+            body: err instanceof Error ? err.message : String(err),
+            tone: 'error',
+          })
+        }
+      }
+    } finally {
+      setPasteCount(count => count - 1)
+    }
+  }
+
+  function attachImages(picked: string[]) {
     for (const path of picked) void ensureImageUrl(path)
     setPendingImages((current) => [
       ...current,
@@ -295,6 +331,6 @@ export function useChatActions({ deepSeekWorkbenchState }: Inputs) {
   return {
     handleNewSession, handleExportMarkdown, handleCreateGroup, handleRenameCommit, handleDelete,
     assignSessionGroup, handleApplySkill, handleRetry, submit, handleKeyDown, handlePickImages,
-    handleModelChange, handleStop,
+    handleModelChange, handleStop, handlePaste, pasting, submitting,
   }
 }

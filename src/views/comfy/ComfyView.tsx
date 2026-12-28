@@ -1,13 +1,21 @@
 import { ComfyEditor } from './ComfyEditor'
 import { ComfyModelsDialog } from './ComfyModelsDialog'
 import { startComfyService, useComfyStartup } from './comfyStartup'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useWorkbench } from '../../store'
 import { ComfyWorkflowLibrary } from './ComfyWorkflowLibrary'
 import { ComfyDesktopInstallProgressBar } from './ComfyDesktopInstaller'
 import { useComfyDesktopInstaller } from './useComfyDesktopInstaller'
-import { IconComfy } from '../../components/NavIcons'
+import {
+  IconChevronDown,
+  IconComfy,
+  IconGear,
+  IconLibrary,
+  IconLink,
+  IconRefresh,
+  IconX,
+} from '../../components/NavIcons'
 import type { ComfyInstall } from '../../types'
 
 const COMFY_DESKTOP_URL = 'https://www.comfy.org/download'
@@ -30,9 +38,25 @@ export function ComfyView() {
   const [modelsOpen, setModelsOpen] = useState(false)
   const [advanced, setAdvanced] = useState(true)
   const [showConnection, setShowConnection] = useState(false)
-  const [importSignal, setImportSignal] = useState(0)
   const [watchingInstall, setWatchingInstall] = useState(false)
+  const moreMenuId = useId()
+  const moreMenuRef = useRef<HTMLDivElement>(null)
   const installer = useComfyDesktopInstaller(() => setWatchingInstall(true))
+
+  useEffect(() => {
+    const panel = moreMenuRef.current
+    if (!panel) return
+    const onToggle = (event: Event) => {
+      const next = (event as ToggleEvent).newState === 'open'
+      setMenuOpen(next)
+    }
+    panel.addEventListener('toggle', onToggle)
+    return () => panel.removeEventListener('toggle', onToggle)
+  }, [])
+
+  function closeMoreMenu() {
+    moreMenuRef.current?.hidePopover?.()
+  }
 
   async function openDownloadLink(targetUrl: string, label: string) {
     try {
@@ -40,7 +64,7 @@ export function ComfyView() {
       pushToast({ title: `已在浏览器打开${label}`, body: targetUrl, tone: 'success' })
     } catch (err) {
       pushToast({
-        title: `无法打开${label}`,
+        title: `打不开${label}`,
         body: err instanceof Error ? err.message : String(err),
         tone: 'error',
       })
@@ -52,7 +76,7 @@ export function ComfyView() {
       await navigator.clipboard.writeText(targetUrl)
       pushToast({ title: `已复制${label}地址`, body: targetUrl, tone: 'success' })
     } catch {
-      pushToast({ title: '复制失败，请手动访问官网', body: targetUrl, tone: 'error' })
+      pushToast({ title: '复制失败，请手动打开官网', body: targetUrl, tone: 'error' })
     }
   }
 
@@ -67,7 +91,7 @@ export function ComfyView() {
           setDetail(probe.detail)
           return
         }
-        // 若默认 8188 未连上，顺便自动探测 ComfyUI 官方桌面版默认端口 8000
+        // 默认 8188 没连上时，顺便检测官方桌面版默认端口 8000
         if (target.trim().replace(/\/+$/, '') === 'http://127.0.0.1:8188') {
           try {
             const desktopProbe = await api.probeComfy(COMFY_DESKTOP_DEFAULT_PORT_URL)
@@ -78,7 +102,7 @@ export function ComfyView() {
               setDetail(desktopProbe.detail)
               void api.saveAppPreferences({ comfyServerUrl: COMFY_DESKTOP_DEFAULT_PORT_URL }).catch(() => {})
               pushToast({
-                title: '已自动连接 ComfyUI 桌面版（端口 8000）',
+                title: '已自动连上 ComfyUI 桌面版',
                 body: COMFY_DESKTOP_DEFAULT_PORT_URL,
                 tone: 'success',
               })
@@ -118,7 +142,7 @@ export function ComfyView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 官方安装程序拉起后，温和轮询 8188 / 8000 端口，安装并打开 ComfyUI 后自动连接
+  // 安装程序拉起后，温和轮询 8188 / 8000 端口，装好并打开后自动连上
   useEffect(() => {
     if (!watchingInstall || pending || conn === 'ok') return
     let attempts = 0
@@ -141,7 +165,7 @@ export function ComfyView() {
               setReloadKey((k) => k + 1)
               setWatchingInstall(false)
               void api.saveAppPreferences({ comfyServerUrl: target }).catch(() => {})
-              pushToast({ title: '已检测到新安装的 ComfyUI 并自动连接', body: target, tone: 'success' })
+              pushToast({ title: '已连上新安装的 ComfyUI', body: target, tone: 'success' })
               return
             }
           } catch {
@@ -172,14 +196,14 @@ export function ComfyView() {
       setInstalls(found)
       if (found.length === 0) {
         pushToast({
-          title: '未找到本机 ComfyUI',
-          body: '可以手动启动 ComfyUI 后再点重试，或在 ComfyUI 设置里填写安装目录',
+          title: '没找到已安装的 ComfyUI',
+          body: '请先打开 ComfyUI 再点重新连接，或手动选择安装文件夹',
           tone: 'error',
         })
       }
     } catch (err) {
       pushToast({
-        title: '检测失败',
+        title: '查找失败',
         body: err instanceof Error ? err.message : String(err),
         tone: 'error',
       })
@@ -199,176 +223,244 @@ export function ComfyView() {
     finishStartup(await startComfyService(() => api.launchComfy(dir), () => api.probeComfy(url)))
   }
 
+  const connLabel = conn === 'ok' ? '已连接' : conn === 'checking' ? '连接中…' : '未连接'
+
   return (
     <div className="nx-comfy-workspace">
       <header className="comfy-toolbar">
-        <div>
-          <h1>ComfyUI 工作台</h1>
-          {!pending && <span className={`comfy-state ${conn}`} role="status">
-            <i aria-hidden="true" />{conn === 'ok' ? '本地服务已连接' : conn === 'checking' ? '正在检查服务' : '本地服务未连接'}
-          </span>}
+        <div className="comfy-toolbar-title">
+          <h1>ComfyUI</h1>
+          {!pending && (
+            <span className={`comfy-state ${conn}`} role="status" title={`当前地址：${url}`}>
+              <i aria-hidden="true" />
+              {connLabel}
+            </span>
+          )}
         </div>
 
-        <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
-          <button type="button" className={`btn small ${!advanced ? 'primary' : ''}`} aria-pressed={!advanced} onClick={() => setAdvanced(false)}>简化操作</button>
-          <button type="button" className="btn small" aria-haspopup="dialog"
-            onClick={() => setModelsOpen(true)} disabled={!!pending}>本地模型</button>
-          <button type="button" className="btn small" disabled={!!pending} onClick={() => { setAdvanced(false); setImportSignal((n) => n + 1) }}>导入工作流</button>
-          <button type="button" className={`btn small ${advanced ? 'primary' : ''}`} aria-pressed={advanced} onClick={() => setAdvanced(true)}>高级编辑</button>
-          <details className="comfy-manage" onToggle={event => setMenuOpen(event.currentTarget.open)}>
-            <summary className="btn small">更多 ▾</summary>
-            <div className="comfy-manage-actions">
-              <button type="button" className="btn small" onClick={(e) => {
-                e.currentTarget.closest('details')?.removeAttribute('open')
-                setShowConnection((open) => !open)
-              }}>
-                {showConnection ? '收起连接地址' : '连接地址'}
-              </button>
-              <button type="button" className="btn small" disabled={!!pending} onClick={(e) => {
-                e.currentTarget.closest('details')?.removeAttribute('open')
+        <div className="comfy-toolbar-controls">
+          <div className="segmented comfy-mode-switch" role="group" aria-label="使用方式">
+            <button
+              type="button"
+              className={!advanced ? 'active' : ''}
+              aria-pressed={!advanced}
+              onClick={() => setAdvanced(false)}
+            >
+              快捷模式
+            </button>
+            <button
+              type="button"
+              className={advanced ? 'active' : ''}
+              aria-pressed={advanced}
+              onClick={() => setAdvanced(true)}
+            >
+              专业界面
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="btn small comfy-more-btn"
+            popoverTarget={moreMenuId}
+            aria-expanded={menuOpen}
+          >
+            <span>更多设置</span>
+            <IconChevronDown size={13} />
+          </button>
+
+          <div
+            id={moreMenuId}
+            ref={moreMenuRef}
+            popover="auto"
+            className="comfy-popover-panel"
+            aria-label="ComfyUI 更多设置"
+          >
+            <button
+              type="button"
+              className="comfy-popover-item"
+              disabled={!!pending}
+              onClick={() => {
+                closeMoreMenu()
+                setModelsOpen(true)
+              }}
+            >
+              <IconLibrary size={15} />
+              <span>本地模型</span>
+            </button>
+            <button
+              type="button"
+              className="comfy-popover-item"
+              disabled={!!pending}
+              onClick={() => {
+                closeMoreMenu()
                 void check(url)
-              }}>
-                重新检测服务
-              </button>
-              <button type="button" className="btn small" onClick={(e) => {
-                e.currentTarget.closest('details')?.removeAttribute('open')
+              }}
+            >
+              <IconRefresh size={15} />
+              <span>重新连接</span>
+            </button>
+            <button
+              type="button"
+              className="comfy-popover-item"
+              onClick={() => {
+                closeMoreMenu()
+                setShowConnection((open) => !open)
+              }}
+            >
+              <IconLink size={15} />
+              <span>{showConnection ? '收起地址栏' : '修改连接地址'}</span>
+            </button>
+            <hr className="comfy-popover-divider" />
+            <button
+              type="button"
+              className="comfy-popover-item"
+              onClick={() => {
+                closeMoreMenu()
                 setTab('comfy_settings')
-              }}>
-                ComfyUI 设置
-              </button>
-            </div>
-          </details>
+              }}
+            >
+              <IconGear size={15} />
+              <span>安装目录与运行设置</span>
+            </button>
+          </div>
         </div>
       </header>
-      {!advanced && <div className="comfy-progress" aria-label="工作流步骤">
-        <strong>选择工作流</strong><span>→</span><span>载入图片</span><span>→</span><span>开始生成</span><span>→</span><span>查看结果</span>
-      </div>}
+
       {showConnection && !pending && (
-        <form className="comfy-connect row" onSubmit={(event) => { event.preventDefault(); void applyUrl(draftUrl) }}>
+        <form
+          className="comfy-connect"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void applyUrl(draftUrl)
+          }}
+        >
+          <label className="comfy-connect-label" htmlFor="comfy-server-url-input">
+            连接地址
+          </label>
           <input
+            id="comfy-server-url-input"
             className="comfy-url-input"
-            aria-label="ComfyUI 服务地址"
             type="url"
             value={draftUrl}
             onChange={(e) => setDraftUrl(e.target.value)}
             placeholder="http://127.0.0.1:8188"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
           />
-          <button type="submit" className="btn small primary">连接</button>
+          <button type="submit" className="btn small">
+            应用并连接
+          </button>
+          <button
+            type="button"
+            className="comfy-icon-btn"
+            aria-label="关闭地址栏"
+            title="收起"
+            onClick={() => setShowConnection(false)}
+          >
+            <IconX size={14} />
+          </button>
         </form>
       )}
+
       {conn === 'ok' && (
         <ComfyEditor key={reloadKey} url={url} visible={advanced && !menuOpen && !modelsOpen} />
       )}
       {modelsOpen && <ComfyModelsDialog url={url} onClose={() => setModelsOpen(false)} />}
+
       {pending && (
         <div className="comfy-offline">
           <div className="comfy-offline-card">
             <h2 role="status">正在启动 ComfyUI…</h2>
-            <progress aria-label="等待 ComfyUI 服务就绪" style={{ width: '100%', accentColor: 'var(--desktop-accent)' }} />
-            <p className="muted">已等待 {seconds} 秒 · 首次加载通常需要 30–60 秒，服务就绪后将自动连接。</p>
+            <progress
+              aria-label="等待 ComfyUI 启动"
+              className="comfy-startup-progress"
+            />
+            <p className="muted">
+              已等待 {seconds} 秒，首次打开大概需要半分钟到一分钟，就绪后会自动连上。
+            </p>
           </div>
         </div>
       )}
+
       <ComfyWorkflowLibrary
         url={url}
         connected={conn === 'ok'}
         hidden={!!pending || (advanced && conn === 'ok')}
-        importSignal={importSignal}
-        onAdvanced={() => setAdvanced(true)}
         offline={(
-        <div className="comfy-offline">
-          <div className="comfy-offline-card">
-            <div className="comfy-offline-icon"><IconComfy size={28} /></div>
-            <h2>
-              {conn === 'checking'
-                ? '正在检测 ComfyUI 服务…'
-                : '未检测到 ComfyUI 服务'}
-            </h2>
-            <p className="muted">
-              {detail ||
-                'ComfyUI 是独立运行的本地 AI 工作流引擎，需要先在本机安装并启动，小美画布再连接它。'}
-            </p>
-
-            <ol className="comfy-steps">
-              <li>
-                <strong>已安装 ComfyUI：</strong>官方桌面版直接打开应用；便携版双击{' '}
-                <code>run_nvidia_gpu.bat</code>；源码版执行{' '}
-                <code>python main.py --port 8188</code>
-              </li>
-              <li>
-                等待控制台出现 <code>Starting server</code> 或桌面版进入工作区
-              </li>
-              <li>回到这里点击「重新检测」（同时兼容端口 <code>8188</code> 与桌面版 <code>8000</code>）</li>
-            </ol>
-
-            <div className="row comfy-offline-actions">
-              <button
-                type="button"
-                className="btn primary"
-                disabled={conn === 'checking'}
-                onClick={() => void check(url)}
-              >
-                重新检测
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={scanning}
-                onClick={() => void scanInstalls()}
-              >
-                {scanning ? '正在扫描本机…' : '扫描本机 ComfyUI 安装'}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setTab('comfy_settings')}
-              >
-                填写安装目录
-              </button>
-            </div>
-
-            {installs.length > 0 && (
-              <div className="comfy-install-list">
-                <strong>检测到以下 ComfyUI 安装</strong>
-                {installs.map((item) => (
-                  <div key={item.path} className="comfy-install-item">
-                    <div>
-                      <div className="mono">{item.path}</div>
-                      <div className="muted">{item.hint}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      disabled={!item.hasLauncher || conn === 'checking' || conn === 'idle'}
-                      onClick={() => void launch(item.path)}
-                    >
-                      启动
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <section className="comfy-download-guide" aria-label="ComfyUI 下载与安装指引">
-              <div className="comfy-download-header">
-                <strong>还没安装 ComfyUI？任选一种方式下载安装</strong>
-                <span className="muted">免费开源 · 装好后回到本页点击「重新检测」即可自动接入</span>
-              </div>
-
-              <div className="comfy-download-options">
-                <article className="comfy-download-card is-recommended">
-                  <div className="comfy-download-card-head">
-                    <h3>ComfyUI 官方桌面版</h3>
-                    <span className="comfy-download-tag">推荐新手</span>
-                  </div>
+          <div className="comfy-offline">
+            <div className="comfy-offline-card">
+              <div className="comfy-offline-head">
+                <div className="comfy-offline-icon" aria-hidden="true">
+                  <IconComfy size={24} />
+                </div>
+                <div>
+                  <h2>{conn === 'checking' ? '正在连接 ComfyUI…' : '还没连上 ComfyUI'}</h2>
                   <p className="muted">
-                    官方一键安装包（约 210 MB），自动下载并拉起安装向导，内置 Python 与 CUDA 环境，默认端口 <code>8000</code>。
+                    {detail || '先在电脑上打开 ComfyUI，再点下面按钮重新连接。'}
                   </p>
-                  <div className="comfy-download-card-actions">
+                </div>
+              </div>
+
+              <div className="row comfy-offline-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={conn === 'checking'}
+                  onClick={() => void check(url)}
+                >
+                  重新连接
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={scanning}
+                  onClick={() => void scanInstalls()}
+                >
+                  {scanning ? '正在查找…' : '查找已安装的 ComfyUI'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setTab('comfy_settings')}
+                >
+                  手动选目录
+                </button>
+              </div>
+
+              {installs.length > 0 && (
+                <div className="comfy-install-list">
+                  <strong>找到以下安装目录</strong>
+                  {installs.map((item) => (
+                    <div key={item.path} className="comfy-install-item">
+                      <div className="comfy-install-meta">
+                        <div className="mono">{item.path}</div>
+                        <div className="muted">{item.hint}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!item.hasLauncher || conn === 'checking' || conn === 'idle'}
+                        onClick={() => void launch(item.path)}
+                      >
+                        启动
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <section className="comfy-download-guide" aria-label="安装 ComfyUI">
+                <div className="comfy-install-row">
+                  <div className="comfy-install-copy">
+                    <strong>还没装过 ComfyUI？</strong>
+                    <span className="muted">下载官方桌面版（自带所需环境，适合新手）</span>
+                  </div>
+                  <div className="row">
                     <button
                       type="button"
-                      className="btn small primary"
+                      className="btn small"
                       disabled={installer.starting || installer.isBusy}
                       onClick={() => void installer.startInstall()}
                     >
@@ -377,67 +469,65 @@ export function ComfyView() {
                           ? `下载中 ${Math.min(100, Math.round((installer.progress.downloadedBytes / installer.progress.totalBytes) * 100))}%`
                           : '正在下载…')
                         : installer.progress?.state === 'launched'
-                          ? '重新打开安装程序'
-                          : '一键下载并安装'}
+                          ? '重新打开安装包'
+                          : '一键下载安装'}
                     </button>
                     <button
                       type="button"
-                      className="btn small"
-                      onClick={() => void openDownloadLink(COMFY_DESKTOP_URL, 'ComfyUI 官方桌面版下载页')}
+                      className="comfy-link-btn"
+                      onClick={() => void openDownloadLink(COMFY_DESKTOP_URL, '官网下载页')}
                     >
-                      官网页面
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void copyDownloadLink(COMFY_DESKTOP_URL, '官网下载')}
-                    >
-                      复制链接
+                      去官网
                     </button>
                   </div>
-                  <ComfyDesktopInstallProgressBar
-                    progress={installer.progress}
-                    onCancel={() => void installer.cancelInstall()}
-                    onRetry={() => void installer.startInstall()}
-                    onOpenFolder={() => void installer.openInstallerFolder()}
-                  />
-                </article>
+                </div>
 
-                <article className="comfy-download-card">
-                  <div className="comfy-download-card-head">
-                    <h3>Windows 便携压缩包</h3>
-                    <span className="comfy-download-tag muted-tag">进阶 / N 卡</span>
-                  </div>
-                  <p className="muted">
-                    下载 GitHub Releases 中的 <code>ComfyUI_windows_portable_nvidia.7z</code>，解压后双击{' '}
-                    <code>run_nvidia_gpu.bat</code> 启动（端口 <code>8188</code>）。
-                  </p>
-                  <div className="comfy-download-card-actions">
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void openDownloadLink(COMFY_PORTABLE_URL, 'ComfyUI GitHub 便携版发布页')}
-                    >
-                      前往 GitHub 下载
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void copyDownloadLink(COMFY_PORTABLE_URL, 'GitHub 下载')}
-                    >
-                      复制链接
-                    </button>
-                  </div>
-                </article>
-              </div>
+                <ComfyDesktopInstallProgressBar
+                  progress={installer.progress}
+                  onCancel={() => void installer.cancelInstall()}
+                  onRetry={() => void installer.startInstall()}
+                  onOpenFolder={() => void installer.openInstallerFolder()}
+                />
 
-              <ul className="comfy-download-tips">
-                <li>安装或解压目录请尽量使用<strong>纯英文路径</strong>（如 <code>D:\ComfyUI</code>），避免中文或空格导致插件报错。</li>
-                <li>推荐 8GB 及以上显存的 NVIDIA 显卡；若本机无独立显卡，可选择桌面版 CPU 模式或便携版 <code>run_cpu.bat</code>。</li>
-              </ul>
-            </section>
+                <details className="comfy-disclosure">
+                  <summary>
+                    <IconChevronDown size={14} />
+                    <span>更多设置：手动启动方法与便携版下载</span>
+                  </summary>
+                  <div className="comfy-disclosure-body">
+                    <ol className="comfy-steps">
+                      <li>官方桌面版直接双击图标打开；便携版双击目录里的 <code>run_nvidia_gpu.bat</code>。</li>
+                      <li>等窗口完全打开后，回到这里点「重新连接」（支持 <code>8000</code> 和 <code>8188</code> 端口）。</li>
+                      <li>安装路径尽量用纯英文（如 <code>D:\ComfyUI</code>），避免中文路径引起插件报错。</li>
+                    </ol>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={() => void openDownloadLink(COMFY_PORTABLE_URL, '便携版下载页')}
+                      >
+                        下载 Windows 便携版
+                      </button>
+                      <button
+                        type="button"
+                        className="comfy-link-btn"
+                        onClick={() => void copyDownloadLink(COMFY_DESKTOP_URL, '官网下载')}
+                      >
+                        复制官网链接
+                      </button>
+                      <button
+                        type="button"
+                        className="comfy-link-btn"
+                        onClick={() => void copyDownloadLink(COMFY_PORTABLE_URL, '便携版下载')}
+                      >
+                        复制便携版链接
+                      </button>
+                    </div>
+                  </div>
+                </details>
+              </section>
+            </div>
           </div>
-        </div>
         )}
       />
     </div>

@@ -43,7 +43,6 @@ export function useHistoryFilters({ historyViewState }: Inputs) {
         model: j.model,
         status: j.status,
         createdAt: j.createdAt,
-        thumbPath: j.imagePaths[0],
         downloadPaths: j.resultPath ? [j.resultPath] : [],
         job: j,
       })
@@ -69,10 +68,12 @@ export function useHistoryFilters({ historyViewState }: Inputs) {
   const itemProjectIds = useCallback(
     (item: UnifiedHistoryItem): string[] => {
       if (item.source === 'comfyui') return ['comfyui']
-      if (!item.thumbPath) return []
-      const links = workspaceIndex.pathToCanvases.get(normalizeFsPath(item.thumbPath))
-      if (!links?.length) return []
-      return [...new Set(links.map((l) => l.folderId))]
+      const folders = new Set<string>()
+      for (const path of item.downloadPaths) {
+        const links = workspaceIndex.pathToCanvases.get(normalizeFsPath(path))
+        for (const link of links ?? []) folders.add(link.folderId)
+      }
+      return [...folders]
     },
     [workspaceIndex],
   )

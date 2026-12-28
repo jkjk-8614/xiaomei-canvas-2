@@ -84,6 +84,9 @@
 }
 
 .sb-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 9px;
   border-radius: 7px;
   border: 1px solid var(--xm-line);

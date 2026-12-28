@@ -1,3 +1,5 @@
+import { CanvasArrangeMenu } from './CanvasArrangeMenu'
+import type { CanvasArrangement } from './groupLayout'
 import { memo, useEffect, useRef, type CSSProperties } from 'react'
 import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { api, type CanvasGridLayout } from '../../../api'
@@ -13,7 +15,7 @@ export type ResizeGroup = (dx: number, dy: number) => void
 export const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }: NodeProps) {
   const pushToast = useWorkbench(state => state.pushToast)
   const change = data.onChange as ((id: string, patch: Record<string, unknown>) => void) | undefined
-  const onArrange = data.onArrange as ((id: string) => void) | undefined
+  const onArrange = data.onArrange as ((id: string, mode: CanvasArrangement) => void) | undefined
   const startResize = data.onStartGroupResize as (id: string) => ResizeGroup | undefined
   const resize = useRef<{ pointerId: number; x: number; y: number; zoom: number; apply: ResizeGroup } | null>(null)
   const onUngroup = data.onUngroup as ((ids: string[]) => void) | undefined
@@ -76,9 +78,7 @@ export const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }:
       </div>
     ) : (
       <div className="canvas-group-toolbar nodrag nopan" role="group" aria-label="分组操作" style={groupToolbarStyle}>
-        <button type="button" disabled={!count} onClick={() => onArrange?.(id)}>
-          <IconImageTool tool="grid" size={13} />整理排列
-        </button>
+        <CanvasArrangeMenu label="整理排列" disabled={!count} onArrange={mode => onArrange?.(id, mode)} />
         <NodeDialog title="分组图片" button="预览" disabled={!paths.length} icon={<IconImage size={13} />}>
           <div className="canvas-group-images">{paths.map((path, i) => <NodeImage key={path} path={path} label={`分组图片 ${i + 1}`} />)}</div>
         </NodeDialog>

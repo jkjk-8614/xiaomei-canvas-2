@@ -22,6 +22,24 @@ export function num(value: unknown, fallback: number, min: number, max: number):
   return Math.max(min, Math.min(max, n))
 }
 
+function normalizeClip(raw: unknown): StoryboardItem['clip'] {
+  if (!isRecord(raw)) return
+  const task = raw.videoTask
+  const run = raw.videoRun
+  return {
+    source: str(raw.source), resultPath: str(raw.resultPath) || undefined,
+    videoStatus: str(raw.videoStatus), videoError: str(raw.videoError) || null,
+    videoTask: isRecord(task) && str(task.id) && str(task.providerId) ? {
+      id: str(task.id), providerId: str(task.providerId), queued: !!task.queued, workbench: !!task.workbench,
+      signature: str(task.signature),
+    } : null,
+    videoRun: isRecord(run) ? {
+      model: str(run.model), providerId: str(run.providerId), startedAt: Number(run.startedAt) || 0,
+      finishedAt: Number(run.finishedAt) || undefined,
+    } : undefined,
+  }
+}
+
 function normalizeItems(mode: StoryboardMode, raw: unknown): StoryboardItem[] {
   const list = Array.isArray(raw) ? raw : []
   const normalized = list
@@ -90,6 +108,7 @@ function normalizeItems(mode: StoryboardMode, raw: unknown): StoryboardItem[] {
         startState: typeof entry.startState === 'string' ? entry.startState : undefined,
         endState: typeof entry.endState === 'string' ? entry.endState : undefined,
         duration: mode === 'film' ? num(entry.duration, 4, 0.5, 120) : undefined,
+        clip: normalizeClip(entry.clip),
         videoPrompt: typeof entry.videoPrompt === 'string' ? entry.videoPrompt : undefined,
         isSpread: mode === 'picture_book' ? Boolean(entry.isSpread) : undefined,
         textMargin: typeof entry.textMargin === 'string' ? entry.textMargin : (mode === 'picture_book' ? '底部留白' : undefined),
@@ -205,6 +224,15 @@ export function normalizeStoryboardState(raw: unknown): StoryboardState {
     resolution,
     quality,
     executionMode,
+    movie: isRecord(raw.movie) ? {
+      providerId: str(raw.movie.providerId), model: str(raw.movie.model),
+      aspect: str(raw.movie.aspect), resolution: str(raw.movie.resolution),
+      direct: raw.movie.direct === true,
+      parallel: Math.round(num(raw.movie.parallel, 2, 1, 4)),
+      variants: Math.round(num(raw.movie.variants, 1, 1, 4)),
+      mode: ['auto','image','text','keyframes'].includes(str(raw.movie.mode))
+        ? raw.movie.mode as import('../canvasVideoOptions').VideoModeKey : undefined,
+    } : undefined,
     skipExisting: raw.skipExisting !== false,
     modes: {
       comic: readDraft('comic', base.modes.comic, (s, d) => ({

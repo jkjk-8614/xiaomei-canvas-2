@@ -480,15 +480,23 @@ test('canvas remains interactive with two linked references and two pending pain
   assert.deepEqual(errors, [])
 })
 
-test('一键详情和批量执行可独立创建，卡片不再切换模式', async t => {
+test('一键套图和批量执行可独立创建，卡片不再切换模式', async t => {
   const page = await setup(t, { nodes: [], edges: [] }, [], { x: 0, y: 0, zoom: 0.6 })
   await page.evaluate(async () => {
     await import('/src/App.css')
     await import('/src/index.css')
   })
-  for (const [title, kind, x] of [['一键详情', 'batch_gen', 200], ['批量执行', 'batch_loop', 990]]) {
+  for (const [category, title, kind, x] of [
+    ['图片节点', '一键套图', 'batch_gen', 200],
+    ['控制节点', '批量执行', 'batch_loop', 990],
+  ]) {
     await page.locator('.react-flow__pane').dblclick({ position: { x, y: 300 } })
-    const catalog = page.locator('.catalog-card strong')
+    const categoryBtn = page.locator('.node-picker-category').filter({ hasText: category })
+    await categoryBtn.waitFor()
+    await categoryBtn.hover()
+    const submenu = page.locator('.node-picker-submenu')
+    await submenu.waitFor()
+    const catalog = submenu.locator('.catalog-card strong')
     await catalog.first().waitFor()
     assert.equal(await catalog.getByText('批量生成', { exact: true }).count(), 0)
     await catalog.getByText(title, { exact: true }).click()

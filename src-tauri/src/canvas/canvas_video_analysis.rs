@@ -1,5 +1,7 @@
 #[path = "video_segments.rs"]
 pub mod segments;
+#[path = "video_processing.rs"]
+pub mod processing;
 use crate::{
     canvas_nodes::worker,
     commands::AppState,
@@ -334,7 +336,7 @@ pub fn prepare_direct_video(
 }
 
 fn tool(name: &str) -> Command {
-    let mut cmd = Command::new(name);
+    let mut cmd = crate::video_tools::command(name);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

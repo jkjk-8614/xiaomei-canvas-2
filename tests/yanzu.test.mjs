@@ -180,7 +180,7 @@ test('6789API 新增和管理配置均打开邀请链接，不改变接口地址
   await address.fill(YANZU_API)
   await button.click()
   const invite = 'https://www.6789api.top/sign-up?aff=T8qq'
-  assert.deepEqual(await page.evaluate(() => window.openedUrls), [invite, invite, invite, 'https://api.yanzuai.xyz/keys'])
+  assert.deepEqual(await page.evaluate(() => window.openedUrls), [invite, invite, invite, 'https://api.yanzuai.xyz/sign-up?aff=sn0G'])
 })
 
 test('所有推荐平台和自定义平台均可直接输入 Key', async t => {

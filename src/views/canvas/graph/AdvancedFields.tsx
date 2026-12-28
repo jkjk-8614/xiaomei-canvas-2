@@ -10,7 +10,7 @@ export function QualityField({ value, patch }: { value?: TaskParams['quality']; 
   </select></label>
 }
 
-export function RequestField({ data, patch, label, placeholder }: { data: AdvancedData; patch: NodePatch; label: string; placeholder?: string }) {
+export function RequestField({ data, patch, label, placeholder }: { data: AdvancedData; patch: NodePatch; label: React.ReactNode; placeholder?: string }) {
   return <label>{label}<textarea rows={3} value={data.request ?? ''} placeholder={placeholder}
     onChange={event => patch({ request: event.target.value })} /></label>
 }

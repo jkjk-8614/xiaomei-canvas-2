@@ -103,6 +103,8 @@ interface WorkbenchStore {
   videoAssetPublicBaseUrl?: string
   mediaStorage?: MediaStorageSettings | null
   historyOpen: boolean
+  pendingChatSessionId?: string
+  openChatSession: (id: string) => void
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
   requestedComfyWorkflow?: { id: string; title: string }
@@ -156,6 +158,7 @@ interface WorkbenchStore {
 
   submitDraftTask: () => Promise<Task | null>
   cancelTask: (id: string) => Promise<void>
+  removeCanvasLog: (task: Task, cleanMedia: boolean) => Promise<void>
   retryTask: (id: string) => Promise<void>
 
   createPromptTemplate: (input: PromptTemplateInput) => Promise<PromptTemplate | null>
@@ -240,6 +243,8 @@ const inFlightImageUrls = new Map<string, Promise<void>>()
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => {
   let providerRevision = 0
+  let promptRevision = 0
+  let skillRevision = 0
   let assetRevision = 0
   let taskRequest = 0
   let appliedTaskRequest = 0
@@ -299,6 +304,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   canvasGridStyle: 'dots',
   tab: readLastPage(),
   historyOpen: false,
+  openChatSession: id => set({ tab: 'deepseek', historyOpen: false, pendingChatSessionId: id }),
   closeHistory: () => set({ historyOpen: false }),
   providers: [],
   tasks: [],
@@ -334,7 +340,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
 
   setTab: (tab) => set((state) => tab === 'history'
     ? { historyOpen: !state.historyOpen }
-    : { tab, historyOpen: false }),
+    : { tab, historyOpen: false, pendingChatSessionId: undefined }),
   clearError: () => set({ bannerError: null }),
 
   patchDraft: (patch) =>
@@ -463,11 +469,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   },
 
   refreshPrompts: async () => {
+    const revision = ++promptRevision
     try {
       const prompts = await api.listPromptTemplates()
-      set({ prompts })
+      if (revision === promptRevision) set({ prompts })
     } catch (err) {
-      set({ bannerError: formatErr(err) })
+      if (revision === promptRevision) set({ bannerError: formatErr(err) })
     }
   },
 
@@ -502,11 +509,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   },
 
   refreshSkills: async () => {
+    const revision = ++skillRevision
     try {
       const skills = await api.listSkills()
-      set({ skills })
+      if (revision === skillRevision) set({ skills })
     } catch (err) {
-      set({ bannerError: formatErr(err) })
+      if (revision === skillRevision) set({ bannerError: formatErr(err) })
     }
   },
 
@@ -678,6 +686,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     }
     try {
       const created = await api.createTask(payload)
+      get().trackSubmittedTask(created)
       set({ bannerError: null })
       await get().refreshTasks()
       return created
@@ -689,16 +698,66 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
 
   cancelTask: async (id) => {
     try {
-      await api.cancelTask(id)
+      const cancelled = await api.cancelTask(id)
+      const { tasks, tasksById } = get()
+      const current = tasksById[id]
+      if (current && (current.status === 'running' || current.status === 'queued')
+        && current.attempts <= cancelled.attempts) {
+        appliedTaskRequest = ++taskRequest
+        set(tasksStatePatch(tasks.map(task => task.id === id ? cancelled : task)))
+      }
       await get().refreshTasks()
     } catch (err) {
       set({ bannerError: formatErr(err) })
     }
   },
 
+  removeCanvasLog: async (task, cleanMedia) => {
+    const clearMedia = (paths: string[]) => {
+      if (!paths.length) return
+      const imageCache = { ...get().imageCache }
+      const canvasPreviewCache = { ...get().canvasPreviewCache }
+      for (const path of paths) {
+        const preview = canvasPreviewCache[path]
+        for (const url of new Set([preview?.url, preview?.thumbUrl])) {
+          if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+        }
+        delete imageCache[path]
+        delete canvasPreviewCache[path]
+      }
+      set({ imageCache, canvasPreviewCache })
+    }
+    const paths = [...task.resultPaths, ...(task.svgPaths ?? [])]
+    try {
+      await api.removeCanvasLog(task.id, cleanMedia)
+    } catch (error) {
+      if (cleanMedia) {
+        // The backend commits partial cleanup and keeps the remaining paths for retry.
+        appliedTaskRequest = ++taskRequest
+        await get().refreshTasks()
+        const remaining = get().tasksById[task.id]
+        if (remaining) {
+          const kept = new Set([...remaining.resultPaths, ...(remaining.svgPaths ?? [])])
+          clearMedia(paths.filter(path => !kept.has(path)))
+        }
+        await get().refreshAssets()
+      }
+      throw error
+    }
+    appliedTaskRequest = ++taskRequest
+    set(tasksStatePatch(get().tasks.map(current => current.id === task.id ? {
+      ...current, canvasLogHidden: true,
+      ...(cleanMedia ? { resultPaths: [], svgPaths: undefined } : {}),
+    } : current)))
+    if (cleanMedia) clearMedia(paths)
+    await get().refreshTasks()
+    if (cleanMedia) await get().refreshAssets()
+  },
+
   retryTask: async (id) => {
     try {
-      await api.retryTask(id)
+      const queued = await api.retryTask(id)
+      get().trackSubmittedTask(queued)
       await get().refreshTasks()
     } catch (err) {
       set({ bannerError: formatErr(err) })

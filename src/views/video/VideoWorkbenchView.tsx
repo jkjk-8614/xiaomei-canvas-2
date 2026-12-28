@@ -534,6 +534,7 @@ export function VideoWorkbenchView() {
                             <button
                               type="button"
                               className="btn small"
+                              title="停止本地任务。平台已收到的请求可能继续生成并计费"
                               onClick={() => void updateVideoJob(job.id, api.cancelVideoWorkbenchJob)}
                             >
                               取消

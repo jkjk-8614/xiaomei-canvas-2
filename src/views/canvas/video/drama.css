@@ -1,0 +1,104 @@
+/* 短剧带货与短剧复刻节点专属布局 */
+.canvas-stage-full .nx-node.chat-node-card.video-creative.drama-node {
+  width: 436px;
+}
+.drama-node .dr-order { display: flex; }
+.drama-node .dr-order button { padding: 0 4px; min-width: 20px; }
+.drama-node .dr-asset-row:not(:hover, :focus-within) .dr-order { opacity: 0; }
+.drama-node .dr-assets {
+  display: grid;
+  gap: 6px;
+  max-height: 210px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.drama-node .dr-assets:empty {
+  display: none;
+}
+.drama-node .dr-asset-row {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  grid-template-columns: 40px 28px 86px minmax(0, 1fr) auto;
+  padding: 5px 6px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 76%, transparent);
+  background: color-mix(in srgb, var(--desktop-neutral) 38%, var(--desktop-panel));
+}
+.drama-node .dr-assets img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--desktop-neutral);
+}
+.drama-node .dr-asset-index {
+  color: var(--desktop-muted);
+  font-size: 0.7rem;
+  font-weight: var(--c-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.drama-node .dr-asset-row :is(select, input) {
+  min-height: 28px;
+  padding: 3px 7px;
+  font-size: 0.74rem;
+}
+.drama-node .dr-asset-remove {
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--desktop-muted);
+}
+.drama-node .dr-asset-remove:enabled:hover {
+  border-color: color-mix(in srgb, var(--c-danger, #c62828) 28%, transparent);
+  background: color-mix(in srgb, var(--c-danger, #c62828) 10%, var(--desktop-panel));
+  color: var(--c-danger, #c62828);
+}
+.drama-node .dr-tabs {
+  display: flex;
+  gap: 5px;
+  overflow: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.drama-node .dr-tabs button {
+  flex-shrink: 0;
+  min-height: 27px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.drama-node .dr-tabs button[aria-pressed='true'] {
+  border-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 11%, var(--desktop-panel));
+  color: var(--desktop-accent);
+  font-weight: var(--c-weight-semibold);
+}
+.drama-node .vc-row > .dr-split-summary {
+  flex: 0 0 auto;
+  width: fit-content;
+  margin-inline-start: auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-panel));
+  color: var(--desktop-accent);
+  font-size: 0.72rem;
+  font-weight: var(--c-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.drama-node details p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--desktop-fg);
+}

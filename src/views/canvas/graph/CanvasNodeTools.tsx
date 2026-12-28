@@ -18,7 +18,7 @@ import { sortPromptTemplates, usePromptLibraryPrefs } from '../../prompts/prompt
 export type NodePatch = (patch: Record<string, unknown>, undoable?: boolean) => void
 export type ConnectedInputs = Record<string, string[]>
 export type ModelConfig = { providerId?: string; model?: string }
-export type CanvasSelectionMedia = 'image' | 'image-or-video' | 'video' | 'media'
+export type CanvasSelectionMedia = 'image' | 'image-or-video' | 'video' | 'audio' | 'media'
 export type PickCanvasImages = (
   paths: string[], limit: number, onApply: (paths: string[]) => void, media?: CanvasSelectionMedia,
 ) => void
@@ -78,9 +78,10 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
   inputs: string[]; outputs: string[]; labels?: Record<string, string>
   onAddImageOutput?: (x: number, y: number, sourceHandle?: string) => void
   imageOutputTop?: number
-  separateOutputShortcut?: string
+  separateOutputShortcut?: boolean | string
 }) {
   const defaultLabels: Record<string, string> = {
+    'image:portrait': '正面特写', 'image:views': '全身三视图',
     image: '图片', prompt: '文本', video: '视频', audio: '音频', file: '文档',
     media: '图片、视频或音频', table: '文本或表格数据', mixed: '内容',
     'paint-input': '图片或提示词', 'prompt-input': '文本或图片',
@@ -92,11 +93,11 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
       title={`输入${labels?.[id] ?? defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
       style={{ top: `${(index + 1) / (inputs.length + 1) * 100}%` }} className="xm-handle" />)}
     {outputs.map((id, index) => {
-      const add = onAddImageOutput && (outputs.length === 1 || id === 'image' || id === 'mixed') ? onAddImageOutput : undefined
+      const add = onAddImageOutput && (outputs.length === 1 || id === 'image' || id === 'mixed' || id === 'image:portrait' || id === 'image:views') ? onAddImageOutput : undefined
       const top = (id === 'image' || outputs.length === 1 ? imageOutputTop : undefined) ?? `${(index + 1) / (outputs.length + 1) * 100}%`
-      const separateShortcut = id === separateOutputShortcut
+      const separateShortcut = separateOutputShortcut === true || id === separateOutputShortcut
       return <Handle key={id} id={id} type="source" position={Position.Right}
-        title={`输出${defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
+        title={`输出${labels?.[id] ?? defaultLabels[id] ?? defaultLabels[portType(id) ?? ''] ?? id}`}
         style={{ top }} className={add && !separateShortcut ? 'xm-handle canvas-output-shortcut' : 'xm-handle'}>
         {add && <CanvasMagneticAddButton ariaLabel="添加下游节点"
           zoneClassName={separateShortcut ? 'canvas-output-shortcut-zone' : undefined}
@@ -207,7 +208,8 @@ export function NodeMedia({ path, inline = false, play = false, videoSize, seekR
   </div>
 }
 
-export function ImageSlots({ slots, connected, local, patch, canDrag, layout, limits, previewPaths, onPickCanvasImages }: {
+export function ImageSlots({ slots, inputPort, connected, local, patch, canDrag, layout, limits, previewPaths, onPickCanvasImages }: {
+  inputPort?: boolean
   slots: [string, string][]; connected: ConnectedInputs; local?: ConnectedInputs; patch: NodePatch; canDrag?: boolean
   layout?: 'preview' | 'compact' | 'render' | 'batch' | 'fusion'
   limits?: Record<string, number>
@@ -262,6 +264,7 @@ export function ImageSlots({ slots, connected, local, patch, canDrag, layout, li
       return <div className="canvas-image-slot" key={key}>
         <div className="canvas-tool-row">
           <strong>{label}</strong>
+          {inputPort && <Handle id={key} type="target" position={Position.Left} title={'输入' + label} className="xm-handle" />}
           {layout !== 'fusion' && layout !== 'preview' && <span className="muted">{limit ? `${paths.length}/${limit}` : `${paths.length} 张`}</span>}
           {!links.length && (!visual || !!paths.length) && <button type="button" className="canvas-slot-pick"
             aria-label={`${paths.length ? '更换' : '添加'}${label}`} disabled={action.busy} onClick={choose}>

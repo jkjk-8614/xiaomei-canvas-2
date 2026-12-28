@@ -196,8 +196,14 @@
 }
 .canvas-stage-full .nx-node.canvas-kind-color_restore:has(:where(.canvas-color-preview.has-source)) { min-height: 458px; }
 .canvas-color-heading { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; }
-.canvas-color-heading b {
-  width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: var(--desktop-accent); color: white;
+.canvas-color-heading :is(b, .canvas-color-heading-icon) {
+  width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--desktop-accent); color: var(--c-on-accent, #ffffff); flex: none;
+}
+.canvas-inline-node-heading {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+}
+.canvas-inline-node-heading > svg {
+  flex: none; color: var(--desktop-accent);
 }
 .canvas-kind-color_restore > .nx-node-header { min-height: 26px; }
 .canvas-kind-color_restore > .canvas-node-tools { gap: 9px; }

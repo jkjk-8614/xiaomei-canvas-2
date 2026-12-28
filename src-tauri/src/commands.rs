@@ -33,6 +33,7 @@ pub struct SharedState {
     pub chat_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub commerce_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     video_polls: Mutex<HashSet<String>>,
+    pub runway_submissions: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -91,6 +92,7 @@ impl AppState {
             chat_cancels: Mutex::new(HashMap::new()),
             commerce_cancels: Mutex::new(HashMap::new()),
             video_polls: Mutex::new(HashSet::new()),
+            runway_submissions: Mutex::new(HashSet::new()),
         })))
     }
 

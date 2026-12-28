@@ -380,7 +380,6 @@
   filter: brightness(0.95);
 }
 .canvas-stage-full .canvas-kind-video > .xm-handle.target { width: 16px; height: 16px; }
-.canvas-stage-full .canvas-kind-video > .xm-handle.canvas-output-shortcut { right: -22px; }
 .canvas-kind-video > .xm-handle .canvas-magnetic-zone { --magnetic-zone-size: 72px; }
 .canvas-kind-video > .xm-handle .canvas-output-add { width: 36px; height: 36px; }
 .canvas-kind-video > .xm-handle .canvas-output-add:hover { background: var(--desktop-accent); color: var(--desktop-panel); }
@@ -584,6 +583,18 @@ html[data-theme='dark'] .canvas-video-inline-alert.is-error {
   font-weight: var(--c-weight-medium);
   line-height: 1.5;
   white-space: nowrap;
+}
+.canvas-video-reference .vc-reference-order {
+  position: absolute;
+  bottom: 13px;
+  display: flex;
+  gap: 2px;
+}
+.canvas-video-reference:not(:hover, :focus-within) .vc-reference-order { opacity: 0; pointer-events: none; }
+.canvas-video-reference .vc-reference-order button {
+  padding: 0 3px;
+  background: var(--desktop-panel);
+  border-radius: 4px;
 }
 .canvas-video-reference-name {
   position: absolute;

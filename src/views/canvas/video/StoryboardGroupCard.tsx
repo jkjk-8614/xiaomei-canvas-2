@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { api } from '../../../api'
+import { IconDownload, IconImageTool, IconLayers, IconPlus, IconTrash } from '../../../components/NavIcons'
 import { useWorkbench } from '../../../store'
 import { NodeError } from '../graph/CanvasNodeTools'
 import { areCanvasNodePropsEqual, useNodeAction } from '../graph/canvasNodeData'
@@ -64,10 +65,10 @@ export const StoryboardGroupCard = memo(function StoryboardGroupCard({
           className="sb-tool-btn"
           onClick={() => data.onDuplicateGroup?.(id)}
         >
-          ❐ 复制整组
+          <IconImageTool tool="copy" size={13} /> 复制整组
         </button>
         <button type="button" className="sb-tool-btn" onClick={addScreen}>
-          ＋ 添加屏
+          <IconPlus size={13} /> 添加屏
         </button>
         <button
           type="button"
@@ -75,7 +76,7 @@ export const StoryboardGroupCard = memo(function StoryboardGroupCard({
           disabled={!results.length || action.busy}
           onClick={() => void action.run(async () => { await api.saveCanvasFiles(results) })}
         >
-          ↓ 下载
+          <IconDownload size={13} /> 下载
         </button>
         <button
           type="button"
@@ -86,14 +87,14 @@ export const StoryboardGroupCard = memo(function StoryboardGroupCard({
             await api.saveCanvasFiles([path])
           })}
         >
-          ◫ 拼接
+          <IconLayers size={13} /> 拼接
         </button>
         <button
           type="button"
           className="sb-tool-btn danger"
           onClick={() => data.onDelete?.(id)}
         >
-          🗑️ 删除
+          <IconTrash size={13} /> 删除
         </button>
       </div>
       <NodeError error={action.error} />

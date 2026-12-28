@@ -168,9 +168,26 @@ fn compact_jpeg_data_url(
     preview_data_url: Option<&str>,
     budget: usize,
 ) -> Option<String> {
+    let source = decode_compact_source(path, preview_data_url)?;
+    encode_compact_jpeg(source, budget)
+}
+
+pub(crate) fn compact_retry_image(url: &str, budget: usize) -> Option<String> {
+    let (mime, encoded) = url.split_once(";base64,")?;
+    if !matches!(mime, "data:image/jpeg" | "data:image/png" | "data:image/webp") {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    encode_compact_jpeg(reader.decode().ok()?, budget).filter(|jpeg| jpeg.len() < url.len())
+}
+
+fn encode_compact_jpeg(source: image::DynamicImage, budget: usize) -> Option<String> {
     const PREFIX: &str = "data:image/jpeg;base64,";
     let raw_budget = (budget.saturating_sub(PREFIX.len()) * 3 / 4).max(16 * 1024);
-    let source = decode_compact_source(path, preview_data_url)?;
     let mut smallest: Option<Vec<u8>> = None;
     let mut last_dims: Option<(u32, u32)> = None;
 

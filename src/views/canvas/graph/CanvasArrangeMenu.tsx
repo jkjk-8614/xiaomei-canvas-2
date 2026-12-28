@@ -1,0 +1,47 @@
+import { useId, useRef } from 'react'
+import { IconImageTool } from '../../../components/NavIcons'
+import type { CanvasArrangement } from './groupLayout'
+
+const options = [
+  ['grid', '宫格排列'],
+  ['horizontal', '水平排列'],
+  ['vertical', '垂直排列'],
+] as const
+
+export function CanvasArrangeMenu({ label, disabled, onArrange }: {
+  label: string
+  disabled?: boolean
+  onArrange: (mode: CanvasArrangement) => void
+}) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  return <>
+    <button ref={trigger} type="button" disabled={disabled} popoverTarget={id}>
+      <IconImageTool tool="grid" size={13} />{label}
+    </button>
+    <div id={id} popover="auto" className="canvas-arrange-menu nodrag nopan nowheel"
+      role="group" aria-label="排列方式"
+      onToggle={event => {
+        const menu = event.currentTarget
+        if (!menu.matches(':popover-open') || !trigger.current) return
+        const anchor = trigger.current.getBoundingClientRect()
+        const above = anchor.top - menu.offsetHeight - 6
+        menu.style.left = Math.max(8, Math.min(anchor.left, innerWidth - menu.offsetWidth - 8)) + 'px'
+        menu.style.top = (above >= 8 ? above : anchor.bottom + 6) + 'px'
+      }}>
+      {options.map(([mode, title]) => <button key={mode} type="button" onClick={event => {
+        event.currentTarget.parentElement?.hidePopover()
+        onArrange(mode)
+      }}>
+        {mode === 'grid' ? <IconImageTool tool="grid" size={14} /> :
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            aria-hidden="true" style={{ rotate: mode === 'vertical' ? '90deg' : undefined }}>
+            <rect x="1" y="5" width="3" height="6" rx="1" />
+            <rect x="6.5" y="2" width="3" height="12" rx="1" />
+            <rect x="12" y="5" width="3" height="6" rx="1" />
+          </svg>}
+        {title}
+      </button>)}
+    </div>
+  </>
+}

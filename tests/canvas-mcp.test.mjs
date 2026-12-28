@@ -395,7 +395,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   assert.match(await page.evaluate(()=>window.images[0]),/^data:image\/jpeg;base64,/)
   await page.evaluate(()=>window.isTauri=true)
   await page.evaluate(()=>window.renderStage(true,['photo.png','second.png'].map((path,i)=>({
-    id:'ref'+i,type:'uploadNode',selected:true,position:{x:0,y:i*360},data:{path}
+    id:'ref'+i,type:'uploadNode',selected:true,position:{x:0,y:i*500},data:{path}
   }))))
   await click('连接 MCP')
   await page.getByAltText('画布选中2').waitFor()
@@ -512,7 +512,8 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
   assert.equal(await page.evaluate(()=>window.images.length),1)
   await tray.waitFor({state:'hidden'})
   await page.locator('.react-flow__pane').click({position:{x:450,y:100}})
-  await page.locator('.react-flow__node[data-id=gallery]').click()
+  // Select the gallery by its padding without changing which tile is picked.
+  await page.locator('.react-flow__node[data-id=gallery] .canvas-upload-grid').click({position:{x:5,y:20}})
   await page.getByText('随消息发送 · 11 张').waitFor()
   assert.equal(await tray.locator('header button').count(),0)
   await click('新建对话')

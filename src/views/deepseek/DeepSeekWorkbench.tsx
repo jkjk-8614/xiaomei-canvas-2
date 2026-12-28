@@ -33,6 +33,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
   const {
     handleNewSession, handleExportMarkdown, handleCreateGroup, handleRenameCommit, handleDelete,
     assignSessionGroup, handleApplySkill, handleRetry, submit, handleKeyDown, handlePickImages,
+    handlePaste, pasting, submitting,
     handleModelChange, handleStop,
   } = chatActions
 
@@ -708,7 +709,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
                   void submit()
                 }}
               >
-                {pendingImages.length > 0 && (
+                {(pendingImages.length > 0 || pasting) && (
                   <div className="ds-attachments">
                     {pendingImages.map((path, index) => (
                       <span key={path} className="ds-attachment" title={path}>
@@ -728,6 +729,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
                         </button>
                       </span>
                     ))}
+                    {pasting && <span role="status">正在添加图片…</span>}
                   </div>
                 )}
 
@@ -735,7 +737,8 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
                   ref={textareaRef}
                   rows={2}
                   value={draft}
-                  placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"
+                  placeholder="发消息或创建任务，Ctrl+V 粘贴图片，/ 调用指令，@ 文件或对话"
+                  onPaste={handlePaste}
                   aria-label="输入消息"
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
@@ -807,7 +810,7 @@ export function DeepSeekWorkbench({ onStandardMode }: { onStandardMode: () => vo
                         title="发送消息"
                         aria-label="发送消息"
                         disabled={
-                          (!draft.trim() && pendingImages.length === 0) ||
+                          submitting || pasting || (!draft.trim() && pendingImages.length === 0) ||
                           modelOptions.length === 0
                         }
                       >

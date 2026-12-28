@@ -121,6 +121,13 @@ fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Op
         &base_url, &key, job, &public_base_url, &output_dir, uploader.as_ref(),
         |proof| {
             let conn = lock(state).map_err(|e| e.to_string())?;
+            let Some(proof) = proof else {
+                let current = video_workbench::get_job(&conn, &job.id).map_err(|e| e.to_string())?;
+                if current.status != "queued" || current.attempts != job.attempts {
+                    return Err("视频任务已取消或已重试".into());
+                }
+                return Ok(());
+            };
             let changed = conn.execute(
                 "UPDATE video_workbench_jobs SET params_json = json_set(params_json, '$.happywanPreflight', json(?1))
                  WHERE id = ?2 AND attempts = ?3 AND status = 'queued'",
@@ -179,7 +186,16 @@ fn record_video_outcome(
     retryable: bool,
 ) -> AppResult<(VideoWorkbenchJob, bool)> {
     let updated = lock(state).and_then(|conn| {
-        video_workbench::update_job_state(&conn, job, status, remote_id, result_path, error, retryable)
+        let outcome = video_workbench::update_job_state(&conn, job, status, remote_id, result_path, error, retryable)?;
+        if let Some(path) = result_path
+            && outcome.0.status == "succeeded"
+            && outcome.0.result_path.as_deref() == Some(path)
+            && let Err(err) = assets::register_video_result(&conn, Path::new(path))
+        {
+            // 索引失败时仍保留已下载的成片。
+            log::warn!("视频素材登记失败：{err}");
+        }
+        Ok(outcome)
     });
     if let Some(path) = result_path
         && updated.as_ref().ok().and_then(|(job, _)| job.result_path.as_deref()) != Some(path)
@@ -195,6 +211,9 @@ fn record_video_outcome(
 pub async fn submit_video_workbench_job(
     state: State<'_, AppState>,
     mut input: CreateVideoJobInput,
+    background: Option<bool>,
+    webview: tauri::Webview,
+    queued: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> AppResult<VideoWorkbenchJob> {
     let job = {
         let conn = lock(&state)?;
@@ -208,12 +227,28 @@ pub async fn submit_video_workbench_job(
         }
         video_workbench::create_job(&conn, &id, input)?
     };
+    if let Some(channel) = queued { let _ = channel.channel_on(webview).send(job.clone()); }
+    if background == Some(true) {
+        // Canvas needs the local id before uploads and provider submission finish.
+        let state = state.inner().clone();
+        let pending = job.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = run_video_submission(&state, pending).await {
+                log::warn!("后台视频提交状态更新失败：{error}");
+            }
+        });
+        return Ok(job);
+    }
     run_video_submission(&state, job).await
 }
 
 #[tauri::command]
-pub async fn retry_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
+pub async fn retry_video_workbench_job(
+    state: State<'_, AppState>, id: String, webview: tauri::Webview,
+    queued: Option<tauri::ipc::JavaScriptChannelId>,
+) -> AppResult<VideoWorkbenchJob> {
     let job = video_workbench::retry_job(&*lock(&state)?, &id)?;
+    if let Some(channel) = queued { let _ = channel.channel_on(webview).send(job.clone()); }
     run_video_submission(&state, job).await
 }
 
@@ -459,9 +494,30 @@ mod background_video_tests {
         assert_eq!(job.status, "succeeded");
         assert_eq!(job.attempts, 1);
         assert!(job.error.is_none());
+        let results = assets::list(&*lock(&state).unwrap(), false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(Some(&results[0].path), job.result_path.as_ref());
         assert_eq!(std::fs::read(job.result_path.unwrap()).unwrap(), b"movie");
         assert!(video_workbench::pending_download_ids(&*lock(&state).unwrap()).unwrap().is_empty());
         drop((state, other));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancelled_submission_ignores_late_remote_id() {
+        let (state, id, _server) = fixture();
+        let dir = state.0.data_dir.clone();
+        let running = video_workbench::get_job(&*lock(&state).unwrap(), &id).unwrap();
+        record_video_outcome(&state, &running, "failed", None, None, Some("test"), false).unwrap();
+        let job = video_workbench::retry_job(&*lock(&state).unwrap(), &id).unwrap();
+        assert_eq!(job.status, "queued");
+        video_workbench::cancel_job(&*lock(&state).unwrap(), &id).unwrap();
+        let (updated, retry) = record_video_outcome(
+            &state, &job, "running", Some("late"), None, None, false,
+        ).unwrap();
+        assert_eq!(updated.status, "cancelled");
+        assert!(updated.remote_id.is_none() && !retry);
+        drop(state);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

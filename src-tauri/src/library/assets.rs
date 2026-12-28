@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::{Mutex, RwLock};
 use std::time::UNIX_EPOCH;
 
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
-use image::{ImageFormat, ImageReader};
+use image::{ImageDecoder, ImageFormat, ImageReader, metadata::Orientation};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -72,12 +73,26 @@ fn row_to_asset(row: &Row) -> rusqlite::Result<Asset> {
     })
 }
 
+pub(crate) fn display_geometry(
+    reader: ImageReader<BufReader<File>>,
+) -> image::ImageResult<((u32, u32), Orientation)> {
+    let mut decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let size = match orientation {
+        Orientation::Rotate90 | Orientation::Rotate270
+        | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => (h, w),
+        _ => (w, h),
+    };
+    Ok((size, orientation))
+}
+
 fn read_image_metadata(path: &Path) -> std::io::Result<(i64, Option<i64>, Option<i64>)> {
     let file = File::open(path)?;
     let size = file.metadata()?.len() as i64;
     let reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
-    let (width, height) = match reader.into_dimensions() {
-        Ok((width, height)) => (Some(i64::from(width)), Some(i64::from(height))),
+    let (width, height) = match display_geometry(reader) {
+        Ok(((width, height), _)) => (Some(i64::from(width)), Some(i64::from(height))),
         Err(_) => (None, None),
     };
     Ok((size, width, height))

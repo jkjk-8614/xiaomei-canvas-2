@@ -318,9 +318,29 @@ fn runway_reference(client: &Client, key: &str, path: &Path, mime: &str, inline:
 }
 
 #[tauri::command]
-pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppResult<String> {
+pub fn cancel_canvas_video_submission(state: NodeState<'_>, request_id: String) -> AppResult<()> {
+    state.0.runway_submissions.lock().map_err(|_| failed("无法取消视频提交"))?.remove(&request_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput, request_id: Option<String>) -> AppResult<String> {
+    if let Some(id) = &request_id {
+        let mut active = state.0.runway_submissions.lock().map_err(|_| failed("无法登记视频提交"))?;
+        if !active.insert(id.clone()) { return Err(failed("视频任务正在提交")); }
+    }
+    let owner = state.inner().clone();
+    let token = request_id.clone();
     let state = state.inner().clone();
-    worker(move || {
+    let result = worker(move || {
+        let check_cancel = || -> AppResult<()> {
+            if let Some(id) = &token
+                && !state.0.runway_submissions.lock().map_err(|_| failed("无法读取视频提交状态"))?.contains(id) {
+                return Err(failed("已取消视频提交"));
+            }
+            Ok(())
+        };
+        check_cancel()?;
         let request = video_request(&input)?;
         let inline = request.primary.iter().map(|(_, reference)| reference)
             .chain(&request.references).chain(&request.last_frame)
@@ -347,15 +367,19 @@ pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppR
         } else {
             None
         };
-        let body = request.attach_references(|reference| match &uploader {
-            None if public => {
-                let name = reference.path.file_name().and_then(|s| s.to_str()).ok_or_else(|| failed("无法读取参考图文件名"))?;
-                crate::media_storage::public_image_url(&prefix, name)
+        let body = request.attach_references(|reference| {
+            check_cancel()?;
+            match &uploader {
+                None if public => {
+                    let name = reference.path.file_name().and_then(|s| s.to_str()).ok_or_else(|| failed("无法读取参考图文件名"))?;
+                    crate::media_storage::public_image_url(&prefix, name)
+                }
+                Some(uploader) if uploader.supports_reference(reference.mime) => uploader.upload_file(reference.path, reference.mime, false),
+                Some(_) => Err(failed("当前存储不支持此素材格式")),
+                None => runway_reference(&client, &key, reference.path, reference.mime, inline),
             }
-            Some(uploader) if uploader.supports_reference(reference.mime) => uploader.upload_file(reference.path, reference.mime, false),
-            Some(_) => Err(failed("当前存储不支持此素材格式")),
-            None => runway_reference(&client, &key, reference.path, reference.mime, inline),
         })?;
+        check_cancel()?;
         let response = client
             .post(format!("https://api.dev.runwayml.com/v1/{route}"))
             .header("X-Runway-Version", "2024-11-06")
@@ -368,7 +392,11 @@ pub async fn start_canvas_video(state: NodeState<'_>, input: VideoInput) -> AppR
             .map(str::to_owned)
             .ok_or_else(|| failed("Runway 未返回任务编号"))
     })
-    .await
+    .await;
+    if let Some(id) = request_id && let Ok(mut active) = owner.0.runway_submissions.lock() {
+        active.remove(&id);
+    }
+    result
 }
 
 #[derive(serde::Serialize)]

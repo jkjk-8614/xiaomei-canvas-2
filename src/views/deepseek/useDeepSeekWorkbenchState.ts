@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 import { api } from '../../api'
 import { groupProvidersByChannel, providerDisplayName, canvasChatOptions } from '../../providerCapabilities'
 import { useWorkbench } from '../../store'
-import type { ChatMessage, ChatSession, ChatStreamEvent, ChatUsage } from '../../types'
+import type { ChatMessage, ChatSession, ChatStreamEvent } from '../../types'
 import {
-  EMPTY_USAGE, loadJson, GROUP_MAP_KEY, CUSTOM_GROUPS_KEY, MCP_SERVERS_KEY, DEFAULT_MCP_SERVERS,
+  loadJson, GROUP_MAP_KEY, CUSTOM_GROUPS_KEY, MCP_SERVERS_KEY, DEFAULT_MCP_SERVERS,
   type McpServerItem,
 } from './chatPreferences'
+import { appendDeltas, emptyThread, loadThread, selectThread, updateMessages } from './chatThread'
 
 export function useDeepSeekWorkbenchState() {
 
   const {
+    pendingChatSessionId,
     providers,
     skills,
     imageCache,
@@ -48,8 +50,13 @@ export function useDeepSeekWorkbenchState() {
 
   const [sessions, setSessions] = useState<ChatSession[]>([])
   const [activeId, setActiveId] = useState('')
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [usage, setUsage] = useState<ChatUsage>(EMPTY_USAGE)
+  const [storedThread, setThread] = useState(() => emptyThread(''))
+  const thread = selectThread(storedThread, activeId)
+  if (thread !== storedThread) setThread(thread)
+  const { messages, usage } = thread
+  function setMessages(sessionId: string, update: (messages: ChatMessage[]) => ChatMessage[]) {
+    setThread(current => updateMessages(current, sessionId, update))
+  }
   const [draft, setDraft] = useState('')
   const [pendingImages, setPendingImages] = useState<string[]>([])
   const [search, setSearch] = useState('')
@@ -86,6 +93,9 @@ export function useDeepSeekWorkbenchState() {
   const activeRef = useRef('')
   const threadRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
+  function followReply() {
+    stickToBottom.current = true
+  }
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const deltaBuffer = useRef<Record<string, string>>({})
   const rafRef = useRef(0)
@@ -150,29 +160,41 @@ export function useDeepSeekWorkbenchState() {
   useEffect(() => {
     void (async () => {
       const list = await refreshSessions()
-      if (list[0]) setActiveId(list[0].id)
+      if (list[0]) setActiveId(current => current || list[0].id)
     })()
   }, [refreshSessions])
 
+  if (pendingChatSessionId && mainTab !== 'chat') setMainTab('chat')
+  if (pendingChatSessionId && activeId !== pendingChatSessionId) {
+    setActiveId(pendingChatSessionId)
+  }
+
   useEffect(() => {
+    if (pendingChatSessionId && useWorkbench.getState().pendingChatSessionId === pendingChatSessionId) {
+      useWorkbench.setState({ pendingChatSessionId: undefined })
+    }
+  }, [pendingChatSessionId])
+
+  useLayoutEffect(() => {
     activeRef.current = activeId
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      rafRef.current = 0
+      deltaBuffer.current = {}
+    }
+  }, [activeId])
+
+  useEffect(() => {
+    if (!activeId) return
     let cancelled = false
     void (async () => {
-      if (!activeId) {
-        if (!cancelled) {
-          setMessages([])
-          setUsage(EMPTY_USAGE)
-        }
-        return
-      }
       try {
         const [list, totals] = await Promise.all([
           api.listChatMessages(activeId),
           api.chatSessionUsage(activeId),
         ])
         if (cancelled) return
-        setMessages(list)
-        setUsage(totals)
+        setThread(current => loadThread(current, activeId, list, totals))
         stickToBottom.current = true
       } catch (err) {
         if (cancelled) return
@@ -192,10 +214,11 @@ export function useDeepSeekWorkbenchState() {
 
   useEffect(() => {
     if (!isTauri()) return
+    let disposed = false
     let dispose: (() => void) | undefined
     void listen<ChatStreamEvent>('chat-stream', (event) => {
       const payload = event.payload
-      if (!payload || payload.sessionId !== activeRef.current) return
+      if (disposed || !payload || payload.sessionId !== activeRef.current) return
       if (payload.kind === 'delta' && payload.delta) {
         const buffer = deltaBuffer.current
         buffer[payload.messageId] = (buffer[payload.messageId] ?? '') + payload.delta
@@ -204,40 +227,16 @@ export function useDeepSeekWorkbenchState() {
             rafRef.current = 0
             const merged = deltaBuffer.current
             deltaBuffer.current = {}
-            setMessages((current) => {
-              const additions: ChatMessage[] = []
-              for (const id of Object.keys(merged)) {
-                if (!current.some((message) => message.id === id)) {
-                  additions.push({
-                    id,
-                    seq: 0,
-                    sessionId: payload.sessionId,
-                    role: 'assistant',
-                    content: '',
-                    status: 'streaming',
-                    error: null,
-                    model: '',
-                    providerId: '',
-                    attachments: [],
-                    usage: EMPTY_USAGE,
-                    createdAt: Math.floor(Date.now() / 1000),
-                  })
-                }
-              }
-              const base = additions.length > 0 ? [...current, ...additions] : current
-              return base.map((message) =>
-                merged[message.id]
-                  ? { ...message, content: message.content + merged[message.id] }
-                  : message,
-              )
-            })
+            const now = Math.floor(Date.now() / 1000)
+            setThread(current => appendDeltas(current, payload.sessionId, merged, now))
           })
         }
         return
       }
-      if (payload.message) {
+      if (payload.message?.sessionId === payload.sessionId) {
+        delete deltaBuffer.current[payload.messageId]
         const finalMessage = payload.message
-        setMessages((current) => {
+        setMessages(payload.sessionId, (current) => {
           const exists = current.some((message) => message.id === finalMessage.id)
           return exists
             ? current.map((message) =>
@@ -247,15 +246,16 @@ export function useDeepSeekWorkbenchState() {
         })
         void api
           .chatSessionUsage(payload.sessionId)
-          .then(setUsage)
+          .then(usage => setThread(current => current.sessionId === payload.sessionId ? { ...current, usage } : current))
           .catch(() => undefined)
         void refreshSessions()
       }
     }).then((unlisten) => {
-      dispose = unlisten
+      if (disposed) unlisten()
+      else dispose = unlisten
     })
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      disposed = true
       dispose?.()
     }
   }, [refreshSessions])
@@ -275,9 +275,9 @@ export function useDeepSeekWorkbenchState() {
   return {
     sessionGroupMap, setSessionGroupMap, customGroups, setCustomGroups, activeSession, composerTarget,
     pushToast, setSessions, setActiveId, defaultTarget, setDraft, setPendingImages, setMainTab,
-    textareaRef, draft, pendingImages, streaming, stickToBottom, setMessages, refreshSessions,
+    textareaRef, draft, pendingImages, streaming, followReply, setMessages, refreshSessions,
     modelOptions, setModelOverride, skills, renaming, setRenaming, sessions, activeId, pickImageFiles,
-    ensureImageUrl, messages, filteredSessions, usage, railModal, railCollapsed, setRailCollapsed,
+    ensureImageUrl, activeRef, messages, filteredSessions, usage, railModal, railCollapsed, setRailCollapsed,
     setRailModal, morePopoverOpen, setMorePopoverOpen, setTab, searchOpen, setSearchOpen, sortAsc,
     setSortAsc, search, setSearch, collapsedGroups, setCollapsedGroups, nowMs, setFolderMenuOpen,
     folderMenuOpen, setSessionMenuOpen, sessionMenuOpen, rightDrawerOpen, setRightDrawerOpen, mainTab,

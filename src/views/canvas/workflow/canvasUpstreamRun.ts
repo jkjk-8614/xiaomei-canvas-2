@@ -1,3 +1,10 @@
+import { characterInput } from '../graph/characterViews.ts'
+import { isSegmentPlanner, matchesVideoSignature, mediaInputSignature } from '../video/mediaInputs.ts'
+import { dubInput, type DubSettings } from '../video/dub.ts'
+import { expertInputSignature } from '../graph/expertExecution.ts'
+import type { Provider } from '../../../types'
+import type { ModelConfig } from '../graph/CanvasNodeTools'
+import { pickDefaultBreakdownSelection } from '../video/breakdownSelection.ts'
 import type { Edge, Node } from '@xyflow/react'
 import type { Task } from '../../../types'
 import { resolveOrderedReferenceImages } from '../paint/canvasReferenceImages'
@@ -8,6 +15,10 @@ import { missingVideoInput, videoBreakdownInputSignature } from '../video/videoB
 
 export function isResultLinkEdge(source: Node, target: Node | undefined): boolean {
   if (!target) return false
+  if (target.data.workshopManaged && (target.data.workshopOwner === source.id ||
+    (source.type === 'paintNode' && source.data.workshopImage && source.data.workshopOwner === target.data.workshopOwner &&
+      source.data.workshopRow === target.data.workshopRow))) return true
+  if (target.data.characterResult && source.data.kind === 'character_views') return true
   if (target.data.cloneBatch && source.data.kind === 'one_click_clone') return true
   if (target.data.retouchRunId && source.data.kind === 'product_retouch') return true
   if (target.data.renderResult && (
@@ -21,7 +32,7 @@ export function isResultLinkEdge(source: Node, target: Node | undefined): boolea
 }
 
 /** 按后序 DFS 拓扑顺序返回 targetId 的全部上游祖先节点（最上游在前，自动防环） */
-export function collectTopologicalUpstream(targetId: string, nodes: Node[], edges: Edge[]): Node[] {
+export function collectTopologicalUpstream(targetId: string, nodes: Node[], edges: Edge[], characterSlots?: Map<string, 0 | 1 | 'both'>): Node[] {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const incomingByTarget = new Map<string, Edge[]>()
   for (const edge of edges) {
@@ -38,9 +49,17 @@ export function collectTopologicalUpstream(targetId: string, nodes: Node[], edge
   function visit(nodeId: string) {
     const target = byId.get(nodeId)
     for (const edge of incomingByTarget.get(nodeId) ?? []) {
+      if (nodeId !== targetId && isSegmentPlanner(target?.data.kind) && edge.targetHandle !== 'video:result') continue
+      if (nodeId === targetId && edge.targetHandle === 'video:result') continue
       const src = byId.get(edge.source)
       if (!src || isResultLinkEdge(src, target)) continue
-      if (visiting.has(src.id) || visited.has(src.id)) continue
+      if (visiting.has(src.id)) continue
+      if (src.data.kind === 'character_views' && characterSlots) {
+        const slot = edge.sourceHandle === 'image:views' ? 1 : 0
+        const previous = characterSlots.get(src.id)
+        characterSlots.set(src.id, previous === undefined || previous === slot ? slot : 'both')
+      }
+      if (visited.has(src.id)) continue
       visiting.add(src.id)
       visit(src.id)
       visiting.delete(src.id)
@@ -78,6 +97,7 @@ export function chatNodeInputSignature(
   const excluded = Array.isArray(data.excludedLinkedPaths) ? data.excludedLinkedPaths.map(String) : undefined
   const turns = Array.isArray(data.turns) ? data.turns.length : 0
   return JSON.stringify({
+    creativeKind: data.creativeKind, creative: data.creative,
     systemPrompt: String(data.systemPrompt ?? '').trim(),
     skillId: String(data.skillId ?? ''),
     userPrompt: String(data.userPrompt ?? '').trim(),
@@ -143,11 +163,14 @@ export function reversePromptInputSignature(
 }
 
 export interface UpstreamNeedCheckContext {
+  connected?: Record<string, string[]>
   promptParts: string[]
   imagePaths: string[]
   connectedFiles: string[]
+  providers?: Provider[]
   pathsByNode: ReadonlyMap<string, string[]>
   taskById: ReadonlyMap<string, Task>
+  characterSlot?: 0 | 1 | 'both'
   paintNeedsRefresh?: (node: Node, task: Task, prompts: string[], images: string[]) => boolean
 }
 
@@ -155,7 +178,7 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
   if (node.type === 'chatNode') {
     const refs = Array.isArray(node.data.referencePaths) ? node.data.referencePaths : []
     const hasPrompt = Boolean(String(node.data.userPrompt ?? '').trim() || ctx.promptParts.length)
-    return hasPrompt || ctx.imagePaths.length > 0 || refs.length > 0 || ctx.connectedFiles.length > 0
+    return Boolean(node.data.creativeKind) || hasPrompt || ctx.imagePaths.length > 0 || refs.length > 0 || ctx.connectedFiles.length > 0
   }
   if (node.type === 'promptNode') {
     const req = String(node.data.request ?? '').trim()
@@ -165,6 +188,7 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
     const slotImages = ((node.data.slotPaths as Record<string, string[]> | undefined)?.image ?? []).filter(Boolean)
     return ctx.imagePaths.length > 0 || slotImages.length > 0
   }
+  if (node.type === 'specialistNode' && node.data.kind === 'video_dub') return true
   if (node.type === 'specialistNode' && node.data.kind === 'video_breakdown') {
     const linkedVideos = ctx.connectedFiles.filter((path) => canvasFileKind(path) === 'video')
     const slotVideos = ((node.data.slotPaths as Record<string, string[]> | undefined)?.video ?? []).filter(Boolean)
@@ -187,12 +211,40 @@ export function nodeHasExecutableInput(node: Node, ctx: UpstreamNeedCheckContext
 
 /** 判断某个上游节点是否需要先运行（或正在运行需要等待） */
 export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext): boolean {
+  if (node.data.kind === 'character_views') {
+    const paths = ctx.pathsByNode.get(node.id)
+    const input = characterInput(node.data, ctx.promptParts, ctx.imagePaths)
+    if (node.data.characterSignature === input.alternateSignature) return ctx.characterSlot !== 0 || !paths?.[0]
+    if (node.data.characterSignature !== input.signature) return true
+    if (paths?.filter(Boolean).length === 1 && typeof ctx.characterSlot === 'number') return !paths[ctx.characterSlot]
+    return Boolean(node.data.running) || !paths?.[0] || !paths[1]
+  }
+  if (node.type === 'specialistNode' && (node.data.kind === 'video' || node.data.kind === 'video_timeline')) {
+    const timeline = node.data.kind === 'video_timeline'
+    if (!timeline && (node.data.videoTask || node.data.videoStatus) && node.data.videoStatus !== 'SUCCEEDED') return true
+    if (!node.data.resultPath) return true
+    if (!node.data.mediaSignature) return false
+    const text = timeline ? '' : ctx.promptParts.join('\n')
+    const connected = ctx.connected ?? {}
+    if (timeline) return node.data.mediaSignature !== mediaInputSignature(node.data, text, connected)
+    return !matchesVideoSignature(String(node.data.mediaSignature), node.data, text, connected, ctx.providers)
+  }
+  if (node.type === 'specialistNode' && node.data.kind === 'video_dub') {
+    if (!node.data.resultPath || node.data.running) return true
+    try {
+      const input = dubInput(node.data.dub as DubSettings, ctx.connectedFiles.filter(p => canvasFileKind(p) === 'video'),
+        ctx.connectedFiles.filter(p => canvasFileKind(p) === 'audio'), ctx.promptParts)
+      return node.data.dubSignature !== JSON.stringify(input)
+    } catch { return true }
+  }
   if (node.type === 'uploadNode' && node.data.batchLoopOutput && Array.isArray(node.data.activeTaskIds)) {
     return Boolean(node.data.running) || batchPaintPending(node.data.activeTaskIds, ctx.taskById)
   }
   if (node.type === 'chatNode') {
     const output = chatReplyText(String(node.data.outputText ?? '')).trim()
-    if (!output) return nodeHasExecutableInput(node, ctx)
+    const status = (node.data.chatRun as { status?: string } | undefined)?.status
+    if (node.data.creativeKind && status !== 'succeeded') return true
+    if (!output || status === 'cancelled' || status === 'failed') return nodeHasExecutableInput(node, ctx)
     const savedSig = typeof node.data.chatRunSignature === 'string' ? node.data.chatRunSignature : undefined
     if (savedSig) {
       const currentSig = chatNodeInputSignature(node.data, ctx.promptParts, ctx.imagePaths, ctx.connectedFiles)
@@ -238,7 +290,10 @@ export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext)
     if (status === 'failed' || status === 'cancelled') return true
     const savedSig = typeof node.data.breakdownRunSignature === 'string' ? node.data.breakdownRunSignature : undefined
     if (savedSig) {
-      const currentSig = videoBreakdownInputSignature(node.data, videoPath, ctx.promptParts.join('\n'))
+      const data = ctx.providers
+        ? { ...node.data, textModel: pickDefaultBreakdownSelection(ctx.providers, node.data.textModel as ModelConfig | undefined).selection }
+        : node.data
+      const currentSig = videoBreakdownInputSignature(data, videoPath, ctx.promptParts.join('\n'))
       if (currentSig !== savedSig) return true
     }
     return false
@@ -247,7 +302,9 @@ export function shouldRunUpstreamNode(node: Node, ctx: UpstreamNeedCheckContext)
     const experts = Array.isArray(node.data.experts) ? node.data.experts : []
     if (!experts.length) return false
     const output = String(node.data.outputText ?? '').trim()
-    return !output
+    return Boolean(node.data.expertReview) || !output || node.data.expertRunSignature !== expertInputSignature(
+      node.data, ctx.promptParts.join('\n'), ctx.imagePaths, ctx.connectedFiles,
+    )
   }
   if ((node.type === 'paintNode' || node.type === 'generatorNode') && !node.data.comfyOutcome && !node.data.renderResult) {
     const lastTaskId = typeof node.data.lastTaskId === 'string' ? node.data.lastTaskId : undefined
@@ -272,8 +329,10 @@ export function pendingUpstreamDisplayNames(
   taskById: ReadonlyMap<string, Task>,
   collectInputs: (nodeId: string) => { promptParts: string[]; imagePaths: string[]; connectedFiles: string[] },
   paintNeedsRefresh?: UpstreamNeedCheckContext['paintNeedsRefresh'],
+  providers?: Provider[],
 ): string[] {
-  const ancestors = collectTopologicalUpstream(targetId, nodes, edges)
+  const characterSlots = new Map<string, 0 | 1 | 'both'>()
+  const ancestors = collectTopologicalUpstream(targetId, nodes, edges, characterSlots)
   if (!ancestors.length) return []
   const names: string[] = []
   const willProduceOutput = new Set<string>()
@@ -282,6 +341,8 @@ export function pendingUpstreamDisplayNames(
     const inputs = collectInputs(node.id)
     const ctx: UpstreamNeedCheckContext = {
       ...inputs,
+      characterSlot: characterSlots.get(node.id),
+      providers,
       pathsByNode,
       taskById,
       paintNeedsRefresh,

@@ -4,6 +4,14 @@
 
 ---
 
+## 可选外部视频工具
+
+用户可自行选择从 [Gyan 的 GitHub 发布页](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) 或 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) 下载 FFmpeg 9.1 Essentials。小美画布通过独立命令行进程调用 ffmpeg.exe 和 ffprobe.exe，不链接其库，安装包不包含这些程序。[FFmpeg 项目及许可说明](https://ffmpeg.org/legal.html)
+
+## 可选本地深度估计模型
+
+Depth Anything V2 Small（Depth Anything 作者，onnx-community 转换），Apache License 2.0。首次使用本地深度视频功能时下载原始 ONNX 权重，未修改模型，权重不随安装包分发。[模型与版本](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d) · [许可文本](https://www.apache.org/licenses/LICENSE-2.0)
+
 ## 一、前端依赖 (Frontend Dependencies)
 
 | 组件名称 | 许可证 | 版权声明 / 上游地址 |

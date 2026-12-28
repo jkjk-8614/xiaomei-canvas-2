@@ -8,9 +8,8 @@ import { type RefObject } from 'react'
 
 interface Props {
   keyframeMode: boolean
-  frames: { slots: string[]; paths: string[]; frameMode: string | undefined; }
+  frames: { slots: string[]; fromLink: boolean[]; paths: string[]; frameMode: string | undefined; }
   caps: VideoCapabilities
-  savedKeyframes: string[]
   linked: string[]
   running: boolean
   keyframes: string[]
@@ -33,7 +32,6 @@ export function VideoDockHeader({
   keyframeMode,
   frames,
   caps,
-  savedKeyframes,
   linked,
   running,
   keyframes,
@@ -60,7 +58,7 @@ export function VideoDockHeader({
             const required = caps.frameRequirementKind === 'both_only'
               || (caps.frameRequirementKind === 'last_required' && index === 1)
               || (['flow', 'first_required'].includes(caps.frameRequirementKind) && index === 0)
-            const connected = Boolean(path && !savedKeyframes.includes(path) && linked.includes(path))
+            const connected = frames.fromLink[index]
             return (
               <div key={label} className="video-frame-slot">
                 {index === 1 && (
@@ -106,7 +104,9 @@ export function VideoDockHeader({
       ) : visibleReferences.length > 0 ? (
         <VideoReferenceStrip
           paths={visibleReferences}
+          imageBadge={data.workshopManaged ? '图片' : undefined}
           linked={linked}
+          onReorder={running ? undefined : imageOrder => patch({ imageOrder })}
           onInsertMention={running ? undefined : insertMention}
           onRemove={running ? undefined : removeReference}
         />
@@ -125,7 +125,7 @@ export function VideoDockHeader({
             ? '纯文本驱动，添加素材将自动切入参考模式'
             : selectedMode === 'image'
               ? '选择 1 张图片作为画面起始参考'
-              : `点击参考图可插入 @图1 引用 · 最多 ${caps.maxImages} 图${caps.maxVideos > 0 ? ` / ${caps.maxVideos} 视频` : ''}${caps.maxAudio > 0 ? ` / ${caps.maxAudio} 音频` : ''}`}
+              : `点击参考图可插入 @${data.workshopManaged ? '图片' : '图'}1 引用 · 最多 ${caps.maxImages} 图${caps.maxVideos > 0 ? ` / ${caps.maxVideos} 视频` : ''}${caps.maxAudio > 0 ? ` / ${caps.maxAudio} 音频` : ''}`}
         </span>
       )}
 
@@ -139,12 +139,14 @@ export function VideoDockHeader({
           <button
             type="button"
             className="canvas-video-chip-btn"
-            disabled={running || !data.pickCanvasImages}
+            disabled={running || frames.fromLink.every(Boolean) || !data.pickCanvasImages}
             onClick={() => data.pickCanvasImages?.(
-              frames.slots.filter((path) => path && savedKeyframes.includes(path)),
-              2,
+              frames.slots.filter((path, i) => path && !frames.fromLink[i]),
+              frames.fromLink.includes(true) ? 1 : 2,
               (paths) => {
-                if (paths.length) patch({ videoKeyframes: paths, videoFramesReversed: false })
+                if (!paths.length) return
+                if (frames.fromLink.includes(true)) setFrame(frames.fromLink.indexOf(false), paths[0])
+                else patch({ videoKeyframes: paths, videoFramesReversed: false })
               },
               'image',
             )}

@@ -1,11 +1,14 @@
+import { useLayoutEffect, useRef } from 'react'
+import { resolveVideoSettings } from './videoSettings'
+import { videoSignature } from './mediaInputs'
 import { frameRequirement, happywanFrameWarnings } from '../../video/videoFrameSlots'
 import { useWorkflowRunner } from '../workflow/useWorkflowRunner'
-import { api, type CanvasVideoInput } from '../../../api'
+import { api } from '../../../api'
 import { canvasChatOptions, providerDisplayName } from '../../../providerCapabilities'
 import { useWorkbench } from '../../../store'
 import { optimizeCanvasPrompt } from '../graph/canvasNodeData'
 import { canvasFileKind } from '../graph/canvasNodePorts'
-import { VIDEO_PROVIDER_REQUIRED, currentTimestamp, type VideoRun } from './videoModel'
+import { missingVideoTask, videoResultPatch, VIDEO_PROVIDER_REQUIRED, currentTimestamp, type VideoRun } from './videoModel'
 import type { useCanvasVideoNodeState } from './useCanvasVideoNodeState'
 import type { useVideoPrompt } from './useVideoPrompt'
 import type { CanvasVideoNode } from './CanvasVideoNode'
@@ -20,28 +23,54 @@ interface Inputs {
 
 export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: Inputs) {
   const {
-    patch, action, active, flow, doubao, yanzu, runway, genericHttp, saved, framesFor, selectedMode,
-    keyframeMode, framesForImage, caps, imageOnlyStorage, storageWarning, model, configured, aspect,
-    resolution, duration, referenceSource, uploadToMediaStorage, count, ratioForApi,
+    patch, action, active, flow, doubao, yanzu, runway, genericHttp, choices,
+    imageOnlyStorage, storageWarning, configured, referenceSource, uploadToMediaStorage, ratioForApi,
   } = canvasVideoNodeState
   const { remote, setQueryError, running, inputHint, setNow, setSubmitting, setRefresh } = videoPrompt
 
+  // A late cancellation response must not overwrite a newer run.
+  const activeTask = useRef(remote)
+  const cancelPreparation = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    activeTask.current = running ? remote : null
+    return () => { activeTask.current = null }
+  }, [running, remote])
+
+  function resumeQuery() {
+    setQueryError(undefined)
+    setRefresh((value) => value + 1)
+  }
+
   async function cancelActiveTask() {
+    if (videoPrompt.submitting) {
+      cancelPreparation.current?.()
+      return
+    }
     if (!remote) return
     try {
       if (remote.queued) {
-        await api.cancelTask(remote.id)
-        resumeQuery()
+        const task = await api.cancelTask(remote.id)
+        if (activeTask.current !== remote) return
+        if (task.status === 'cancelled') {
+          setQueryError(undefined)
+          patch(videoResultPatch(data, 'CANCELED'), false)
+          void useWorkbench.getState().refreshTasks()
+        } else resumeQuery()
       } else if (remote.workbench) {
-        await api.cancelVideoWorkbenchJob(remote.id)
-        patch({
-          videoStatus: 'CANCELED',
-          videoError: null,
-          ...(data.videoRun && { videoRun: { ...data.videoRun, finishedAt: currentTimestamp() } }),
-        }, false)
+        const job = await api.cancelVideoWorkbenchJob(remote.id)
+        if (activeTask.current !== remote) return
+        setQueryError(undefined)
+        patch(videoResultPatch(data, job.status.toUpperCase(), job.resultPath, job.error), false)
+      } else {
+        // Runway tasks are polled directly. Stop tracking without deleting remote media.
+        setQueryError(undefined)
+        patch(videoResultPatch(data, 'CANCELED'), false)
       }
     } catch (error) {
-      setQueryError(error instanceof Error ? error.message : String(error))
+      if (activeTask.current !== remote) return
+      const message = error instanceof Error ? error.message : String(error)
+      if (missingVideoTask(message)) patch(videoResultPatch(data, 'FAILED', null, message), false)
+      else setQueryError(message)
     }
   }
 
@@ -60,43 +89,31 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
     const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null
     const effectiveConnected = refreshed?.connected ?? data.connected
     const effectiveUpstreamText = refreshed ? refreshed.upstreamText : data.upstreamText
-    const effectiveLinked = [
-      ...(effectiveConnected.image ?? []),
-      ...(effectiveConnected.video ?? []),
-      ...(effectiveConnected.audio ?? []),
-    ]
-    const effectiveReferences = [...new Set([...effectiveLinked, ...saved])]
-    const effectiveFrames = framesFor(effectiveConnected)
-    const effectiveKeyframes = effectiveFrames.paths
-    const effectivePrimary = effectiveReferences[0]
-    const effectiveMultimodal = selectedMode === 'auto'
-      && (effectiveReferences.length > 1 || (runway && effectivePrimary && canvasFileKind(effectivePrimary) === 'image') || Boolean(effectivePrimary && canvasFileKind(effectivePrimary) === 'audio'))
-    const effectiveMode: CanvasVideoInput['mode'] = selectedMode === 'keyframes'
-      ? 'image'
-      : selectedMode === 'auto'
-        ? effectivePrimary && !effectiveMultimodal
-          ? canvasFileKind(effectivePrimary) === 'video' ? 'reference' : 'image'
-          : 'text'
-        : selectedMode
-    const effectiveReferenceKind = effectiveMode === 'image' ? 'image' : 'video'
-    const effectiveReference = keyframeMode
-      ? effectiveKeyframes[0]
-      : effectiveMode === 'text'
-        ? undefined
-        : selectedMode === 'image' ? framesForImage(effectiveConnected, effectiveReferences)
-          : effectiveReferences.find((path) => canvasFileKind(path) === effectiveReferenceKind)
-
+    const settings = resolveVideoSettings({ ...data, connected: effectiveConnected, pendingUpstreamNames: [] }, choices)
+    const { selectedMode, keyframeMode, caps, model, aspect, resolution, duration, count,
+      frames: effectiveFrames, keyframes: effectiveKeyframes, references: effectiveReferences,
+      multimodal: effectiveMultimodal, mode: effectiveMode, reference: effectiveReference,
+      visibleReferences: workbenchPaths } = settings
+    if (signal && data.workshopDirect) {
+      const approved = data.imageOrder ?? []
+      if (!approved.length || approved.length !== workbenchPaths.length ||
+        approved.some((path, index) => path !== workbenchPaths[index])) {
+        throw Error('本镜参考图或顺序已变化，请在工坊重新核对')
+      }
+    }
+    const mediaSignature = videoSignature(data, effectiveUpstreamText ?? '', settings)
+    if (['frame:first', 'frame:last'].some(key => (effectiveConnected[key]?.length ?? 0) > 1)) {
+      throw Error('首帧和尾帧各只能连接一张图片')
+    }
+    if ((effectiveConnected['image:first'] || effectiveConnected['image:last']) && !keyframeMode) {
+      throw Error('当前模型不支持独立首尾帧，请切换支持首尾帧的模型')
+    }
+    if ((effectiveConnected['video:reference'] || effectiveConnected['audio:reference']) && selectedMode !== 'auto') {
+      throw Error('参考视频和音频需要支持全能参考的模型，请检查输入模式')
+    }
     const issue = keyframeMode && frameRequirement(effectiveFrames.frameMode, caps.frameRequirementKind)
     if (issue) throw new Error(issue)
     if (effectiveMode !== 'text' && !effectiveReference) throw new Error('请连接或选择参考素材')
-
-    const workbenchPaths = keyframeMode
-      ? effectiveKeyframes
-      : selectedMode === 'auto'
-        ? effectiveReferences
-        : effectiveReference
-          ? [effectiveReference]
-          : []
 
     const counts = { image: 0, video: 0, audio: 0 }
     for (const path of workbenchPaths) {
@@ -138,9 +155,17 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
     setSubmitting(videoRun)
     setQueryError(undefined)
 
+    // Preparation can wait on prompt enhancement or image metadata before a job exists.
+    let cancelled = false
+    const stopped = new Promise<never>((_, reject) => {
+      cancelPreparation.current = () => {
+        cancelled = true
+        reject(new Error('已取消视频提交'))
+      }
+    })
     try {
       const enhancedPrompt = data.videoEnhancePrompt
-        ? await optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)
+        ? await Promise.race([stopped, optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)])
         : baseText
       const finalPrompt = [enhancedPrompt, data.videoLockCamera ? '固定镜头，保持相机位置、焦距和构图。' : '']
         .filter(Boolean)
@@ -153,7 +178,7 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
         const happyFrames = caps.adapterKind === 'api_6789' && caps.frameRequirementKind === 'first_required'
           && (keyframeMode || selectedMode === 'image')
         if (happyFrames) {
-          const sizes = await Promise.all(workbenchPaths.map(path => api.canvasImageSize(path)))
+          const sizes = await Promise.race([stopped, Promise.all(workbenchPaths.map(path => api.canvasImageSize(path)))])
           const warnings = happywanFrameWarnings(aspect, sizes, finalPrompt)
           signal?.throwIfAborted()
           if (warnings.length && !window.confirm([...warnings, '', '仍按当前设置提交 Happywan 视频吗？'].join('\n'))) {
@@ -162,7 +187,9 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
           }
         }
         signal?.throwIfAborted()
-        const job = await api.submitVideoWorkbenchJob({
+        // Once IPC starts, wait for the id so cancellation reaches the database.
+        cancelPreparation.current = () => { cancelled = true }
+        let job = await api.submitVideoWorkbenchJob({
           groupId: '',
           groupName: data.title || '画布视频',
           imagePaths: workbenchPaths,
@@ -179,7 +206,16 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
             referenceSource,
             uploadToMediaStorage,
           },
-        })
+        }, true)
+        if (cancelled && (job.status === 'queued' || job.status === 'running')) {
+          cancelled = false
+          try {
+            job = await api.cancelVideoWorkbenchJob(job.id)
+          } catch (error) {
+            // Keep the job attached so the user can retry cancellation.
+            setQueryError(error instanceof Error ? error.message : String(error))
+          }
+        }
         if (job.status === 'failed') throw new Error(job.error || '视频提交失败')
         if (job.status === 'cancelled') {
           patch({
@@ -193,6 +229,7 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
         if (job.status === 'succeeded') {
           if (!job.resultPath) throw new Error('视频任务未返回可播放的文件')
           patch({
+            mediaSignature,
             videoTask: { providerId: active.id, id: job.id, workbench: true },
             videoRun: { ...videoRun, finishedAt: currentTimestamp() },
             videoStatus: 'SUCCEEDED',
@@ -203,16 +240,17 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
           return
         }
         patch({
-          videoTask: { providerId: active.id, id: job.id, workbench: true },
+          videoTask: { providerId: active.id, id: job.id, workbench: true, signature: mediaSignature },
           videoRun,
-          videoStatus: job.status === 'running' ? 'RUNNING' : 'PENDING',
+          videoStatus: job.status.toUpperCase(),
           videoError: null,
         }, false)
         return
       }
       if (flow || doubao) {
         signal?.throwIfAborted()
-        const task = await api.createTask({
+        cancelPreparation.current = () => { cancelled = true }
+        let task = await api.createTask({
           kind: 'video',
           providerId: active.id,
           prompt: finalPrompt,
@@ -232,17 +270,35 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
               ? effectiveKeyframes
               : effectiveReferences,
         })
+        if (cancelled) {
+          cancelled = false
+          try {
+            task = await api.cancelTask(task.id)
+          } catch (error) {
+            setQueryError(error instanceof Error ? error.message : String(error))
+          }
+        }
         void useWorkbench.getState().refreshTasks()
         patch({
-          videoTask: { providerId: active.id, id: task.id, queued: true },
-          videoRun,
-          videoStatus: 'QUEUED',
+          videoTask: { providerId: active.id, id: task.id, queued: true, signature: mediaSignature },
+          videoRun: task.status === 'cancelled' ? { ...videoRun, finishedAt: currentTimestamp() } : videoRun,
+          videoStatus: task.status === 'cancelled' ? 'CANCELED' : 'QUEUED',
           videoError: null,
         }, false)
         return
       }
       signal?.throwIfAborted()
-      const remoteId = await api.startCanvasVideo({
+      const requestId = crypto.randomUUID()
+      const stop = cancelPreparation.current
+      cancelPreparation.current = () => {
+        stop?.()
+        void api.cancelCanvasVideoSubmission(requestId).catch(() => {
+          useWorkbench.getState().pushToast({
+            title: '已停止本地等待', body: '无法确认 Runway 提交是否停止，请核对平台任务记录', tone: 'error',
+          })
+        })
+      }
+      const remoteId = await Promise.race([stopped, api.startCanvasVideo({
         providerId: active.id,
         mode: effectiveMode,
         model,
@@ -254,9 +310,9 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
         ...(keyframeMode && effectiveFrames.slots[1] && { lastFrame: effectiveFrames.slots[1] }),
         referenceSource,
         uploadToMediaStorage,
-      })
+      }, requestId)])
       patch({
-        videoTask: { providerId: active.id, id: remoteId },
+        videoTask: { providerId: active.id, id: remoteId, signature: mediaSignature },
         videoRun,
         videoStatus: 'PENDING',
         videoError: null,
@@ -265,31 +321,36 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
       patch({
         videoTask: null,
         videoRun: { ...videoRun, finishedAt: currentTimestamp() },
-        videoStatus: 'FAILED',
-        videoError: error instanceof Error ? error.message : String(error),
+        videoStatus: cancelled ? 'CANCELED' : 'FAILED',
+        videoError: cancelled ? null : error instanceof Error ? error.message : String(error),
       }, false)
     } finally {
+      cancelPreparation.current = null
       setSubmitting(undefined)
     }
   }
 
+  const cancelCurrent = useRef(cancelActiveTask)
+  useLayoutEffect(() => { cancelCurrent.current = cancelActiveTask })
   useWorkflowRunner(async (job) => {
     if (running || action.busy) throw Error('视频正在生成')
-    await action.run(() => submit(job.signal), true)
-    await job.wait(() => {
-      const next = job.read().data
-      if (next.videoRun === data.videoRun) return false
-      if (next.videoStatus === 'FAILED' || next.videoStatus === 'CANCELED') {
-        throw Error(String(next.videoError || '视频生成未完成'))
-      }
-      return next.videoStatus === 'SUCCEEDED' && !!next.resultPath
-    })
+    const stop = () => { void cancelCurrent.current() }
+    if (data.workshopManaged) job.signal.addEventListener('abort', stop, { once:true })
+    try {
+      await action.run(() => submit(job.signal), true)
+      await job.wait(() => {
+        const next = job.read().data
+        if (next.videoRun === data.videoRun) return false
+        if (next.videoStatus === 'FAILED' || next.videoStatus === 'CANCELED') {
+          throw Error(String(next.videoError || '视频生成未完成'))
+        }
+        return next.videoStatus === 'SUCCEEDED' && !!next.resultPath
+      })
+    } finally {
+      job.signal.removeEventListener('abort', stop)
+    }
   })
 
-  function resumeQuery() {
-    setQueryError(undefined)
-    setRefresh((value) => value + 1)
-  }
 
   return { cancelActiveTask, resumeQuery, run }
 }

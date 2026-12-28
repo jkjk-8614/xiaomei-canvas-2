@@ -1,3 +1,4 @@
+import type { CanvasArrangement } from '../graph/groupLayout'
 import { useCallback } from 'react'
 import { addEdge, type Node, type XYPosition } from '@xyflow/react'
 import { type CanvasGridLayout, type CanvasLayerSource } from '../../../api'
@@ -61,7 +62,7 @@ export function useGroupActions({
     }
   }, [imagePathsByNodeRef, graphRef, recordEdit, setNodes])
 
-  const arrangeGroup = useCallback((id: string) => {
+  const arrangeGroup = useCallback((id: string, mode: CanvasArrangement) => {
     const group = graphRef.current.nodes.find(node => node.id === id)
     const members = graphRef.current.nodes.filter(node => node.parentId === id)
     if (!members.length) return
@@ -70,9 +71,9 @@ export function useGroupActions({
       const rowDiff = Math.round(a.position.y / 120) - Math.round(b.position.y / 120)
       return rowDiff !== 0 ? rowDiff : a.position.x - b.position.x
     })
-    const { positions, size, imageGroup } = canvasGroupGrid(ordered, imagePathsByNodeRef.current, group)
+    const { positions, size, imageGroup } = canvasGroupGrid(ordered, imagePathsByNodeRef.current, group, mode)
     setNodes(current => current.map(node => {
-      if (node.id === id) return { ...node, width: undefined, height: undefined, style: { ...node.style, ...size } }
+      if (node.id === id) return { ...node, data: { ...node.data, arrangement: mode }, width: undefined, height: undefined, style: { ...node.style, ...size } }
       const position = positions.get(node.id)
       if (!position) return node
       const normalized = imageGroup ? prepareMemberForImageGroup(node) : node

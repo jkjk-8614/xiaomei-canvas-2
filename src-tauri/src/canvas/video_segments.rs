@@ -33,12 +33,56 @@ pub async fn canvas_video_cuts(path: String) -> AppResult<Vec<f64>> {
     worker(move || detect_cuts(Path::new(&path))).await
 }
 
+fn dialogue_pauses(log: &str) -> Vec<f64> {
+    let mut pauses = Vec::new();
+    let mut start = None;
+    for line in log.lines().filter(|s| s.contains("silencedetect")) {
+        let time = |label: &str| {
+            line.split_once(label)?.1.split_whitespace().next()?.parse::<f64>().ok()
+        };
+        if let Some(value) = time("silence_start:") {
+            start = Some(value);
+        }
+        if let (Some(end), Some(begin)) = (time("silence_end:"), start)
+            && end > begin
+        {
+            pauses.push((begin + end) / 2.0);
+            start = None;
+        }
+    }
+    pauses
+}
+
+#[tauri::command]
+pub async fn canvas_dialogue_pauses(path: String) -> AppResult<Vec<f64>> {
+    worker(move || {
+        let source = Path::new(&path);
+        let info = probe_video(source)?;
+        if info.duration_seconds > 300.0 {
+            return Err(AppError::Invalid("短剧原片最长 5 分钟".into()));
+        }
+        if !info.has_audio {
+            return Ok(Vec::new());
+        }
+        let result = tool("ffmpeg")
+            .args(["-v", "info", "-nostdin", "-hide_banner", "-nostats", "-i"])
+            .arg(clean_cli_path(&source.canonicalize()?))
+            .args(["-map", "0:a:0", "-vn", "-af",
+                "asetpts=PTS-STARTPTS,silencedetect=noise=-34dB:d=0.22", "-f", "null", "-"])
+            .output().map_err(|_| AppError::Invalid("检测对白停顿需要 FFmpeg".into()))?;
+        if !result.status.success() {
+            return Err(AppError::Invalid("音轨读取失败，请手动检查切点".into()));
+        }
+        Ok(dialogue_pauses(&String::from_utf8_lossy(&result.stderr)))
+    }).await
+}
+
 fn segment(source: &Path, cache: &Path, times: &[f64], mode: &str) -> AppResult<String> {
     let info = probe_video(source)?;
     let source = clean_cli_path(&source.canonicalize()?);
     let valid_count = match mode {
         "sheet" => (2..=9).contains(&times.len()),
-        "frame" | "clip" | "preview" => times.len() == 2,
+        "frame" | "still" | "clip" | "preview" => times.len() == 2,
         _ => false,
     };
     if !valid_count
@@ -57,7 +101,7 @@ fn segment(source: &Path, cache: &Path, times: &[f64], mode: &str) -> AppResult<
         metadata.len(),
         metadata.modified()?
     ));
-    let ext = if matches!(mode, "sheet" | "frame") {
+    let ext = if matches!(mode, "sheet" | "frame" | "still") {
         "jpg"
     } else {
         "mp4"
@@ -101,7 +145,11 @@ fn segment(source: &Path, cache: &Path, times: &[f64], mode: &str) -> AppResult<
             .map_err(|_| AppError::Invalid("保存分镜采样图失败".into()))?;
     } else {
         let mut cmd = tool("ffmpeg");
-        let seek = if mode == "frame" {
+        // A selected frame uses the cursor time; breakdown thumbnails use the midpoint.
+        let seek = if mode == "still" {
+            let period = 1.0 / info.fps.unwrap_or(25.0).max(1.0);
+            start.min((info.duration_seconds - period).max(0.0))
+        } else if mode == "frame" {
             start + duration / 2.
         } else {
             start
@@ -111,7 +159,9 @@ fn segment(source: &Path, cache: &Path, times: &[f64], mode: &str) -> AppResult<
         cmd.args(["-nostdin", "-ss", &format!("{:.6}", seek - preroll), "-i"])
             .arg(&source)
             .args(["-ss", &format!("{preroll:.6}"), "-map", "0:v:0"]);
-        if mode == "frame" {
+        if mode == "still" {
+            cmd.args(["-frames:v", "1", "-q:v", "2"]);
+        } else if mode == "frame" {
             cmd.args(["-t", &format!("{:.6}", times[1] - seek), "-frames:v", "1", "-q:v", "2"]);
         } else {
             let filter = if mode == "preview" {
@@ -170,6 +220,12 @@ pub async fn canvas_video_segment(
 mod tests {
     use super::*;
     #[test]
+    fn dialogue_cuts_use_complete_silence_intervals() {
+        let log = "[silencedetect @ x] silence_start: 1.2\n[silencedetect @ x] silence_end: 1.8 | silence_duration: 0.6\n[silencedetect @ x] silence_start: 4";
+        assert_eq!(dialogue_pauses(log), vec![1.5]);
+    }
+
+    #[test]
     fn cuts_and_exports() {
         if Command::new("ffmpeg").arg("-version").output().is_err() {
             return;
@@ -183,6 +239,11 @@ mod tests {
         assert!(segment(&source, &dir, &[1., 0.], "clip").is_err());
         let sheet = segment(&source, &dir, &cuts, "sheet").unwrap();
         assert_eq!(image::image_dimensions(sheet).unwrap(), (1536, 576));
+        for (at, white) in [(0.0, false), (1.0, true), (1.99, true)] {
+            let still = segment(&source, &dir, &[at, 2.0], "still").unwrap();
+            let sample = image::open(still).unwrap().to_rgb8().get_pixel(80, 45)[0];
+            assert_eq!(sample > 128, white);
+        }
         for mode in ["preview", "clip", "frame"] {
             let file = segment(&source, &dir, &cuts[1..], mode).unwrap();
             let first = segment(&source, &dir, &cuts[..2], mode).unwrap();

@@ -27,10 +27,11 @@ type GroupGridProps = {
   onSplit: (paths: string[], gap: number) => void
 }
 
-export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, action, splitSource, hidden, initialGap }: GroupGridProps & {
+export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, action, splitSource, hidden, initialGap, initialGridSize }: GroupGridProps & {
   action: ReturnType<typeof useNodeAction>
   splitSource?: string
   hidden?: boolean
+  initialGridSize?: number
   initialGap?: number
 }) {
   const viewport = useRef<HTMLDivElement>(null)
@@ -47,7 +48,8 @@ export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, act
   const [custom, setCustom] = useState(false)
   const [axis, setAxis] = useState<Cut['axis']>('horizontal')
   const [cuts, setCuts] = useState<Cut[]>([])
-  const [lines, setLines] = useState({ horizontal: 2, vertical: 2 })
+  const initialCuts = (initialGridSize ?? 3) - 1
+  const [lines, setLines] = useState({ horizontal: initialCuts, vertical: initialCuts })
   const isSplit = mode === 'split'
   const source = splitSource ?? paths[0]
   const pathSet = JSON.stringify(isSplit ? source ? [source] : [] : paths)

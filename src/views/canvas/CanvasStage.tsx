@@ -1,4 +1,7 @@
 import { useRef } from 'react'
+import { attachTimeline } from './video/mediaInputs'
+import { DramaOutput, dramaGraph } from './video/dramaGraph'
+import { canvasResultPosition as dramaPosition } from './graph/resultLayout'
 import { WorkflowRunners } from './workflow/useWorkflowRunner'
 import { toggleNavPref } from '../../globalSettings'
 import { Background, BackgroundVariant, ReactFlow, type Node } from '@xyflow/react'
@@ -29,8 +32,9 @@ import { CanvasSelectionOverlay } from './graph/CanvasSelectionOverlay'
 import { CanvasConnectionLine } from './graph/CanvasEdges'
 import { STATUS_LABEL } from './graph/canvasDefaults'
 import { extractGhostPosition } from './graph/resultLayout'
-import { NODE_CATALOG, renderCatalogIcon } from './graph/nodeCatalog'
+import { NODE_CATALOG } from './graph/nodeCatalog'
 import { CanvasSingleCutoutStatus } from './graph/CanvasSingleCutoutStatus'
+import { CanvasNodePicker } from './stage/CanvasNodePicker'
 import { useAssistantWorkflow } from './stage/useAssistantWorkflow'
 import { type CanvasStageProps } from './stage/stageTypes'
 import { useStageGraph } from './stage/useStageGraph'
@@ -96,7 +100,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
   } = documentState
   const {
     triggerCanvasBatchLoop, runPaintNode, ensureUpstreamExecuted, executeChatNodeOnly,
-    executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, runChatNode, generateEditedImage,
+    executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, runChatNode, generateEditedImage,
     extractLayerNodes, attachLayerOutput, outputLongSlices,
   } = actions
   const { decoratedSpecsById, decoratedNodes, decoratedEdges } = display
@@ -126,7 +130,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
   } = useAssistantWorkflow({
     activeCodexRun, setMountWorkflow, graphRef, runningNodes, runningNodePromises,
     triggerCanvasBatchLoop, runPaintNode, ensureUpstreamExecuted, executeChatNodeOnly,
-    executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, workflowRunners, taskByIdRef, refreshTasks,
+    executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, workflowRunners, taskByIdRef, refreshTasks,
     imagePathsByNodeRef,
   })
 
@@ -182,7 +186,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
         <span role="status">已选 {imageSelection.paths.length} {imageSelection.media === 'image' ? '张' : '项'}</span>
         <small>点击{imageSelection.media === 'image' ? '图片' : '素材'}添加 · 再次点击取消</small>
         <button type="button" className="btn small" disabled={selectingLocalFiles} onClick={() => void selectReferenceFiles()}>
-          {imageSelection.media === 'image' ? '从本机选图' : imageSelection.media === 'video' ? '从本机选视频' : '从本机选素材'}
+          {imageSelection.media === 'image' ? '从本机选图' : imageSelection.media === 'video' ? '从本机选视频' : imageSelection.media === 'audio' ? '从本机选音频' : '从本机选素材'}
         </button>
         <button type="button" className="btn small primary" onClick={() => {
           imageSelection.apply(imageSelection.paths)
@@ -397,6 +401,21 @@ export function CanvasStageInner(props: CanvasStageProps) {
       >
         <CardTargetContext value={multiConnectTargetId !== null}>
         <CanvasInitialViewportContext value={initialViewportHint}>
+        <DramaOutput value={async (id, delivery, signal, report) => {
+          const current = graphRef.current.nodes
+          const source = current.find(n => n.id === id)
+          if (!source) throw Error('短剧节点已移除')
+          if (delivery.automatic && activeCodexRun.current) throw Error('已有工作流正在运行')
+          const graph = dramaGraph(delivery, dramaPosition(source, current, 460, 86, 1600))
+          signal.throwIfAborted()
+          recordEdit()
+          setNodes(previous => [...previous, ...graph.nodes])
+          setEdges(previous => attachTimeline(previous, id, graph))
+          if (delivery.automatic) {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            await runCodexWorkflow(graph.nodes, signal, report)
+          }
+        }}>
         <WorkflowRunners value={workflowRunners}>
         <ReactFlow
           onlyRenderVisibleElements={!mountWorkflow && shouldCullCanvasNodes(nodes.length)}
@@ -510,6 +529,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
           )}
         </ReactFlow>
         </WorkflowRunners>
+        </DramaOutput>
         </CanvasInitialViewportContext>
         </CardTargetContext>
 
@@ -697,38 +717,18 @@ export function CanvasStageInner(props: CanvasStageProps) {
         onOutput={(paths, grouped) => outputLongSlices(sliceSource.id, paths, grouped)} />}
 
       {picker && (
-        <div className="canvas-picker-layer" onPointerDown={(event) => {
-          if (event.target === event.currentTarget) setPicker(null)
-        }}>
-          <div
-            className={`node-picker-panel nowheel${isConnectionPicker ? ' node-picker-panel--connection' : ''}`}
-            role="dialog"
-            aria-label="添加节点"
-            tabIndex={-1}
-            style={pickerPlacement}
-            ref={focusPickerPanel}
-          >
-            <div className="node-picker-grid">
-              {catalog.map((item) => (
-                <button
-                  key={item.kind}
-                  type="button"
-                  className="catalog-card"
-                  onClick={(event) => spawnFromCatalog(item, { x: event.clientX, y: event.clientY })}
-                >
-                  <div
-                    className="catalog-icon"
-                    style={{ color: item.accent }}
-                  >
-                    {renderCatalogIcon(item.kind)}
-                  </div>
-                  <strong>{item.title}</strong>
-                  {!isConnectionPicker && <span>{item.subtitle}</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <CanvasNodePicker
+          catalog={catalog}
+          isConnectionPicker={isConnectionPicker}
+          placement={pickerPlacement}
+          stageRef={stageRef}
+          panelRef={focusPickerPanel}
+          onSelect={spawnFromCatalog}
+          onClose={() => {
+            setPicker(null)
+            stageRef.current?.focus({ preventScroll: true })
+          }}
+        />
       )}
 
       <CanvasLogs dialogRef={logDialog} tasks={canvasTasks} providers={providers} statusLabels={STATUS_LABEL} />

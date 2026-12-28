@@ -15,6 +15,7 @@ registerHooks({
 const {
   buildVideoBreakdownPrompts, videoBatches, mergeBreakdownParts,
   usesVideoFrames,
+  needsVideoToolInstall,
   normalizeBreakdownProtocol,
   missingVideoInput,
   parseVideoBreakdownMarkdown,
@@ -34,6 +35,15 @@ const {
   shouldRunUpstreamNode,
   pendingUpstreamDisplayNames,
 } = await import('../src/views/canvas/workflow/canvasUpstreamRun.ts')
+
+test('逐帧拉片只在工具启动失败时提示安装', () => {
+  for (const message of ['读取视频信息需要 FFprobe（FFmpeg 组件），请检查安装', '视频分析需要 FFprobe，请检查 FFmpeg 安装', '本地切镜需要 FFmpeg', '视频抽帧需要 FFmpeg，请检查安装']) {
+    assert.equal(needsVideoToolInstall(message), true)
+  }
+  for (const message of [null, '视频文件损坏', '提取镜头失败，请检查 FFmpeg 和时间范围']) {
+    assert.equal(needsVideoToolInstall(message), false)
+  }
+})
 
 test('auto GPT uses time-labelled samples without requesting audio or a video attachment', () => {
   assert.equal(usesVideoFrames('auto', 'gpt-6.3-astra'), true)

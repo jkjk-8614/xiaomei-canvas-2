@@ -23,10 +23,14 @@ import { CanvasCloneSlots } from '../paint/CanvasCloneSlots'
 import { CanvasCloneCopy } from '../paint/CanvasCloneCopy'
 import { CloneRunDetails } from '../paint/CanvasCloneRun'
 import { type AdvancedData, type FusionRun, type RenderResultPrompt } from './advancedTypes'
-import { RENDER_RATIOS, selectedModel, RENDER_LIMITS, IMAGE_QUALITY, imageSizes, CLONE_RATIOS, options, SQUARE_SIZES } from './advancedOptions'
+import { RENDER_RATIOS, selectedModel, RENDER_LIMITS, IMAGE_QUALITY, imageSizes, CLONE_RATIOS, options } from './advancedOptions'
 import { RequestField, QualityField } from './AdvancedFields'
 import { RetouchPresetEditor } from './RetouchPresetEditor'
 import { retouchSourcePaths } from './retouchSourcePaths'
+import {
+  RETOUCH_RATIO_OPTIONS, buildRetouchTaskParams, computeRetouchTaskSize, formatRetouchSizeHint,
+  resolveRetouchRatio, resolveRetouchResolution, type RetouchImageSize,
+} from './retouchSizing'
 
 export function ImageOperation({ id, data, patch, guardFull = false }: { id: string; data: AdvancedData; patch: NodePatch; guardFull?: boolean }) {
   const configuredProviders = useWorkbench(state => state.providers)
@@ -57,8 +61,12 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
   const guardFitId = useId()
   const guardMarksId = useId()
   const guardSizeToggleId = useId()
+  const retouchPresetId = useId()
+  const retouchRatioId = useId()
+  const retouchRatioHintId = useId()
   const [customRetouch, setCustomRetouch] = useState(false)
   const [retouchIndex, setRetouchIndex] = useState(0)
+  const [retouchSourceSize, setRetouchSourceSize] = useState<{ path: string; width: number; height: number }>()
   const paths = (slot: string) => data.connected[slot]?.length ? data.connected[slot] : data.slotPaths?.[slot] ?? []
   const scene = data.kind === 'local_fusion'
   const guard = data.kind === 'product_guard'
@@ -70,6 +78,8 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
   const cloneResolution = data.renderResolution ?? '4K'
   const retouchName = data.preset ?? RETOUCH_PRESETS[0]
   const retouchPlan = data.retouchOverride ?? data.retouchPresets?.find(preset => preset.name === retouchName)
+  const retouchRatio = retouch ? resolveRetouchRatio(data) : 'match_input'
+  const retouchResolution = retouch ? resolveRetouchResolution(data) : '4K'
   const selectedClonePaths = (slot: 'image' | 'image:template' | 'image:other') =>
     [...new Set(paths(slot))].filter(path => !data.cloneExcluded?.[slot]?.includes(path))
   const templates = clone ? selectedClonePaths('image:template') : []
@@ -82,6 +92,19 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
   const sources = retouch ? retouchSourcePaths(data) : clone ? selectedClonePaths('image') : paths('image')
   const batchRetouch = retouch && sources.length > 1
   const editRetouchInputs = batchRetouch || data.retouchInputs !== undefined
+  const productIndex = sources.length ? Math.min(retouchIndex, sources.length - 1) : 0
+  const activeRetouchPath = retouch ? sources[productIndex] : undefined
+  const cachedRetouchPreview = useWorkbench(state => activeRetouchPath ? state.canvasPreviewCache[activeRetouchPath] : undefined)
+  const currentRetouchSize: RetouchImageSize | undefined = activeRetouchPath
+    ? (cachedRetouchPreview?.width && cachedRetouchPreview?.height
+      ? { width: cachedRetouchPreview.width, height: cachedRetouchPreview.height }
+      : retouchSourceSize?.path === activeRetouchPath
+        ? { width: retouchSourceSize.width, height: retouchSourceSize.height }
+        : undefined)
+    : undefined
+  const retouchSizeHint = retouch
+    ? formatRetouchSizeHint(retouchRatio, retouchResolution, currentRetouchSize, sources.length)
+    : ''
   const cloneHint = clone ? cloneMissing(sources, templates, otherProducts, data.pairing) : ''
   const main = fusion
     ? (data.fusionSource && sources.includes(data.fusionSource) ? data.fusionSource : sources[0])
@@ -143,12 +166,33 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
   const result = fusion || guard ? data.resultPath && (!guard || data.resultSource === main) ? [data.resultPath] : [] : generated
 
   const workflow = useRef<WorkflowJob | undefined>(undefined)
+  async function resolveRetouchTaskSize(sourcePath?: string) {
+    if (retouchRatio !== 'match_input' || !sourcePath) {
+      return computeRetouchTaskSize(retouchRatio, retouchResolution)
+    }
+    const cached = useWorkbench.getState().canvasPreviewCache[sourcePath]
+    if (cached?.width && cached?.height) {
+      return computeRetouchTaskSize('match_input', retouchResolution, { width: cached.width, height: cached.height })
+    }
+    if (retouchSourceSize?.path === sourcePath && retouchSourceSize.width > 0 && retouchSourceSize.height > 0) {
+      return computeRetouchTaskSize('match_input', retouchResolution, retouchSourceSize)
+    }
+    const [width, height] = await api.canvasImageSize(sourcePath).catch(() => [0, 0])
+    return computeRetouchTaskSize(
+      'match_input',
+      retouchResolution,
+      width > 0 && height > 0 ? { width, height } : undefined,
+    )
+  }
   async function queue(references: string[][], makePrompt: (paths: string[]) => string, renderPrompt?: RenderResultPrompt) {
     if (pending) return
     const model = selectedModel(imageOptions.selection)
+    const activeProvider = imageOptions.providers.find(provider => provider.id === model.providerId)
     const taskInput = (referencePaths: string[], size: string): TaskInput => ({
       kind: 'image2image', ...model, referencePaths, prompt: makePrompt(referencePaths),
-      params: { size, n: data.count ?? 1, quality: data.quality },
+      params: retouch
+        ? buildRetouchTaskParams(size, retouchResolution, activeProvider, model.model, { count: data.count ?? 1, quality: data.quality })
+        : { size, n: data.count ?? 1, quality: data.quality },
     })
     if (clone && data.onRunClone) {
       setCloneDetails(undefined)
@@ -165,7 +209,8 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
     const ids: string[] = []
     try {
       if (data.onRetouchQueued) {
-        const inputs = references.map(paths => taskInput(paths, data.size ?? '4096x4096'))
+        const sizes = await Promise.all(references.map(paths => resolveRetouchTaskSize(paths[0])))
+        const inputs = references.map((paths, index) => taskInput(paths, sizes[index]))
         const record = data.onRetouchQueued(inputs)
         if (!record) throw Error('无法创建精修结果节点')
         let failure: unknown
@@ -185,7 +230,9 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
       }
       for (const referencePaths of references) {
         let size = data.size ?? '1024x1024'
-        if (render && (!data.size || data.renderRatio || data.renderResolution || data.followRenderSource !== undefined)) {
+        if (retouch) {
+          size = await resolveRetouchTaskSize(referencePaths[0])
+        } else if (render && (!data.size || data.renderRatio || data.renderResolution || data.followRenderSource !== undefined)) {
           const [width, height] = data.followRenderSource !== false
             ? await api.canvasImageSize(referencePaths[0]) : (data.renderRatio ?? '1:1').split(':').map(Number)
           size = sizedRatio(width / height, data.renderResolution ?? '2K')
@@ -317,7 +364,6 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
     onPickCanvasImages={render || scene ? data.pickCanvasImages : undefined}
     previewPaths={fusion ? { image: main } : scene ? { image: main, 'image:patch': secondary } : undefined}
     limits={render ? RENDER_LIMITS : fusion ? { image: 20, 'image:patch': 20 } : Object.fromEntries(slots.map(([key]) => [key, 1]))} />
-  const productIndex = Math.min(retouchIndex, sources.length - 1)
   function chooseRetouchImage() {
     const selected = sources[productIndex]
     const apply = (picked: string[]) => {
@@ -729,7 +775,8 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
         </div>}
       </div>
       {sources[productIndex] ? <div className={batchRetouch ? 'canvas-retouch-gallery-preview is-batch' : 'canvas-retouch-gallery-preview'}>
-        <NodeImage path={sources[productIndex]} label="商品原图" canDrag={data.canDragImage} />
+        <NodeImage path={sources[productIndex]} label="商品原图" canDrag={data.canDragImage}
+          onLoad={(width, height) => setRetouchSourceSize({ path: sources[productIndex], width, height })} />
         <span className="canvas-retouch-source-chip" title={sources[productIndex]}>{fileName(sources[productIndex])}</span>
       </div> : <button type="button" className="canvas-slot-empty canvas-retouch-empty" aria-label="添加商品原图" onClick={chooseRetouchImage}>
         <span className="canvas-retouch-empty-icon"><IconImageTool tool="replace" size={18} /></span>
@@ -783,11 +830,11 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
       {retouch && <div className="canvas-retouch-controls">
         <div className="canvas-retouch-field">
           <div className="canvas-retouch-field-head">
-            <span className="canvas-retouch-label">精修方案</span>
+            <label htmlFor={retouchPresetId} className="canvas-retouch-label">精修方案</label>
             {data.retouchOverride && <span className="canvas-retouch-override-tag">已微调</span>}
           </div>
           <div className="canvas-retouch-preset">
-            <select aria-label="精修方案" value={retouchName}
+            <select id={retouchPresetId} value={retouchName}
               onChange={event => patch({ preset: event.target.value, retouchOverride: null })}>
               {[...new Set([...RETOUCH_PRESETS, ...(data.retouchPresets ?? []).map(item => item.name), retouchName])]
                 .map(item => <option key={item}>{item}</option>)}
@@ -806,17 +853,23 @@ export function ImageOperation({ id, data, patch, guardFull = false }: { id: str
           </div>
           <div className="canvas-retouch-field">
             <span className="canvas-retouch-label">输出清晰度</span>
-            {data.size && !SQUARE_SIZES.includes(data.size) ? (
-              <select aria-label="输出清晰度" value={data.size} onChange={event => patch({ size: event.target.value })}>
-                {SQUARE_SIZES.map((size, i) => <option key={size} value={size}>{RESOLUTIONS[i]}</option>)}
-                <option value={data.size}>{data.size}</option>
-              </select>
-            ) : (
-              <NodeChoices label="输出清晰度" values={SQUARE_SIZES} value={data.size ?? '4096x4096'}
-                display={size => RESOLUTIONS[SQUARE_SIZES.indexOf(size)] ?? size}
-                onChange={size => patch({ size })} />
-            )}
+            <NodeChoices label="输出清晰度" values={RESOLUTIONS} value={retouchResolution}
+              onChange={nextResolution => patch({ retouchResolution: nextResolution, retouchRatio, size: undefined })} />
           </div>
+        </div>
+        <div className="canvas-retouch-field">
+          <div className="canvas-retouch-field-head">
+            <label htmlFor={retouchRatioId} className="canvas-retouch-label">输出比例</label>
+            <span id={retouchRatioHintId} className="canvas-retouch-size-hint">{retouchSizeHint}</span>
+          </div>
+          <select id={retouchRatioId} className="canvas-retouch-select" aria-describedby={retouchRatioHintId}
+            value={retouchRatio}
+            onChange={event => patch({ retouchRatio: event.target.value, retouchResolution, size: undefined })}>
+            {RETOUCH_RATIO_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {!RETOUCH_RATIO_OPTIONS.some(([value]) => value === retouchRatio) && (
+              <option value={retouchRatio}>{retouchRatio}</option>
+            )}
+          </select>
         </div>
         <div className="canvas-retouch-model">
           {modelFields}

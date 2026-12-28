@@ -187,6 +187,70 @@ pub async fn read_canvas_media(path: String) -> AppResult<tauri::ipc::Response> 
     .await
 }
 
+#[cfg(windows)]
+mod image_clipboard;
+
+#[tauri::command]
+pub async fn copy_canvas_image(window: tauri::Window, path: String) -> AppResult<()> {
+    #[cfg(windows)]
+    {
+        let owner = window.hwnd().map_err(|err| failed(err.to_string()))?.0 as usize;
+        worker(move || {
+            let source = history_image_file(Path::new(&path))?;
+            let image = open_image(&source.to_string_lossy())?;
+            image_clipboard::write(owner, image.into_rgba8())
+        }).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, path);
+        Err(failed("当前系统不支持此复制方式"))
+    }
+}
+
+fn history_image_file(path: &Path) -> AppResult<PathBuf> {
+    let path = fs::canonicalize(path).map_err(|_| failed("无法读取原图，请检查文件是否已移动或删除"))?;
+    if !path.is_file() || !matches!(extension(&path).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+        return Err(failed("请选择本地图片文件"));
+    }
+    Ok(path)
+}
+
+#[cfg(windows)]
+fn history_drag_data(path: &Path) -> windows::core::Result<windows::Win32::System::Com::IDataObject> {
+    use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+    let name = windows::core::HSTRING::from(dunce::simplified(path).as_os_str());
+    // The shell exposes the existing file, including CF_HDROP for the canvas drop handler.
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&name, None)?;
+        item.BindToHandler(None, &BHID_DataObject)
+    }
+}
+
+#[tauri::command]
+pub async fn drag_history_image(window: tauri::Window, path: String) -> AppResult<()> {
+    let path = history_image_file(Path::new(&path))?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::HWND, System::Ole::DROPEFFECT_COPY, UI::Shell::SHDoDragDrop};
+        let hwnd = window.hwnd().map_err(|_| failed("无法获取画布窗口"))?.0 as isize;
+        let (sender, mut receiver) = tauri::async_runtime::channel(1);
+        // Run the modal OLE loop on the window's STA, outside the WebView IPC callback.
+        window.run_on_main_thread(move || {
+            let result = history_drag_data(&path).and_then(|data| unsafe {
+                SHDoDragDrop(Some(HWND(hwnd as _)), &data, None, DROPEFFECT_COPY)
+            });
+            let _ = sender.try_send(result.map(|_| ()).map_err(|e| failed(format!("无法拖出原图：{e}"))));
+        }).map_err(|_| failed("无法启动图片拖放"))?;
+        receiver.recv().await.ok_or_else(|| failed("图片拖放已中断"))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, path);
+        Err(failed("当前系统暂不支持拖出原图"))
+    }
+}
+
 #[tauri::command]
 pub fn open_canvas_file(path: String) -> AppResult<()> {
     let path = fs::canonicalize(path)?;
@@ -410,13 +474,17 @@ fn canvas_reader(path: &str) -> image::ImageResult<ImageReader<BufReader<fs::Fil
 }
 
 fn canvas_dimensions(path: &str) -> image::ImageResult<(u32, u32)> {
-    canvas_reader(path)?.into_dimensions()
+    crate::assets::display_geometry(canvas_reader(path)?).map(|(size, _)| size)
 }
 
 fn open_image(path: &str) -> AppResult<DynamicImage> {
-    canvas_reader(path)
-        .and_then(ImageReader::decode)
-        .map_err(|err| failed(format!("无法读取图片 {path}：{err}")))
+    let read_error = |err| failed(format!("无法读取图片 {path}：{err}"));
+    let mut decoder = canvas_reader(path).and_then(ImageReader::into_decoder).map_err(read_error)?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    image::Limits::default().reserve(decoder.total_bytes()).map_err(read_error)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(read_error)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 fn rotate_canvas_image(image: DynamicImage, quarter_turns: i8, flip_horizontal: bool, flip_vertical: bool) -> DynamicImage {
@@ -843,8 +911,53 @@ fn save_canvas_edit(result: &DynamicImage, output: &Path, job: Option<&FusionJob
 #[cfg(windows)]
 mod save_dialog;
 
+#[derive(Deserialize)]
+pub struct ScreenExport {
+    number: usize,
+    title: String,
+}
+
+impl ScreenExport {
+    fn filename(&self, suffix: &str, copy: usize) -> String {
+        let title: String = self.title.trim().chars().take(80).map(|c| match c {
+            ':' => '：',
+            '/' | '\\' | '<' | '>' | '"' | '|' | '?' | '*' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        }).collect();
+        let title = title.trim_matches([' ', '.', '-']);
+        let mut stem = if title.is_empty() {
+            format!("{:02}-第{}屏", self.number, self.number)
+        } else {
+            format!("{:02}-{title}", self.number)
+        };
+        if copy > 1 {
+            stem.push_str(&format!(" ({copy})"));
+        }
+        format!("{stem}.{suffix}")
+    }
+}
+
+#[test]
+fn screen_export_names_keep_screen_order_and_safe_titles() {
+    let mut screen = ScreenExport { number: 5, title: " 第五屏:成分/工艺图 ".into() };
+    assert_eq!(screen.filename("png", 1), "05-第五屏：成分-工艺图.png");
+    assert_eq!(screen.filename("jpg", 2), "05-第五屏：成分-工艺图 (2).jpg");
+    screen.title = "../\\?*".into();
+    assert_eq!(screen.filename("webp", 1), "05-第5屏.webp");
+    screen.number = 10;
+    assert_eq!(screen.filename("png", 1), "10-第10屏.png");
+}
+
 #[tauri::command]
-pub async fn save_canvas_files(window: tauri::Window, paths: Vec<String>) -> AppResult<usize> {
+pub async fn save_canvas_files(
+    window: tauri::Window,
+    paths: Vec<String>,
+    screens: Option<Vec<ScreenExport>>,
+) -> AppResult<usize> {
+    if screens.as_ref().is_some_and(|items| items.len() != paths.len()) {
+        return Err(failed("分屏标题与下载图片数量不一致"));
+    }
     if paths.is_empty() {
         return Ok(0);
     }
@@ -859,7 +972,8 @@ pub async fn save_canvas_files(window: tauri::Window, paths: Vec<String>) -> App
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("画布素材");
-        let dialog = dialog.set_file_name(name).add_filter("素材", &[&suffix]);
+        let suggested = screens.as_ref().map(|items| items[0].filename(&suffix, 1));
+        let dialog = dialog.set_file_name(suggested.as_deref().unwrap_or(name)).add_filter("素材", &[&suffix]);
         #[cfg(windows)]
         let destination = {
             let _watch = window.hwnd().ok().and_then(|hwnd| save_dialog::watch(hwnd.0 as usize));
@@ -893,11 +1007,21 @@ pub async fn save_canvas_files(window: tauri::Window, paths: Vec<String>) -> App
             let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !is_exportable_file(&extension(source)) || !source.is_file() {
+            let suffix = extension(source);
+            if !is_exportable_file(&suffix) || !source.is_file() {
                 continue;
             }
+            let screen = screens.as_ref().map(|items| &items[index]);
+            let suggested = screen.map(|item| item.filename(&suffix, 1));
+            let name = suggested.as_deref().unwrap_or(name);
             let mut destination = directory.join(name);
-            if destination.exists() {
+            if let Some(item) = screen {
+                let mut copy = 2;
+                while destination.try_exists()? {
+                    destination = directory.join(item.filename(&suffix, copy));
+                    copy += 1;
+                }
+            } else if destination.exists() {
                 destination =
                     directory.join(format!("{}-{}-{name}", index + 1, uuid::Uuid::new_v4()));
             }

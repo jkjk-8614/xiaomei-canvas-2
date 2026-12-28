@@ -264,3 +264,18 @@
   .canvas-group-grid-gap input { width: min(32vw, 160px); }
 }
 .chat-file-strip { color: var(--desktop-muted); font-size: 0.78rem; }
+
+.canvas-arrange-menu {
+  position: fixed; inset: auto; margin: 0; padding: 4px;
+  border: 1px solid var(--desktop-line); border-radius: 12px;
+  background: var(--desktop-panel); color: var(--desktop-fg);
+  box-shadow: 0 6px 20px rgb(15 23 42 / 14%);
+}
+.canvas-stage-full .canvas-arrange-menu > button {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 12px;
+  border: 0; border-radius: 8px; background: transparent; color: inherit;
+  font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.canvas-stage-full .canvas-arrange-menu > button:is(:hover, :focus-visible) {
+  background: var(--desktop-neutral); color: var(--desktop-accent);
+}

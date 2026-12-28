@@ -44,6 +44,11 @@ export function acceptsReferenceFile(path: string, media: CanvasSelectionMedia) 
 export function selectableCanvasPaths(node: Node, images: ReadonlyMap<string, string[]>, media: CanvasSelectionMedia) {
   const upload = node.type === 'uploadNode' || node.type === 'assetNode'
   const hasAsyncUpload = Boolean(node.data.cloneBatch || node.data.retouchTask)
+  if (media === 'audio') {
+    if (upload) return canvasUploadItems(node.data).map(item => item.path).filter(path => acceptsReferenceFile(path, media))
+    const path = node.data.resultPath ?? node.data.path
+    return typeof path === 'string' && acceptsReferenceFile(path, media) ? [path] : []
+  }
   if (upload && media === 'media') {
     const items = canvasUploadItems(node.data).map(item => item.path).filter(path => acceptsReferenceFile(path, media))
     if (items.length || !hasAsyncUpload) return items

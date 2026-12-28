@@ -1,6 +1,11 @@
-export const BATCH_GENERATION_TYPES = ['详情页', '主图', '批量 SKU']
+export const BATCH_GENERATION_TYPES = ['详情页', '批量 SKU']
+export const AMAZON_A_PLUS = '亚马逊 · A+ 模块'
+export function defaultDetailRatio(market: string) {
+  return market === AMAZON_A_PLUS ? '21:9' : '9:16'
+}
+
 export const BATCH_MARKETS = [
-  '淘宝 / 天猫', '京东', '拼多多', '抖音电商', '小红书', '亚马逊 · 主图组', '亚马逊 · A+ 模块',
+  '淘宝 / 天猫', '京东', '拼多多', '抖音电商', '小红书', '亚马逊 · 主图组', AMAZON_A_PLUS,
   'Shopee', 'Lazada', 'TikTok Shop', 'Temu', 'eBay', 'Etsy', 'AliExpress', '独立站 / Shopify', '通用',
 ]
 export const BATCH_COPY_MODES = ['每屏可加短标题', '每屏只标参数', '全部无文字', '每屏需要文案', '预留文案区域', '文案跟随提示词']

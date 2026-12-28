@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::tasks::{Task, TaskKind};
 use crate::yanzu::Channel;
 
+mod apimart;
 mod yanzu;
 
 pub fn endpoint(base_url: &str, kind: TaskKind) -> String {
@@ -163,6 +164,10 @@ fn is_nano_banana_8k(model: &str, width: u32, height: u32) -> bool {
 }
 
 fn infer_gemini_image_config(size: Option<&str>, model: &str) -> Option<(String, String)> {
+    infer_image_config(size, model, false)
+}
+
+fn infer_image_config(size: Option<&str>, model: &str, extended: bool) -> Option<(String, String)> {
     let (width, height) = image_dimensions(size)?;
     let is_8k = is_nano_banana_8k(model, width, height);
 
@@ -179,7 +184,7 @@ fn infer_gemini_image_config(size: Option<&str>, model: &str) -> Option<(String,
         ("16:9", 16.0 / 9.0),
         ("21:9", 21.0 / 9.0),
     ];
-    let extended_ratios: &[(&str, f64)] = if is_8k {
+    let extended_ratios: &[(&str, f64)] = if is_8k || extended {
         &[("1:4", 0.25), ("1:8", 0.125), ("4:1", 4.0), ("8:1", 8.0)]
     } else {
         &[]
@@ -668,6 +673,9 @@ fn execute_with_protocol_fallback(
     api_key: &str,
     req: UnifiedImageRequest<'_>,
 ) -> Result<Vec<ImageItem>, String> {
+    if req.mask.is_none() && apimart::supports(base_url, req.model) {
+        return apimart::generate(client, base_url, api_key, &req);
+    }
     let adjusted_size = fit_6789_gpt_image_2_size(base_url, req.model, req.size);
     let req = &UnifiedImageRequest {
         size: adjusted_size.as_deref().or(req.size),

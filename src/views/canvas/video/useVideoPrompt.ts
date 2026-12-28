@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
 import { providerDisplayName } from '../../../providerCapabilities'
 import type { NodePatch } from '../graph/CanvasNodeTools'
-import { TERMINAL_STATES, VIDEO_PROVIDER_REQUIRED, formatVideoError, type VideoRun } from './videoModel'
+import { missingVideoTask, videoResultPatch, TERMINAL_STATES, VIDEO_PROVIDER_REQUIRED, formatVideoError, type VideoRun } from './videoModel'
 import type { useCanvasVideoNodeState } from './useCanvasVideoNodeState'
 import type { CanvasVideoNode } from './CanvasVideoNode'
 
@@ -103,9 +103,10 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
 
   const attempt = submitting ?? data.videoRun
   const elapsed = attempt ? Math.max(0, Math.floor(((attempt.finishedAt ?? now) - attempt.startedAt) / 1000)) : undefined
-  const retrying = polling && remote?.workbench && queryError
+  const [pausedAt, setPausedAt] = useState<number>()
+  const retrying = pausedAt !== refresh && polling && remote?.workbench && queryError
   const fetchingResult = retrying && /^(成片暂不可用|下载视频失败|下载成片失败|保存成片失败)/.test(retrying)
-  const status = submitting
+  const status = submitting || (polling && remote?.workbench && data.videoStatus === 'QUEUED' && !queryError)
     ? (flow ? 'Flow 视频生成中…' : '正在提交视频…')
     : fetchingResult
       ? '视频已生成，正在重试下载…'
@@ -133,6 +134,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
     let activePoll = true
     let lastStatus: string | undefined
     let errors = 0
+    const attempt = { videoRun: data.videoRun, videoTask: remote }
     async function poll() {
       if (!remote) return
       try {
@@ -153,24 +155,26 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
             : await api.canvasVideoStatus(remote.providerId, remote.id)
         if (!activePoll) return
         errors = 0
+        setPausedAt(undefined)
         setQueryError(job?.status === 'running' ? job.error ?? undefined : undefined)
-        const missingOutput = value.status === 'SUCCEEDED' && !value.path
-        const nextStatus = missingOutput ? 'FAILED' : value.status
-        const finished = TERMINAL_STATES.includes(nextStatus)
-        if (nextStatus !== lastStatus) {
-          lastStatus = nextStatus
-          applyPoll({
-            videoStatus: nextStatus,
-            videoError: missingOutput ? '视频任务未返回可播放的文件' : value.error,
-            ...(finished && data.videoRun && { videoRun: { ...data.videoRun, finishedAt: Date.now() } }),
-            ...(value.path && !missingOutput && { resultPath: value.path, flowVideos: local?.resultPaths ?? [] }),
-          })
+        const result = videoResultPatch(attempt, value.status, value.path, value.error, local?.resultPaths)
+        const finished = TERMINAL_STATES.includes(result.videoStatus)
+        if (result.videoStatus !== lastStatus) {
+          lastStatus = result.videoStatus
+          applyPoll(result)
         }
-        if (!finished) timer = window.setTimeout(poll, remote.workbench ? 10000 : 5000 + Math.random() * 750)
+        if (!finished) timer = window.setTimeout(poll, job?.status === 'queued' ? 1000 : remote.workbench ? 10000 : 5000 + Math.random() * 750)
       } catch (error) {
         if (activePoll) {
-          setQueryError(error instanceof Error ? error.message : String(error))
-          if (remote.workbench || ++errors <= 3) timer = window.setTimeout(poll, remote.workbench ? 10000 : 5000 * errors)
+          const message = error instanceof Error ? error.message : String(error)
+          if (missingVideoTask(message)) {
+            setQueryError(undefined)
+            applyPoll(videoResultPatch(attempt, 'FAILED', null, message))
+            return
+          }
+          setQueryError(message)
+          if (++errors <= 3) timer = window.setTimeout(poll, remote.workbench ? 10000 : 5000 * errors)
+          else setPausedAt(refresh)
         }
       }
     }
@@ -186,7 +190,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
   useEffect(() => { updateNodeInternals(id) }, [id, taskCard, data.resultPath, updateNodeInternals])
 
   return {
-    remote, setQueryError, running, inputHint, setNow, setSubmitting, setRefresh, taskCard, placeholder,
+    remote, setQueryError, running, inputHint, setNow, submitting, setSubmitting, setRefresh, taskCard, placeholder,
     failed, elapsed, queryError, retrying, status, attempt, parsedFault, rawFault, setCopiedError,
     copiedError, modelChangedSinceFailure, polling, fetchingResult, cancelled, missingKey,
     insertMention, promptExpanded, combinedPromptLength, promptOverLimit, findInputRef, jumpFind,
