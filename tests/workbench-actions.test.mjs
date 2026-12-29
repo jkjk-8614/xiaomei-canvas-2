@@ -62,6 +62,45 @@ test('history removes only confirmed visible rows, keeping failed and running it
   await page.waitForFunction(() => window.retry === 'video')
 })
 
+test('confirmed history deletion survives a failed refresh and a late task snapshot', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show, tasksStatePatch } = window.app
+    const tasks = ['deleted', 'kept'].map(id => ({
+      id, kind: 'text2image', model: 'image', status: 'cancelled',
+      prompt: id, resultPaths: [], createdAt: 1,
+    }))
+    store.setState(tasksStatePatch(tasks))
+    api.listTasks = () => new Promise(resolve => { window.finishRead = () => resolve(tasks) })
+    window.pendingRead = store.getState().refreshTasks()
+    api.deleteTask = async id => { window.deletedId = id }
+    api.listTasks = async () => { throw new Error('history offline') }
+    show('history')
+  })
+  const rows = page.locator('.history-card-grid li')
+  await rows.filter({ hasText: 'deleted' }).getByLabel('从历史记录移除').click()
+  await page.waitForFunction(() => window.deletedId === 'deleted')
+  await page.evaluate(async () => { window.finishRead(); await window.pendingRead })
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.app.store.getState().tasksById)), ['kept'])
+  assert.equal(await rows.count(), 1)
+})
+
+test('history shows an accepted retry even when the following list read fails', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, store, show, tasksStatePatch } = window.app
+    const task = { id: 'retry', kind: 'text2image', model: 'image', attempts: 1,
+      status: 'failed', prompt: 'retry this', resultPaths: [], createdAt: 1 }
+    store.setState(tasksStatePatch([task]))
+    api.retryTask = async () => ({ ...task, status: 'queued' })
+    api.listTasks = async () => { window.readAfterRetry = true; throw new Error('offline') }
+    show('history')
+  })
+  await page.locator('.history-card-grid').getByLabel('重试任务').click()
+  await page.waitForFunction(() => window.readAfterRetry)
+  assert.equal(await page.evaluate(() => window.app.store.getState().tasksById.retry.status), 'queued')
+})
+
 test('cleanup protects draft and library assets and never proceeds on a failed check or dismissal', async t => {
   const page = await openWorkbench(t)
   await page.evaluate(() => {

@@ -2,6 +2,32 @@ use super::*;
 use crate::db::open_in_memory;
 
 #[test]
+fn library_routes_all_media_and_preserves_sources() {
+    let temp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let root = temp.join("图片空间");
+    ensure_layout(&root).unwrap();
+    let conn = open_in_memory().unwrap();
+    for bucket in BUCKETS {
+        for (kind, ext) in [("图片", "PNG"), ("视频", "mp4"), ("音频", "wav")] {
+            let dir = root.join(bucket).join(kind);
+            assert!(dir.is_dir());
+            let source = temp.join(format!("素材.{ext}"));
+            fs::write(&source, b"test").unwrap();
+            let asset = import_to_library(&conn, &root, &uuid::Uuid::new_v4().to_string(), AssetImportInput {
+                path: source.to_string_lossy().into_owned(), name: None, folder: bucket.into(),
+            }).unwrap();
+            assert!(Path::new(&asset.path).starts_with(dir));
+            assert_eq!(fs::read(&asset.path).unwrap(), fs::read(source).unwrap());
+        }
+    }
+    assert_eq!(scan_directory(&root, &HashSet::new()).unwrap().0.len(), 9);
+    assert!(import_to_library(&conn, &root, "bad", AssetImportInput {
+        path: "bad.exe".into(), name: None, folder: "上传素材".into(),
+    }).is_err());
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn phone_jpeg_keeps_portrait_orientation_when_resized_and_cached() {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&root).unwrap();

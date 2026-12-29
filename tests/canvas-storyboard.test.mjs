@@ -96,7 +96,12 @@ test('side outputs keep slots when tasks finish out of order and follow restored
 })
 
 test('generated UUID and random asset filenames are stripped instead of polluting subject names', async () => {
-  const { cleanAssetName, isGeneratedAssetName } = await import('../src/views/canvas/video/workshopMentions.ts')
+  const {
+    cleanAssetName,
+    formatWorkshopSubjectName,
+    isGeneratedAssetName,
+    parseWorkshopSubjectName,
+  } = await import('../src/views/canvas/video/workshopMentions.ts')
   assert.equal(isGeneratedAssetName('4726ae53-5913-41ca-9a11-111111111111'), true)
   assert.equal(isGeneratedAssetName('img_a8f91c2b3d4e'), true)
   assert.equal(isGeneratedAssetName('20261228191006'), true)
@@ -104,4 +109,10 @@ test('generated UUID and random asset filenames are stripped instead of pollutin
   assert.equal(isGeneratedAssetName('实验室'), false)
   assert.equal(cleanAssetName('4726ae53-5913-41ca-9a11-111111111111'), '')
   assert.equal(cleanAssetName('外星人'), '外星人')
+  assert.deepEqual(parseWorkshopSubjectName('商品 ·'), { role: '商品', name: '' })
+  assert.deepEqual(parseWorkshopSubjectName('商品·'), { role: '商品', name: '' })
+  assert.deepEqual(parseWorkshopSubjectName('商品 · 商品 ·'), { role: '商品', name: '' })
+  assert.deepEqual(parseWorkshopSubjectName('角色 · 男主'), { role: '人物', name: '男主' })
+  assert.equal(formatWorkshopSubjectName('商品', ''), '商品 ·')
+  assert.equal(formatWorkshopSubjectName('商品', '红色年历'), '商品 · 红色年历')
 })

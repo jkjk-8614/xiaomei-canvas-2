@@ -284,7 +284,7 @@ fn public_base(prefix: &str) -> AppResult<Url> {
         matches!(url.scheme(), "http" | "https") && url.has_host()
             && url.username().is_empty() && url.password().is_none()
             && url.query().is_none() && url.fragment().is_none()
-    }).ok_or_else(|| invalid("请在视频工作台配置中填写自有公网地址，不含账号、查询参数或片段"))
+    }).ok_or_else(|| invalid("请在资产管理设置中填写自有公网地址，不含账号、查询参数或片段"))
 }
 
 pub(crate) fn public_image_url(prefix: &str, name: &str) -> AppResult<String> {

@@ -22,7 +22,7 @@ export const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }:
   const onDeleteGroup = data.onDeleteGroup as ((id: string) => void) | undefined
   const onImport = data.onImportGroupImages as ((id: string) => Promise<void>) | undefined
   const removeBackground = data.onRemoveGroupBackground as ((id: string, paths: string[]) => Promise<void>) | undefined
-  const outputGrid = data.onOutputGroupGrid as ((id: string, paths: string[], layout?: CanvasGridLayout) => void) | undefined
+  const outputGrid = data.onOutputGroupGrid as ((id: string, paths: string[], layout?: CanvasGridLayout, splitColumns?: number) => void) | undefined
   const addFromGroup = data.onAddFromGroup as ((id: string, x: number, y: number) => void) | undefined
   const paths = data.groupImages as string[] | undefined ?? []
   const gridLayout = data.gridLayout as CanvasGridLayout | undefined
@@ -91,7 +91,7 @@ export const GroupNodeCard = memo(function GroupNodeCard({ id, data, selected }:
         </button>
         <CanvasGroupGrid paths={paths} layout={gridLayout} recent={grid}
           onOutput={(path, layout) => outputGrid?.(id, [path], layout)}
-          onSplit={splitPaths => outputGrid?.(id, splitPaths)} />
+          onSplit={(paths, columns) => outputGrid?.(id, paths, undefined, columns)} />
         <button type="button" disabled={!paths.length || action.busy}
           onClick={() => void action.run(async () => { await api.saveCanvasFiles(paths) })}>
           <IconImageTool tool="download" size={13} />批量下载

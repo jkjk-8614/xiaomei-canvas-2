@@ -6,6 +6,7 @@ import {chromium} from 'playwright-core'
 test('clone and batch reference wiring, prompt alignment and independent overview dragging', async t => {
   const bundle = await build({configFile:false, define:{'process.env.NODE_ENV':'"production"'}, logLevel:'error',
     plugins:[{name:'stage-fixture',enforce:'pre',transform(code,id){
+      if(id.endsWith('/useCanvasStoryboardState.ts')) return code.replace('const c = useStoryboard(', 'const c = window.storyController = useStoryboard(')
       if(id.endsWith('/CanvasStage.tsx')) return code + `
 
         import {createRoot} from 'react-dom/client'
@@ -16,6 +17,17 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
         import './CanvasWorkspace.css'
         // Browser fixtures have no Tauri persistence. Keep autosave from raising an unrelated alert.
         api.updateCanvasGraph = async () => {}
+        window.mockImages = () => {
+          window.requests = []
+          useWorkbench.setState({providers:[{id:'mock',name:'Mock',transport:'http',hasKey:true,
+            models:['gpt-image-1'],modelKinds:{'gpt-image-1':'image'}}]})
+          api.createTask = async request => {
+            const id = String(window.requests.push(request))
+            return {...request,id,status:'running',resultPaths:[]}
+          }
+          api.getTask = () => new Promise(()=>{})
+          api.listTasks = async () => []
+        }
         const completed = {id:'screen-task',status:'succeeded',resultPaths:['screen.png']}
         useWorkbench.setState({tasks:[completed],tasksById:{[completed.id]:completed}})
         window.renderStage = initialGraph => createRoot(document.getElementById('root')).render(
@@ -36,6 +48,24 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
     }
     await page.addStyleTag({content:'.canvas-fullscreen{height:100vh}' })
     return page
+  }
+  for (const parallel of [2, 1]) {
+    const page = await openStage()
+    await page.evaluate(parallel => {
+      window.mockImages()
+      const items = Array.from({length:7}, (_,i) => ({id:String(i+1),prompt:'Frame '+(i+1)}))
+      const story = {mode:'film',executionMode:'fast',movie:{parallel},modes:{film:{items}},
+        imageModel:{providerId:'mock',model:'gpt-image-1'}}
+      window.renderStage({nodes:[{id:'story',type:'specialistNode',position:{x:0,y:0},
+        data:{kind:'smart_storyboard',story}}],edges:[]})
+    }, parallel)
+    await page.waitForFunction(() => window.storyController, null, {timeout:5000})
+    await page.evaluate(() => { void window.storyController.generate(window.storyController.draft.items.map(row=>row.id)) })
+    await page.waitForFunction(n => window.requests.length >= n || window.storyController.error, parallel, {timeout:6000})
+    assert.equal(await page.evaluate(() => window.storyController.error), '')
+    assert.deepEqual(await page.evaluate(() => window.requests.map(r=>!!r.params.concurrentBatch)),
+      Array(parallel).fill(parallel > 1))
+    await page.close()
   }
   for (const [dx,slot] of [[-14,1],[-3,1],[0,1],[28,1],[-12,2],[-14,0]]) {
       const page=await openStage()

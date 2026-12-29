@@ -113,7 +113,7 @@ export const DEFAULT_VIDEO_BREAKDOWN_SYSTEM_PROMPT = `你是一名专业的“�
 
 * 时间范围
 * 场景与环境
-* 人物或主体
+* 画面主体
 * 人物服装与外观
 * 人物完整动作
 * 产品或道具
@@ -138,7 +138,7 @@ export const DEFAULT_VIDEO_BREAKDOWN_SYSTEM_PROMPT = `你是一名专业的“�
 * 视频时长：
 * 画幅比例：
 * 视频主题：
-* 主要人物或主体：
+* 画面主体：
 * 主要场景：
 * 整体风格：
 * 节奏特点：
@@ -150,7 +150,7 @@ export const DEFAULT_VIDEO_BREAKDOWN_SYSTEM_PROMPT = `你是一名专业的“�
 
 * 画面内容：
 * 场景：
-* 人物/主体：
+* 画面主体：
 * 动作过程：
 * 产品/道具：
 * 景别与角度：
@@ -573,7 +573,7 @@ export function breakdownToStoryboardState(
   const items: StoryboardItem[] = parsed.shots.map((shot, idx) => {
     const promptParts = [
       shot.scene && `场景：${shot.scene}`,
-      shot.subject && `主体：${shot.subject}`,
+      shot.subject && `画面主体：${shot.subject}`,
       shot.appearance && `外观服装：${shot.appearance}`,
       shot.props && `产品道具：${shot.props}`,
       shot.visual && `画面：${shot.visual}`,
@@ -651,7 +651,7 @@ export function breakdownToMultiTable(parsed: ParsedVideoBreakdown, rawMarkdown:
     '时间范围',
     '画面内容',
     '场景',
-    '人物/主体',
+    '画面主体',
     '动作过程',
     '产品/道具',
     '景别与角度',
@@ -683,6 +683,13 @@ export function hasShotRows(table?: Table) {
   return table?.shotRows || (table?.columns[0] === '镜头' && table.columns[1] === '时间范围')
 }
 
+export function shotColumnLabels(table: Table) {
+  const { columns } = table
+  if ((!table.sections?.length && !hasShotRows(table)) || columns.includes('画面主体')) return columns
+  return columns.map((name, i) =>
+    (name === '人物/主体' || name === '产品/主体') && columns[i + 1] === '动作过程' ? '画面主体' : name)
+}
+
 export function shotHandle(index: number) {
   return 'prompt:shot:' + index
 }
@@ -702,7 +709,8 @@ export function shotOutput(kind: unknown, table: Table | undefined, text: string
     // 分段脚本保留原行号和切片归属，避免后段单镜被归入第一段。
     if (!table.sections?.length) table = { ...table, rows: [table.rows[index]] }
   }
-  const { columns, sections } = table
+  const { sections } = table
+  const columns = shotColumnLabels(table)
   if (sections?.length) {
     const lines: string[] = []
     sections.forEach(({ start, title }, i) => {

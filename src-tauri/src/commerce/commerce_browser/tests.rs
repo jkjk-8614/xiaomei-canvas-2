@@ -9,7 +9,7 @@ fn commerce_image_exports_are_discovered_under_uploaded_assets() {
     let conn = crate::db::open_in_memory().unwrap();
     let state = AppState::new(conn, asset_root.clone(), data_dir.clone()).unwrap();
     let product = "商品/标题_12345";
-    let asset_folder = PathBuf::from("上传素材").join("商品_标题_12345");
+    let asset_folder = PathBuf::from("上传素材").join("图片").join("商品_标题_12345");
     let image_dir = commerce_export_directory(&state, CommerceExportKind::Images, product);
     assert_eq!(image_dir, asset_root.join(&asset_folder));
     assert_eq!(
@@ -33,6 +33,7 @@ fn commerce_image_exports_are_discovered_under_uploaded_assets() {
     assert_eq!(PathBuf::from(asset.path), image_path);
     std::fs::remove_file(image_path).unwrap();
     std::fs::remove_dir(image_dir).unwrap();
+    std::fs::remove_dir(asset_root.join("上传素材").join("图片")).unwrap();
     std::fs::remove_dir(asset_root.join("上传素材")).unwrap();
     std::fs::remove_dir(asset_root).unwrap();
     std::fs::remove_dir(root).unwrap();

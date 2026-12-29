@@ -8,6 +8,7 @@ import { REFERENCE_BADGES } from './videoModel'
 
 export function VideoReferenceStrip({
   paths,
+  productPath,
   linked,
   imageBadge = REFERENCE_BADGES.image,
   onInsertMention,
@@ -15,6 +16,7 @@ export function VideoReferenceStrip({
   onReorder,
 }: {
   paths: string[]
+  productPath?: string | null
   linked: string[]
   imageBadge?: string
   onInsertMention?: (token: string) => void
@@ -47,6 +49,7 @@ export function VideoReferenceStrip({
               ) : (
                 <span className="canvas-upload-audio-symbol" />
               )}
+              {kind === 'image' && productPath === path && <span className="canvas-video-product-tag">产品</span>}
               <span className="canvas-video-reference-kind">{badge}</span>
             </button>
             <span className="canvas-video-reference-name">{name}</span>

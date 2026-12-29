@@ -126,6 +126,7 @@ export interface Task {
   updatedAt: number
   startedAt?: number | null
   canvasLogHidden?: boolean
+  transferDetails?: string
 }
 
 export interface TaskInput {
@@ -364,7 +365,6 @@ export interface AppPreferences extends AppearancePreferences {
   smartClassifyPrompt?: string
   videoReferenceSource?: 'auto' | 'temp6789' | 'publicUrl'
   videoAssetPublicBaseUrl?: string
-  videoAssetDir?: string
   videoOutputDir?: string
   comfyBackends?: string[]
   activeSkillId?: string
@@ -406,19 +406,6 @@ export interface SaveEcommercePresetInput {
   workflow: string
   name: string
   payloadJson: string
-}
-
-export interface VideoAssetGroup {
-  id: string
-  name: string
-  imagePaths: string[]
-  createdAt: number
-  updatedAt: number
-}
-
-export interface VideoAssetGroupInput {
-  name: string
-  imagePaths: string[]
 }
 
 export interface VideoWorkbenchJob {

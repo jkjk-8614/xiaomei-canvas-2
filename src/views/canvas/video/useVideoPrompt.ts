@@ -1,3 +1,4 @@
+import { useVideoDownloads } from '../../video/useVideoDownloads'
 import { frameRequirement } from '../../video/videoFrameSlots'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
@@ -26,7 +27,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
   const promptExpanded = expandedPromptId === id
   const findInputRef = useRef<HTMLInputElement>(null)
   const promptText = data.request ?? ''
-  const combinedPromptLength = [data.upstreamText?.trim(), promptText.trim()].filter(Boolean).join('\n').length
+  const combinedPromptLength = [canvasVideoNodeState.productPrompt, data.upstreamText?.trim(), promptText.trim()].filter(Boolean).join('\n').length
   const promptOverLimit = Boolean(caps.promptLimit && combinedPromptLength > caps.promptLimit)
 
   const findMatches = useMemo(() => {
@@ -104,9 +105,11 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
   const attempt = submitting ?? data.videoRun
   const elapsed = attempt ? Math.max(0, Math.floor(((attempt.finishedAt ?? now) - attempt.startedAt) / 1000)) : undefined
   const [pausedAt, setPausedAt] = useState<number>()
-  const retrying = pausedAt !== refresh && polling && remote?.workbench && queryError
-  const fetchingResult = retrying && /^(成片暂不可用|下载视频失败|下载成片失败|保存成片失败)/.test(retrying)
-  const status = submitting || (polling && remote?.workbench && data.videoStatus === 'QUEUED' && !queryError)
+  const downloads = useVideoDownloads(Boolean(polling && !remote?.queued && !submitting))
+  const download = remote && downloads?.[remote.id]
+  const retrying = !download && pausedAt !== refresh && polling && remote?.workbench && queryError
+  const fetchingResult = Boolean(download) || (retrying && /^(成片暂不可用|下载视频失败|下载成片失败|保存成片失败)/.test(retrying))
+  const status = download ?? (submitting || (polling && remote?.workbench && data.videoStatus === 'QUEUED' && !queryError)
     ? (flow ? 'Flow 视频生成中…' : '正在提交视频…')
     : fetchingResult
       ? '视频已生成，正在重试下载…'
@@ -118,7 +121,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
         ? data.videoStatus === 'RUNNING' ? '视频生成中…' : '等待队列处理…'
         : cancelled
           ? '已取消生成'
-          : '生成失败'
+          : '生成失败')
   const rawFault = failed ? data.videoError || '视频生成失败，请检查模型和素材后重试' : fetchingResult ? undefined : queryError
   const parsedFault = rawFault ? formatVideoError(rawFault) : undefined
   const modelChangedSinceFailure = Boolean(
@@ -191,7 +194,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
 
   return {
     remote, setQueryError, running, inputHint, setNow, submitting, setSubmitting, setRefresh, taskCard, placeholder,
-    failed, elapsed, queryError, retrying, status, attempt, parsedFault, rawFault, setCopiedError,
+    failed, elapsed, queryError: download ? undefined : queryError, retrying, status, attempt, parsedFault, rawFault, setCopiedError,
     copiedError, modelChangedSinceFailure, polling, fetchingResult, cancelled, missingKey,
     insertMention, promptExpanded, combinedPromptLength, promptOverLimit, findInputRef, jumpFind,
     findMatches,

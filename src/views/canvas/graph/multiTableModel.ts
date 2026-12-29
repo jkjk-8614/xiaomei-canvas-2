@@ -1,5 +1,5 @@
 import { type Table } from './canvasNodeData'
-import { breakdownToMultiTable, parseVideoBreakdownMarkdown } from '../video/videoBreakdownModel'
+import { breakdownToMultiTable, parseVideoBreakdownMarkdown, shotColumnLabels } from '../video/videoBreakdownModel'
 
 export const EMPTY_MULTI_TABLE: Table = { columns: ['字段', '内容'], rows: [['', '']] }
 
@@ -12,6 +12,7 @@ export function classifyTableColumn(name: string, index: number, totalColumns: n
   const normalized = name.trim()
   if (/^(镜号|镜头|镜头号|编号|序号|场次|分镜|id|#)$/i.test(normalized)) return 'index'
   if (/时间|时长|时间码|区间/.test(normalized)) return 'time'
+  if (normalized === '画面主体') return 'medium'
   if (/画面|动作|内容|描述|提示词|文案|概括|说明|台词|细节|正文|备注|要求/.test(normalized)) return 'primary'
   if (/景别|角度|运镜|摄影机|特效|转场|状态|类型|标签|比例|分级/.test(normalized)) return 'compact'
   if (/场景|人物|主体|服装|外观|产品|道具|光线|色彩|音频|音乐|声音|风格/.test(normalized)) return 'medium'
@@ -339,7 +340,7 @@ export function normalizeMultiTable(table?: Table): Table {
   if (!Array.isArray(table.columns) || table.columns.length === 0) {
     return EMPTY_MULTI_TABLE
   }
-  const columns = table.columns.map((col, idx) => (typeof col === 'string' ? col : `列 ${idx + 1}`))
+  const columns = shotColumnLabels(table).map((col, idx) => (typeof col === 'string' ? col : `列 ${idx + 1}`))
   const rows = Array.isArray(table.rows)
     ? table.rows.map(cells => columns.map((_, idx) => (typeof cells?.[idx] === 'string' ? cells[idx] : '')))
     : []

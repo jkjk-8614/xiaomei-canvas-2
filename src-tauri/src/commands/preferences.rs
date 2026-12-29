@@ -32,8 +32,6 @@ pub struct AppPreferences {
     #[serde(default)]
     pub video_asset_public_base_url: String,
     #[serde(default)]
-    pub video_asset_dir: String,
-    #[serde(default)]
     pub video_output_dir: String,
     #[serde(default)]
     pub comfy_backends: Vec<String>,
@@ -101,8 +99,7 @@ impl AppPreferences {
             smart_classify_prompt: String::new(),
             video_reference_source: Default::default(),
             video_asset_public_base_url: String::new(),
-            video_asset_dir: dir.join("video_workbench").join("assets").to_string_lossy().into_owned(),
-            video_output_dir: dir.join("video_workbench").join("outputs").to_string_lossy().into_owned(),
+            video_output_dir: String::new(),
             comfy_backends: vec!["http://127.0.0.1:8188".into()],
             active_skill_id: String::new(),
         }
@@ -162,7 +159,7 @@ pub fn save_app_preferences(
             return Err(AppError::Invalid("资产输出目录不能为空".into()));
         }
         let path = std::path::absolute(trimmed)?;
-        std::fs::create_dir_all(&path).map_err(|err| {
+        assets::ensure_layout(&path).map_err(|err| {
             AppError::Invalid(format!("无法打开或创建素材目录（{}）：{err}", path.display()))
         })?;
         prefs.output_dir = path.to_string_lossy().into_owned();

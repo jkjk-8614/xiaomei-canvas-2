@@ -147,7 +147,7 @@ pub async fn split_canvas_long_image(
     state: State<'_, AppState>,
     input: LongSliceInput,
 ) -> AppResult<Vec<String>> {
-    let root = state.current_output_dir();
+    let root = state.generated_images();
     worker(move || {
         let image = load_source(&input)?;
         fs::create_dir_all(&root)?;

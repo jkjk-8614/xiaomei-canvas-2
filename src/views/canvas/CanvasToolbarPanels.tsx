@@ -1,9 +1,11 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { CANVAS_PREVIEW_THUMB_EDGE } from '../../canvasPreviewLoader'
-import { IconImage, IconKeyboard, IconTrash, IconX } from '../../components/NavIcons'
+import { IconImage, IconKeyboard, IconPlay, IconTrash, IconX } from '../../components/NavIcons'
+import { api } from '../../api'
+import { resolveVideoLog, type CanvasLogTask } from './stage/canvasGenerationLogs'
 import { useWorkbench } from '../../store'
 import { previewAnchor, zoomPreview } from './images/canvasImagePreview'
-import type { Provider, Task, TaskStatus } from '../../types'
+import type { Provider, Task, TaskStatus, VideoWorkbenchJob } from '../../types'
 
 export type CanvasShortcutId =
   | 'refresh'
@@ -123,7 +125,7 @@ export function CanvasToolDialog({ dialogRef, title, icon, className, children }
 }
 
 function duration(task: Task) {
-  if (!task.startedAt || task.status === 'running') return null
+  if (!task.startedAt || task.status === 'running' || task.status === 'queued') return null
   const seconds = Math.max(0, task.updatedAt - task.startedAt)
   if (seconds < 60) return `${seconds}s`
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -131,7 +133,7 @@ function duration(task: Task) {
 
 export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers, statusLabels }: {
   dialogRef: RefObject<HTMLDialogElement | null>
-  tasks: Task[]
+  tasks: CanvasLogTask[]
   providers: Provider[]
   statusLabels: Record<TaskStatus, string>
 }) {
@@ -219,7 +221,7 @@ export const CanvasLogs = memo(function CanvasLogs({ dialogRef, tasks, providers
 })
 
 function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
-  tasks: Task[]
+  tasks: CanvasLogTask[]
   providers: Provider[]
   statusLabels: Record<TaskStatus, string>
   onShowImage: (paths: string[], index: number) => void
@@ -252,11 +254,37 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
 
   useEffect(() => {
     for (const task of tasks) {
-      if (task.resultPaths[0]) {
+      if (task.kind !== 'video' && task.resultPaths[0]) {
         void ensureCanvasPreview(task.resultPaths[0], 'image', { maxEdge: CANVAS_PREVIEW_THUMB_EDGE })
       }
     }
   }, [tasks, ensureCanvasPreview])
+
+  const [videoJobs, setVideoJobs] = useState(new Map<string, VideoWorkbenchJob>())
+  const jobIds = JSON.stringify(tasks.flatMap(task => task.workbenchId ? [task.workbenchId] : []))
+  useEffect(() => {
+    if (jobIds === '[]') return
+    const wanted = new Set<string>(JSON.parse(jobIds))
+    let active = true
+    void api.listVideoJobs().then(jobs => {
+      if (active) setVideoJobs(new Map(jobs.filter(job => wanted.has(job.id)).map(job => [job.id, job])))
+    }).catch(() => {
+      if (active) setError('无法读取视频任务详情，已显示画布中保存的信息。')
+    })
+    return () => { active = false }
+  }, [jobIds])
+  const entries = useMemo(() => tasks.map(task => task.workbenchId
+    ? resolveVideoLog(task, videoJobs.get(task.workbenchId)) : task)
+    .sort((a, b) => b.createdAt - a.createdAt), [tasks, videoJobs])
+
+  async function playVideo(path: string) {
+    setError('')
+    try {
+      await api.openCanvasFile(path)
+    } catch (reason) {
+      setError(`无法打开视频。 ${String(reason)}`)
+    }
+  }
 
   async function remove(task: Task, cleanMedia: boolean) {
     if (busy || !window.confirm(cleanMedia
@@ -279,7 +307,8 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
       <div className="canvas-panel-scroll">
         {!tasks.length ? <p className="canvas-panel-empty">此画布暂无生成记录。</p> : (
           <ul className="canvas-log-list">
-            {tasks.map((task) => {
+            {entries.map((task) => {
+              const video = task.kind === 'video'
               const disabled = busy || task.status === 'queued' || task.status === 'running'
               const elapsed = duration(task)
               const paths = task.resultPaths
@@ -295,11 +324,12 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
                     <div className="canvas-log-badges">
                       <span className={`badge status-${task.status}`}>{task.status === 'succeeded' ? '成功' : statusLabels[task.status]}</span>
                       <span>{providerNames.get(task.providerId) ?? task.providerId}</span>
+                      {video && <span>视频</span>}
                       <span>{task.model}</span>
                       {elapsed && <span title="生成耗时">{elapsed}</span>}
                     </div>
                     <div className="canvas-log-meta">
-                      <time>{new Date(task.createdAt * 1000).toLocaleString('zh-CN', { hour12: false })}</time>
+                      {!!task.createdAt && <time>{new Date(task.createdAt * 1000).toLocaleString('zh-CN', { hour12: false })}</time>}
                       <span>输出 {paths.length}</span>
                       {(reqSize || actSize) && (
                         <span>
@@ -310,18 +340,33 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
                       )}
                       <span>{task.providerId}</span>
                     </div>
+                    {!video && task.transferDetails && (
+                      <details className="canvas-log-transfer">
+                        <summary>图片传输耗时</summary>
+                        {task.attempts === 1 && task.startedAt != null && (
+                          <div>排队约 {Math.max(0, task.startedAt - task.createdAt)} 秒</div>
+                        )}
+                        <div>{task.transferDetails}</div>
+                      </details>
+                    )}
                     {task.error && <p className="canvas-log-error-box">{task.error}</p>}
                     <p className="canvas-log-prompt" title={task.prompt && `双击复制完整提示词\n${task.prompt}`}
                       onDoubleClick={() => void copyPrompt(task)}>{task.prompt}</p>
                     <div className="canvas-log-actions">
-                      <button type="button" className="btn small" disabled={disabled}
-                        onClick={() => void remove(task, false)}><IconTrash size={12} /> 删日志</button>
-                      <button type="button" className="btn small" disabled={disabled || (!paths.length && !task.svgPaths?.length)}
-                        onClick={() => void remove(task, true)}><IconTrash size={12} /> 删日志并清理媒体</button>
+                      {video ? paths.map((path, index) => (
+                        <button key={path} type="button" className="btn small" onClick={() => void playVideo(path)}>
+                          <IconPlay size={12} /> 播放视频{paths.length > 1 ? ` ${index + 1}` : ''}
+                        </button>
+                      )) : <>
+                        <button type="button" className="btn small" disabled={disabled}
+                          onClick={() => void remove(task, false)}><IconTrash size={12} /> 删日志</button>
+                        <button type="button" className="btn small" disabled={disabled || (!paths.length && !task.svgPaths?.length)}
+                          onClick={() => void remove(task, true)}><IconTrash size={12} /> 删日志并清理媒体</button>
+                      </>}
                       {copyNotice?.id === task.id && <span role="status">{copyNotice.message}</span>}
                     </div>
                   </div>
-                  {paths[0] && <button type="button" className="canvas-log-result" aria-label={`查看生成图片，共 ${paths.length} 张`}
+                  {!video && paths[0] && <button type="button" className="canvas-log-result" aria-label={`查看生成图片，共 ${paths.length} 张`}
                     onClick={() => onShowImage(paths, 0)}>
                     {thumbSrc ? <img src={thumbSrc} alt="" loading="lazy" decoding="async" onLoad={(event) => {
                       const meta = canvasPreviewCache[paths[0]]

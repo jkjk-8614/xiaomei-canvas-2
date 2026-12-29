@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { type CanvasProject } from '../../types'
+import { CommerceCanvasSelect, type CanvasSelection } from './CommerceCanvasSelect'
 import { IconChevronLeft, IconChevronRight, IconDownload, IconExternal, IconImage, IconLayers, IconRefresh, IconX } from '../../components/NavIcons'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
 export { CommerceDetailLongModal } from './CommerceDetailLongModal'
@@ -35,15 +35,11 @@ export function CommerceGalleryModal({
   onInsertRef,
   onOpenExternal,
   onPickLocalImages,
-}: {
+}: CanvasSelection & {
   open: boolean
   title: string
   subtitle: string
   entries: GalleryImageEntry[]
-  canvases: CanvasProject[]
-  selectedCanvasId: string
-  onSelectCanvasId: (id: string) => void
-  sendingToCanvas: boolean
   downloading: boolean
   canAutoScrollDetails?: boolean
   refTagLabel?: string
@@ -324,24 +320,10 @@ export function CommerceGalleryModal({
         {/* 底部操作栏：选画布 + 发送画布 + 下载已选 + 引用 */}
         <footer className="cxm-modal-foot">
           <div className="cxm-modal-canvas-target">
-            <label className="cxm-canvas-select-wrap">
-              <span>目标画布</span>
-              <select
-                aria-label="选择目标画布"
-                className="cxm-canvas-select"
-                value={selectedCanvasId}
-                disabled={canvases.length === 0 || sendingToCanvas}
-                onChange={(event) => onSelectCanvasId(event.target.value)}
-              >
-                {canvases.length === 0 ? (
-                  <option value="">自动新建商品画布</option>
-                ) : (
-                  canvases.map((c) => (
-                    <option key={c.id} value={c.id}>{c.title}</option>
-                  ))
-                )}
-              </select>
-            </label>
+            <CommerceCanvasSelect
+              label="目标画布" canvases={canvases} selectedCanvasId={selectedCanvasId}
+              onSelectCanvasId={onSelectCanvasId} sendingToCanvas={sendingToCanvas}
+            />
             {selectedEntries.length > 1 && (
               <label className="cxm-check-label is-compact">
                 <input

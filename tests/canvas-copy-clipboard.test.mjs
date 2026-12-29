@@ -47,7 +47,9 @@ async function openCanvas(t, layers = false) {
       }],
       edges: [],
     }
-    if (layers) {
+    if (layers === 'upload') {
+      graph.nodes = [{ id: 'src-node', type: 'uploadNode', position: { x: 100, y: 100 }, data: {} }]
+    } else if (layers) {
       const layerSource = { canvasId: 'canvas-1', sourceNodeId: 'photo', sourcePath: 'photo.png' }
       const position = { x: 100, y: 110 }
       graph.nodes = [{ id: 'src-node', type: 'layerOutputNode', position, width: 940, height: 620,
@@ -89,6 +91,49 @@ async function openCanvas(t, layers = false) {
   await page.waitForSelector('.react-flow__node[data-id="src-node"]')
   return page
 }
+
+for (const selected of [true, false]) {
+  test(`Explorer file paste creates one gallery (selected upload: ${selected})`, { timeout: 30000 }, async t => {
+    const page = await openCanvas(t, 'upload')
+    if (selected) await page.locator('.react-flow__node[data-id="src-node"]').click({ position: { x: 15, y: 10 } })
+    const paths = await page.evaluate(async selected => {
+      const { api } = await import('/src/api.ts')
+      const files = Array.from({ length: 5 }, (_, i) => 'C:/测试 目录/主图_0' + (i + 1) + '.JPG')
+      window.reads = 0
+      api.canvasClipboardFiles = async () => { window.reads++; return [...files, 'C:/notes.txt'] }
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true }))
+      if (selected) window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: new DataTransfer() }))
+      return files
+    }, selected)
+    await page.waitForFunction(() => window.savedGraphs.at(-1)?.nodes.some(node => node.data.uploadImages))
+    const { nodes, reads } = await page.evaluate(() => ({ nodes: window.savedGraphs.at(-1).nodes, reads: window.reads }))
+    assert.equal(reads, 1)
+    assert.equal(nodes.length, selected ? 1 : 2)
+    const gallery = nodes.find(node => node.data.uploadImages)
+    assert.equal(gallery.id === 'src-node', selected)
+    assert.deepEqual(gallery.data.uploadImages.map(item => item.path), paths)
+  })
+}
+
+test('file paste leaves text fields alone and rejects unsupported files without inserting nodes', async t => {
+  const page = await openCanvas(t, 'upload')
+  const result = await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench } = await import('/src/store.ts')
+    let reads = 0
+    api.canvasClipboardFiles = async () => { reads++; return ['C:/notes.txt'] }
+    const field = document.body.appendChild(document.createElement('textarea'))
+    field.focus()
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true }))
+    const allowed = field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true }))
+    field.remove()
+    window.dispatchEvent(new ClipboardEvent('paste'))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    return { reads, allowed, title: useWorkbench.getState().toasts.at(-1)?.title }
+  })
+  assert.deepEqual(result, { reads: 1, allowed: true, title: '没有可粘贴的图片' })
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
+})
 
 test('Alt drag of a running layer node leaves only the original cancellable after polling', { timeout: 30000 }, async t => {
   const page = await openCanvas(t, true)

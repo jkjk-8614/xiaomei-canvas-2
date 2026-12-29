@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::tasks::{Task, TaskKind};
 use crate::yanzu::Channel;
 
+pub(crate) mod transfer;
 mod apimart;
 mod yanzu;
 
@@ -449,6 +450,13 @@ impl ProtocolError {
     }
 }
 
+pub(crate) fn traces_transfer(base: &str, task: &Task) -> bool {
+    task.kind != TaskKind::Video && Channel::from_base(base).is_none()
+        && !apimart::supports(base, &task.model)
+        && task.params.get("canvasExpansion").is_none()
+        && task.params.get("canvasSmartEdit").is_none()
+}
+
 pub fn execute(
     base_url: &str,
     api_key: &str,
@@ -493,6 +501,7 @@ pub fn execute(
         mask: None,
     };
 
+    transfer::mark("准备参考图", Some(req.references.iter().map(|r| r.bytes.len()).sum()));
     let client = image_request_client(&req, base_url)?;
     let channel = Channel::from_base(base_url);
     let items = match (channel, output_format) {
@@ -776,9 +785,9 @@ fn read_image_response_with_context(
     {
         return read_layer_events(std::io::BufReader::new(response)).map_err(ProtocolError::transport);
     }
-    let text = response
-        .text()
-        .map_err(|error| transport("读取图片服务响应", error))?;
+    let text = response.text();
+    transfer::mark("接收响应正文", text.as_ref().ok().map(String::len));
+    let text = text.map_err(|error| transport("读取图片服务响应", error))?;
     if !status.is_success() {
         return Err(ProtocolError::http(status.as_u16(), text, gemini_preferred));
     }
@@ -789,7 +798,9 @@ fn read_image_response_with_context(
     {
         return Err(ProtocolError::transport(layer_unavailable(error["message"].as_str().unwrap_or(""))));
     }
-    parse_images(&text).map_err(|message| ProtocolError::parse(status.as_u16(), message, text))
+    let parsed = parse_images(&text);
+    transfer::mark("解析响应", None);
+    parsed.map_err(|message| ProtocolError::parse(status.as_u16(), message, text))
 }
 
 fn image_network_error(action: &str, error: reqwest::Error) -> String {

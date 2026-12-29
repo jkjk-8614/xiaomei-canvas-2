@@ -48,7 +48,7 @@ test('classifies column roles and computes readable non-cramped widths', () => {
 test('compacts dense 13-column storyboard widths and adapts card size without right-edge clipping', () => {
   const columns = [
     '镜号', '景别与角度', '摄影机运动', '画面内容', '参考对白 / 音效 / BGM', '时长',
-    '场景', '人物/主体', '动作过程', '光线与色彩', '产品/道具', '特效', '转场方式',
+    '场景', '画面主体', '动作过程', '光线与色彩', '产品/道具', '特效', '转场方式',
   ]
   const rows = Array.from({ length: 7 }, (_, i) => [
     String(i + 1).padStart(2, '0'),
@@ -169,6 +169,40 @@ test('script output keeps section names and omits blank shots', async () => {
 
 const { parseScriptBreakdown } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
 
+test('分镜原字保留，旁白仅进视频，指定字幕限对应镜头', async () => {
+  const { scriptDirectorPrompt } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
+  const { readShotTable, tablePaintDrafts } = await import('../src/views/canvas/graph/tableStoryboard.ts')
+  const { shotTextRule, withShotTextRule } = await import('../src/views/canvas/graph/scriptTextRules.ts')
+  assert.match(scriptDirectorPrompt, /默认不添加字幕/)
+  assert.match(scriptDirectorPrompt, /指定字幕/)
+  const { table } = parseScriptBreakdown(JSON.stringify({ sections: [{ shots: [
+    { visual: '包装原字「春」', audio: '旁白：新的一天', seconds: 3 },
+    { visual: '礼盒远景', effects: '指定字幕：再会，末秒显示', seconds: 2 },
+  ] }] }))
+  const { shots, refs } = readShotTable(table)
+  const drafts = tablePaintDrafts(shots, refs)
+  assert.match(drafts[0].prompt, /包装原字「春」/)
+  assert.doesNotMatch(drafts[0].prompt, /新的一天|再会/)
+  assert.match(shots[0].videoPrompt, /旁白：新的一天/)
+  assert.match(shots[1].videoPrompt, /指定字幕：再会/)
+  assert.match(drafts[1].prompt, /指定字幕：再会/)
+  assert.match(shotTextRule, /保留产品.*默认禁止叠加字幕/)
+  for (const draft of drafts) assert.equal(draft.prompt.split(shotTextRule).length, 2)
+  assert.equal(withShotTextRule(''), '')
+})
+
+test('storyboards use 画面主体 and preserve legacy subject values', () => {
+  for (const key of ['画面主体', '人物/主体', '产品/主体']) {
+    const shot = { visual: '礼盒展示', [key]: '礼盒居中', seconds: 2 }
+    const { table } = parseScriptBreakdown(JSON.stringify({ sections: [{ shots: [shot] }] }))
+    assert.equal(table.columns[7], '画面主体')
+    assert.equal(table.rows[0][7], '礼盒居中')
+    table.columns = [...table.columns]
+    table.columns[7] = key
+    assert.equal(normalizeMultiTable(table).columns[7], '画面主体')
+  }
+})
+
 test('AI breakdown maps ordered shots into editable sections with cumulative timing', () => {
   const sections = [
     { title: '开场', shots: [{ scale: '全景', movement: '平移', visual: '日出', audio: '鸟鸣', seconds: '2.5秒' }] },
@@ -217,7 +251,7 @@ test('director details stay in separate cells and a shot port keeps its own sect
   assert.deepEqual(table.rows[1].slice(10), ['茶壶', '粒子消散', '淡出'])
   const output = shotOutput('multi_table', normalizeMultiTable(table), '', shotHandle(1))
   assert.match(output, /切片 2 · 落/)
-  assert.match(output, /时长：1秒.*人物\/主体：右手.*动作过程：提壶倾斜.*光线与色彩：冷侧光.*转场方式：淡出/)
+  assert.match(output, /时长：1秒.*画面主体：右手.*动作过程：提壶倾斜.*光线与色彩：冷侧光.*转场方式：淡出/)
   assert.doesNotMatch(output, /切片 1|晨光/)
   assert.equal(scriptTiming(table).total, '0:02')
 })

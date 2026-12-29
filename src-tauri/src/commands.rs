@@ -72,6 +72,8 @@ impl AppState {
         let state = Self::new(conn, fallback, data_dir)?;
         #[cfg(windows)]
         remember_output_dir(INSTALL_KEY, &state.current_output_dir());
+        // A disconnected external drive must not prevent startup.
+        let _ = assets::ensure_layout(&state.current_output_dir());
         Ok(state)
     }
 
@@ -146,6 +148,10 @@ impl AppState {
 
     pub fn notify(&self) {
         self.0.wake.notify_all();
+    }
+
+    pub(crate) fn generated_images(&self) -> PathBuf {
+        self.current_output_dir().join("生成素材").join("图片")
     }
 
     pub fn current_output_dir(&self) -> PathBuf {
@@ -223,14 +229,18 @@ fn spawn_image_worker(
             continue;
         };
 
-        let out_dir = state.current_output_dir();
+        let out_dir = state.generated_images();
         let web_site = provider.as_ref().ok().and_then(|p| crate::web_provider::Site::for_transport(p.transport));
+        let recording = provider.as_ref().is_ok_and(|p| p.transport == Transport::Http
+            && image_client::traces_transfer(&p.base_url, &task))
+            .then(image_client::transfer::Recording::start);
         let provider = provider.and_then(|provider| {
             crate::media_storage::upload_generation_inputs(
                 &state, &task.reference_paths, task.kind == tasks::TaskKind::Video,
             )?;
             Ok(provider)
         });
+        image_client::transfer::mark("检查图床及自动上传", None);
         let outcome = crate::canvas_fonts::generate(&task, &out_dir, |task, out_dir| match (provider, web_site) {
             (Err(err), _) => Err(err.to_string()),
             (Ok(_), Some(site)) => site.execute(
@@ -279,13 +289,17 @@ fn spawn_image_worker(
         let Ok(guard) = state.0.db.lock() else {
             return;
         };
+        let details = recording.and_then(|trace| {
+            image_client::transfer::mark("收尾及等待数据库", None);
+            trace.finish()
+        });
         let finished = if task.provider_id == "dreamina_canvas" && outcome.as_ref().is_err_and(|e| e == local_cli::CANCELLED_ERR) {
             tasks::get(&guard, &task.id).and_then(|current| {
                 if current.status == TaskStatus::Running { tasks::cancel(&guard, &task.id) }
                 else { Ok(current) }
             })
         } else {
-            tasks::finish(&guard, &task.id, outcome)
+            tasks::finish_with_details(&guard, &task.id, outcome, details.as_deref())
         };
         let Ok(mut in_flight) = in_flight.lock() else {
             return;

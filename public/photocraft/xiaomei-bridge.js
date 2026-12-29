@@ -2,6 +2,13 @@
 (function () {
   'use strict';
 
+  // 编辑器会截断冒泡。在捕获阶段仅取消强制刷新，保留 PhotoCraft 的“填充”快捷键。
+  window.addEventListener('keydown', function (event) {
+    if (event.key === 'F5' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+    }
+  }, true);
+
   // 1. 在 WASM 启动前固定简体中文语言偏好，并预设 PhotoCraft 首次默认简体中文 + 浅色经典工作区
   try {
     const langList = ['zh-CN', 'zh', 'en-US', 'en'];
@@ -72,9 +79,43 @@
   const PARENT_ORIGIN = window.location.origin;
   const blobRegistry = new Map();
   let lastDocName = 'PS修图';
-  let lastExported = null;
-  let pendingCanvasCapture = false;
-  let pendingFillCapture = null;
+  // PhotoCraft 的文件导出与图层导出是两个命令。为整份文档保留一个备用快捷键。
+  const exportCommand = 'file.export.quickExportAsPng';
+  const exportShortcut = 'Cmd+Alt+Shift+Q';
+  let exportReady = false;
+  try {
+    const prefs = JSON.parse(localStorage.getItem('photocraft.preferences') || '{}');
+    const shortcuts = prefs.alternateShortcuts ??= {};
+    const keys = shortcuts[exportCommand] ??= [];
+    if (!keys.includes(exportShortcut)) keys.push(exportShortcut);
+    localStorage.setItem('photocraft.preferences', JSON.stringify(prefs));
+    exportReady = true;
+  } catch {
+    // 保留无法解析的用户配置。
+  }
+  let capture = null;
+
+  function requestPng(id, type) {
+    const canvas = document.getElementById('photocraft_canvas');
+    const request = { id, type };
+    if (!canvas || !exportReady || capture) {
+      postToParent({ ...request, error: '暂时无法导出，请重新打开修图工作区。' });
+      return;
+    }
+    capture = request;
+    request.timer = window.setTimeout(function () {
+      if (capture !== request) return;
+      capture = null;
+      postToParent({ id, type, error: '未收到 PNG，请确认已打开文档并完成当前编辑后重试。' });
+    }, 15000);
+    canvas.focus({ preventScroll: true });
+    for (const event of ['keydown', 'keyup']) {
+      canvas.dispatchEvent(new KeyboardEvent(event, {
+        key: 'q', code: 'KeyQ', keyCode: 81, which: 81,
+        ctrlKey: true, altKey: true, shiftKey: true, bubbles: true, cancelable: true,
+      }));
+    }
+  }
   let readyNotified = false;
   let queuedOpenImage = null;
   let desiredHostTheme = 'light';
@@ -249,52 +290,18 @@
     const href = this.getAttribute('href') || this.href || '';
     const downloadName = this.getAttribute('download') || this.download || '';
     const blob = blobRegistry.get(href);
-    const isPng = Boolean(
-      blob &&
-        (blob.type === 'image/png' ||
-          /\.png$/i.test(downloadName) ||
-          (blob.type.startsWith('image/') && pendingCanvasCapture)),
-    );
-
-    if (isPng && blob) {
-      const cleanName = (downloadName || lastDocName || 'PS修图').replace(/\.[^.]+$/, '');
-      const captureNow = pendingCanvasCapture;
-      const fillRequest = pendingFillCapture;
-      if (captureNow) pendingCanvasCapture = false;
-      if (fillRequest) pendingFillCapture = null;
-
-      blobToBase64(blob)
-        .then(function (pngBase64) {
-          lastExported = { name: cleanName, pngBase64: pngBase64, ts: Date.now() };
-          if (fillRequest) {
-            postToParent({ type: 'xm-photocraft-fill-source', id: fillRequest, name: cleanName, pngBase64 });
-          } else if (captureNow) {
-            postToParent({
-              type: 'xm-photocraft-exported',
-              name: cleanName,
-              pngBase64: pngBase64,
-            });
-          } else {
-            postToParent({
-              type: 'xm-photocraft-export-cached',
-              name: cleanName,
-            });
-          }
-        })
-        .catch(function (err) {
-          if (fillRequest) {
-            postToParent({ type: 'xm-photocraft-fill-source', id: fillRequest, error: String(err) });
-          } else if (captureNow) {
-            postToParent({ type: 'xm-photocraft-error', message: String(err) });
-          }
-        });
-
-      if (captureNow || fillRequest) {
-        // 回传画布时阻止多余浏览器下载弹窗
-        return;
-      }
+    if (!capture || !blob || !downloadName) return origAnchorClick.apply(this, arguments);
+    const { id, type, timer } = capture;
+    capture = null;
+    window.clearTimeout(timer);
+    if (blob.type !== 'image/png' && !/\.png$/i.test(downloadName)) {
+      postToParent({ type, id, error: '请将 PhotoCraft 快速导出格式设为 PNG。' });
+      return;
     }
-    return origAnchorClick.apply(this, arguments);
+    const name = (downloadName || lastDocName).replace(/\.[^.]+$/, '');
+    blobToBase64(blob)
+      .then(pngBase64 => postToParent({ type, id, name, pngBase64 }))
+      .catch(err => postToParent({ type, id, error: String(err) }));
   };
 
   // PhotoCraft 根据落点打开文件或将其置入活动文档。
@@ -368,38 +375,19 @@
       return;
     }
 
-    if (msg.type === 'xm-photocraft-request-save') {
-      pendingFillCapture = null;
-      pendingCanvasCapture = true;
-      const canvas = document.getElementById('photocraft_canvas');
-      if (canvas) {
-        try {
-          canvas.focus();
-        } catch {
-          // ignore focus error
-        }
-      }
-      // 通知宿主已进入自动接管状态；如用户在菜单触发快速导出为 PNG，会无缝回传画布
-      window.setTimeout(function () {
-        if (pendingCanvasCapture) {
-          postToParent({
-            type: 'xm-photocraft-awaiting-export',
-            hasRecentExport: Boolean(lastExported),
-            recentName: lastExported ? lastExported.name : '',
-          });
-        }
-      }, 260);
+    if (msg.type === 'xm-photocraft-request-save' && typeof msg.id === 'string') {
+      requestPng(msg.id, 'xm-photocraft-exported');
       return;
     }
 
     if (msg.type === 'xm-photocraft-request-fill' && typeof msg.id === 'string') {
-      pendingCanvasCapture = false;
-      pendingFillCapture = msg.id;
+      requestPng(msg.id, 'xm-photocraft-fill-source');
       return;
     }
 
-    if (msg.type === 'xm-photocraft-cancel-fill' && msg.id === pendingFillCapture) {
-      pendingFillCapture = null;
+    if (msg.type === 'xm-photocraft-cancel-fill' && capture && msg.id === capture.id) {
+      window.clearTimeout(capture.timer);
+      capture = null;
       return;
     }
 
@@ -409,25 +397,9 @@
       return;
     }
 
-    if (msg.type === 'xm-photocraft-use-recent') {
-      pendingCanvasCapture = false;
-      if (lastExported) {
-        postToParent({
-          type: 'xm-photocraft-exported',
-          name: lastExported.name,
-          pngBase64: lastExported.pngBase64,
-        });
-      }
-      return;
-    }
-
     if (msg.type === 'xm-photocraft-sync-theme' && typeof msg.themeMode === 'string') {
       syncPhotoCraftTheme(msg.themeMode, false);
       return;
-    }
-
-    if (msg.type === 'xm-photocraft-cancel-save') {
-      pendingCanvasCapture = false;
     }
   });
 })();

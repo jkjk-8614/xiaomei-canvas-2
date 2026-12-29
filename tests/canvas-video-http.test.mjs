@@ -47,6 +47,7 @@ async function mountVideoNode(t, { providers, initialData }) {
     window.latestNodeData = initialData
     useWorkbench.setState({ providers, prompts: [], canvasPreviewCache: {}, imageCache: {} })
     Object.assign(api, {
+      videoDownloadProgress: async () => ({}),
       canvasImageSize: async () => [800, 800],
       getAppPreferences: async () => ({ videoReferenceSource: 'publicUrl', videoAssetPublicBaseUrl: 'https://example.org/old' }),
       getMediaStorage: async () => ({ provider: 'r2', autoUpload: false,
@@ -244,6 +245,34 @@ test('上游刷新后按互换顺序提交新图，直接输入秒数按型号�
   assert.equal(job.params.duration, 45)
 })
 
+for (const model of ['seedance2.5（满血版）', 'seedance2.5（满血版） 线路1']) {
+  test(model + ' 限制为 1–15 秒，旧节点和切换线路均按实际范围提交', async t => {
+    const perSecond = 'seedance2.5（满血版-按秒）'
+    const page = await mountVideoNode(t, {
+      providers: [{ ...provider6789, models: [model, perSecond], modelKinds: { [model]: 'video', [perSecond]: 'video' } }],
+      initialData: { ...frameNode, videoMode: 'text', videoDuration: 30,
+        imageModel: { providerId: provider6789.id, model } },
+    })
+    await page.getByLabel('视频生成参数').click()
+    const seconds = page.getByRole('spinbutton')
+    assert.deepEqual(await seconds.evaluate(el => [el.min, el.max, el.value]), ['1', '15', '15'])
+    await page.getByRole('button', { name: '关闭参数面板' }).click()
+    await page.getByRole('button', { name: /^视频模型：/ }).click()
+    await page.getByRole('button', { name: perSecond }).click()
+    await page.getByLabel('视频生成参数').click()
+    assert.equal(await seconds.getAttribute('max'), '30')
+    await seconds.fill('30')
+    await seconds.press('Enter')
+    await page.getByRole('button', { name: '关闭参数面板' }).click()
+    await page.getByRole('button', { name: /^视频模型：/ }).click()
+    await page.getByRole('button', { name: model }).click()
+    await page.waitForFunction(() => window.latestNodeData.videoDuration === 15)
+    await page.getByRole('button', { name: /运行/ }).click()
+    await page.waitForFunction(() => window.submittedJobs.length === 1)
+    assert.equal(await page.evaluate(() => window.submittedJobs[0].params.duration), 15)
+  })
+}
+
 test('空节点切换模式、切换模型后校正参数并置灰不可用模式', async t => {
   const page = await mountVideoNode(t, {
     providers: [{ ...provider6789, models: ['Happywan', 'Magi2'], modelKinds: { Happywan: 'video', Magi2: 'video' } }],
@@ -264,6 +293,34 @@ test('空节点切换模式、切换模型后校正参数并置灰不可用模�
 
 const happyProvider = { ...provider6789, models: ['Happywan'], modelKinds: { Happywan: 'video' } }
 const happyData = { ...frameNode, imageModel: { providerId: provider6789.id, model: 'Happywan' } }
+
+test('视频查询未返回时独立刷新下载百分比，未知总量显示已收大小', async t => {
+  const page = await mountVideoNode(t, {
+    providers: [happyProvider],
+    initialData: { ...happyData, connected: { image: ['start.png', 'end.png'] }, videoDuration: 10 },
+  })
+  await page.clock.install()
+  await page.evaluate(() => {
+    const api = window.fixture.api
+    const poll = api.pollVideoWorkbenchJob
+    api.pollVideoWorkbenchJob = id => new Promise(resolve => { window.finishDownload = () => resolve(poll(id)) })
+    window.progress = { received: 33, total: 100 }
+    api.videoDownloadProgress = async () => ({ 'job-async-1': window.progress, other: { received: 1, total: 2 } })
+  })
+  await page.getByRole('button', { name: /运行/ }).click()
+  await page.getByText('视频下载中 33%').waitFor()
+  await page.clock.fastForward(2000)
+  assert.equal(await page.getByText('视频下载中 33%').count(), 1)
+  await page.evaluate(() => { window.progress.received = 75 })
+  await page.clock.fastForward(1100)
+  await page.getByText('视频下载中 75%').waitFor()
+  await page.evaluate(() => { window.progress = { received: 1572864, total: null } })
+  await page.clock.fastForward(1100)
+  await page.getByText('视频下载中 1.5 MiB').waitFor()
+  await page.evaluate(() => window.finishDownload())
+  await page.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
+  assert.equal(await page.getByText(/视频下载中/).count(), 0)
+})
 
 test('成片下载 504 时显示自动重试，沿用原任务取回视频', async t => {
   const page = await mountVideoNode(t, {
@@ -346,6 +403,37 @@ test('空视频节点两个帧预设复用图片节点，先上传尾帧也不�
   assert.deepEqual(job.imagePaths, ['first.png', 'last.png'])
   assert.equal(job.params.referenceSource, 'auto')
   assert.equal(job.params.uploadToMediaStorage, true)
+})
+
+test('锁定产品按图片独立编号，跟随排序，丢失时阻止提交，关闭后恢复原提示', async t => {
+  const model = 'seedance2.5（满血版-按秒）'
+  const page = await mountVideoNode(t, {
+    providers: [{ ...provider6789, models: [model], modelKinds: { [model]: 'video' } }],
+    initialData: { ...frameNode, videoMode: 'auto', imageModel: { providerId: provider6789.id, model },
+      videoReferences: ['room.png', 'voice.wav', 'item.png'], upstreamText: '客厅全景' },
+  })
+  await page.evaluate(() => { window.mockSubmitMode = 'sync' })
+  const lock = page.getByRole('checkbox', { name: '锁定产品' })
+  const product = page.getByRole('combobox', { name: '产品图' })
+  const run = page.getByRole('button', { name: /运行/ })
+  await lock.check()
+  assert.equal(await product.inputValue(), 'room.png')
+  await product.selectOption('item.png')
+  await run.click()
+  await page.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
+  const [job] = await page.evaluate(() => window.submittedJobs)
+  assert.deepEqual(job.imagePaths, ['room.png', 'voice.wav', 'item.png'])
+  assert.match(job.prompt, /^【锁定产品】.*@图2.*其他图片仅参考场景.*数字日期/)
+  assert.ok(job.prompt.endsWith('客厅全景\n推进镜头'))
+  await page.evaluate(() => window.setNodeData({ imageOrder: ['item.png','room.png','voice.wav'] }))
+  assert.equal(await product.locator('option:checked').textContent(), '产品图 · 图1')
+  await page.evaluate(() => window.setNodeData({ videoReferences: ['room.png'] }))
+  await page.getByText(/当前参考中缺少已锁定/).first().waitFor()
+  assert.equal(await run.isDisabled(), true)
+  await lock.uncheck()
+  await run.click()
+  await page.waitForFunction(() => window.submittedJobs.length === 2)
+  assert.equal(await page.evaluate(() => window.submittedJobs[1].prompt), '客厅全景\n推进镜头')
 })
 
 test('全能参考默认上传图片、音频和视频，手动跟随全局时才使用公网前缀', async t => {

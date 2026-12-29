@@ -11,7 +11,10 @@ pub(super) fn save_image_items(
     let mut saved = Vec::with_capacity(items.len());
     let outcome = (|| {
         for (idx, item) in items.iter().enumerate() {
-            let bytes = if channel.is_some() { yanzu::image_bytes(item)? } else { image_item_bytes(client, item)? };
+            let result = if channel.is_some() { yanzu::image_bytes(item) } else { image_item_bytes(client, item) };
+            let stage = if item.b64_json.is_some() { "解码内嵌图片" } else { "下载结果图" };
+            transfer::mark(stage, result.as_ref().ok().map(Vec::len));
+            let bytes = result?;
             let (index, extension) = if output_format == Some(ImageOutputFormat::LayeredSvg) {
                 // Each response adds a PNG and SVG in that order. They share a filename stem.
                 let extension = if item.mime_type.as_deref() == Some("image/svg+xml") { "svg" } else { "png" };
@@ -39,6 +42,7 @@ pub(super) fn save_image_items(
                 let _ = std::fs::remove_file(&target);
                 return Err(format!("写入图片失败：{err}"));
             }
+            transfer::mark("校验并写入文件", None);
             saved.push(target.to_string_lossy().into_owned());
         }
         Ok(())

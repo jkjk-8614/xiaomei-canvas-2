@@ -65,11 +65,7 @@ pub fn scan_directory(
             let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
                 continue;
             };
-            if !matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "gif"
-                    | "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"
-            ) {
+            if media_folder(ext).is_none() {
                 continue;
             }
             match entry.metadata() {

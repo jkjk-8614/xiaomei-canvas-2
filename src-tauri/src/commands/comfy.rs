@@ -134,7 +134,7 @@ pub async fn comfy_workflow_status(url: String, id: String) -> AppResult<comfy_w
 
 #[tauri::command]
 pub async fn save_comfy_output(state: State<'_, AppState>, url: String, image: comfy_workflows::OutputImage) -> AppResult<String> {
-    let directory = state.current_output_dir().join("comfyui");
+    let directory = state.generated_images().join("comfyui");
     tauri::async_runtime::spawn_blocking(move || comfy_workflows::save_image(&url, image, &directory))
         .await.map_err(|err| AppError::State(err.to_string()))?
 }

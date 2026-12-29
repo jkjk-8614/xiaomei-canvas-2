@@ -146,7 +146,7 @@ test('parses fixed breakdown markdown into film storyboard items and multi-table
 
 * 画面内容：镜头推进至相框与蛋糕细节特写。
 * 场景：同一室内桌面
-* 人物/主体：拼图相框局部与纸杯蛋糕
+* 画面主体：拼图相框局部与纸杯蛋糕
 * 动作过程：画面主体保持静止。
 * 产品/道具：拼图相框、纸杯蛋糕
 * 景别与角度：特写，微微俯拍
@@ -185,6 +185,9 @@ test('parses fixed breakdown markdown into film storyboard items and multi-table
   assert.match(story.modes.film.items[1].videoPrompt ?? '', /摄影机沿直线缓慢前推/)
 
   const table = breakdownToMultiTable(parsed, sample)
+  assert.equal(table.columns[4], '画面主体')
+  assert.match(table.rows[0][4], /小女孩/)
+  assert.match(table.rows[1][4], /拼图相框/)
   assert.equal(table.columns.at(-1), '音频/音乐')
   assert.equal(table.rows.length, 2)
   assert.equal(table.rows[0][0], '镜头1')

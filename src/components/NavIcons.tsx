@@ -665,3 +665,14 @@ export function IconTimeline({ size = 16 }: IconProps) {
     </svg>
   )
 }
+
+export function IconLock({ size = 14, locked = true }: IconProps & { locked?: boolean }) {
+  return (
+    <svg {...base(size)}>
+      <rect x="5" y="11" width="14" height="10" rx="2.2" />
+      {locked
+        ? <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+        : <path d="M8 11V7.5a4 4 0 0 1 7.6-1.7" />}
+    </svg>
+  )
+}

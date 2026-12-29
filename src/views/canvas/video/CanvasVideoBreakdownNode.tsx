@@ -1,3 +1,4 @@
+import { useNodeSettings } from '../useNodeSettings'
 import {
   useEffect,
   useMemo,
@@ -147,13 +148,12 @@ export function CanvasVideoBreakdownNode({
   const ensureCanvasPreview = useWorkbench((state) => state.ensureCanvasPreview)
   const localAction = useNodeAction()
 
-  const settingsRef = useRef<HTMLDivElement>(null)
   const resultToolbarRef = useRef<HTMLDivElement>(null)
   const resultTextareaRef = useRef<HTMLTextAreaElement>(null)
   const resultSurfaceRef = useRef<HTMLDivElement>(null)
   const seekNonceRef = useRef(0)
 
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { settingsRef, settingsOpen, setSettingsOpen } = useNodeSettings()
   const [downloadFailed, setDownloadFailed] = useState(false)
   const tools = useVideoTools()
   const [playingPath, setPlayingPath] = useState<string | null>(null)
@@ -264,22 +264,6 @@ export function CanvasVideoBreakdownNode({
     const timer = window.setInterval(() => setClockTick(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [running])
-
-  useEffect(() => {
-    if (!settingsOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!settingsRef.current?.contains(event.target as Node)) setSettingsOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSettingsOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [settingsOpen])
 
   useEffect(() => {
     if (editingResult) {

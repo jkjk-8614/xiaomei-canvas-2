@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { type CommerceDetailLongPreview } from '../../api'
-import { type CanvasProject } from '../../types'
+import { CommerceCanvasSelect, type CanvasSelection } from './CommerceCanvasSelect'
 import { IconDownload, IconLayers, IconRefresh, IconX } from '../../components/NavIcons'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
 
@@ -25,17 +25,13 @@ export function CommerceDetailLongModal({
   onDownloadLong,
   onInsertRef,
   onOpenGallery,
-}: {
+}: CanvasSelection & {
   open: boolean
   productTitle: string
   previewSrc: string | null
   meta: CommerceDetailLongPreview | null
   loading: boolean
   detailCount: number
-  canvases: CanvasProject[]
-  selectedCanvasId: string
-  onSelectCanvasId: (id: string) => void
-  sendingToCanvas: boolean
   downloading: boolean
   onClose: () => void
   onAutoScrollDetails: () => void
@@ -184,24 +180,10 @@ export function CommerceDetailLongModal({
 
         <footer className="cxm-modal-foot">
           <div className="cxm-modal-canvas-target">
-            <label className="cxm-canvas-select-wrap">
-              <span>目标画布</span>
-              <select
-                aria-label="选择目标画布"
-                className="cxm-canvas-select"
-                value={selectedCanvasId}
-                disabled={canvases.length === 0 || sendingToCanvas}
-                onChange={(event) => onSelectCanvasId(event.target.value)}
-              >
-                {canvases.length === 0 ? (
-                  <option value="">自动新建商品画布</option>
-                ) : (
-                  canvases.map((c) => (
-                    <option key={c.id} value={c.id}>{c.title}</option>
-                  ))
-                )}
-              </select>
-            </label>
+            <CommerceCanvasSelect
+              label="目标画布" canvases={canvases} selectedCanvasId={selectedCanvasId}
+              onSelectCanvasId={onSelectCanvasId} sendingToCanvas={sendingToCanvas}
+            />
           </div>
           <div className="cxm-modal-foot-actions">
             <button type="button" className="cxm-mini-btn" onClick={onInsertRef}>

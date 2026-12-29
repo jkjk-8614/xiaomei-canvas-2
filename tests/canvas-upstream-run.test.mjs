@@ -247,6 +247,25 @@ for (const [label, saved, expected] of [
   })
 }
 
+test('产品锁跟随首尾帧位置，切换产品或开启锁定使旧视频失效', async () => {
+  const { resolveVideoSettings, videoChoices } = await import('../src/views/canvas/video/videoSettings.ts')
+  const { mediaInputSignature, matchesVideoSignature, legacyMediaSignature } = await import('../src/views/canvas/video/mediaInputs.ts')
+  const providers = [{ id:'yanzu', transport:'http', baseUrl:'https://api.yanzuai.xyz/v1', hasKey:true,
+    models:['M-HappyWan'], modelKinds:{'M-HappyWan':'video'} }]
+  const data = { kind:'video', request:'推进', videoMode:'keyframes', videoKeyframes:['a.png','b.png'], connected:{} }
+  const locked = { ...data, videoProductPath:'b.png' }
+  const prompt = input => resolveVideoSettings(input, videoChoices(providers)).productPrompt
+  assert.match(prompt(locked), /尾帧/)
+  assert.match(prompt({ ...locked, videoFramesReversed:true }), /首帧/)
+  assert.equal(prompt(data), '')
+  for (const old of [legacyMediaSignature(data,'',{}), mediaInputSignature(data,'',{},providers)]) {
+    assert.equal(matchesVideoSignature(old, locked, '', {}, providers), false)
+    assert.equal(matchesVideoSignature(old, { ...data, videoProductPath:null }, '', {}, providers), true)
+  }
+  const saved = mediaInputSignature(locked,'',{},providers)
+  assert.equal(matchesVideoSignature(saved, { ...locked, videoProductPath:'a.png' }, '', {}, providers), false)
+})
+
 test('视频复用仅比较当前模式实际使用的图片', async () => {
   const { mediaInputSignature, legacyMediaSignature } = await import('../src/views/canvas/video/mediaInputs.ts')
   const provider = { id:'yanzu', transport:'http', baseUrl:'https://api.yanzuai.xyz/v1', hasKey:true,

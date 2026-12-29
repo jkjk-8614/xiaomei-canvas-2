@@ -137,10 +137,7 @@ export function videoSettings(providers: Provider[], data: Data, args: ModelOpti
     : {provider:active.provider, model:saved?.model && active.models.includes(saved.model) ? saved.model : active.models[0]}
   const flow = provider.transport === 'flow'
   const duration = args.duration ?? Number(data.videoDuration ?? (flow ? 8 : 5))
-  const {caps, yanzu} = canvasVideoOptions(provider, model, duration, args.videoMode as VideoModeKey | undefined)
-  const seconds = yanzu?.duration
-    ?? (caps.durations ? caps.durations.findLast(s => s <= duration) ?? caps.durations[0]
-      : Math.min(caps.maxDuration, Math.max(caps.minDuration, duration)))
+  const {caps, duration: seconds} = canvasVideoOptions(provider, model, duration, args.videoMode as VideoModeKey | undefined)
   if (args.duration !== undefined && (!Number.isInteger(duration) || seconds !== duration)) throw Error('当前视频模型不支持该时长')
   const [w,h] = String(data.videoRatio ?? '').split(':').map(Number)
   const ratio = args.aspectRatio ?? String(data.videoAspect ?? (h > w ? '9:16' : '16:9'))

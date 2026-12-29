@@ -108,6 +108,8 @@ interface WorkbenchStore {
   closeHistory: () => void
   requestedCanvas?: import('./types').CanvasProject
   requestedComfyWorkflow?: { id: string; title: string }
+  activeCanvasId?: string
+  requestedRetouchResult?: { canvasId: string; path: string; label: string }
   requestedRetouchImage?: string
   tab: NavPage
   providers: Provider[]
@@ -158,6 +160,7 @@ interface WorkbenchStore {
 
   submitDraftTask: () => Promise<Task | null>
   cancelTask: (id: string) => Promise<void>
+  deleteTask: (id: string) => Promise<void>
   removeCanvasLog: (task: Task, cleanMedia: boolean) => Promise<void>
   retryTask: (id: string) => Promise<void>
 
@@ -241,6 +244,12 @@ export function resolveFontBase(value: number): number {
 let activeAssetScan: Promise<void> | undefined
 const inFlightImageUrls = new Map<string, Promise<void>>()
 
+function releasePreview(preview?: CanvasImagePreview) {
+  for (const url of new Set([preview?.url, preview?.thumbUrl])) {
+    if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+  }
+}
+
 export const useWorkbench = create<WorkbenchStore>((set, get) => {
   let providerRevision = 0
   let promptRevision = 0
@@ -284,6 +293,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         return null
       }
     },
+    discard: releasePreview,
     commitBatch: (entries) => {
       set((state) => {
         let next: Record<string, CanvasImagePreview> | undefined
@@ -712,16 +722,22 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     }
   },
 
+  deleteTask: async (id) => {
+    await api.deleteTask(id)
+    // A list read started before deletion can still contain this task.
+    appliedTaskRequest = ++taskRequest
+    set(tasksStatePatch(get().tasks.filter(task => task.id !== id)))
+  },
+
   removeCanvasLog: async (task, cleanMedia) => {
     const clearMedia = (paths: string[]) => {
       if (!paths.length) return
       const imageCache = { ...get().imageCache }
       const canvasPreviewCache = { ...get().canvasPreviewCache }
       for (const path of paths) {
-        const preview = canvasPreviewCache[path]
-        for (const url of new Set([preview?.url, preview?.thumbUrl])) {
-          if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
-        }
+        inFlightImageUrls.delete(path)
+        previewScheduler.invalidate(path)
+        releasePreview(canvasPreviewCache[path])
         delete imageCache[path]
         delete canvasPreviewCache[path]
       }
@@ -864,18 +880,19 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     if (!path || get().imageCache[path]) return
     const existing = inFlightImageUrls.get(path)
     if (existing) return existing
-    const task = (async () => {
+    const task = Promise.resolve().then(async () => {
       try {
         const dataUrl = await api.readImageDataUrl(path)
+        if (inFlightImageUrls.get(path) !== task) return
         set((state) => (state.imageCache[path] ? state : {
           imageCache: { ...state.imageCache, [path]: dataUrl },
         }))
       } catch {
         // ignore missing file preview
       } finally {
-        inFlightImageUrls.delete(path)
+        if (inFlightImageUrls.get(path) === task) inFlightImageUrls.delete(path)
       }
-    })()
+    })
     inFlightImageUrls.set(path, task)
     return task
   },

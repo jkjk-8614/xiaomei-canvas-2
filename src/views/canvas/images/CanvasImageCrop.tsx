@@ -7,7 +7,7 @@ import { useNodeAction } from '../graph/canvasNodeData'
 import { NodeError } from '../graph/CanvasNodeTools'
 import { CanvasMaskOverlay } from '../paint/CanvasGuardMask'
 import { copyCanvasImage } from './canvasImageClipboard'
-import { applyScrollZoomAnchor, captureScrollZoomAnchor, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, clamp, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
 import { ImageBrushSurface, ImageBrushToolbar } from './CanvasImageBrush'
 import { CanvasImageExpand } from './CanvasImageExpand'
 import { assetGridSize, type AssetKind } from '../paint/assetPresets'
@@ -36,10 +36,6 @@ const initialView = { zoom: 1, x: 0, y: 0 }
 
 export type CanvasImageEditorMode = 'crop' | 'preview' | 'repair' | 'mask' | 'brush' | 'erase' | 'expand' | 'grid'
 export type CanvasImageEditorHandle = { open: (mode: CanvasImageEditorMode) => void }
-
-function clamp(value: number, lower: number, upper: number) {
-  return Math.min(Math.max(value, lower), upper)
-}
 
 function cropRatio(value: Ratio, imageRatio: number) {
   if (value === '自由') return undefined
@@ -126,7 +122,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   gridImages?: string[]
   assetKind?: AssetKind
   gridGap?: number
-  outputGrid?: (paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  outputGrid?: (paths: string[], layout?: CanvasGridLayout, splitColumns?: number) => void
   preferred?: { providerId?: string; model?: string }
   galleryPaths?: string[]
   saveBrush: (path: string) => void
@@ -416,7 +412,7 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     {expanding && url && dimensions && <CanvasImageExpand url={url} dimensions={dimensions} preferred={preferred}
       action={action} onExpand={async input => { await expandImage(input); cancel() }} />}
     {openedGrid && outputGrid && <CanvasGridEditor action={action} paths={gridImages?.length ? gridImages : [path]} splitSource={path}
-      hidden={!grid} initialGridSize={assetGridSize(assetKind)} initialGap={gridGap} onSplit={(paths, gap) => outputGrid(paths, undefined, gap)}
+      hidden={!grid} initialGridSize={assetGridSize(assetKind)} initialGap={gridGap} onSplit={(paths, columns) => outputGrid(paths, undefined, columns)}
       onOutput={(output, layout) => outputGrid([output], layout)} />}
     {!expanding && !grid && <>
     {mode === 'crop' && <div className="canvas-image-crop-ratios" role="group" aria-label="裁剪比例">
@@ -645,7 +641,7 @@ type CanvasImageCropProps = {
   gridImages?: string[]
   assetKind?: AssetKind
   gridGap?: number
-  onOutputGrid?: (paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  onOutputGrid?: (paths: string[], layout?: CanvasGridLayout, splitColumns?: number) => void
   preferred?: { providerId?: string; model?: string }
   galleryPreview?: ImageGalleryPreview
 }
@@ -739,5 +735,5 @@ export function CanvasNodeImageEditor({ id, data, path, ...props }: {
     onExpandImage={async input => { await data.onExpandImage?.(id, path, input) }}
     onOpenOcr={data.onOpenOcr ? () => data.onOpenOcr?.(id, path) : undefined}
     onOpenSmartEdit={data.onOpenSmartEdit ? () => data.onOpenSmartEdit?.(id, path) : undefined}
-    onOutputGrid={data.onOutputImageGrid ? (paths, layout, gap) => data.onOutputImageGrid?.(id, paths, layout, gap) : undefined} />
+    onOutputGrid={data.onOutputImageGrid ? (paths, layout, columns) => data.onOutputImageGrid?.(id, paths, layout, columns) : undefined} />
 }

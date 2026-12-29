@@ -121,7 +121,7 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
           const cuts = [1 / 3, 2 / 3]
           const paths = await api.splitCanvasGrid(path, cuts, cuts, 0)
           if (paths.length !== 9) throw new Error('未能切出九张图片，请检查原图后重试')
-          data.onOutputImageGrid?.(id, paths, undefined, 0)
+          data.onOutputImageGrid?.(id, paths, undefined, 3)
         })}><IconImageTool tool="grid" />拆分为九张</button>}
       {gridFold && <button type="button" aria-expanded={!gridFold.folded} onClick={gridFold.toggle}>
         <IconLayers size={14} />{gridFold.folded ? '展开' : '折叠'}</button>}

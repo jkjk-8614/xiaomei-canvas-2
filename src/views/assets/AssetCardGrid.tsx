@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
+import { AssetVideoPoster } from './AssetVideoPoster'
 import { IconDownload, IconFolderMove, IconImage, IconImageTool, IconMusic, IconStar, IconUpload } from '../../components/NavIcons'
 import { type Asset } from '../../types'
 import { detectMediaKind, formatAssetSize as formatSize, type AssetBucket } from './assetWorkspaceIndex'
@@ -169,10 +170,7 @@ export function AssetCardGrid({
                   <span className="am-media-placeholder"><IconImage size={20} /></span>
                 )
               ) : mediaKind === 'video' ? (
-                <span className="am-media-placeholder is-video">
-                  <span className="am-video-play-circle">▶</span>
-                  <small>视频</small>
-                </span>
+                <AssetVideoPoster asset={asset} onPlay={manageMode ? undefined : onPreview} />
               ) : (
                 <span className="am-media-placeholder is-audio">
                   <IconMusic size={20} />

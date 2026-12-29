@@ -4,6 +4,7 @@ import {
   BOOK_NARRATION_LENGTHS, ECOMMERCE_DELIVERABLES, GRID9_COUNT,
 } from './options.ts'
 import { getActiveDraftText } from './outputs.ts'
+import { productConstraints, workshopLabels } from '../workshopMentions.ts'
 import type { ResolvedItemRefs } from './references.ts'
 
 function formatSubjectLockHints(mode: StoryboardMode, subjects: StoryboardSubject[]): string {
@@ -211,6 +212,10 @@ export function buildItemImagePrompt(
     parts.push(`本次修改意见：${item.revisionNote.trim()}`)
   }
 
+  if (mode === 'film') {
+    const lock = productConstraints(workshopLabels(resolved, state.productProfiles), resolved.allPaths)
+    if (lock) parts.unshift(lock)
+  }
   if (resolved.matchedSubjects.length > 0) {
     parts.push(`主体一致性约束：\n${formatSubjectLockHints(mode, resolved.matchedSubjects)}`)
   } else if (resolved.subjectPaths.length > 0) {

@@ -219,7 +219,7 @@
 | 视频分析 | [媒体探测](../../src-tauri/src/canvas/canvas_video_analysis.rs)、[逐帧拉片](../../src-tauri/src/chat/video_breakdown.rs) | 直传或按段抽帧，按平台上限选择，保留原时间码。纯文本模型不得直接收视频 |
 | 本地剪辑 | [切点与片段](../../src-tauri/src/canvas/video_segments.rs) 的 canvas_video_cuts、canvas_video_segment 和 [时间线](../../src-tauri/src/canvas/canvas_nodes/timeline.rs) 的 export_canvas_timeline | 补对白停顿、节拍、人工切点校验、关键帧选择和合片复核。现有场景切点不等于对白停顿 |
 | 重绘 | canvasImageEditProviders。纯生图使用 canvasImageOptions、imageModelsForProvider、pickDefaultImageModel | 按帧编辑、人物和商品参考图绑定、单帧重试 |
-| 视频生成 | canvasVideoProviders、videoModelsForProvider、[视频工作台](../../src/views/video/useVideoJobActions.ts)、[后端任务](../../src-tauri/src/video_workbench/jobs.rs) | 按模型声明时长、比例、画质、图片数、参考视频、首尾帧、深度、音频条件。复用轮询与下载，单独记录每段远端任务号 |
+| 视频生成 | canvasVideoProviders、videoModelsForProvider、[画布视频提交](../../src/views/canvas/video/useVideoSubmission.ts)、[后端任务](../../src-tauri/src/video_workbench/jobs.rs) | 按模型声明时长、比例、画质、图片数、参考视频、首尾帧、深度、音频条件。复用轮询与下载，单独记录每段远端任务号 |
 | 配音 | 时间线可用于后续音视频合成。工作台的口播提示不等于语音服务 | 新增独立配音或语音识别与合成适配，单独筛选声音能力。深度估计也需单独验证或接入 |
 
 ### 建议的请求与返回

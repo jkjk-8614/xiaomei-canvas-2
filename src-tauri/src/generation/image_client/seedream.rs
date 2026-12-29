@@ -65,7 +65,7 @@ fn request_seedream_once(
     variant: &SeedreamVariant,
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let payload = build_seedream_payload(req, data_urls, variant);
-    let response = client.post(url).bearer_auth(api_key).json(&payload).send();
+    let response = transfer::send(client, client.post(url).bearer_auth(api_key).json(&payload), "构建 Seedream 请求");
     read_image_response(response, false, response_image_items)
 }
 

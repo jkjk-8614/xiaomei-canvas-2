@@ -1,19 +1,15 @@
-import { IconFolder, IconImageTool } from '../../components/NavIcons'
 import { EcommerceImageSlot } from './ecommerceHelpers'
 import { PLATFORM_SCENES } from './ecommerceModel'
-import { type Dispatch, type SetStateAction, type RefObject, type JSX } from 'react'
-import { type Skill } from '../../types'
+import { type Dispatch, type SetStateAction, type JSX } from 'react'
 
 interface Props {
   mainProducts: string[]
   mainRefs: string[]
-  activeSkill: Skill | null
-  setShowSkillModal: Dispatch<SetStateAction<boolean>>
-  markdownInputRef: RefObject<HTMLInputElement | null>
+  skillBar: JSX.Element
   setMainProducts: Dispatch<SetStateAction<string[]>>
   setPickerState: Dispatch<SetStateAction<{ max?: number; current: string[]; onApply: (paths: string[]) => void; } | null>>
   setMainRefs: Dispatch<SetStateAction<string[]>>
-  openPresets: (mode: "save" | "load") => Promise<void>
+  presetActions: JSX.Element
   mainPlatform: string
   mainLang: string
   setMainPlatform: Dispatch<SetStateAction<string>>
@@ -32,13 +28,11 @@ interface Props {
 export function MainImageForm({
   mainProducts,
   mainRefs,
-  activeSkill,
-  setShowSkillModal,
-  markdownInputRef,
+  skillBar,
   setMainProducts,
   setPickerState,
   setMainRefs,
-  openPresets,
+  presetActions,
   mainPlatform,
   mainLang,
   setMainPlatform,
@@ -69,25 +63,7 @@ export function MainImageForm({
           </span>
         </summary>
         <div className="ec-step-body">
-          <div className="ec-skill-bar">
-            <span>共享 Skill：{activeSkill?.name ?? '通用助手'}</span>
-            <div className="row">
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setShowSkillModal(true)}
-              >
-                选择 Skill
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => markdownInputRef.current?.click()}
-              >
-                导入 Markdown
-              </button>
-            </div>
-          </div>
+          {skillBar}
           <EcommerceImageSlot
             label="产品图"
             hint="用于锁定产品外观与结构"
@@ -106,22 +82,7 @@ export function MainImageForm({
               setPickerState({ current: mainRefs, onApply: setMainRefs })
             }
           />
-          <div className="ec-preset-row">
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void openPresets('save')}
-            >
-              <IconImageTool tool="save" size={14} /> 保存预设
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void openPresets('load')}
-            >
-              <IconFolder size={14} /> 加载预设
-            </button>
-          </div>
+          {presetActions}
         </div>
       </details>
 

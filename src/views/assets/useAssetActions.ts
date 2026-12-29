@@ -24,7 +24,7 @@ interface Inputs {
 export function useAssetActions({ assetsViewState, assetFilterState, assetLibraryState, assetDialogs, assetFilters }: Inputs) {
   const {
     setBucketOverride, setNavScope, setPage, setCheckedIds, query, navScope, pushToast, setQuery,
-    refreshAssets, pickImageFiles, importAsset, setSelectedId, updateAsset, clearError, assets,
+    refreshAssets, importAsset, setSelectedId, updateAsset, clearError, assets,
     trashAsset,
   } = assetsViewState
   const {
@@ -188,7 +188,7 @@ export function useAssetActions({ assetsViewState, assetFilterState, assetLibrar
   }
 
   async function uploadFiles() {
-    const paths = await pickImageFiles(true)
+    const paths = await api.pickAssetFiles()
     if (!paths.length) return
     const targetFolder =
       navScope.kind === 'folder'

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 22;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE providers (
@@ -360,6 +360,9 @@ fn migrate(conn: &Connection) -> AppResult<()> {
             opened INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS codex_chats_canvas ON canvas_codex_chats(canvas_id, opened DESC);")?;
+    }
+    if version < 22 {
+        ensure_column(conn, "tasks", "transfer_details", "TEXT")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

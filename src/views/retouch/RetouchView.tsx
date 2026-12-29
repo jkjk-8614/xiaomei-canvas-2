@@ -1,91 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { api } from '../../api'
-import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
 import { IconImageTool } from '../../components/NavIcons'
 import { canvasImageEditProviders } from '../../providerCapabilities'
 import { tasksStatePatch, useWorkbench } from '../../store'
-import type { CanvasProject, Task } from '../../types'
+import type { Task } from '../../types'
 import { CanvasSmartEdit, type SmartEdit } from '../canvas/images/CanvasSmartEdit'
 import { fileName } from '../canvas/graph/canvasNodePorts'
 import './RetouchView.css'
-
-function SaveToCanvasDialog({
-  choices,
-  canvasId,
-  docName,
-  busy,
-  error,
-  onSelect,
-  onNameChange,
-  onConfirm,
-  onClose,
-}: {
-  choices: CanvasProject[]
-  canvasId: string
-  docName: string
-  busy: boolean
-  error: string
-  onSelect: (id: string) => void
-  onNameChange: (name: string) => void
-  onConfirm: () => void
-  onClose: () => void
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const lightDismiss = useDialogLightDismiss()
-
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
-  }, [])
-
-  return (
-    <dialog
-      ref={ref}
-      className="settings-dialog"
-      style={{ width: 'min(26rem, calc(100vw - 2rem))' }}
-      {...({ closedby: 'any' } as Record<string, string>)}
-      onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
-      onClose={() => { if (!busy) onClose() }}
-      onPointerDown={lightDismiss.onPointerDown}
-      onPointerUp={lightDismiss.onPointerUp}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      <form
-        className="stack"
-        style={{ padding: '1.1rem 1.2rem' }}
-        onSubmit={(e) => { e.preventDefault(); if (!busy) onConfirm() }}
-      >
-        <h3 style={{ margin: 0 }}>保存到画布</h3>
-        <label className="field">
-          <span>节点图片名称</span>
-          <input
-            value={docName}
-            disabled={busy}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder="PS 修图"
-          />
-        </label>
-        <label className="field">
-          <span>目标画布</span>
-          <select value={canvasId} onChange={(e) => onSelect(e.target.value)} disabled={busy}>
-            <option value="">新建画布</option>
-            {canvasId && !choices.some((c) => c.id === canvasId) && <option value={canvasId}>刚创建的画布</option>}
-            {choices.map((canvas) => (
-              <option key={canvas.id} value={canvas.id}>{canvas.title}</option>
-            ))}
-          </select>
-        </label>
-        {error && <small className="error-line" role="alert">{error}</small>}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
-          <button type="submit" className="btn primary" disabled={busy}>
-            {busy ? '保存中…' : '保存并打开画布'}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  )
-}
 
 function dataUrlToBytes(dataUrl: string): { mime: string; bytes: Uint8Array } {
   const match = /^data:([^;,]+)?;base64,(.*)$/s.exec(dataUrl)
@@ -108,11 +29,7 @@ export function RetouchView({ active = true }: { active?: boolean }) {
 
   const [mounted, setMounted] = useState(active || Boolean(requestedImage))
   const [engineReady, setEngineReady] = useState(false)
-  const [awaitingExport, setAwaitingExport] = useState<{ hasRecent: boolean; recentName: string } | null>(null)
-  const [pendingExport, setPendingExport] = useState<{ name: string; pngBase64: string } | null>(null)
-  const [choices, setChoices] = useState<CanvasProject[] | null>(null)
-  const [canvasId, setCanvasId] = useState('')
-  const [docName, setDocName] = useState('PS 修图')
+  const saveId = useRef<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [waitingFill, setWaitingFill] = useState(false)
@@ -137,25 +54,26 @@ export function RetouchView({ active = true }: { active?: boolean }) {
     setMounted(true)
   }
 
-  const openCanvasPicker = useCallback(async (exported: { name: string; pngBase64: string }) => {
-    setPendingExport(exported)
-    setDocName(exported.name || 'PS 修图')
-    setAwaitingExport(null)
-    setBusy(true)
-    setError('')
+  const saveToCanvas = useCallback(async (label: string, png: string) => {
     try {
-      const workspace = await api.getCanvasWorkspace()
-      const folders = new Set(workspace.folders.filter((f) => f.deletedAt === null).map((f) => f.id))
-      const available = workspace.canvases.filter((c) => c.deletedAt === null && folders.has(c.folderId))
-      setChoices(available)
-      setCanvasId(available[0]?.id ?? '')
+      const { activeCanvasId } = useWorkbench.getState()
+      if (activeCanvasId) {
+        // 打开的画布保有尚未落盘的编辑，在当前节点图中插入，沿用撤销和自动保存。
+        const path = await api.saveCanvasClipboardImage('data:image/png;base64,' + png)
+        if (useWorkbench.getState().activeCanvasId !== activeCanvasId) throw new Error('画布已切换，请重新保存。')
+        useWorkbench.setState({ requestedRetouchResult: { canvasId: activeCanvasId, path, label }, tab: 'canvas' })
+      } else {
+        const target = await api.createCanvas({ title: label })
+        const canvas = await api.saveRetouchToCanvas(target.id, label, png)
+        useWorkbench.setState({ requestedCanvas: canvas, tab: 'canvas' })
+        pushToast({ title: '已保存到画布', body: label, tone: 'success' })
+      }
     } catch (err) {
       setError(String(err))
-      setChoices([])
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [pushToast])
 
   // 监听同源 PhotoCraft iframe 桥接消息
   useEffect(() => {
@@ -170,24 +88,18 @@ export function RetouchView({ active = true }: { active?: boolean }) {
       }
 
       if (msg.type === 'xm-photocraft-image-opened') {
-        setDocName(String(msg.name || 'PS 修图').replace(/\.[^.]+$/, ''))
         pushToast({ title: '已在 PhotoCraft 中打开', body: String(msg.name || '画布图片'), tone: 'success' })
         return
       }
 
-      if (msg.type === 'xm-photocraft-exported' && typeof msg.pngBase64 === 'string') {
-        void openCanvasPicker({
-          name: String(msg.name || 'PS 修图'),
-          pngBase64: msg.pngBase64,
-        })
-        return
-      }
-
-      if (msg.type === 'xm-photocraft-awaiting-export') {
-        setAwaitingExport({
-          hasRecent: Boolean(msg.hasRecentExport),
-          recentName: String(msg.recentName || ''),
-        })
+      if (msg.type === 'xm-photocraft-exported' && saveId.current && msg.id === saveId.current) {
+        saveId.current = undefined
+        if (typeof msg.pngBase64 === 'string' && msg.pngBase64) {
+          void saveToCanvas(String(msg.name || '').trim() || 'PS 修图', msg.pngBase64)
+        } else {
+          setBusy(false)
+          setError(String(msg.error || '无法导出当前文档'))
+        }
         return
       }
 
@@ -222,7 +134,7 @@ export function RetouchView({ active = true }: { active?: boolean }) {
 
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [openCanvasPicker, pushToast])
+  }, [saveToCanvas, pushToast])
 
   // 将小美画布当前外观主题实时同步给同源 PhotoCraft iframe
   useEffect(() => {
@@ -271,16 +183,10 @@ export function RetouchView({ active = true }: { active?: boolean }) {
       pushToast({ title: 'PhotoCraft 正在启动', body: '请稍等引擎加载完成后再保存到画布。', tone: 'success' })
       return
     }
-    win.postMessage({ type: 'xm-photocraft-request-save' }, window.location.origin)
-  }
-
-  function handleCancelAwaiting() {
-    setAwaitingExport(null)
-    iframeRef.current?.contentWindow?.postMessage({ type: 'xm-photocraft-cancel-save' }, window.location.origin)
-  }
-
-  function handleUseRecentExport() {
-    iframeRef.current?.contentWindow?.postMessage({ type: 'xm-photocraft-use-recent' }, window.location.origin)
+    if (saveId.current || busy || waitingFill) return
+    saveId.current = crypto.randomUUID()
+    setBusy(true)
+    win.postMessage({ type: 'xm-photocraft-request-save', id: saveId.current }, window.location.origin)
   }
 
   function requestFillSource() {
@@ -362,38 +268,18 @@ export function RetouchView({ active = true }: { active?: boolean }) {
     setFillPlacement(undefined)
   }
 
-  async function confirmSaveToCanvas() {
-    if (!pendingExport) return
-    setBusy(true)
-    setError('')
-    try {
-      let target = canvasId
-      const cleanTitle = docName.trim() || 'PS 修图'
-      if (!target) target = (await api.createCanvas({ title: cleanTitle })).id
-      setCanvasId(target)
-      const canvas = await api.saveRetouchToCanvas(target, cleanTitle, pendingExport.pngBase64)
-      setChoices(null)
-      setPendingExport(null)
-      pushToast({ title: '已保存到画布', body: cleanTitle, tone: 'success' })
-      useWorkbench.setState({ requestedCanvas: canvas, tab: 'canvas' })
-    } catch (err) {
-      setError(String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <div className="retouch-workspace" data-smart-edit-host>
       <header className="retouch-export">
         <span className="retouch-export-hint">
-          保存当前文档为 PNG。未打开智能画布时会新建画布。
+          将当前文档作为新图片添加到画布。未打开画布时自动新建。
         </span>
 
         <div className="retouch-export-right">
           {waitingFill && (
             <div className="retouch-bridge-banner">
-              <span role="status">在 PhotoCraft 中选择「文件 → 导出 → 快速导出为 PNG」，读取当前文档</span>
+              <span role="status">正在读取当前文档…</span>
               <button type="button" className="btn small" onClick={cancelFillCapture}>取消等待</button>
             </div>
           )}
@@ -415,31 +301,16 @@ export function RetouchView({ active = true }: { active?: boolean }) {
                     : <button type="button" className="btn small" disabled={fillBusy} onClick={() => void updateFillTask(false)}>取消生成</button>}
             </div>
           )}
-          {awaitingExport && (
-            <div className="retouch-bridge-banner" role="status">
-              <span>
-                请在下方 PhotoCraft 点击「文件 → 导出 → 快速导出为 PNG」，导出后将自动回传画布
-              </span>
-              {awaitingExport.hasRecent && (
-                <button type="button" className="btn small primary" onClick={handleUseRecentExport}>
-                  使用最近导出（{awaitingExport.recentName}）
-                </button>
-              )}
-              <button type="button" className="btn small" onClick={handleCancelAwaiting}>
-                取消等待
-              </button>
-            </div>
-          )}
           {error && <span className="error-line" role="alert">{error}</span>}
           <button type="button" className="retouch-fill-btn btn" aria-haspopup="dialog"
-            disabled={!engineReady || waitingFill || Boolean(awaitingExport || fillJob) || busy}
+            disabled={!engineReady || waitingFill || Boolean(fillJob) || busy}
             onClick={requestFillSource}>
             <IconImageTool tool="brush" size={16} />创成式填充
           </button>
           <button
             type="button"
             className="retouch-save-btn"
-            disabled={busy || waitingFill || Boolean(fillPlacement) || fillBusy}
+            disabled={!engineReady || busy || waitingFill || Boolean(fillPlacement) || fillBusy}
             onClick={handleSaveToCanvasClick}
           >
             {busy ? '保存中…' : '保存到画布'}
@@ -472,22 +343,6 @@ export function RetouchView({ active = true }: { active?: boolean }) {
         preferred={{ providerId: preferredProviderId, model: preferredModel }}
         onClose={() => { setFillSource(undefined); fillSnapshotPath.current = undefined }} />}
 
-      {choices && (
-        <SaveToCanvasDialog
-          choices={choices}
-          canvasId={canvasId}
-          docName={docName}
-          busy={busy}
-          error={error}
-          onSelect={setCanvasId}
-          onNameChange={setDocName}
-          onConfirm={() => void confirmSaveToCanvas()}
-          onClose={() => {
-            setChoices(null)
-            setPendingExport(null)
-          }}
-        />
-      )}
     </div>
   )
 }

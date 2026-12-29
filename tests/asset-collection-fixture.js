@@ -10,7 +10,7 @@ api.getCanvasWorkspace = async () => ({
   folders: ['人物', '风景'].map((title, id) => ({ title, id: String(id), deletedAt: null })),
   canvases: [],
 })
-api.pickImageFiles = async () => ['一.png', '二.png']
+api.pickAssetFiles = api.pickImageFiles = async () => ['一.png', '二.png']
 api.saveCanvasAsset = async (name, folder, collectionProjectId) => {
   // Allow React to commit the busy state before the simulated disk write completes.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))

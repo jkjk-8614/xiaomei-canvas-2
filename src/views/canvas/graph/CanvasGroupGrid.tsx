@@ -24,7 +24,7 @@ type GroupGridProps = {
   layout?: CanvasGridLayout
   recent?: string
   onOutput: (path: string, settings: CanvasGridLayout) => void
-  onSplit: (paths: string[], gap: number) => void
+  onSplit: (paths: string[], columns: number) => void
 }
 
 export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, action, splitSource, hidden, initialGap, initialGridSize }: GroupGridProps & {
@@ -127,7 +127,7 @@ export function CanvasGridEditor({ paths, layout, recent, onOutput, onSplit, act
     void action.run(async () => {
       if (isSplit) {
         const output = await api.splitCanvasGrid(source, horizontal, vertical, gap)
-        onSplit(output, gap)
+        onSplit(output, vertical.length + 1)
         dialog?.close()
         return
       }

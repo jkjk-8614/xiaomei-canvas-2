@@ -1,49 +1,6 @@
 use super::*;
 
 #[tauri::command]
-pub fn list_video_groups(state: State<'_, AppState>) -> AppResult<Vec<crate::video_workbench::VideoAssetGroup>> {
-    let conn = lock(&state)?;
-    crate::video_workbench::list_groups(&conn)
-}
-
-#[tauri::command]
-pub fn create_video_group(
-    state: State<'_, AppState>,
-    input: crate::video_workbench::VideoAssetGroupInput,
-) -> AppResult<crate::video_workbench::VideoAssetGroup> {
-    let conn = lock(&state)?;
-    crate::video_workbench::create_group(&conn, &new_id(), input)
-}
-
-#[tauri::command]
-pub fn update_video_group(
-    state: State<'_, AppState>,
-    id: String,
-    input: crate::video_workbench::VideoAssetGroupInput,
-) -> AppResult<crate::video_workbench::VideoAssetGroup> {
-    let conn = lock(&state)?;
-    crate::video_workbench::update_group(&conn, &id, input)
-}
-
-#[tauri::command]
-pub fn delete_video_group(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    let conn = lock(&state)?;
-    crate::video_workbench::delete_group(&conn, &id)
-}
-
-#[tauri::command]
-pub fn scan_video_groups(state: State<'_, AppState>) -> AppResult<usize> {
-    let conn = lock(&state)?;
-    let prefs = read_app_preferences(&conn, &state.current_output_dir())?;
-    let dir = if prefs.video_asset_dir.trim().is_empty() {
-        state.current_output_dir().join("video_workbench").join("assets")
-    } else {
-        PathBuf::from(prefs.video_asset_dir.trim())
-    };
-    crate::video_workbench::scan_directory_groups(&conn, &dir)
-}
-
-#[tauri::command]
 pub fn list_video_jobs(state: State<'_, AppState>) -> AppResult<Vec<crate::video_workbench::VideoWorkbenchJob>> {
     let conn = lock(&state)?;
     crate::video_workbench::list_jobs(&conn)
@@ -61,8 +18,10 @@ fn validate_video_model(provider: &Provider, model: &str) -> AppResult<()> {
 }
 
 pub(super) fn video_output_dir(prefs: &AppPreferences, default: &Path) -> PathBuf {
-    if prefs.video_output_dir.trim().is_empty() {
-        default.join("video_workbench").join("outputs")
+    if prefs.video_output_dir.trim().is_empty()
+        || Path::new(prefs.video_output_dir.trim()) == default.join("video_workbench").join("outputs")
+    {
+        default.join("生成素材").join("视频")
     } else {
         PathBuf::from(prefs.video_output_dir.trim())
     }
@@ -89,7 +48,28 @@ fn resolve_video_reference_storage(
     Ok((source, requested))
 }
 
-fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Option<String>, Option<String>), SubmitError> {
+// 工作台重试直接复用历史参数，提交前同步修正请求和任务记录。
+fn correct_seedance_full_duration(conn: &rusqlite::Connection, job: &mut VideoWorkbenchJob) -> AppResult<()> {
+    let model = job.model.split_whitespace().collect::<String>().to_ascii_lowercase()
+        .replace('（', "(").replace('）', ")").replace('１', "1");
+    if !matches!(model.as_str(), "seedance2.5(满血版)" | "seedance2.5(满血版)线路1") {
+        return Ok(());
+    }
+    let Some(value) = job.params.get("duration") else { return Ok(()) };
+    let seconds = value.as_f64().unwrap_or(10.0).round().clamp(1.0, 15.0) as u64;
+    if value.as_u64() != Some(seconds) {
+        let changed = conn.execute(
+            "UPDATE video_workbench_jobs SET params_json = json_set(params_json, '$.duration', ?1)
+             WHERE id = ?2 AND attempts = ?3 AND status = 'queued'",
+            rusqlite::params![seconds, job.id, job.attempts],
+        )?;
+        if changed == 0 { return Err(AppError::State("视频任务已取消或已重试".into())); }
+        job.params["duration"] = seconds.into();
+    }
+    Ok(())
+}
+
+fn submit_video_attempt(state: &AppState, job: &mut VideoWorkbenchJob) -> Result<(Option<String>, Option<String>), SubmitError> {
     let config = (|| -> AppResult<_> {
         let conn = lock(state)?;
         let provider = providers::get(&conn, &job.provider_id)?;
@@ -98,6 +78,8 @@ fn submit_video_attempt(state: &AppState, job: &VideoWorkbenchJob) -> Result<(Op
             .ok_or_else(|| AppError::Invalid("请先在 API 设置为所选视频平台配置密钥".into()))?;
         if YanzuChannel::from_base(&provider.base_url).is_some() {
             video_workbench::yanzu::bind_key(&conn, &provider, job)?;
+        } else {
+            correct_seedance_full_duration(&conn, job)?;
         }
         let default_dir = state.current_output_dir();
         let prefs = read_app_preferences(&conn, &default_dir)?;
@@ -143,7 +125,7 @@ async fn run_video_submission(state: &AppState, mut job: VideoWorkbenchJob) -> A
     let mut delay = Duration::ZERO;
     loop {
         let state_for_request = state.clone();
-        let job_for_request = job.clone();
+        let mut job_for_request = job.clone();
         let outcome = tauri::async_runtime::spawn_blocking(move || {
             if !delay.is_zero() {
                 std::thread::sleep(delay);
@@ -153,7 +135,7 @@ async fn run_video_submission(state: &AppState, mut job: VideoWorkbenchJob) -> A
             if current.status != "queued" || current.attempts != job_for_request.attempts {
                 return Err(SubmitError::from("视频提交已取消".to_string()));
             }
-            submit_video_attempt(&state_for_request, &job_for_request)
+            submit_video_attempt(&state_for_request, &mut job_for_request)
         }).await.unwrap_or_else(|error| Err(SubmitError::from(error.to_string())));
 
         let (status, remote_id, result_path, error, retryable) = match outcome {
@@ -308,6 +290,11 @@ impl Drop for VideoPoll<'_> {
 }
 
 #[tauri::command]
+pub(crate) fn video_download_progress() -> std::collections::HashMap<String, video_workbench::VideoDownload> {
+    video_workbench::download_snapshot()
+}
+
+#[tauri::command]
 pub async fn poll_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
     poll_video_job(&state, &id, Provider::active_key).await
 }
@@ -362,6 +349,7 @@ async fn poll_video_job(
     };
 
     let job_for_request = job.clone();
+    let partial_dir = output_dir.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         if let Some(channel) = YanzuChannel::from_base(&base_url)
             && job_for_request.remote_id.as_deref() == Some("yanzu:receipt")
@@ -381,6 +369,9 @@ async fn poll_video_job(
     let (updated, should_submit) = record_video_outcome(
         state, &job, &status, remote_id.as_deref(), result_path.as_deref(), error.as_deref(), status == "failed",
     )?;
+    if updated.status != "running" {
+        video_workbench::discard_video_partial(&partial_dir, &job);
+    }
     if updated.status != "running" && let Some((path, file)) = instance_lock {
         drop(file);
         let _ = std::fs::remove_file(path);
@@ -393,19 +384,19 @@ async fn poll_video_job(
 
 #[tauri::command]
 pub fn cancel_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<VideoWorkbenchJob> {
-    video_workbench::cancel_job(&*lock(&state)?, &id)
+    let conn = lock(&state)?;
+    let job = video_workbench::cancel_job(&conn, &id)?;
+    let default_dir = state.current_output_dir();
+    if job.status == "cancelled" && let Ok(prefs) = read_app_preferences(&conn, &default_dir) {
+        video_workbench::discard_video_partial(&video_output_dir(&prefs, &default_dir), &job);
+    }
+    Ok(job)
 }
 
 #[tauri::command]
 pub fn delete_video_workbench_job(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let conn = lock(&state)?;
     crate::video_workbench::delete_job(&conn, &id)
-}
-
-#[tauri::command]
-pub fn clear_finished_video_jobs(state: State<'_, AppState>) -> AppResult<usize> {
-    let conn = lock(&state)?;
-    crate::video_workbench::clear_finished_jobs(&conn)
 }
 
 #[cfg(test)]
@@ -432,6 +423,30 @@ mod background_video_tests {
         assert!(video_workbench::pending_download_ids(&conn).unwrap().is_empty());
         video_workbench::update_job_state(&conn, &job, "running", Some("original"), None, None, false).unwrap();
         (AppState::new(conn, dir.clone(), dir).unwrap(), id, server)
+    }
+
+    #[test]
+    fn retry_corrects_only_limited_seedance_full_models() {
+        let (state, id, _server) = fixture();
+        let conn = lock(&state).unwrap();
+        conn.execute("UPDATE video_workbench_jobs SET status='failed', model='seedance2.5（满血版）',
+            params_json=json_set(params_json, '$.duration', 30) WHERE id=?1", [&id]).unwrap();
+        let mut job = video_workbench::retry_job(&conn, &id).unwrap();
+        correct_seedance_full_duration(&conn, &mut job).unwrap();
+        assert_eq!(job.params["duration"], 15);
+        assert_eq!(video_workbench::get_job(&conn, &id).unwrap().params["duration"], 15);
+        job.model = "seedance2.5（满血版） 线路1".into();
+        job.params["duration"] = 30.into();
+        correct_seedance_full_duration(&conn, &mut job).unwrap();
+        assert_eq!(job.params["duration"], 15);
+        job.model = "seedance2.5（满血版）线路2".into();
+        job.params["duration"] = 30.into();
+        correct_seedance_full_duration(&conn, &mut job).unwrap();
+        assert_eq!(job.params["duration"], 30);
+        job.model = "seedance2.5（满血版-按秒）".into();
+        job.params["duration"] = 30.into();
+        correct_seedance_full_duration(&conn, &mut job).unwrap();
+        assert_eq!(job.params["duration"], 30);
     }
 
     fn reply(server: &TcpListener, path: &str, status: u16, body: &str) {
@@ -535,7 +550,7 @@ mod background_video_tests {
         assert_eq!(job.status, "cancelled");
         assert!(job.result_path.is_none());
         assert!(video_workbench::pending_download_ids(&*lock(&state).unwrap()).unwrap().is_empty());
-        assert!(!dir.join("video_workbench/outputs").join(format!("video_{id}_1.mp4")).exists());
+        assert!(!dir.join("生成素材/视频").join(format!("video_{id}_1.mp4")).exists());
         drop(state);
         std::fs::remove_dir_all(dir).unwrap();
     }

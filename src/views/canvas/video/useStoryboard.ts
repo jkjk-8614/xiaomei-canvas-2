@@ -6,6 +6,8 @@ import { useWorkbench } from '../../../store'
 import type { AdvancedData } from '../graph/CanvasAdvancedNodes'
 import type { NodePatch } from '../graph/CanvasNodeTools'
 import { pickDefaultImageModel, paintCapabilities, resolvePaintParams, type PaintRatioKey } from '../paint/canvasPaintParams'
+import { productScanPrompt, parseWorkshopSubjectName } from './workshopMentions'
+import { workshopVisionError } from './workshopPlan'
 import * as M from './canvasStoryboardModel'
 
 type State = M.StoryboardState
@@ -22,6 +24,7 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
   const { mode } = state
   const draft: Draft = state.modes[mode]
   const chat = canvasChatOptions(providers, state.textModel)
+  const visionTarget = [chat.providers.find(p => p.id === chat.selection.providerId)?.name, chat.selection.model].filter(Boolean).join(' / ')
   const image = canvasImageOptions(providers, state.imageModel)
   const provider = image.providers.find(p => p.id === image.selection.providerId)
   const model = pickDefaultImageModel(provider, image.selection.model)
@@ -156,6 +159,30 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
   }
   async function prepare(run: Run, ids: string[], videoMode: import('./canvasVideoOptions').VideoModeKey, styles: string[]) {
     if (!data.prepareWorkshop) throw Error('画布暂未就绪')
+    const snapshot = latest.current
+    const selected = new Set(snapshot.modes.film.items.filter(row => ids.includes(row.id)).flatMap(row => row.subjectIds))
+    const products = snapshot.subjects.filter(sub => parseWorkshopSubjectName(sub.name).role === '商品')
+    const paths = unique(products.filter(sub => selected.has(sub.id)).flatMap(sub => sub.imagePaths))
+    const profiles = (snapshot.productProfiles ?? []).filter(p => products.some(sub => sub.imagePaths.includes(p.path)))
+    const missing = paths.filter(path => !profiles.some(p => p.path === path))
+    for (const [i, path] of missing.entries()) {
+      const { providerId, model } = chat.selection
+      if (!providerId || !model) throw Error('请先在 API 设置中配置支持识图的对话模型，用于识别商品细节')
+      await waitForSlot(run)
+      run.controller.signal.throwIfAborted()
+      setProgress('正在识别商品细节 ' + (i + 1) + ' / ' + missing.length)
+      run.chatId = crypto.randomUUID()
+      const result = await api.runCanvasChatStream({
+        providerId, model, runId: run.chatId, imagePaths: [path], userPrompt: productScanPrompt,
+      }).catch(error => {
+        throw Error(workshopVisionError('商品图 ' + (i + 1) + ' 识别', visionTarget, error))
+      }).finally(() => { run.chatId = undefined })
+      run.controller.signal.throwIfAborted()
+      const description = result.reply.trim()
+      if (!description) throw Error('未识别到商品细节，请检查识图模型后重试')
+      profiles.push({ path, description })
+      save({ productProfiles: [...profiles] }, false)
+    }
     setProgress('正在右侧创建并连接镜头节点…')
     run.batch = await data.prepareWorkshop(nodeId, { ...latest.current, imageModel:image.selection, resolution }, ids,
       videoMode, styles, run.controller.signal)
@@ -177,6 +204,8 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
     const sequential = state.executionMode !== 'fast'
     const refined = !automatic.current && state.executionMode === 'refined'
     const limits = M.getImageProviderLimits(provider, model)
+    const workerCount = sequential ? 1 : Math.min(ids.length, limits.concurrency, Math.max(1, Number(state.movie?.parallel) || 2))
+    const concurrentBatch = workerCount > 1
     const current = (): Draft => latest.current.modes[mode]
     for (const id of ids) {
       const item = current().items.find(i => i.id === id)
@@ -210,10 +239,10 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
           try {
             setProgress(`正在画图 · ${done + 1} / ${ids.length * variants} 张`)
             if (refs.allPaths.length > limits.maxReferences) throw Error('参考图数量超过当前模型上限，请减少几张参考图')
-            const task = run.batch ? await run.batch.paint(id) : await api.createTask({
+            const task = run.batch ? await run.batch.paint(id, concurrentBatch) : await api.createTask({
               kind: refs.allPaths.length ? 'image2image' : 'text2image', providerId: providerId!, model: model!,
               prompt: M.buildItemImagePrompt(state, item, index, refs), referencePaths: refs.allPaths,
-              params: { size, quality: caps.supportsQuality ? state.quality : undefined, n: 1, concurrentBatch: !sequential, flowImage },
+              params: { size, quality: caps.supportsQuality ? state.quality : undefined, n: 1, concurrentBatch, flowImage },
             })
             taskId = task.id
             run.tasks.add(task.id)
@@ -245,7 +274,7 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
         }
       }
     }
-    await Promise.all(Array.from({ length: sequential ? 1 : Math.min(ids.length, limits.concurrency, Math.max(1, Number(state.movie?.parallel) || 2)) }, worker))
+    await Promise.all(Array.from({ length: workerCount }, worker))
     if (run.stopped) {
       update({ items: current().items.map(i => ids.includes(i.id) && i.status === 'running'
         ? { ...i, status: 'cancelled' } : i), remainingQueueIds: [] }, false)
@@ -301,6 +330,6 @@ export function useStoryboard(nodeId: string, data: AdvancedData, patch: NodePat
         scriptMarkdown: M.formatStoryboardScriptMarkdown(state), gridPreviewPath })
     })
   }
-  return { action, inputs, prepare, paint, waitForSlot, togglePause, waiting, latest, setProgress, state, draft, syncPending, resolutions, resolution, caps, image, chat, save, update, change, progress, error, setError, cancel,
+  return { action, inputs, prepare, paint, waitForSlot, togglePause, waiting, latest, setProgress, state, draft, syncPending, resolutions, resolution, caps, image, chat, visionTarget, save, update, change, progress, error, setError, cancel,
     plan, generate, confirm, download, preview: () => action('生成拼版…', async () => { await grid() }) }
 }

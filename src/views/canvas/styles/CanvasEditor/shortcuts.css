@@ -200,6 +200,9 @@ html[data-theme='dark'] .canvas-log-entry.is-failed {
 .canvas-log-badges > .status-succeeded { background: #d9f2ea; border-color: #aad9cc; color: #137462; }
 .canvas-log-badges > .status-failed { background: #fee5e3; border-color: #f2b6b0; color: #a4261b; }
 .canvas-log-badges > .status-running { color: var(--desktop-accent); }
+.canvas-log-transfer { margin-block: 6px; font-size: 0.75rem; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.canvas-log-transfer summary { cursor: pointer; color: var(--desktop-muted); }
+.canvas-log-transfer div { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .canvas-log-meta { margin: 6px 0 4px; color: var(--desktop-muted); font-size: 0.72rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 .canvas-log-prompt { margin: 4px 0 7px; font-size: 0.78125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-log-prompt[title] { cursor: copy; }

@@ -38,7 +38,7 @@ interface Inputs {
 export function useStageDocument({ props, graphState, panels, pointerState }: Inputs) {
   const { initialGraph: storedGraph, canvas, onBack } = props
   const {
-    nodes, tasks, edges, graphRef, setNodes, setEdges, initialGraph, draftKey, nodePlacement,
+    nodes, tasks, edges, graphRef, takeRetouchNode, setNodes, setEdges, initialGraph, draftKey, nodePlacement,
     recordEdit, resolveAutoAvoid, setGroupCutout, pushToast, stageRef, reactFlow,
   } = graphState
   const {
@@ -118,6 +118,20 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
     setGroupCutout, pushToast, stageRef, favoritesRef, favoritesActions, reactFlow,
     setPicker,
   })
+
+  // 修图回传必须在编辑器接收新节点后写入同一条保存队列，避免旧快照覆盖。
+  useLayoutEffect(() => {
+    const image = takeRetouchNode(nodes)
+    if (!image) return
+    const json = serializeCanvasGraph(nodes, edges)
+    void saveGraph(json).then(() => {
+      setSaveError('')
+      pushToast({ title: '已保存到画布', body: String(image.data.label), tone: 'success' })
+    }, err => {
+      setSaveError(String(err))
+      pushToast({ title: '图片已插入，画布保存失败', body: String(err), tone: 'error' })
+    })
+  }, [nodes, edges, takeRetouchNode, pushToast, saveGraph, setSaveError])
 
   useEffect(() => {
     if (isAnyNodeInteracting) return

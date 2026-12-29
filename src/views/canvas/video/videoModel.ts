@@ -32,6 +32,7 @@ export type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   resultPath?: string
   imageModel?: ModelConfig
   textModel?: ModelConfig
+  workshopApprovedFrame?: string
   workshopLabels?: import('./workshopMentions').WorkshopImageLabel[]
   workshopRawPrompt?: string
   videoMode?: VideoModeKey | 'reference'
@@ -40,6 +41,7 @@ export type VideoNodeData = Record<string, unknown> & CanvasNodeResizeData & {
   videoResolution?: string
   videoEnhancePrompt?: boolean
   videoLockCamera?: boolean
+  videoProductPath?: string | null
   videoWatermark?: boolean
   videoTrustedAssets?: boolean
   videoReferenceSource?: CanvasVideoInput['referenceSource']

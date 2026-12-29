@@ -1,18 +1,25 @@
 import { useEffect, useEffectEvent } from 'react'
+import { addWorkshopReferences } from './workshopPlan'
 import type { AdvancedData } from '../graph/advancedTypes'
 import { buildTableStory, matchShotFiles, readShotTable } from '../graph/tableStoryboard'
 import { planManagedShots } from '../graph/shotManagerModel'
 import type { useCanvasStoryboardState } from './useCanvasStoryboardState'
 import { createStoryboardSubject, type StoryboardSubject } from './canvasStoryboardModel'
 
-import { cleanAssetName, isGeneratedAssetName } from './workshopMentions'
+import {
+  cleanAssetName,
+  formatWorkshopSubjectName,
+  isGeneratedAssetName,
+  LEGACY_WORKSHOP_ROLES,
+  parseWorkshopSubjectName,
+  WORKSHOP_ROLES,
+} from './workshopMentions'
 
-export { cleanAssetName, isGeneratedAssetName }
-export const roles = ['人物', '场景', '道具', '商品', '风格', '通用']
+export { cleanAssetName, isGeneratedAssetName, WORKSHOP_ROLES }
+export const roles: readonly string[] = LEGACY_WORKSHOP_ROLES
 
 export function splitSubject(sub: StoryboardSubject) {
-  const [prefix, ...rest] = sub.name.split(' · ')
-  return rest.length ? { role: prefix, name: rest.join(' · ') } : { role: '人物', name: prefix }
+  return parseWorkshopSubjectName(sub.name)
 }
 
 export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useCanvasStoryboardState>) {
@@ -30,7 +37,7 @@ export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useC
   const matched = matchShotFiles(refs, subjectImages)
   const assets = planManagedShots(table ?? { columns: [], rows: [] }, subjectImages, data.shotBindings).assets
   function bind(sub: StoryboardSubject, role: string, name: string) {
-    const next = createStoryboardSubject(role + ' · ' + name, 'film', sub.imagePaths)
+    const next = createStoryboardSubject(formatWorkshopSubjectName(role, name), 'film', sub.imagePaths)
     if (role !== '人物') next.locks = []
     if (role === '场景') next.description = '仅参考空间布局、环境和光线'
     if (role === '风格') next.description = '仅参考画风和色调'
@@ -38,13 +45,13 @@ export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useC
   }
   function applies(sub: StoryboardSubject, index: number, title: string, prompt: string) {
     const { role, name } = splitSubject(sub)
-    if (role === '风格' || role === '通用') return true
+    if (!name.trim() || role === '风格' || role === '通用') return true
     const shot = shots[index]
     const exact = matched.filter(ref => ref.paths.some(path => sub.imagePaths.includes(path)) &&
       ref.name.split(' · ')[1] === name)
     if (exact.length && shot) return exact.some(ref => ref.rows.includes(shot.index))
     const text = shot && table ? table.rows[shot.index].join(' ') : title + ' ' + prompt
-    return !!name.trim() && text.toLowerCase().includes(name.trim().toLowerCase())
+    return text.toLowerCase().includes(name.trim().toLowerCase())
   }
   function sync(reload: boolean) {
     const fresh = reload ? buildTableStory(shots, []) : undefined
@@ -70,13 +77,20 @@ export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useC
         item.videoPrompt === row.videoPrompt && item.duration === row.duration)
       if (old) reused.add(old.id)
       const item = old || row
-      const subjectIds = subjects.filter(sub => {
-        if (!added.has(sub.id) && (!reload || old)) return item.subjectIds.includes(sub.id)
+      const retained = item.subjectIds.filter(id => subjects.some(sub => sub.id === id))
+      const defaults = subjects.filter(sub => {
+        if (!added.has(sub.id) && (!reload || old)) return false
         const manual = data.shotBindings?.[sub.imagePaths[0]]?.rows
         if (manual && shots[index]) return manual.includes(shots[index].index)
-        return applies(sub, index, item.title, item.prompt)
+        // Explicit reference columns scope only the corresponding role.
+        const { role, name } = splitSubject(sub)
+        const scoped = matched.filter(ref => ref.paths.length && parseWorkshopSubjectName(ref.name).role === role)
+        if (shots[index] && name && scoped.length) {
+          return scoped.some(ref => ref.rows.includes(shots[index].index) && ref.paths.some(path => sub.imagePaths.includes(path)))
+        }
+        return true
       }).map(sub => sub.id)
-      return { ...item, subjectIds }
+      return addWorkshopReferences({ ...item, subjectIds: retained }, defaults)
     })
     save({ subjects, ...(fresh && { ratio: data.shotRatio || fresh.ratio, executionMode: 'fast' }),
       modes: { ...s.modes, film: { ...film, items, activeItemId: items[0]?.id ?? null } } },
@@ -89,14 +103,22 @@ export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useC
   useEffect(() => { refresh() }, [pathKey, script, busy, autoLoad])
   function rename(sub: StoryboardSubject, role: string, name: string) {
     const updated = bind(sub, role, name)
+    const rematch = role === '通用' || name !== splitSubject(sub).name
     const items = d.items.map((row, i) => {
-      if (row.locked) return row
+      if (row.locked || !rematch) return row
       const ids = row.subjectIds.filter(id => id !== sub.id)
       if (applies(updated, i, row.title, row.prompt)) ids.push(sub.id)
       return { ...row, subjectIds: ids }
     })
     save({ subjects: s.subjects.map(item => item.id === sub.id ? updated : item),
       modes: { ...s.modes, film: { ...s.modes.film, items } } })
+  }
+  function applyToAllShots(subs: StoryboardSubject | StoryboardSubject[]) {
+    const list = Array.isArray(subs) ? subs : [subs]
+    const addIds = list.map(sub => sub.id)
+    if (!addIds.length) return
+    const items = d.items.map(row => addWorkshopReferences(row, addIds))
+    save({ modes: { ...s.modes, film: { ...s.modes.film, items } } })
   }
   const missing = matched.filter(ref => !ref.paths.length && !s.subjects.some(sub =>
     splitSubject(sub).name.trim().toLowerCase() === (ref.name.split(' · ')[1] ?? '').trim().toLowerCase()))
@@ -107,5 +129,5 @@ export function useWorkshopScript(data: AdvancedData, ui: ReturnType<typeof useC
     const name = rest.join(' · ').trim() || ref.name.trim()
     return { key: ref.name, role, name }
   }).filter(item => Boolean(item.name))
-  return { blocked, changed, missing, missingSuggestions, shots, rename, sync, table, tables }
+  return { blocked, changed, missing, missingSuggestions, shots, rename, applyToAllShots, sync, table, tables }
 }

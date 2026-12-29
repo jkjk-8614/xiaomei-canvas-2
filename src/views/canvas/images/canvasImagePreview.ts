@@ -24,7 +24,7 @@ export function previewAnchor(picture: HTMLElement | null, x: number, y: number,
   ]
 }
 
-function clamp(value: number, min: number, max: number) {
+export function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 

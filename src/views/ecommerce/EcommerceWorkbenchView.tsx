@@ -96,6 +96,46 @@ export function EcommerceWorkbenchView() {
   const { submitButtonLabel, activePlan, requestSendToCanvas, confirmSendToCanvas } = sendToCanvas
   const { renderGenerationParams } = generationParams
 
+  const skillBar = (
+    <div className="ec-skill-bar">
+      <span>共享 Skill：{activeSkill?.name ?? '通用助手'}</span>
+      <div className="row">
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => setShowSkillModal(true)}
+        >
+          选择 Skill
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => markdownInputRef.current?.click()}
+        >
+          导入 Markdown
+        </button>
+      </div>
+    </div>
+  )
+  const presetActions = (
+    <div className="ec-preset-row">
+      <button
+        type="button"
+        className="btn small"
+        onClick={() => void openPresets('save')}
+      >
+        <IconImageTool tool="save" size={14} /> 保存预设
+      </button>
+      <button
+        type="button"
+        className="btn small"
+        onClick={() => void openPresets('load')}
+      >
+        <IconFolder size={14} /> 加载预设
+      </button>
+    </div>
+  )
+
   return (
     <div className="ec-workbench">
       <header className="ec-topbar">
@@ -181,13 +221,11 @@ export function EcommerceWorkbenchView() {
               <MainImageForm
                 mainProducts={mainProducts}
                 mainRefs={mainRefs}
-                activeSkill={activeSkill}
-                setShowSkillModal={setShowSkillModal}
-                markdownInputRef={markdownInputRef}
+                skillBar={skillBar}
                 setMainProducts={setMainProducts}
                 setPickerState={setPickerState}
                 setMainRefs={setMainRefs}
-                openPresets={openPresets}
+                presetActions={presetActions}
                 mainPlatform={mainPlatform}
                 mainLang={mainLang}
                 setMainPlatform={setMainPlatform}
@@ -220,25 +258,7 @@ export function EcommerceWorkbenchView() {
                     </span>
                   </summary>
                   <div className="ec-step-body">
-                    <div className="ec-skill-bar">
-                      <span>共享 Skill：{activeSkill?.name ?? '通用助手'}</span>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn small"
-                          onClick={() => setShowSkillModal(true)}
-                        >
-                          选择 Skill
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small"
-                          onClick={() => markdownInputRef.current?.click()}
-                        >
-                          导入 Markdown
-                        </button>
-                      </div>
-                    </div>
+                    {skillBar}
                     <EcommerceImageSlot
                       label="产品图"
                       hint="产品主体与原有模特来源"
@@ -281,22 +301,7 @@ export function EcommerceWorkbenchView() {
                         )}
                       </div>
                     )}
-                    <div className="ec-preset-row">
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => void openPresets('save')}
-                      >
-                        <IconImageTool tool="save" size={14} /> 保存预设
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => void openPresets('load')}
-                      >
-                        <IconFolder size={14} /> 加载预设
-                      </button>
-                    </div>
+                    {presetActions}
                   </div>
                 </details>
 

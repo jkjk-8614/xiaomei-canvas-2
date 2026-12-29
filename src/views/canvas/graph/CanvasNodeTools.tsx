@@ -83,7 +83,7 @@ export function NodePorts({ inputs, outputs, labels, onAddImageOutput, imageOutp
   const defaultLabels: Record<string, string> = {
     'image:portrait': '正面特写', 'image:views': '全身三视图',
     image: '图片', prompt: '文本', video: '视频', audio: '音频', file: '文档',
-    media: '图片、视频或音频', table: '文本或表格数据', mixed: '内容',
+    media: '图片、视频或音频', table: '文本、表格文件或拆镜参考图', mixed: '内容',
     'paint-input': '图片或提示词', 'prompt-input': '文本或图片',
     'chat-input': '文本、图片或文件', 'fusion-input': '原图或局部修改图',
     'video-input': '提示词、图片、视频或音频',

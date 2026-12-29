@@ -218,7 +218,7 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
               style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.ceil(Math.sqrt(results.length)))}, minmax(0, 1fr))` }}>
               {results.map((path, index) => <button type="button" key={originals[index]} className="nodrag nopan" data-paint-result={path}
                 aria-label={`选择宫格裁片 ${index + 1}`} aria-pressed={pickedSlice === index && focused}
-                aria-haspopup="dialog" title={`${fileName(path)}（双击放大预览）`}
+                aria-haspopup="dialog" title={`${fileName(path)}（拖到画布可创建独立图片，双击放大预览）`}
                 onClick={() => { setActiveResult(index); setPickedSlice(index) }}
                 onDoubleClick={event => {
                   event.stopPropagation()

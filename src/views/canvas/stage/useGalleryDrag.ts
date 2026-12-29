@@ -6,46 +6,14 @@ import { type UploadNodeData } from '../graph/nodeTypes'
 import { pruneUploadEdges } from '../graph/nodeInputs'
 import { uploadedImagePreviewSize } from '../media/uploadGeometry'
 import { extractGhostPosition } from '../graph/resultLayout'
-import { type RefObject, type Dispatch, type SetStateAction } from 'react'
+import type { usePointerState } from './usePointerState'
 import { type StageBindings } from './stageTypes'
 
 type Options = Pick<StageBindings,
   'graphRef' | 'recordEdit' | 'setNodes' | 'addCanvasFiles' | 'reactFlow' | 'setEdges' | 'pushToast'
-> & {
-  setGalleryAnnouncement: Dispatch<SetStateAction<string>>
-  galleryDropMarkerRef: RefObject<HTMLDivElement | null>
-  galleryExtractDrag: RefObject<{
-    sourceNodeId: string
-    items: CanvasUploadItem[]
-    hitPath: string
-    pointerId: number
-    start: XYPosition
-    lastClient: XYPosition
-    relX: number
-    relY: number
-    sourceRect: DOMRect
-    gridElement: HTMLElement | null
-    layout: GalleryLayoutMode
-    canReorder: boolean
-    active: boolean
-    outsideSource: boolean
-    reorderPlan: GalleryReorderPlan | null
-    tileElements: HTMLElement[]
-    autoScrollRaf: number | null
-    lastScrollTime: number
-    } | null>
-  galleryGhostRef: RefObject<HTMLDivElement | null>
-  setGalleryDragGhost: Dispatch<SetStateAction<{
-    leadPath: string
-    leadLabel: string
-    count: number
-    canReorder: boolean
-    outsideSource: boolean
-    reorderTarget: number | null
-    x: number
-    y: number
-    } | null>>
-}
+> & Pick<ReturnType<typeof usePointerState>,
+  'setGalleryAnnouncement' | 'galleryDropMarkerRef' | 'galleryExtractDrag' | 'galleryGhostRef' | 'setGalleryDragGhost'
+>
 
 export function useGalleryDrag({
   graphRef, setGalleryAnnouncement, galleryDropMarkerRef, galleryExtractDrag, galleryGhostRef,
@@ -92,14 +60,17 @@ export function useGalleryDrag({
 
   function resolveGalleryTilePayload(target: Element, clientX: number, clientY: number) {
     if (target.closest(ALT_DRAG_EXCLUDED_SELECTOR)) return null
-    const hitTile = target.closest<HTMLElement>('.canvas-upload-tile[data-upload-tile-path], [data-story-tile][data-upload-tile-path]')
-    const hitTilePath = hitTile?.dataset.uploadTilePath
+    const hitTile = target.closest<HTMLElement>(
+      '.canvas-upload-tile[data-upload-tile-path], [data-story-tile][data-upload-tile-path], .canvas-grid-slices > button[data-paint-result]',
+    )
+    const hitTilePath = hitTile?.dataset.uploadTilePath ?? hitTile?.dataset.paintResult
     const hitNodeEl = hitTile?.closest<HTMLElement>('.react-flow__node')
     const nodeId = hitNodeEl?.dataset.id
     if (!hitTile || !hitTilePath || !hitNodeEl || !nodeId) return null
     const currentGraph = graphRef.current
     const hitNode = currentGraph.nodes.find((node) => node.id === nodeId)
-    if (hitNode?.data.kind === 'smart_storyboard' && hitTile.hasAttribute('data-story-tile')) {
+    if ((hitNode?.data.kind === 'smart_storyboard' && hitTile.hasAttribute('data-story-tile'))
+      || (hitNode?.type === 'paintNode' && hitTile.dataset.paintResult && Array.isArray(hitNode.data.gridSlices))) {
       return {
         sourceNode: hitNode,
         sourceRect: hitNodeEl.getBoundingClientRect(),
@@ -408,7 +379,8 @@ export function useGalleryDrag({
   ) {
     const currentNodes = graphRef.current.nodes
     const sourceNode = currentNodes.find((node) => node.id === extract.sourceNodeId)
-    if (sourceNode?.data.kind === 'smart_storyboard') {
+    if (sourceNode?.data.kind === 'smart_storyboard'
+      || (sourceNode?.type === 'paintNode' && Array.isArray(sourceNode.data.gridSlices))) {
       addCanvasFiles(extract.items.map(item => item.path), reactFlow.screenToFlowPosition(dropClient), { center: true })
       return
     }

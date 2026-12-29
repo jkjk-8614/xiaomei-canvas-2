@@ -1,3 +1,4 @@
+import { DEFAULT_PREFS as BASE_PREFS } from '../shared/defaultPreferences'
 import { useEffect, useMemo, useState, type RefObject } from 'react'
 import { api } from '../../api'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
@@ -20,17 +21,7 @@ type SettingsTab = 'preferences' | 'materials' | 'mediaStorage' | 'projects'
 type BucketTab = 'generated' | 'uploaded' | 'local'
 
 const DEFAULT_PREFS: AppPreferences = {
-  outputDir: '',
-  autoIndexOutputs: true,
-  comfyServerUrl: 'http://127.0.0.1:8188',
-  comfyInstallDir: '',
-  comfyTimeoutSecs: 180,
-  themeMode: 'light',
-  uiFont: 'system',
-  uiScale: 16,
-  interfaceScale: 100,
-  accentColor: 'teal',
-  canvasGridStyle: 'dots',
+  ...BASE_PREFS,
   assetStorageMode: 'local',
   reversePromptTemplate: '',
   smartClassifyPrompt: '',
@@ -365,7 +356,7 @@ export function AssetSettingsDialog({
                     onChange={(event) => setPublicBaseUrlDraft(event.target.value)}
                   />
                   <small id="asset-public-base-url-help" className="muted">
-                    填写以 HTTP 或 HTTPS 开头的公开地址，可带文件夹路径。视频工作台会按文件名读取已上传的图片。
+                    填写以 HTTP 或 HTTPS 开头的公开地址，可带文件夹路径。画布视频节点会按文件名读取已上传的图片。
                   </small>
                 </div>
               )}

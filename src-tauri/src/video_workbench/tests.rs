@@ -127,7 +127,7 @@ fn video_content_follows_redirect_without_auth_and_rejects_html_body() {
     assert_eq!(std::fs::read(&saved).unwrap(), b"\x00\x00\x00\x18ftypmp42");
     let err = poll_video_content(&base, "secret-token", "task_redir", &dir, &job).unwrap_err();
     assert!(err.contains("不是有效视频"));
-    assert!(!Path::new(&saved).exists());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\x00\x00\x00\x18ftypmp42");
     let _ = std::fs::remove_dir_all(&dir);
     server.join().unwrap();
 
@@ -288,31 +288,8 @@ fn magi2_uses_public_images_seconds_and_a_distinct_request_per_attempt() {
 }
 
 #[test]
-fn manages_video_groups_and_jobs_lifecycle() {
+fn manages_video_job_history_without_asset_groups() {
     let conn = crate::db::open_in_memory().unwrap();
-    let g = create_group(
-        &conn,
-        "g-1",
-        VideoAssetGroupInput {
-            name: "水晶相框 A 款".into(),
-            image_paths: vec!["a.png".into(), "b.png".into()],
-        },
-    )
-    .unwrap();
-    assert_eq!(g.image_paths.len(), 2);
-
-    let updated = update_group(
-        &conn,
-        "g-1",
-        VideoAssetGroupInput {
-            name: "水晶相框升级款".into(),
-            image_paths: vec!["a.png".into()],
-        },
-    )
-    .unwrap();
-    assert_eq!(updated.name, "水晶相框升级款");
-    assert_eq!(list_groups(&conn).unwrap().len(), 1);
-
     let job1 = create_job(
         &conn,
         "j-1",
@@ -360,17 +337,13 @@ fn manages_video_groups_and_jobs_lifecycle() {
     update_job_state(&conn, &running, "running", Some("remote-42"), None, None, false).unwrap();
     assert!(delete_job(&conn, "j-2").is_err());
 
-    let cleared = clear_finished_jobs(&conn).unwrap();
-    assert_eq!(cleared, 1);
+    delete_job(&conn, "j-1").unwrap();
     let remaining = list_jobs(&conn).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, "j-2");
     cancel_job(&conn, "j-2").unwrap();
     delete_job(&conn, "j-2").unwrap();
     assert!(list_jobs(&conn).unwrap().is_empty());
-
-    delete_group(&conn, "g-1").unwrap();
-    assert!(list_groups(&conn).unwrap().is_empty());
 }
 
 #[test]
@@ -422,25 +395,4 @@ fn missing_and_oversize_inline_references_fail_the_entire_request() {
     );
     assert_eq!(video_image_references(&paths(&large), "https://images.example", None).unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn scans_subfolders_as_video_groups() {
-    let conn = crate::db::open_in_memory().unwrap();
-    let temp = std::env::temp_dir().join(format!("xm_vid_scan_{}", uuid::Uuid::new_v4()));
-    let sub = temp.join("桌摆相框");
-    std::fs::create_dir_all(&sub).unwrap();
-    std::fs::write(sub.join("01.png"), b"fake").unwrap();
-    std::fs::write(sub.join("readme.txt"), b"ignore").unwrap();
-
-    let count = scan_directory_groups(&conn, &temp).unwrap();
-    assert_eq!(count, 1);
-    let groups = list_groups(&conn).unwrap();
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].name, "桌摆相框");
-    assert_eq!(groups[0].image_paths.len(), 1);
-
-    // 幂等重扫不重复建组
-    assert_eq!(scan_directory_groups(&conn, &temp).unwrap(), 0);
-    let _ = std::fs::remove_dir_all(&temp);
 }

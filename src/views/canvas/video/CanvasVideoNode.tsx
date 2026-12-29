@@ -419,6 +419,30 @@ export function CanvasVideoNode({
             reference={reference}
           />
 
+          {(canvasVideoNodeState.productOptions.length > 0 || data.videoProductPath) && (
+            <div className="canvas-video-product">
+              <label title="自动添加产品保真提示，生成结果仍需核对">
+                <input type="checkbox" checked={Boolean(data.videoProductPath)} disabled={running}
+                  onChange={event => patch({ videoProductPath: event.target.checked
+                    ? canvasVideoNodeState.productOptions[0]?.path : null })} />
+                锁定产品
+              </label>
+              {data.videoProductPath && <>
+                <select aria-label="产品图" disabled={running || !canvasVideoNodeState.productOptions.length}
+                  value={canvasVideoNodeState.productPrompt ? data.videoProductPath : ''}
+                  onChange={event => patch({ videoProductPath: event.target.value })}>
+                  {!canvasVideoNodeState.productPrompt && <option value="" disabled>请选择产品图</option>}
+                  {canvasVideoNodeState.productOptions.map(({ path, label }) =>
+                    <option key={label} value={path}>产品图 · {label}</option>)}
+                </select>
+                {canvasVideoNodeState.productPrompt && <span title={canvasVideoNodeState.productPrompt}>
+                  {!keyframeMode && canvasVideoNodeState.productOptions.length > 1 && '其余图片仅作场景参考 · '}
+                  自动添加保真提示，文字和细节仍需核对
+                </span>}
+              </>}
+            </div>
+          )}
+
           {mediaIssue && (
             <div className="canvas-video-inline-alert is-error" role="alert">
               <IconImageTool tool="info" size={14} />
@@ -564,12 +588,7 @@ export function CanvasVideoNode({
                   const nextMode: VideoModeKey = enterFlow
                     ? 'auto'
                     : limits.modes.includes(selectedMode) ? selectedMode : fallbackMode
-                  const nextDuration = enterFlow
-                    ? 8
-                    : baseNext.yanzu?.duration
-                      ?? (limits.durations
-                        ? limits.durations.findLast(s => s <= duration) ?? limits.durations[0]
-                        : Math.max(limits.minDuration, Math.min(limits.maxDuration, duration)))
+                  const nextDuration = baseNext.duration
                   const finalCaps = canvasVideoOptions(provider, nextModel, nextDuration, nextMode).caps
                   patch({
                     imageModel: { providerId, model: nextModel },

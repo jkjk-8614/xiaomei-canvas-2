@@ -105,6 +105,7 @@ export function CanvasView() {
   }
 
   useEffect(() => {
+    useWorkbench.setState({ activeCanvasId: activeId ?? undefined })
     if (activeId) {
       rememberOpenCanvas(activeId)
       recordCanvasUse(activeId)

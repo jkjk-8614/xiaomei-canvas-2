@@ -193,7 +193,7 @@ pub async fn split_canvas_grid(
     if gap > 240 {
         return Err(failed("间距须为 0–240 像素"));
     }
-    let output_dir = state.current_output_dir();
+    let output_dir = state.generated_images();
     worker(move || {
         let image = open_image(&source)?;
         write_grid_slices(&image, horizontal, vertical, gap, &output_dir)

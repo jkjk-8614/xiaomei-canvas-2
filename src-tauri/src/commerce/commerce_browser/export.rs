@@ -22,7 +22,7 @@ pub(super) fn sanitize_export_folder(raw: &str) -> String {
 pub(super) fn commerce_export_directory(state: &AppState, kind: CommerceExportKind, folder_name: &str) -> PathBuf {
     let root = match kind {
         CommerceExportKind::Images | CommerceExportKind::DetailLong => {
-            state.current_output_dir().join("上传素材")
+            state.current_output_dir().join("上传素材").join("图片")
         }
         CommerceExportKind::Info
         | CommerceExportKind::SkuList
@@ -484,7 +484,7 @@ pub async fn commerce_send_assets_to_canvas(
     let safe_title = sanitize_export_folder(&input.title);
     let dest_dir = state
         .current_output_dir()
-        .join("上传素材")
+        .join("上传素材").join("图片")
         .join(&safe_title);
     let development = app.config().build.dev_url.clone();
     let image_urls = input.image_urls;

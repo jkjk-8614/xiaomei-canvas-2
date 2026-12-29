@@ -69,7 +69,7 @@ export function resolveVideoSettings(data: VideoNodeData, { providers, modelsByP
             : baseOptions.caps.modes[0])
   const capabilityMode = selectedMode === 'auto' && !references.length && !data.pendingUpstreamNames?.length
     ? 'text' : selectedMode
-  const { caps, yanzu } = canvasVideoOptions(active, model, data.videoDuration, capabilityMode)
+  const { caps, yanzu, duration } = canvasVideoOptions(active, model, data.videoDuration, capabilityMode)
   const genericHttp = Boolean(active && active.transport === 'http' && !yanzu && !runway)
   const modeLabel = (key: VideoModeKey) => (flow ? (key === 'keyframes' ? '首尾帧' : '素材参考') : VIDEO_MODES[key][0])
 
@@ -99,11 +99,22 @@ export function resolveVideoSettings(data: VideoNodeData, { providers, modelsByP
         ? [reference]
         : []
 
+  const productOptions = visibleReferences.filter(path => canvasFileKind(path) === 'image').map((path, index) => ({
+    path,
+    label: keyframeMode ? (frames.slots[0] === path ? '首帧' : '尾帧')
+      : (data.workshopManaged ? '图片' : '图') + (index + 1),
+  }))
+  const product = productOptions.find(item => item.path === data.videoProductPath)
+  const productIssue = data.videoProductPath && !product
+    ? '当前参考中缺少已锁定的产品图，请重新选择产品图或关闭「锁定产品」'
+    : ''
+  const productPrompt = product ? [
+    '【锁定产品】所有镜头以' + (keyframeMode ? product.label : '@' + product.label) + '中的产品为唯一实物原型。',
+    !keyframeMode && productOptions.length > 1 ? '其他图片仅参考场景、光线和构图，禁止混用其中的产品或装饰。' : '',
+    '逐帧保持产品外形、长宽比、材质、颜色、边框、留白和版式一致。原样保留文字笔迹、数字日期、印章、标识及其位置，禁止重绘、拉伸、增删配件或覆盖产品。分镜与此冲突时以产品图为准。',
+  ].join('') : ''
+
   const discreteDurations = caps.durations
-  const resolveDuration = (target: number) => discreteDurations
-    ? discreteDurations.findLast(s => s <= target) ?? discreteDurations[0]
-    : Math.min(caps.maxDuration, Math.max(caps.minDuration, target))
-  const duration = yanzu?.duration ?? resolveDuration(data.videoDuration ?? caps.defaultDuration)
   const sliderMin = discreteDurations ? 0 : caps.minDuration
   const sliderMax = discreteDurations ? Math.max(0, discreteDurations.length - 1) : caps.maxDuration
   const durationIndex = discreteDurations ? Math.max(0, discreteDurations.indexOf(duration)) : duration
@@ -120,7 +131,7 @@ export function resolveVideoSettings(data: VideoNodeData, { providers, modelsByP
   }
 
   return {
-    saved, linked, references, savedKeyframes, frames,
+    saved, linked, references, savedKeyframes, frames, productOptions, productIssue, productPrompt,
     keyframes, active, doubao, flow, runway, count, model, selectedMode,
     caps, yanzu, genericHttp, modeLabel, keyframeMode, reference, visibleReferences,
     discreteDurations, duration, sliderMin, sliderMax, durationIndex, resolution, aspect,

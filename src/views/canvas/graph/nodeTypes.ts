@@ -54,7 +54,7 @@ export interface UploadNodeData extends Record<string, unknown>, CanvasNodeResiz
   onOpenLayers?: (id: string, path: string) => void
   onOpenLongSlices?: (id: string, path: string) => void
   onRemoveImageBackground?: (id: string, path: string) => Promise<void>
-  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitColumns?: number) => void
   onSaveBrush?: (id: string, path: string) => void
   onDetailRepair?: (id: string, path: string) => void
   onEditImage?: (id: string, path: string, repair: CanvasPerspectiveRepair) => Promise<void>
@@ -209,7 +209,7 @@ export interface PaintNodeData extends Record<string, unknown> {
   onOpenLayers?: (id: string, path: string) => void
   onOpenLongSlices?: (id: string, path: string) => void
   onRemoveImageBackground?: (id: string, path: string) => Promise<void>
-  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitGap?: number) => void
+  onOutputImageGrid?: (id: string, paths: string[], layout?: CanvasGridLayout, splitColumns?: number) => void
   onSaveBrush?: (id: string, path: string) => void
   onDetailRepair?: (id: string, path: string) => void
   onEditImage?: (id: string, path: string, repair: CanvasPerspectiveRepair) => Promise<void>

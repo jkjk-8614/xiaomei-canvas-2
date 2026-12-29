@@ -2,6 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
+import { canvasPortMatches, linkedGalleryPaths } from '../src/views/canvas/graph/canvasNodePorts.ts'
+
+test('表格同一输入端口支持脚本与多图，合集只取图片', () => {
+  for (const handle of ['prompt', 'file', 'image', 'image:portrait', 'mixed'])
+    assert.ok(canvasPortMatches(handle, 'table'))
+  assert.equal(canvasPortMatches('video', 'table'), false)
+  const data = { uploadImages: ['product.png', 'clip.mp4', 'person.jpg'].map(path => ({ path, label: path })) }
+  for (const type of ['uploadNode', 'assetNode'])
+    assert.deepEqual(linkedGalleryPaths({ type, data }, { data: { kind: 'multi_table' } }), ['product.png', 'person.jpg'])
+})
 
 test('拆镜等待上游和模型期间都能取消，旧请求不影响重试，按提纲分批预览后一次替换', async t => {
   const bundle = await build({
@@ -31,6 +41,8 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
   await page.evaluate(() => { window.ready = true; window.release() })
   await start.click()
   await page.waitForFunction(() => window.requests.length > 0)
+  assert.deepEqual(await page.evaluate(() => window.requests[0].imagePaths), [])
+  assert.doesNotMatch(await page.evaluate(() => window.requests[0].systemPrompt), /张参考图/)
   await page.getByText('已用 0:01').waitFor()
   await cancel.click()
   assert.ok(await page.evaluate(() => window.cancelled === window.requests[0].runId))
@@ -50,6 +62,8 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
 
   await page.evaluate(() => {
     window.directorData.request = '3分钟'
+    window.directorData.imagePaths = ['product.png', 'person.jpg']
+    window.directorData.connected.image = window.directorData.imagePaths
     window.directorData.upstreamText = '时长：3分钟\n比例：9:16\n### 镜头01｜00:00—00:12\n### 镜头02｜00:12—00:25\n### 镜头03｜00:25—00:40\n### 镜头04｜00:40—00:55'
   })
   await start.click()
@@ -71,6 +85,12 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
     if (i) assert.ok(prompt.includes('镜头05，10秒 提纲0'))
   }
   await page.getByText(/已补齐 55–180 秒/).waitFor()
+  const batches = await page.evaluate(() => window.requests.slice(2).map(({ imagePaths, systemPrompt }) => ({ imagePaths, systemPrompt })))
+  assert.equal(batches.length, 3)
+  for (const batch of batches) {
+    assert.deepEqual(batch.imagePaths, ['product.png', 'person.jpg'])
+    assert.match(batch.systemPrompt, /2 张参考图/)
+  }
   assert.equal(await page.evaluate(() => window.patches.length), 0)
   await page.getByText('替换原表', { exact: true }).click()
   const table = await page.evaluate(() => window.patches.at(-1).table)
@@ -85,6 +105,8 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
     window.directorData.upstreamText = '时长：3分钟\n# 第一幕：出发\n### 镜头01｜00:00—00:12\n### 镜头02｜00:12—00:25\n# 第二幕：到达\n### 镜头03｜00:25—00:55'
   })
   await page.getByRole('button', { name: 'AI 拆镜' }).click()
+  await page.getByText(/参考图 2 张/).waitFor()
+  assert.equal(await page.locator('.mt-ai-references > span').count(), 2)
   await start.click()
   for (const n of [2, 1]) {
     await page.waitForFunction(count => window.requests.length === count, 8 - n)
@@ -102,4 +124,9 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
   await page.getByText('替换原表', { exact: true }).click()
   assert.deepEqual(await page.evaluate(() => window.patches.at(-1).table.sections),
     [{ start: 0, title: '第一幕：出发' }, { start: 2, title: '第二幕：到达' }])
+  await page.evaluate(() => { window.directorData.upstreamText = '' })
+  await page.getByRole('button', { name: 'AI 拆镜' }).click()
+  await start.click()
+  await page.getByText(/请连接提示词、智能对话或脚本文件/).first().waitFor()
+  assert.equal(await page.evaluate(() => window.requests.length), 7)
 })

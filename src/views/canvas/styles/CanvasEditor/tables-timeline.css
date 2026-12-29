@@ -1466,6 +1466,24 @@ html[data-theme='dark'] .canvas-stage-full .canvas-mt-rail-solo-add {
   font-size: .78rem;
 }
 .mt-ai-panel > span { flex: 1; color: var(--desktop-muted); }
+.mt-ai-references {
+  display: flex;
+  align-items: center;
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 10px;
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--desktop-muted);
+}
+.mt-ai-references > span { display: flex; align-items: center; gap: 4px; flex: none; }
+.mt-ai-references > span > :is(img, span) {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  overflow: hidden;
+  border-radius: 4px;
+}
 .mt-ai-progress { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mt-ai-progress progress { width: 84px; height: 7px; accent-color: var(--desktop-accent); }
 .mt-ai-progress time { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -141,6 +141,28 @@ test('hiding a log preserves media and cleaning it releases PNG and SVG even off
   assert.equal(assets.mock.callCount(), 1)
 })
 
+test('late image and preview reads cannot restore cleaned canvas media', async t => {
+  const path = 'removed.png'
+  const task = { id: 'removed', resultPaths: [path] }
+  const original = Promise.withResolvers()
+  const preview = Promise.withResolvers()
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {})
+  t.mock.method(api, 'readImageDataUrl', () => original.promise)
+  t.mock.method(api, 'readCanvasImagePreview', () => preview.promise)
+  t.mock.method(api, 'removeCanvasLog', async () => {})
+  t.mock.method(api, 'listTasks', async () => [])
+  t.mock.method(api, 'listAssets', async () => [])
+  const store = useWorkbench.getState()
+  const reads = [store.ensureImageUrl(path), store.ensureCanvasPreview(path)]
+  await store.removeCanvasLog(task, true)
+  original.resolve('old')
+  preview.resolve({ dataUrl: 'blob:old-preview' })
+  await Promise.all(reads)
+  assert.equal(useWorkbench.getState().imageCache[path], undefined)
+  assert.equal(useWorkbench.getState().canvasPreviewCache[path], undefined)
+  assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), ['blob:old-preview'])
+})
+
 test('polls avoid overlapping reads and leave unchanged task and canvas state alone', async t => {
   const running = { id: 'task', model: 'demo', status: 'running', attempts: 1, updatedAt: 2, resultPaths: [] }
   const done = { ...running, status: 'succeeded', resultPaths: ['1.png', '2.png'] }
@@ -243,6 +265,16 @@ test('a historical image model stays out of the chat options after it is removed
   assert.deepEqual(canvasChatOptions([chat], stale).providers[0].models, ['gemini-4-neon'])
   assert.equal(canvasChatOptions([chat], stale).selection.model, 'gemini-4-neon')
   assert.equal(canvasChatOptions([{ ...chat, models: [], modelKinds: {} }], stale).selection.model, '')
+})
+
+test('Imagen versions stay in image pickers while standalone Gen versions stay in video', () => {
+  const images = ['google/imagen-3.0-fast-generate-001', 'Imagen-4', 'imagen4.0']
+  const videos = ['gen-3-alpha', 'custom_gen-4.5', 'gen4.5']
+  const mixed = [{ ...provider, models: [...videos, ...images], modelKinds: {} }]
+  assert.deepEqual(canvasImageOptions(mixed).providers[0].models, images)
+  assert.deepEqual(canvasImageEditProviders(mixed)[0].models, images)
+  assert.deepEqual(canvasVideoProviders(mixed)[0].models, videos)
+  assert.deepEqual(canvasChatOptions(mixed).providers, [])
 })
 
 test('video options respect the configured model kind, including for Runway', () => {

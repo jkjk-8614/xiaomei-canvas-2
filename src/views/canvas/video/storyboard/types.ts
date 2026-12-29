@@ -24,6 +24,7 @@ export interface StoryboardImageVersion {
   taskId?: string
   createdAt: number
   revisionNote?: string
+  approvedProductFrame?: string
   confirmed: boolean
   continuitySourcePath?: string
 }
@@ -159,10 +160,12 @@ export interface StoryboardState {
   localStylePaths: string[]
   textModel?: StoryboardModelRef
   imageModel?: StoryboardModelRef
+  productProfiles?: { path: string; description: string }[]
   movie?: StoryboardModelRef & {
     mode?: import('../canvasVideoOptions').VideoModeKey
     resolution?: string
     aspect?: string
+    strictProduct?: boolean
     direct?: boolean
     parallel?: number
     variants?: number

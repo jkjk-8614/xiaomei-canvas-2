@@ -157,11 +157,3 @@ pub fn delete_job(conn: &Connection, id: &str) -> AppResult<()> {
     }
     Ok(())
 }
-
-pub fn clear_finished_jobs(conn: &Connection) -> AppResult<usize> {
-    let affected = conn.execute(
-        "DELETE FROM video_workbench_jobs WHERE status IN ('succeeded', 'failed', 'cancelled')",
-        [],
-    )?;
-    Ok(affected)
-}

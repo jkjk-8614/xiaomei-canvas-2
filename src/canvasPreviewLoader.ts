@@ -205,6 +205,7 @@ interface PendingEntry {
   maxEdge: number
   priority: CanvasPreviewPriority
   started: boolean
+  invalidated?: boolean
   promise: Promise<void>
   resolve: () => void
 }
@@ -216,6 +217,7 @@ export interface CanvasPreviewSchedulerOptions<TResult> {
   hasCached: (path: string, maxEdge: number) => boolean
   load: (path: string, kind: 'image' | 'video', maxEdge: number) => Promise<TResult | null>
   commitBatch: (entries: ReadonlyArray<readonly [string, TResult]>) => void
+  discard?: (result: TResult) => void
   scheduleFlush?: (callback: () => void) => () => void
 }
 
@@ -226,6 +228,7 @@ export function createCanvasPreviewScheduler<TResult>({
   hasCached,
   load,
   commitBatch,
+  discard,
   scheduleFlush,
 }: CanvasPreviewSchedulerOptions<TResult>) {
   const limit = Math.max(1, Math.floor(maxConcurrent))
@@ -274,7 +277,11 @@ export function createCanvasPreviewScheduler<TResult>({
     }
     if (!stagedEntries.length) return
     const entries = stagedEntries.splice(0, stagedEntries.length)
-    const batch = stagedCommits.splice(0, stagedCommits.length)
+    const batch = stagedCommits.splice(0, stagedCommits.length).filter(([, result], index) => {
+      if (!entries[index].invalidated) return true
+      discard?.(result)
+      return false
+    })
     if (batch.length > 0) {
       commitBatch(batch)
     }
@@ -312,7 +319,7 @@ export function createCanvasPreviewScheduler<TResult>({
     while (activeCount < limit) {
       const next = takeNext()
       if (!next) break
-      if (hasCached(next.path, next.maxEdge)) {
+      if (next.invalidated || hasCached(next.path, next.maxEdge)) {
         removeInFlight(next)
         next.resolve()
         continue
@@ -403,6 +410,15 @@ export function createCanvasPreviewScheduler<TResult>({
         })
       }
       return promise
+    },
+    invalidate(path: string) {
+      for (const kind of ['image', 'video']) {
+        const key = `${kind}:${path}`
+        const group = inFlightByGroup.get(key)
+        if (!group) continue
+        for (const entry of group) entry.invalidated = true
+        inFlightByGroup.delete(key)
+      }
     },
     flush: flushStaged,
     stats() {

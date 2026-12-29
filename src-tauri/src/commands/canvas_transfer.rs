@@ -34,7 +34,7 @@ fn append_canvas_png(
     if bytes.len() > 50 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(AppError::Invalid("请选择小于 50 MB 的 PNG".into()));
     }
-    let directory = state.current_output_dir().join(output_folder);
+    let directory = state.generated_images().join(output_folder);
     std::fs::create_dir_all(&directory)?;
     let path = directory.join(format!("{}.png", new_id()));
     std::fs::write(&path, bytes)?;

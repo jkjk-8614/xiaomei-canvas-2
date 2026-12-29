@@ -106,6 +106,8 @@ pub struct Task {
     pub updated_at: i64,
     pub started_at: Option<i64>,
     pub canvas_log_hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_details: Option<String>,
 }
 
 #[cfg(any(windows, test))]
@@ -176,6 +178,7 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
         updated_at: row.get("updated_at")?,
         started_at: row.get("started_at")?,
         canvas_log_hidden: row.get("canvas_log_hidden")?,
+        transfer_details: row.get("transfer_details")?,
     })
 }
 
@@ -365,6 +368,16 @@ pub fn transition(
     next: TaskStatus,
     error: Option<String>,
 ) -> AppResult<Task> {
+    transition_with_details(conn, id, next, error, None)
+}
+
+fn transition_with_details(
+    conn: &Connection,
+    id: &str,
+    next: TaskStatus,
+    error: Option<String>,
+    details: Option<&str>,
+) -> AppResult<Task> {
     let task = get(conn, id)?;
     if !task.status.can_transition_to(next) {
         return Err(AppError::State(format!(
@@ -381,9 +394,10 @@ pub fn transition(
     let error = if next == TaskStatus::Failed { error } else { None };
     conn.execute(
         "UPDATE tasks SET status = ?2, attempts = ?3, error = ?4, updated_at = ?5,
+            transfer_details = ?6,
             started_at = CASE WHEN ?2 = 'running' THEN ?5 WHEN ?2 = 'queued' THEN NULL ELSE started_at END
          WHERE id = ?1",
-        params![id, next.as_str(), attempts, error, now()],
+        params![id, next.as_str(), attempts, error, now(), details],
     )?;
     get(conn, id)
 }
@@ -513,7 +527,17 @@ pub fn set_remote_id(conn: &Connection, id: &str, remote_id: Option<&str>) -> Ap
     Ok(())
 }
 
+#[cfg(test)]
 pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>) -> AppResult<Task> {
+    finish_with_details(conn, id, outcome, None)
+}
+
+pub(crate) fn finish_with_details(
+    conn: &Connection,
+    id: &str,
+    outcome: Result<Vec<String>, String>,
+    details: Option<&str>,
+) -> AppResult<Task> {
     let current = get(conn, id)?;
     // A cancelled task may already be queued again when its previous request returns.
     if matches!(current.status, TaskStatus::Cancelled | TaskStatus::Queued) {
@@ -527,11 +551,11 @@ pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>)
                 "UPDATE tasks SET result_paths = ?2 WHERE id = ?1",
                 params![id, serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())],
             )?;
-            let finished = transition(&tx, id, TaskStatus::Succeeded, None)?;
+            let finished = transition_with_details(&tx, id, TaskStatus::Succeeded, None, details)?;
             tx.commit()?;
             Ok(finished)
         }
-        Err(message) => transition(conn, id, TaskStatus::Failed, Some(message)),
+        Err(message) => transition_with_details(conn, id, TaskStatus::Failed, Some(message), details),
     }
 }
 
@@ -912,6 +936,19 @@ mod tests {
         remove_canvas_log(&conn, "task", true).unwrap();
         assert!(get(&conn, "task").unwrap().canvas_log_hidden);
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn transfer_details_belong_to_one_attempt() {
+        let conn = setup();
+        create(&conn, "t1", text_input("a")).unwrap();
+        claim_next(&conn, false, &[]).unwrap().unwrap();
+        let failed = finish_with_details(&conn, "t1", Err("timeout".into()), Some("first")).unwrap();
+        assert_eq!(failed.transfer_details.as_deref(), Some("first"));
+        assert!(retry(&conn, "t1").unwrap().transfer_details.is_none());
+        claim_next(&conn, false, &[]).unwrap().unwrap();
+        finish_with_details(&conn, "t1", Ok(vec!["a.png".into()]), Some("second")).unwrap();
+        assert_eq!(list(&conn, None).unwrap()[0].transfer_details.as_deref(), Some("second"));
     }
 
     #[test]

@@ -27,7 +27,7 @@ export function videoStorageStatus(settings: MediaStorageSettings | null | undef
     return { label: '6789 临时图床', detail: '无需自有公网。提交时将原图上传到 6789，链接通常有效 72 小时，持链接者可查看原图。', uploading: true }
   }
   if (settings === undefined) return { label: '正在读取图床设置', detail: '', uploading: false }
-  if (settings === null) return { label: '图床设置读取失败', detail: '请重新打开视频工作台或检查图床设置。', uploading: false }
+  if (settings === null) return { label: '图床设置读取失败', detail: '请在资产管理设置中检查图床配置。', uploading: false }
   const profile = settings.profiles[settings.provider]
   const name = PROVIDERS.find(item => item.id === settings.provider)?.label
   if (settings.provider === 'temp6789' && profile) {

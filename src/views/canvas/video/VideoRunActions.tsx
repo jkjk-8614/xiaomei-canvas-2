@@ -135,7 +135,7 @@ export function VideoRunActions({
                   ['auto', '跟随全局图床', baseStorageInfo.label || '按系统图床配置'],
                   ['saved', '上传到已存图床', savedProfileReady ? '默认 · 提交时上传到公网' : '默认 · 需先在资产设置配置'],
                   ['temp6789', '6789 临时图床', '仅图片 · 约 72 小时有效'],
-                  ['publicUrl', '自有公网前缀', effectivePublicPrefix || '需配置视频工作台前缀'],
+                  ['publicUrl', '自有公网前缀', effectivePublicPrefix || '请在资产管理设置中填写公网地址前缀'],
                 ] as const).map(([value, label, sub]) => (
                   <button
                     key={value}
@@ -157,7 +157,7 @@ export function VideoRunActions({
               )}
               {storageChoice === 'publicUrl' && (
                 <small className="canvas-video-param-hint">
-                  使用视频工作台配置中的公网地址前缀，请提前上传同名参考素材。
+                  使用资产管理设置中的公网地址前缀，请提前上传同名参考素材。
                 </small>
               )}
             </div>

@@ -66,7 +66,9 @@ pub(super) fn request_gemini_once(
 ) -> Result<Vec<ImageItem>, ProtocolError> {
     let send = |request: &UnifiedImageRequest<'_>| {
         let payload = build_gemini_payload(request, include_image_config);
-        let response = gemini_request(client, url, api_key).json(&payload).send();
+        let builder = gemini_request(client, url, api_key).json(&payload);
+        drop(payload);
+        let response = transfer::send(client, builder, "构建 Gemini 请求");
         read_image_response(response, gemini_preferred, extract_gemini_images)
     };
     match send(req) {

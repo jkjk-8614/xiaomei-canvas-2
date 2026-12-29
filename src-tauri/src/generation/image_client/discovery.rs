@@ -90,12 +90,17 @@ pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
 
     if has_any_word(&["video", "i2v", "t2v", "s2v", "v2v", "gen3", "gen4", "pika", "luma", "vidu", "sora", "veo", "kling", "hailuo", "pixverse", "mochi", "happyhorse", "inkling", "happywan", "magi2", "omnihuman"])
         || short.contains("minimax-h3")
-        || has_any_sub(&["seedance", "cogvideo", "runway", "gen-3", "gen-4", "gen4.", "wan2.", "wan-2", "wan2_", "wan3.", "wan-3", "wan3_", "wanx-video", "hunyuan-video", "jimeng-video", "minimax-video", "muse-video", "ray-2", "magi-2", "h3-highspeed", "lib-video"])
+        // A Runway generation marker must start a token (e.g. not in imagen-4).
+        || ["gen-3", "gen-4"].iter().any(|marker| {
+            short.match_indices(marker).any(|(i, _)| i == 0 || !short.as_bytes()[i - 1].is_ascii_alphanumeric())
+        })
+        || has_any_sub(&["seedance", "cogvideo", "runway", "wan2.", "wan-2", "wan2_", "wan3.", "wan-3", "wan3_", "wanx-video", "hunyuan-video", "jimeng-video", "minimax-video", "muse-video", "ray-2", "magi-2", "h3-highspeed", "lib-video"])
     {
         return Video;
     }
 
     if has_any_word(&["image", "images", "img", "flux", "imagen", "mj", "midjourney", "sdxl", "sd3", "kolors", "ideogram", "recraft", "kontext", "cogview", "wanx", "hidream", "bagel", "dalle", "jimeng"])
+        || has_any_word(&["imagen3", "imagen4"])
         || has_any_sub(&["dall-e", "stable-diffusion", "seedream", "nano-banana", "banana", "sd-3", "gpt-image", "qwen-image", "z-image", "ernie-irag"])
     {
         return Image;
@@ -164,4 +169,15 @@ pub(super) fn parse_models(text: &str) -> Result<Vec<DiscoveredModel>, String> {
         }
     }
     Ok(out)
+}
+
+#[test]
+fn distinguishes_imagen_from_video_generation_markers() {
+    for id in ["google/imagen-3.0-fast-generate-001", "Imagen-4", "imagen4.0"] {
+        assert_eq!(model_kind(id, &[]), ModelKind::Image, "{id}");
+    }
+    for id in ["gen-3-alpha", "custom_gen-4.5", "gen4.5"] {
+        assert_eq!(model_kind(id, &[]), ModelKind::Video, "{id}");
+    }
+    assert_eq!(model_kind("imagen-4", &["video".into()]), ModelKind::Video);
 }

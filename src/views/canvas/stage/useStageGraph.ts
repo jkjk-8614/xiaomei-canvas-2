@@ -15,6 +15,7 @@ import {
   type CanvasInitialViewportHint,
 } from '../canvasViewport'
 import { findNonOverlappingPosition } from '../canvasNavHelpers'
+import { arrangeWorkshop } from './workshopLayout'
 import { trackOpenCanvas } from '../../assets/assetWorkspaceIndex'
 import { type CanvasSelectionMedia } from '../graph/CanvasNodeTools'
 import { DEFAULT_COMPOSER_INSETS } from '../graph/canvasNodeData'
@@ -42,6 +43,14 @@ export function useStageGraph({ props }: Inputs) {
     return storedGraph
   })
   const canvasGridStyle = useWorkbench((state) => state.canvasGridStyle)
+  const pendingRetouchNode = useRef<string | null>(null)
+  const takeRetouchNode = useCallback((nodes: Node[]) => {
+    if (!pendingRetouchNode.current) return
+    const image = nodes.find(node => node.id === pendingRetouchNode.current)
+    if (image) pendingRetouchNode.current = null
+    return image
+  }, [])
+  const retouch = useWorkbench(state => state.requestedRetouchResult)
   const requestedComfyWorkflow = useWorkbench((state) => state.requestedComfyWorkflow)
   const providers = useWorkbench((state) => state.providers)
   const tasks = useWorkbench((state) => state.tasks)
@@ -299,7 +308,10 @@ export function useStageGraph({ props }: Inputs) {
   const retryComfy = useCallback((source: string, id: string) => comfyRetries.current.get(source)?.(id), [])
 
   useEffect(() => {
-    if (!visible || !requestedComfyWorkflow || useWorkbench.getState().requestedComfyWorkflow !== requestedComfyWorkflow) return
+    if (!visible) return
+    const state = useWorkbench.getState()
+    const image = retouch && retouch.canvasId === canvas.id && state.requestedRetouchResult === retouch ? retouch : undefined
+    if (!image && (!requestedComfyWorkflow || state.requestedComfyWorkflow !== requestedComfyWorkflow)) return
     const stage = stageRef.current
     if (!stage) return
     const bounds = stage.getBoundingClientRect()
@@ -316,8 +328,11 @@ export function useStageGraph({ props }: Inputs) {
     for (const node of neighbors) {
       if (node.x < position.x + 454) position.x = Math.max(position.x, node.x + node.width + 30)
     }
-    const node = comfyCanvasNode(requestedComfyWorkflow, position)
-    useWorkbench.setState({ requestedComfyWorkflow: undefined })
+    const node: Node = image
+      ? { id: crypto.randomUUID(), type: 'uploadNode', position, data: { path: image.path, label: image.label } }
+      : comfyCanvasNode(requestedComfyWorkflow!, position)
+    if (image) pendingRetouchNode.current = node.id
+    useWorkbench.setState(image ? { requestedRetouchResult: undefined } : { requestedComfyWorkflow: undefined })
     recordEdit()
     setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), { ...node, selected: true }])
     const end = reactFlow.flowToScreenPosition({ x: position.x + 430, y: position.y + 410 })
@@ -325,22 +340,34 @@ export function useStageGraph({ props }: Inputs) {
       void reactFlow.fitBounds({ ...position, width: 430, height: 410 }, { padding: 0.25 })
     }
     stage.focus({ preventScroll: true })
-  }, [visible, requestedComfyWorkflow, reactFlow, recordEdit, setNodes])
+  }, [visible, canvas.id, retouch, requestedComfyWorkflow, reactFlow, recordEdit, setNodes])
 
   const measureNewNodes = useCallback((changes: NodeChange<Node>[]) => {
     let hasPendingPlacement = false
+    const workshops = new Map<string, Set<boolean>>()
     for (const change of changes) {
       if (change.type === 'remove') nodePlacement.current.delete(change.id)
-      else if (change.type === 'dimensions' && change.dimensions && nodePlacement.current.has(change.id)) {
-        hasPendingPlacement = true
+      else if (change.type === 'dimensions' && change.dimensions) {
+        if (nodePlacement.current.has(change.id)) hasPendingPlacement = true
+        const node = reactFlow.getNode(change.id)
+        if (node?.data.kind === 'smart_storyboard') {
+          const modes = workshops.get(node.id) ?? new Set<boolean>()
+          modes.add(false)
+          workshops.set(node.id, modes)
+        }
+        if (node?.data.workshopManaged && typeof node.data.workshopOwner === 'string' && !node.parentId) {
+          const modes = workshops.get(node.data.workshopOwner) ?? new Set<boolean>()
+          modes.add(!!node.data.workshopDirect)
+          workshops.set(node.data.workshopOwner, modes)
+        }
       }
     }
-    if (!hasPendingPlacement) {
+    if (!hasPendingPlacement && !workshops.size) {
       onNodesChange(changes)
       return
     }
     const positions: NodeChange<Node>[] = []
-    const bounds = stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect()
+    const bounds = hasPendingPlacement && stageRef.current?.querySelector('.react-flow')?.getBoundingClientRect()
     if (bounds) {
       const zoom = reactFlow.getZoom()
       for (const change of changes) {
@@ -359,7 +386,10 @@ export function useStageGraph({ props }: Inputs) {
       }
     }
     onNodesChange(positions.length ? [...changes, ...positions] : changes)
-  }, [composerInsets, onNodesChange, reactFlow, resolveAutoAvoid])
+    for (const [owner, modes] of workshops) {
+      for (const direct of modes) setNodes(current => arrangeWorkshop(current, owner, direct))
+    }
+  }, [composerInsets, onNodesChange, reactFlow, resolveAutoAvoid, setNodes])
 
   const setNodeSize = useCallback((id: string, width: number, height: number) => {
     recordEdit(`${id}:size`)
@@ -367,7 +397,7 @@ export function useStageGraph({ props }: Inputs) {
   }, [measureNewNodes, recordEdit])
 
   return {
-    providers, nodes, tasks, edges, graphRef, setNodes, setEdges, initialGraph, draftKey,
+    providers, nodes, tasks, edges, graphRef, takeRetouchNode, setNodes, setEdges, initialGraph, draftKey,
     nodePlacement, recordEdit, resolveAutoAvoid, setGroupCutout, pushToast, stageRef, reactFlow,
     chatStreamBuffersRef, activeChatRunIdsRef, imageProviders, promptRuns, refreshTasks,
     paintNeedsRefresh, topToolbar, bottomToolbar, setLayerDialog, imageSelection, openImageSelection,

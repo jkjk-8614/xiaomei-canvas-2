@@ -4,7 +4,7 @@ import { canvasFileKind } from '../graph/canvasNodePorts'
 
 export function useCanvasMedia(path: string) {
   const [media, setMedia] = useState<{ path: string; url?: string; error?: string }>()
-  const kind = canvasFileKind(path)
+  const kind = /\.(avi|m4v)$/i.test(path) ? 'video' : canvasFileKind(path)
   useEffect(() => {
     if (kind !== 'video' && kind !== 'audio') return
     let loadedUrl = ''
@@ -13,6 +13,7 @@ export function useCanvasMedia(path: string) {
       if (cancelled) return
       const extension = path.split('.').at(-1)?.toLowerCase()
       const type = ({ mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+        avi: 'video/x-msvideo', m4v: 'video/mp4',
         mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', flac: 'audio/flac' } as Record<string, string>)[extension ?? '']
       const url = URL.createObjectURL(new Blob([bytes], { type }))
       loadedUrl = url

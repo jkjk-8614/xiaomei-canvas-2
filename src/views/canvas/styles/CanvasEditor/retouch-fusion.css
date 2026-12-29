@@ -35,20 +35,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.canvas-kind-product_retouch > .nx-node-header .node-close {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 7px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--desktop-muted);
-  transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease;
-}
-.canvas-kind-product_retouch > .nx-node-header .node-close:hover {
-  color: var(--c-danger, #dc2626);
-  background: color-mix(in srgb, var(--c-danger, #dc2626) 10%, var(--desktop-panel));
-}
 .canvas-stage-full .nx-node.canvas-kind-product_guard {
   width: 720px;
   min-height: 0;
@@ -120,7 +106,7 @@
   color: var(--desktop-fg);
   box-shadow: 0 1px 2px rgb(15 23 42 / 7%);
 }
-.canvas-kind-product_guard > .nx-node-header .node-close {
+:is(.canvas-kind-product_retouch, .canvas-kind-product_guard) > .nx-node-header .node-close {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -130,7 +116,7 @@
   color: var(--desktop-muted);
   transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease;
 }
-.canvas-kind-product_guard > .nx-node-header .node-close:hover {
+:is(.canvas-kind-product_retouch, .canvas-kind-product_guard) > .nx-node-header .node-close:hover {
   color: var(--c-danger, #dc2626);
   background: color-mix(in srgb, var(--c-danger, #dc2626) 10%, var(--desktop-panel));
 }

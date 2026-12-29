@@ -293,6 +293,19 @@
   color: white;
 }
 
+.am-asset-preview > video {
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: black;
+}
+
+.am-video-error {
+  margin: auto;
+  text-align: center;
+}
+
 .am-asset-preview > img,
 .am-asset-preview > [role="status"] {
   margin: auto;

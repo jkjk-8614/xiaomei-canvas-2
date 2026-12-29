@@ -2,7 +2,7 @@ import { ClipRunner } from './WorkshopClipRunner'
 import { WorkflowRunners } from '../workflow/useWorkflowRunner'
 import type { StoryboardItem } from './storyboard/types'
 import type { useStoryboard } from './useStoryboard'
-import { clipPending, clipSource, workshopInput } from './workshopPlan'
+import { approvedFrame, clipPending, clipSource, workshopInput } from './workshopPlan'
 import type { VideoModeKey } from './canvasVideoOptions'
 import { getActiveItemImagePath } from './storyboard/outputs'
 
@@ -20,6 +20,8 @@ export function useWorkshopQueue(id: string, c: Controller, mode: VideoModeKey) 
       if (!rows.length) throw Error('没有待生成的视频')
       if (chain && state.movie?.direct) throw Error('参考图直出模式不能提交生图任务')
       if (chain && state.executionMode === 'refined') throw Error('精细模式请先逐张确认，再批量生成视频')
+      const strict = !!state.movie?.strictProduct
+      if (strict && (chain || rows.some(row => !approvedFrame(state, row)))) throw Error('请先逐镜确认商品首帧')
       const upstream = await c.inputs()
       const { subjects, styles } = upstream
       if (run.stopped) return
@@ -40,7 +42,7 @@ export function useWorkshopQueue(id: string, c: Controller, mode: VideoModeKey) 
           if (!pending.has(row.id) || awaitingImages.has(row.id)) continue
           if (mode === 'keyframes' && awaitingImages.has(items[index + 1]?.id)) continue
           const input = workshopInput(c.latest.current, row, mode, subjects, styles)
-          if (mode === 'keyframes' && (!input.videoKeyframes?.[0] || !input.videoKeyframes[1])) continue
+          if (!strict && mode === 'keyframes' && (!input.videoKeyframes?.[0] || !input.videoKeyframes[1])) continue
           if (!state.movie?.direct && (mode === 'image' || chain) && !getActiveItemImagePath(row)) continue
           if ((state.movie?.direct || mode === 'auto') && !input.videoReferences?.length) continue
           pending.delete(row.id)

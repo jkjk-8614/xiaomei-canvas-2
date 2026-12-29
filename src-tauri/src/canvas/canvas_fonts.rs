@@ -302,6 +302,7 @@ mod tests {
             updated_at: 0,
             started_at: None,
             canvas_log_hidden: false,
+            transfer_details: None,
         }
     }
 

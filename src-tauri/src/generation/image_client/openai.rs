@@ -26,7 +26,7 @@ fn request_openai_images_once(
                 quality,
                 count_override,
             );
-            client.post(url).bearer_auth(api_key).json(&body).send()
+            transfer::send(client, client.post(url).bearer_auth(api_key).json(&body), "构建生图请求")
         }
         TaskKind::Image2Image => {
             let form = build_unified_edit_form(
@@ -37,7 +37,7 @@ fn request_openai_images_once(
                 image_field_name,
             )
             .map_err(ProtocolError::transport)?;
-            client.post(url).bearer_auth(api_key).multipart(form).send()
+            transfer::send(client, client.post(url).bearer_auth(api_key).multipart(form), "构建编辑请求")
         }
     };
     read_image_response(response, gemini_preferred, response_image_items)
@@ -229,10 +229,6 @@ pub(super) fn request_openai_chat_images(
         }],
     });
 
-    let response = client
-        .post(&url)
-        .bearer_auth(api_key)
-        .json(&payload)
-        .send();
+    let response = transfer::send(client, client.post(&url).bearer_auth(api_key).json(&payload), "构建对话生图请求");
     read_image_response(response, gemini_preferred, extract_chat_images)
 }

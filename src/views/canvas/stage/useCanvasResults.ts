@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Edge, type Node } from '@xyflow/react'
 import { type Task } from '../../../types'
+import { canvasGenerationLogs } from './canvasGenerationLogs'
 import { type CanvasComfyData } from '../workflow/CanvasComfyNode'
 import { type RetouchResultState } from '../graph/CanvasAdvancedNodes'
 import { batchGalleryUpdate, type BatchLoopTask } from '../batch/batchLoopPlan'
@@ -270,27 +271,7 @@ export function useCanvasResults({
   const canvasImages = useMemo(() => Array.from(new Set(
     Array.from(imagePathsByNode.values()).flat(),
   )).map((path) => ({ path, label: path.split(/[\\/]/).pop() ?? path })), [imagePathsByNode])
-  const canvasTasks = useMemo(() => {
-    const ids = new Set<string>()
-    for (const node of contentNodes) {
-      if (typeof node.data.lastTaskId === 'string') ids.add(node.data.lastTaskId)
-      if (Array.isArray(node.data.taskIds)) {
-        for (const id of node.data.taskIds) if (typeof id === 'string') ids.add(id)
-      }
-      for (const job of (node.data as UploadNodeData).cloneBatch?.jobs ?? []) {
-        if (job.taskId) ids.add(job.taskId)
-      }
-      if (node.type === 'storyboardNode' || node.data.kind === 'batch_gen') {
-        for (const screen of (node.data as StoryboardNodeData).screens ?? []) {
-          if (screen.taskId) ids.add(screen.taskId)
-        }
-        for (const sku of (node.data.skuItems as { taskId?: string }[] | undefined) ?? []) {
-          if (sku.taskId) ids.add(sku.taskId)
-        }
-      }
-    }
-    return tasks.filter((task) => ids.has(task.id) && !task.canvasLogHidden)
-  }, [contentNodes, tasks])
+  const canvasTasks = useMemo(() => canvasGenerationLogs(contentNodes, tasks), [contentNodes, tasks])
 
   return {
     imagePathsByNodeRef, isAnyNodeInteracting, taskByIdRef, structuralNodes, imagePathsByNode, taskById,

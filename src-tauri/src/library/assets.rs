@@ -232,6 +232,66 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Asset> {
     .ok_or_else(|| AppError::NotFound(format!("素材 {id}")))
 }
 
+const BUCKETS: [&str; 3] = ["生成素材", "上传素材", "本地素材"];
+const MEDIA: [(&str, &[&str]); 3] = [
+    ("图片", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg"]),
+    ("视频", &["mp4", "mov", "webm", "mkv", "avi", "m4v"]),
+    ("音频", &["mp3", "wav", "m4a", "aac", "ogg", "flac", "opus"]),
+];
+
+pub(crate) fn media_extensions() -> Vec<&'static str> {
+    MEDIA.iter().flat_map(|(_, extensions)| extensions.iter().copied()).collect()
+}
+
+fn media_folder(extension: &str) -> Option<&'static str> {
+    MEDIA.iter().find(|(_, extensions)| extensions.contains(&extension.to_ascii_lowercase().as_str()))
+        .map(|(folder, _)| *folder)
+}
+
+pub(crate) fn ensure_layout(root: &Path) -> std::io::Result<()> {
+    for bucket in BUCKETS {
+        for (kind, _) in MEDIA {
+            fs::create_dir_all(root.join(bucket).join(kind))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn import_to_library(
+    conn: &Connection, root: &Path, id: &str, mut input: AssetImportInput,
+) -> AppResult<Asset> {
+    let bucket = input.folder.split(['/', '\\']).next().unwrap_or_default();
+    if !BUCKETS.contains(&bucket) {
+        return import(conn, id, input);
+    }
+    let source = PathBuf::from(input.path.trim());
+    let extension = source.extension().and_then(|s| s.to_str()).unwrap_or_default();
+    let kind = media_folder(extension)
+        .ok_or_else(|| AppError::Invalid("请选择图片、视频或音频文件".into()))?;
+    let directory = root.join(bucket).join(kind);
+    if source.starts_with(&directory) {
+        return import(conn, id, input);
+    }
+    let mut file = File::open(&source)?;
+    fs::create_dir_all(&directory)?;
+    let destination = directory.join(format!("{id}.{extension}"));
+    let mut target = File::create_new(&destination)?;
+    let source_name = source.file_name().map(|name| name.to_string_lossy().into_owned());
+    let result = (|| {
+        std::io::copy(&mut file, &mut target)?;
+        drop(target);
+        if input.name.as_deref().is_none_or(|name| name.trim().is_empty()) {
+            input.name = source_name;
+        }
+        input.path = destination.to_string_lossy().into_owned();
+        import(conn, id, input)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(destination);
+    }
+    result
+}
+
 pub fn import(conn: &Connection, id: &str, input: AssetImportInput) -> AppResult<Asset> {
     import_with_project(conn, id, input, None)
 }

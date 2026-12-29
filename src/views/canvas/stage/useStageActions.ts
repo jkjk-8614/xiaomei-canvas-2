@@ -144,7 +144,7 @@ export function useStageActions({ props, graphState, panels, documentState }: In
     arrangeGroup, startGroupResize, outputCanvasGrid, ungroupByIds, deleteGroupById, openLayers,
     removeSingleImageBackground, outputLongSlices,
   } = useGroupActions({
-    graphRef, imagePathsByNodeRef, recordEdit, setNodes, pushToast, setEdges, imageProviders,
+    graphRef, imagePathsByNodeRef, recordEdit, setNodes, pushToast, setEdges,
     revealCanvasResult, addCanvasFiles, canvas, setLayerDialog, removeGroupBackground,
   })
 

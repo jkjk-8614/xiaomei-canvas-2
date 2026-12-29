@@ -1,4 +1,5 @@
 import { api, type AssetPreview } from '../../api'
+import { AssetVideoPoster } from './AssetVideoPoster'
 import { IconDownload, IconEdit, IconFolderMove, IconImage, IconImageTool, IconMusic, IconStar, IconTrash } from '../../components/NavIcons'
 import { useWorkbench, type Toast } from '../../store'
 import { type Asset } from '../../types'
@@ -148,10 +149,7 @@ export function AssetDetails({
                 <small className="muted">{detailPreviewLoading ? '正在加载预览…' : '无法预览此图片'}</small>
               )
             ) : selectedKind === 'video' ? (
-              <div className="am-media-placeholder is-video">
-                <span className="am-video-play-circle">▶</span>
-                <small>视频文件</small>
-              </div>
+              <AssetVideoPoster asset={selected} detail onPlay={openAssetLightbox} />
             ) : (
               <div className="am-media-placeholder is-audio">
                 <IconMusic size={28} />

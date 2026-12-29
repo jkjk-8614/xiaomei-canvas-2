@@ -104,6 +104,7 @@ export function VideoDockHeader({
       ) : visibleReferences.length > 0 ? (
         <VideoReferenceStrip
           paths={visibleReferences}
+          productPath={data.videoProductPath}
           imageBadge={data.workshopManaged ? '图片' : undefined}
           linked={linked}
           onReorder={running ? undefined : imageOrder => patch({ imageOrder })}

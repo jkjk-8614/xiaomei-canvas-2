@@ -198,9 +198,12 @@ pub async fn read_asset_preview(
 }
 
 #[tauri::command]
-pub fn import_asset(state: State<'_, AppState>, input: AssetImportInput) -> AppResult<Asset> {
-    let conn = lock(&state)?;
-    assets::import(&conn, &new_id(), input)
+pub async fn import_asset(state: State<'_, AppState>, input: AssetImportInput) -> AppResult<Asset> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock(&state)?;
+        assets::import_to_library(&conn, &state.current_output_dir(), &new_id(), input)
+    }).await.map_err(|err| AppError::State(err.to_string()))?
 }
 
 #[tauri::command]
@@ -256,8 +259,60 @@ pub fn purge_asset(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn canvas_clipboard_files() -> AppResult<Vec<String>> {
+    #[cfg(not(windows))]
+    return Ok(Vec::new());
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        };
+        const CF_HDROP: u32 = 15;
+        struct ClipboardGuard;
+        impl Drop for ClipboardGuard {
+            fn drop(&mut self) {
+                unsafe { CloseClipboard(); }
+            }
+        }
+        // The shell owns the drop handle. Only query it while the clipboard is open.
+        unsafe {
+            if IsClipboardFormatAvailable(CF_HDROP) == 0 {
+                return Ok(Vec::new());
+            }
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return Err(AppError::State("剪贴板正忙，请重新粘贴".into()));
+            }
+            let _guard = ClipboardGuard;
+            let drop = GetClipboardData(CF_HDROP);
+            if drop.is_null() {
+                return Err(AppError::State("无法读取剪贴板文件".into()));
+            }
+            Ok(clipboard_drop_paths(drop))
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe fn clipboard_drop_paths(drop: windows_sys::Win32::UI::Shell::HDROP) -> Vec<String> {
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
+    let count = unsafe { DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0) };
+    let mut paths = Vec::new();
+    for index in 0..count {
+        let len = unsafe { DragQueryFileW(drop, index, std::ptr::null_mut(), 0) };
+        if len == 0 || len > 32767 {
+            continue;
+        }
+        let mut buffer = vec![0u16; len as usize + 1];
+        if unsafe { DragQueryFileW(drop, index, buffer.as_mut_ptr(), len + 1) } == len {
+            paths.push(String::from_utf16_lossy(&buffer[..len as usize]));
+        }
+    }
+    paths
+}
+
+#[tauri::command]
 pub async fn save_canvas_clipboard_image(state: State<'_, AppState>, data: String) -> AppResult<String> {
-    let directory = state.0.data_dir.join("canvas-imports");
+    let directory = state.current_output_dir().join("上传素材").join("图片");
     tauri::async_runtime::spawn_blocking(move || {
         let (extension, bytes) = decode_canvas_clipboard_image(&data)?;
         std::fs::create_dir_all(&directory)?;
@@ -293,6 +348,30 @@ pub(crate) fn decode_canvas_clipboard_image(data: &str) -> AppResult<(&'static s
 mod canvas_clipboard_tests {
     use super::decode_canvas_clipboard_image;
 
+    #[cfg(windows)]
+    #[test]
+    fn shell_drop_preserves_unicode_and_file_order() {
+        use windows_sys::Win32::{
+            Foundation::GlobalFree,
+            System::Memory::{GlobalAlloc, GPTR},
+            UI::Shell::DROPFILES,
+        };
+        let paths: Vec<_> = (1..=5).map(|i| format!(r"C:\测试 目录\主图_{i:02}.jpg")).collect();
+        let names: Vec<u16> = (paths.join("\0") + "\0\0").encode_utf16().collect();
+        let offset = std::mem::size_of::<DROPFILES>();
+        unsafe {
+            let block = GlobalAlloc(GPTR, offset + names.len() * 2);
+            assert!(!block.is_null());
+            let header = block.cast::<DROPFILES>();
+            (*header).pFiles = offset as u32;
+            (*header).fWide = 1;
+            std::ptr::copy_nonoverlapping(names.as_ptr(), block.byte_add(offset).cast(), names.len());
+            let actual = super::clipboard_drop_paths(block);
+            GlobalFree(block);
+            assert_eq!(actual, paths);
+        }
+    }
+
     #[test]
     fn identifies_png_and_rejects_invalid_or_mislabeled_images() {
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=";
@@ -305,10 +384,12 @@ mod canvas_clipboard_tests {
 }
 
 #[tauri::command]
-pub fn pick_image_files(multiple: bool) -> AppResult<Vec<String>> {
-    let dialog = rfd::FileDialog::new()
-        .set_title("选择图片文件")
-        .add_filter("图片文件", &["png", "jpg", "jpeg", "webp"]);
+pub fn pick_image_files(multiple: bool, media: Option<bool>) -> AppResult<Vec<String>> {
+    let dialog = if media == Some(true) {
+        rfd::FileDialog::new().set_title("选择素材").add_filter("图片、视频和音频", &assets::media_extensions())
+    } else {
+        rfd::FileDialog::new().set_title("选择图片文件").add_filter("图片文件", &["png", "jpg", "jpeg", "webp"])
+    };
     let paths = if multiple {
         dialog.pick_files().unwrap_or_default()
     } else {

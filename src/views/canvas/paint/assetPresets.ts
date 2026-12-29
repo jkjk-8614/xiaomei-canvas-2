@@ -30,7 +30,7 @@ export const assetPresets = [
     prompt: '以参考人物面部为准，在一张图中从左至右排列正面、转头45度、严格90度侧面三个头颈特写。视线平齐、自然闭嘴、表情一致，保持骨相、肤色、发际线和皮肤标记，头顶与下颌完整可见。' + sheet,
   },
   {
-    kind: 'multi_angle_grid', title: '多机位九宫格', subtitle: '连接参考图，生成同一场景的九个视角', ratio: '16:9', grid: 3,
+    kind: 'multi_angle_grid', title: '多机位九宫格', subtitle: '连接参考图，生成同一场景的九个视角', ratio: 'match_input', grid: 3,
     prompt: multiAngleGridPrompt([]),
   },
   {

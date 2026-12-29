@@ -202,6 +202,18 @@ test('紧凑单列分级菜单展开图片/视频二级菜单并驱动滑动高�
     ['图片节点', '资产节点', '视频节点', '文本节点', '控制节点'],
   )
 
+  const list = panel.locator('.node-picker-menu-list')
+  await categories.last().hover()
+  assert.equal(await list.evaluate(el => getComputedStyle(el).scrollbarWidth), 'none')
+  assert.ok(await list.evaluate(el => {
+    el.style.maxHeight = '100px'
+    el.scrollTop = el.scrollHeight
+    const scrolled = el.scrollTop > 0
+    el.style.removeProperty('max-height')
+    el.scrollTop = 0
+    return scrolled
+  }), '空间不足时分类列表仍可滚动')
+
   // 悬停一级菜单「图片节点」展开图片相关二级菜单
   const imageCat = categories.filter({ hasText: '图片节点' })
   await imageCat.hover()
@@ -245,6 +257,28 @@ test('紧凑单列分级菜单展开图片/视频二级菜单并驱动滑动高�
   await submenu.locator('.node-picker-subitem').filter({ hasText: /^视频$/ }).click()
   await panel.waitFor({ state: 'detached' })
   await page.locator('.canvas-kind-video').waitFor()
+})
+
+test('图片二级菜单从首帧起就在主菜单右侧展开', async t => {
+  const page = await setup(t)
+  await page.locator('.react-flow__pane').dblclick({ position: { x: 680, y: 400 } })
+  const panel = page.locator('.node-picker-panel')
+  await panel.waitFor()
+  await page.evaluate(() => {
+    window.firstSubmenuFrame = new Promise(resolve => {
+      function sample() {
+        const menu = document.querySelector('.node-picker-submenu.is-ready')
+        if (!menu) return requestAnimationFrame(sample)
+        const panel = document.querySelector('.node-picker-panel')
+        resolve(menu.getBoundingClientRect().left - panel.getBoundingClientRect().right)
+      }
+      requestAnimationFrame(sample)
+    })
+  })
+  await panel.locator('.node-picker-category').filter({ hasText: '图片节点' }).hover()
+  await page.locator('.node-picker-submenu.is-ready').waitFor()
+  const gap = await page.evaluate(() => window.firstSubmenuFrame)
+  assert.ok(gap >= -8, `首帧仅允许 8px 入场偏移，实际间距 ${gap}px`)
 })
 
 test('窄视口下展开二级菜单不遮挡触发项且不溢出屏幕', async t => {
@@ -352,7 +386,7 @@ test('资产预设均按参考图提交，分镜切分、时间方向与全景�
     const providers = useWorkbench.getState().providers
     return Object.fromEntries(assetPresets.map(({ kind }) => {
       const data = { ...assetPaintDefaults(kind, providers[0]), n: 1 }
-      const build = (paths, fields = data) => buildPaintRequest(fields, providers, ['蓝色调'], paths)
+      const build = (paths, fields = data) => buildPaintRequest(fields, providers, ['蓝色调'], paths, { width: 1080, height: 1440 })
       let error
       try { build([]) } catch (e) { error = e.message }
       const linked = build(['linked.png'])
@@ -371,13 +405,36 @@ test('资产预设均按参考图提交，分镜切分、时间方向与全景�
   }
   assert.equal(results.multi_angle_grid.grid, 3)
   assert.match(results.multi_angle_grid.linked.prompt, /3行3列/)
-  assert.match(results.multi_angle_grid.linked.params.size, /^3[0-9]{3}x2[0-9]{3}$/)
+  assert.equal(results.multi_angle_grid.linked.params.size, '2480x3312')
   assert.equal(results.plot_quad.grid, 2)
   assert.equal(results.storyboard_25.grid, 5)
   assert.match(results.frame_after_3.linked.prompt, /3秒后/)
   assert.match(results.frame_before_5.linked.prompt, /5秒前/)
   const [w, h] = results.panorama_720.linked.params.size.split('x').map(Number)
   assert.equal(w, h * 2)
+})
+
+test('九宫格随首图变化，保留手选比例，尺寸不可读时阻止自动提交', async t => {
+  const page = await setup(t)
+  const result = await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench } = await import('/src/store.ts')
+    const { assetPaintDefaults } = await import('/src/views/canvas/paint/assetPresets.ts')
+    const { paintRequest, buildPaintRequest } = await import('/src/views/canvas/paint/paintRequest.ts')
+    const providers = useWorkbench.getState().providers
+    const data = assetPaintDefaults('multi_angle_grid', providers[0])
+    api.canvasImageSize = async path => ({ wide: [1920, 1080], square: [800, 800] })[path] ?? [0, 0]
+    const run = async (...paths) => (await paintRequest(data, providers, [], paths)).params.size
+    const wide = await run('wide', 'square')
+    const square = await run('square', 'wide')
+    const manual = buildPaintRequest({ ...data, paintRatio: '16:9', size: wide }, providers, [], ['square'], { width: 800, height: 800 })
+    const error = await run('missing').catch(e => e.message)
+    return { wide, square, manual: manual.params.size, error }
+  })
+  assert.equal(result.wide, '3824x2144')
+  assert.equal(result.square, '4096x4096')
+  assert.equal(result.manual, result.wide)
+  assert.match(result.error, /无法读取参考图尺寸/)
 })
 
 test('多机位九宫格保存预设，连图生成单张并直接拆出九张', async t => {
@@ -392,6 +449,7 @@ test('多机位九宫格保存预设，连图生成单张并直接拆出九张',
   await picker.waitForFunction(() => window.savedGrid?.nodes.some(n => n.data.assetKind === 'multi_angle_grid'))
   const grid = await picker.evaluate(() => window.savedGrid.nodes.find(n => n.data.assetKind === 'multi_angle_grid'))
   assert.equal(grid.data.extraPrompt, '')
+  assert.equal(grid.data.paintRatio, 'match_input')
   assert.match(grid.data.renderBasePrompt, /九个机位/)
   const page = await setup(t, undefined, {
     nodes: [
@@ -403,13 +461,16 @@ test('多机位九宫格保存预设，连图生成单张并直接拆出九张',
   await page.evaluate(async () => {
     const { api } = await import('/src/api.ts')
     api.updateCanvasGraph = async (_, json) => { window.savedGrid = JSON.parse(json) }
+    api.canvasImageSize = async () => [1080, 1440]
     api.createTask = async input => {
       window.submitted = input
       return window.job = { ...input, id: 'grid-task', status: 'succeeded', resultPaths: ['grid.png'] }
     }
     api.listTasks = async () => window.job ? [window.job] : []
     api.splitCanvasGrid = async (...args) => {
+      const retry = Boolean(window.splitArgs)
       window.splitArgs = args
+      if (!retry) return ['partial.png']
       return Array.from({ length: 9 }, (_, i) => i + '.png')
     }
   })
@@ -419,16 +480,52 @@ test('多机位九宫格保存预设，连图生成单张并直接拆出九张',
   await page.waitForFunction(() => window.submitted)
   const input = await page.evaluate(() => window.submitted)
   assert.deepEqual(input.referencePaths, ['room.png'])
+  assert.equal(input.params.size, '2480x3312')
+  assert.match(input.prompt, /每格均为竖幅/)
   assert.equal(input.params.n, 1)
   assert.match(input.prompt, /^移除人物和文字.*九个机位.*每一格.*3行3列/s)
   assert.doesNotMatch(input.prompt, /角色身份|手势|保持主体外观/)
   await card.getByText('grid.png', { exact: true }).first().click()
-  await page.getByRole('button', { name: '拆分为九张' }).click()
-  await page.waitForFunction(() => window.savedGrid?.nodes.some(n => n.data.gridSlices))
+  const split = page.getByRole('button', { name: '拆分为九张' })
+  await split.click()
+  await page.getByText(/未能切出九张图片/).first().waitFor({ timeout: 5000 })
+  assert.equal(await page.locator('.react-flow__node-uploadNode').count(), 1)
+  await split.click()
+  await page.waitForFunction(() => window.savedGrid?.nodes.length === 11)
   assert.deepEqual(await page.evaluate(() => window.splitArgs), ['grid.png', [1/3, 2/3], [1/3, 2/3], 0])
   const saved = await page.evaluate(() => window.savedGrid.nodes)
-  assert.equal(saved.length, 3)
-  assert.deepEqual(saved.find(n => n.data.gridSlices).data.gridSlices, Array.from({ length: 9 }, (_, i) => i + '.png'))
+  const slices = saved.filter(n => n.type === 'uploadNode' && n.id !== 'ref')
+  assert.deepEqual(slices.map(n => n.data.path), Array.from({ length: 9 }, (_, i) => i + '.png'))
+  assert.ok(slices.every(n => !n.parentId && !n.data.uploadImages))
+  assert.ok(saved.every(n => !n.data.gridSlices))
+  const xs = [...new Set(slices.map(n => n.position.x))]
+  const ys = [...new Set(slices.map(n => n.position.y))]
+  assert.equal(xs.length, 3)
+  assert.equal(ys.length, 3)
+  slices.forEach((n, i) => assert.deepEqual(n.position, { x: xs[i % 3], y: ys[Math.floor(i / 3)] }))
+})
+
+test('旧画布的宫格裁片仍可拖出卡片创建单张独立图片', async t => {
+  const gridSlices = Array.from({ length: 9 }, (_, i) => i + '.png')
+  const page = await setup(t, undefined, {
+    nodes: [{ id: 'slices', type: 'paintNode', position: { x: 360, y: 160 },
+      data: { renderResult: true, resultDisplayWidth: 406, gridSlices, referencePaths: gridSlices } }],
+    edges: [],
+  })
+  await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    api.updateCanvasGraph = async (_, json) => { window.savedGrid = JSON.parse(json) }
+  })
+  const tiles = page.locator('.canvas-grid-slices > button')
+  await tiles.nth(4).click()
+  await tiles.nth(4).dragTo(tiles.nth(5))
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
+  await tiles.nth(4).dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 1100, y: 420 } })
+  await page.waitForFunction(() => window.savedGrid?.nodes.some(n => n.type === 'uploadNode'))
+  const nodes = await page.evaluate(() => window.savedGrid.nodes)
+  assert.equal(nodes.length, 2)
+  assert.equal(nodes.find(n => n.type === 'uploadNode').data.path, '4.png')
+  assert.deepEqual(nodes.find(n => n.id === 'slices').data.gridSlices, gridSlices)
 })
 
 test('人物节点的输入口与参考图和描述标题对齐', async t => {
@@ -717,7 +814,7 @@ test('智能分镜工坊按镜头串联生图与视频，展开和时间线不�
     api.updateCanvasGraph = async (_, json) => { window.saved = JSON.parse(json); return { graphJson:json } }
   })
   const click = name => page.getByRole('button',{ name, exact:true }).first().click()
-  await click('打开分镜表 · 核对与生成')
+  await click('打开分镜表')
   await click('一键画图并做视频')
   assert.equal(await page.evaluate(() => window.submissions.length),0)
   await click('确认生成')
@@ -737,7 +834,7 @@ test('智能分镜工坊按镜头串联生图与视频，展开和时间线不�
   for (const task of tasks.filter(t => t.kind === 'video')) assert.deepEqual(task.referencePaths,[task.prompt.at(-1)+'.png'])
   await page.waitForFunction(() => window.saved?.nodes.length === 7)
   assert.equal(await page.locator('.react-flow__node-paintNode').count(),3)
-  await click('合成到时间线')
+  await click('拼成完整视频')
   await page.waitForFunction(() => window.saved?.nodes.length === 8)
   const graph = await page.evaluate(() => window.saved)
   assert.equal(graph.edges.length,10)
@@ -799,15 +896,15 @@ test('工坊导入全部分镜表，只勾选当前镜头引用的素材', async
       return { id:input.prompt, status:'succeeded', resultPaths:['test.png'] }
     }
   })
-  await page.getByRole('button',{name:'打开分镜表 · 核对与生成',exact:true}).click()
+  await page.getByRole('button',{name:'打开分镜表',exact:true}).click()
   await page.locator('.sw-refs').nth(1).waitFor()
   const shots = await page.locator('.sw-row:not(.sw-head)').evaluateAll(rows => rows.map(row => ({
-    refs:[...row.querySelectorAll('.sw-refs input:checked')].map(box => box.parentElement.title),
-    prompts:[...row.querySelectorAll('textarea')].map(el => el.value),
+    refs:[...row.querySelectorAll('.sw-refs input:checked')].map(box => box.parentElement.querySelector('.sw-ref-name')?.textContent),
+    prompts:[...row.querySelectorAll('.sw-text-preview')].map(el => el.textContent),
   })))
   assert.deepEqual(shots,[
-    {refs:['人物 · 人物甲'],prompts:['面向窗户','缓慢推进']},
-    {refs:['人物 · 人物乙'],prompts:['抬头','平移']},
+    {refs:['人物甲'],prompts:['面向窗户','缓慢推进']},
+    {refs:['人物乙'],prompts:['抬头','平移']},
   ])
   const click = name => page.getByRole('button',{name,exact:true}).click()
   await click('只画分镜图（2）')
@@ -849,20 +946,21 @@ test('工坊参考图直出视频只连接每镜的角色和场景，不生成�
     api.updateCanvasGraph = async (_,json) => { window.saved=JSON.parse(json); return {graphJson:json} }
   })
   const click = name => page.getByRole('button',{name,exact:true}).click()
-  await click('打开分镜表 · 核对与生成')
-  await click('直接用参考图做视频')
-  const prompt = page.getByLabel('镜头0 视频提示词',{exact:true})
-  assert.equal(await prompt.inputValue(),'男主@图片1在实验室@图片3里看着外星人@图片2')
-  await prompt.focus()
+  await click('打开分镜表')
+  await click('直接用图做视频')
+  const preview = page.getByRole('button',{name:'镜头0 视频提示词',exact:true})
+  assert.equal(await preview.textContent(),'男主@图片1在实验室@图片3里看着外星人@图片2')
+  await preview.click()
+  const prompt = page.locator('textarea[aria-label="镜头0 视频提示词"]')
   assert.equal(await prompt.inputValue(),'男主在实验室里看着外星人')
   await prompt.blur()
   assert.equal(await page.getByText('一键画图并做视频',{exact:true}).count(),0)
-  await click('批量生成视频（2）')
+  await click('生成 2 段视频')
   assert.equal(await page.getByRole('button',{name:'确认生成',exact:true}).isDisabled(),true)
   assert.match(await page.locator('.sw-review').innerText(),/最多支持 1 张/)
   await click('返回修改')
   await page.locator('.sw-core-bar select').first().selectOption('flow')
-  await click('批量生成视频（2）')
+  await click('生成 2 段视频')
   assert.equal(await page.evaluate(()=>window.calls.length),0)
   await click('确认生成')
   await page.waitForFunction(()=>window.saved?.nodes.filter(n=>n.data.kind==='video' && n.data.resultPath).length===2)
@@ -890,4 +988,50 @@ test('工坊参考图直出视频只连接每镜的角色和场景，不生成�
   const moved = await page.evaluate(()=>window.calls[2])
   assert.deepEqual(moved.referencePaths,['外星人.png','男主.png','实验室.png'])
   assert.equal(moved.prompt,'男主@图片2在实验室@图片3里看着外星人@图片1')
+})
+
+test('工坊严格保持商品原貌只识别商品，确认后仅提交场景成图首帧', async t => {
+  const page = await setup(t, undefined, { nodes:[
+    { id:'studio',type:'specialistNode',position:{x:0,y:0},data:{kind:'smart_storyboard',title:'智能分镜工坊',
+      story:{mode:'film',subjects:['商品','场景'].map(id=>({id,name:id+' ·',imagePaths:[id+'.png']})),
+        modes:{film:{items:[{id:'shot',title:'镜头1',prompt:'商品旋转',videoPrompt:'添加字幕',
+          subjectIds:['商品','场景'],imageHistory:[{path:'确认图.png',confirmed:true}]}]}}} }},
+  ],edges:[] })
+  await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench } = await import('/src/store.ts')
+    useWorkbench.setState({providers:[
+      {id:'chat',name:'测试识图',transport:'http',models:['gpt-4o'],modelKinds:{'gpt-4o':'chat'},baseUrl:'https://example.test',hasKey:true},
+      {id:'flow',name:'测试视频',transport:'flow',models:[],baseUrl:''}
+    ]})
+    window.calls=[]
+    window.scans=[]
+    api.getMediaStorage = async () => null
+    api.getAppPreferences = async () => ({})
+    api.runCanvasChatStream = async input => { window.scans.push(input.imagePaths); return {reply:'底部蓝色格纹'} }
+    api.createTask = async input => {
+      window.calls.push(input)
+      return {...input,id:'clip',status:'queued',resultPaths:[]}
+    }
+    api.getTask = async id => ({id,status:'succeeded',resultPaths:['output.mp4']})
+  })
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  await click('打开分镜表')
+  await click('严格保持商品原貌')
+  await click('用已有图做视频（1）')
+  await page.getByText(/请先核对并确认首帧/).waitFor()
+  assert.ok(await page.getByRole('button',{name:'确认生成',exact:true}).isDisabled())
+  await click('返回修改')
+  await page.getByLabel('确认用此图作首帧').check()
+  await click('用已有图做视频（1）')
+  assert.deepEqual(await page.evaluate(()=>window.scans),[])
+  await click('确认生成')
+  await page.waitForFunction(()=>window.calls.length || document.querySelector('.sw-cell-error'))
+  const {calls,scans} = await page.evaluate(()=>({calls:window.calls,scans:window.scans}))
+  assert.deepEqual(scans,[['商品.png']])
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].referencePaths,['确认图.png'])
+  assert.equal(calls[0].params.video.mode,'frames')
+  assert.match(calls[0].prompt,/底部蓝色格纹/)
+  assert.doesNotMatch(calls[0].prompt,/添加字幕|商品旋转/)
 })

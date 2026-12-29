@@ -77,7 +77,7 @@ export function useHistoryActions({ historyViewState, historyFilters }: Inputs) 
     try {
       for (const item of targets) {
         try {
-          if (item.kind === 'image_task') await api.deleteTask(item.task.id)
+          if (item.kind === 'image_task') await useWorkbench.getState().deleteTask(item.task.id)
           else if (item.kind === 'video_job') await api.deleteVideoWorkbenchJob(item.job.id)
           else await api.deleteChatSession(item.session.id)
           removed.add(item.id)
@@ -187,7 +187,8 @@ export function useHistoryActions({ historyViewState, historyFilters }: Inputs) 
     setRetrying(current => [...current, item.id])
     try {
       if (item.kind === 'image_task') {
-        await api.retryTask(item.task.id)
+        const queued = await api.retryTask(item.task.id)
+        useWorkbench.getState().trackSubmittedTask(queued)
         await refreshTasks()
       } else if (item.kind === 'video_job') {
         const updated = await api.retryVideoWorkbenchJob(item.job.id)

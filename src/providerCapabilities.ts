@@ -156,7 +156,7 @@ const VIDEO_MODEL_WORDS = new Set([
 ])
 
 const VIDEO_MODEL_SUBSTRINGS = [
-  'seedance', 'cogvideo', 'runway', 'gen-3', 'gen-4', 'gen4.', 'wan2.', 'wan-2', 'wan2_',
+  'seedance', 'cogvideo', 'runway', 'wan2.', 'wan-2', 'wan2_',
   'wan3.', 'wan-3', 'wan3_', 'wanx-video', 'hunyuan-video', 'jimeng-video',
   'minimax-video', 'minimax-h3', 'muse-video', 'ray-2', 'magi-2', 'h3-highspeed', 'lib-video',
 ]
@@ -213,6 +213,7 @@ function isLikelyVideoModelName(id: string): boolean {
   if (!short) return false
   const words = modelWords(short)
   return words.some(w => VIDEO_MODEL_WORDS.has(w))
+    || /(?:^|[^a-z0-9])gen-[34]/.test(short)
     || VIDEO_MODEL_SUBSTRINGS.some(sub => short.includes(sub))
 }
 
@@ -221,7 +222,7 @@ export function isLikelyImageModelName(id: string): boolean {
   if (!short || isLikelyVideoModelName(short)) return false
   const words = modelWords(short)
   if (words.some(w => OTHER_NON_IMAGE_WORDS.has(w))) return false
-  return words.some(w => IMAGE_MODEL_WORDS.has(w))
+  return words.some(w => IMAGE_MODEL_WORDS.has(w) || /^imagen[34]$/.test(w))
     || IMAGE_MODEL_SUBSTRINGS.some(sub => short.includes(sub))
 }
 

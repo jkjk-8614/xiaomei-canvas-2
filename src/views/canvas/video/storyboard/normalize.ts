@@ -54,6 +54,7 @@ function normalizeItems(mode: StoryboardMode, raw: unknown): StoryboardItem[] {
           taskId: typeof v.taskId === 'string' ? v.taskId : undefined,
           createdAt: typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : Date.now(),
           revisionNote: typeof v.revisionNote === 'string' ? v.revisionNote : undefined,
+          approvedProductFrame: str(v.approvedProductFrame) || undefined,
           confirmed: v.confirmed !== false,
           continuitySourcePath: typeof v.continuitySourcePath === 'string' ? v.continuitySourcePath : undefined,
         }))
@@ -224,10 +225,14 @@ export function normalizeStoryboardState(raw: unknown): StoryboardState {
     resolution,
     quality,
     executionMode,
+    productProfiles: Array.isArray(raw.productProfiles) ? raw.productProfiles.filter(isRecord)
+      .map(p => ({ path: str(p.path), description: str(p.description).trim() }))
+      .filter(p => p.path && p.description) : [],
     movie: isRecord(raw.movie) ? {
       providerId: str(raw.movie.providerId), model: str(raw.movie.model),
       aspect: str(raw.movie.aspect), resolution: str(raw.movie.resolution),
-      direct: raw.movie.direct === true,
+      strictProduct: raw.movie.strictProduct === true,
+      direct: raw.movie.strictProduct !== true && raw.movie.direct === true,
       parallel: Math.round(num(raw.movie.parallel, 2, 1, 4)),
       variants: Math.round(num(raw.movie.variants, 1, 1, 4)),
       mode: ['auto','image','text','keyframes'].includes(str(raw.movie.mode))

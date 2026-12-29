@@ -568,7 +568,7 @@ pub(crate) fn import(state: &AppState, site: Site, path: &Path) -> AppResult<Ass
     std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
     let digest = format!("{:x}", hash.finalize());
     let dir = state
-        .current_output_dir()
+        .generated_images()
         .join("网页模型")
         .join(site.name());
     fs::create_dir_all(&dir)?;

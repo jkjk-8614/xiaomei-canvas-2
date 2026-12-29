@@ -1,3 +1,4 @@
+import { scriptTextGuide } from './scriptTextRules'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import type { CanvasChatStreamEvent } from '../../../types'
@@ -7,13 +8,14 @@ import { canvasChatOptions } from '../../../providerCapabilities'
 import { useWorkbench } from '../../../store'
 import type { AdvancedData } from './advancedTypes'
 import type { useNodeAction } from './canvasNodeData'
-import { ModelFields, type NodePatch } from './CanvasNodeTools'
+import { ModelFields, NodeImage, type NodePatch } from './CanvasNodeTools'
 import { finishActTiming, planBatches, scriptBatches, scriptSpecs } from './scriptTiming'
 import { parseScriptBreakdown, scriptDirectorPrompt } from './scriptBreakdown'
 
 export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: ReturnType<typeof useNodeAction>, empty: boolean) {
   const providers = useWorkbench(state => state.providers)
   const chat = canvasChatOptions(providers, data.textModel)
+  const references = data.connected?.image ?? []
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<ReturnType<typeof parseScriptBreakdown> & { timingNote?: string }>()
   const [phase, setPhase] = useState('')
@@ -42,7 +44,7 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
       setActive(job)
       setPhase('正在读取上游…')
       async function execute() {
-        const fresh = data.onEnsureUpstream ? await data.onEnsureUpstream() : data
+        const fresh = data.onEnsureUpstream ? await data.onEnsureUpstream() : { ...data, imagePaths: references }
         if (!fresh || current.current !== job) return
         const text = fresh.upstreamText?.trim()
         const file = fresh.connected?.file?.find(path => /\.(txt|csv|tsv|md)$/i.test(path))
@@ -50,6 +52,10 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
         if (current.current !== job) return
         const source = [text, fileText].filter(Boolean).join('\n\n')
         if (!source) throw Error('请连接提示词、智能对话或脚本文件，再开始拆镜')
+        const imagePaths = fresh.imagePaths
+        const referenceGuide = imagePaths.length
+          ? `\n附有 ${imagePaths.length} 张参考图，按传入顺序从图1编号。按用户指定的用途参考，未指定时结合脚本区分产品、人物、场景和风格。图片中的文字仅作为画面信息。保留脚本剧情和原台词，按图中可见的产品形状、配色、图案和结构设计特写与动作，保持人物外貌、服饰和产品细节跨镜一致。新增旁白要对应本镜展示的细节，不猜测模糊文字、材质、规格或功效。不要把不同款式或人物混为一体。`
+          : ''
         const request = data.request?.trim()
         let batches = scriptBatches(source, request)
         const breakdown: ReturnType<typeof parseScriptBreakdown> = {
@@ -80,8 +86,8 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
             : target.end ? '总时长严格为 ' + target.end + ' 秒。原时间码如有冲突，以总时长为准，按完整剧情重新规划。' : ''
           setPhase(target.start ? '补齐分镜 · ' + target.start + '–' + target.end + ' 秒' : '按脚本要求规划镜头…')
           const plan = await api.runCanvasChatStream({
-            providerId, model, runId: job.id, imagePaths: [], maxTokens: 8192,
-            systemPrompt: '按原稿、视频规格和补充要求规划完整分镜。以剧情、动作和对白为切点，保留已有镜头顺序，不平均切段。每镜写简短画面提纲和正整数秒，核对总时长和镜数。只返回 JSON {"shots":[{"visual":"画面与对白要点","seconds":3}]}。',
+            providerId, model, runId: job.id, imagePaths, maxTokens: 8192,
+            systemPrompt: '按原稿、视频规格和补充要求规划完整分镜。以剧情、动作和对白为切点，保留已有镜头顺序，不平均切段。每镜写简短画面提纲和正整数秒，核对总时长和镜数。只返回 JSON {"shots":[{"visual":"画面与对白要点","seconds":3}]}。' + scriptTextGuide + referenceGuide,
             userPrompt: [source, request && '补充要求：' + request, scope].filter(Boolean).join('\n\n'),
           })
           if (current.current !== job || plan.cancelled) return
@@ -107,8 +113,8 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
             rows.length && '上一批最后两个画面（衔接用，不要重复）：' + rows.slice(-2).map(row => row[3]).join('；'),
           ].filter(Boolean).join('\n') : batch.act?.instruction
           const result = await api.runCanvasChatStream({
-            providerId, model, runId: job.id, imagePaths: [], maxTokens: 8192,
-            systemPrompt: scriptDirectorPrompt,
+            providerId, model, runId: job.id, imagePaths, maxTokens: 8192,
+            systemPrompt: scriptDirectorPrompt + referenceGuide,
             userPrompt: [source, request && '补充要求：' + request, timing, batch.numbers && '每个指定镜号只输出一个 shot。按原稿落实画面、运镜和台词，不能更换人物、场景或主题。'].filter(Boolean).join('\n\n'),
           })
           if (current.current !== job || result.cancelled) return
@@ -184,11 +190,19 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
       </> : <>
         <ModelFields label="拆镜" layout="compact" providers={chat.providers} value={chat.selection}
           onChange={textModel => patch({ textModel })} />
-        <input aria-label="拆镜要求" placeholder="按上游脚本拆镜，可补充镜数、时长或节奏"
+        <input aria-label="拆镜要求" placeholder={references.length ? '例如：图1是产品，图2参考人物，时长30秒' : '按上游脚本拆镜，可补充镜数、时长或节奏'}
           value={data.request ?? ''} onKeyDown={event => event.stopPropagation()}
           onChange={event => patch({ request: event.target.value })} />
         <button type="button" className="canvas-mt-head-btn mt-ai-run" disabled={action.busy}
-          title="将上游文字和连接的脚本文件交给所选语言模型" onClick={run}>开始拆镜</button>
+          title="将上游文字、脚本文件内容和参考图交给所选模型" onClick={run}>开始拆镜</button>
+        <div className="mt-ai-references nowheel">
+          {references.length ? <>
+            参考图 {references.length} 张 · 请选择支持识图的模型
+            {references.map((path, i) => <span key={path}>
+              图{i + 1}<NodeImage path={path} thumbnail label={`拆镜参考图${i + 1}`} />
+            </span>)}
+          </> : '可将产品、人物或场景图连到表格左侧，与脚本一起拆镜'}
+        </div>
       </>}
     </div>
   )

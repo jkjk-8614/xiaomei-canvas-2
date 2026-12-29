@@ -57,6 +57,45 @@ test('14 blocked canvas URLs recover once each and a missing file still reports 
   assert.deepEqual(errors,[])
 })
 
+test('Canvas logs merge only linked videos, play each output and ignore stale files after failure', {timeout:30000}, async t=>{
+  const {page,errors}=await previewPage(t)
+  await page.evaluate(()=>{
+    const {react,dom,api,useWorkbench,CanvasLogs,canvasGenerationLogs}=window.fixture
+    window.opened=[]
+    window.thumbs=[]
+    api.openCanvasFile=async path=>{window.opened.push(path);if(path==='missing.mp4')throw Error('missing')}
+    api.listVideoJobs=async()=>[
+      {id:'job',model:'video-model',createdAt:70,updatedAt:80,status:'succeeded',resultPath:'job.mp4',prompt:'job prompt'},
+      {id:'other',prompt:'wrong canvas'},
+    ]
+    useWorkbench.setState({ensureCanvasPreview:async path=>window.thumbs.push(path)})
+    const queued={videoTask:{queued:true,id:'q'},videoRun:{startedAt:40000},videoStatus:'SUCCEEDED'}
+    const tasks=canvasGenerationLogs([
+      {id:'a',data:{lastTaskId:'image',videoTask:{workbench:true,id:'job'},videoStatus:'SUCCEEDED'}},
+      {id:'b',data:queued},
+      {id:'c',data:{story:{modes:{film:{items:[{clip:queued}]}}}}},
+      {id:'d',data:{videoRun:{startedAt:60000,finishedAt:63000},videoStatus:'FAILED',videoError:'retry failed',resultPath:'old.mp4'}},
+    ],[
+      {id:'image',createdAt:50,status:'succeeded',resultPaths:[],prompt:'image prompt'},
+      {id:'q',kind:'video',createdAt:40,status:'succeeded',resultPaths:['one.mp4','missing.mp4'],prompt:'queue prompt'},
+      {id:'elsewhere',kind:'video',createdAt:90,status:'running',resultPaths:[]},
+    ])
+    dom.createRoot(document.getElementById('root')).render(react.createElement(CanvasLogs,{
+      dialogRef:{current:null},providers:[],statusLabels:{failed:'失败'},tasks,
+    }))
+  })
+  await page.locator('.canvas-log-dialog').evaluate(dialog=>dialog.showModal())
+  await page.getByText('job prompt',{exact:true}).waitFor()
+  assert.deepEqual(await page.locator('.canvas-log-prompt').allTextContents(),['job prompt','','image prompt','queue prompt'])
+  assert.equal(await page.getByText('视频',{exact:true}).count(),3)
+  assert.equal(await page.locator('.is-failed button').count(),0)
+  await page.getByRole('button',{name:'播放视频',exact:true}).click()
+  await page.getByRole('button',{name:'播放视频 2'}).click()
+  await page.getByRole('alert').waitFor()
+  assert.deepEqual(await page.evaluate(()=>[window.opened,window.thumbs]),[['job.mp4','missing.mp4'],[]])
+  assert.deepEqual(errors,[])
+})
+
 test('Log prompt copies the full text only on double click and reports clipboard errors', {timeout:30000}, async t=>{
   const {page,errors}=await previewPage(t)
   const prompt='家居日用详情图'.repeat(50)+'\n末尾内容'

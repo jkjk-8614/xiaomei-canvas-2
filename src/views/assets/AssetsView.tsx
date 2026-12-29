@@ -12,6 +12,7 @@ import {
 import { MediaStorageGallery } from './MediaStorageGallery'
 import { BUCKET_META } from './assetCollections'
 import { AssetCardGrid } from './AssetCardGrid'
+import { AssetVideoPlayer } from './AssetVideoPoster'
 import { AssetDetails } from './AssetDetails'
 import { AssetBatchActions } from './AssetBatchActions'
 import { AssetSidebar } from './AssetSidebar'
@@ -73,8 +74,9 @@ export function AssetsView() {
   } = assetActions
   const { runSmartClassify, runReversePrompt, runBatchCutout } = assetAnalysis
 
+  const videoPreview = lightboxAsset && detectMediaKind(lightboxAsset.path || lightboxAsset.name) === 'video'
   function openAssetLightbox(asset: Asset) {
-    if (detectMediaKind(asset.path || asset.name) !== 'image') return
+    if (detectMediaKind(asset.path || asset.name) === 'audio') return
     setSelectedId(asset.id)
     setZoomed(false)
     setLightboxAsset(asset)
@@ -675,7 +677,7 @@ export function AssetsView() {
               if (event.target === event.currentTarget) lightboxDialog.current?.close()
             }}>
             <div className="am-lightbox-top-actions">
-              <button
+              {!videoPreview && <button
                 type="button"
                 className="am-lightbox-copy-btn"
                 disabled={!lightboxUrl}
@@ -690,7 +692,7 @@ export function AssetsView() {
                 }}
               >
                 <IconImageTool tool="copy" size={14} /> 复制图片
-              </button>
+              </button>}
               <button
                 type="button"
                 className="am-lightbox-close-btn"
@@ -700,7 +702,9 @@ export function AssetsView() {
                 <IconX size={16} />
               </button>
             </div>
-            {lightboxUrl ? (
+            {videoPreview ? (
+              <AssetVideoPlayer key={lightboxAsset.path} asset={lightboxAsset} />
+            ) : lightboxUrl ? (
               <img
                 src={lightboxUrl}
                 alt={lightboxAsset.name}

@@ -253,16 +253,18 @@ function buildGenericHttpCapabilities(model: string, on6789Base: boolean): Video
     }
   }
   if (lower.includes('seedance')) {
+    // 仅无后缀满血版和线路1限 15 秒，保留其他线路和按秒版的时长。
+    const limitedFullVersion = /^seedance2\.5\(满血版\)(?:线路1)?$/.test(lower.normalize('NFKC').replace(/\s/g, ''))
     const is25 = lower.includes('2.5') || lower.includes('2_5') || lower.includes('2.6')
     return {
       ...base,
       aspects: VIDEO_ASPECTS_6,
       resolutions: ['480P', '720P', '1080P'],
       defaultResolution: '720P',
-      minDuration: is25 ? 4 : 4,
-      maxDuration: is25 ? 30 : 15,
+      minDuration: limitedFullVersion ? 1 : 4,
+      maxDuration: limitedFullVersion ? 15 : is25 ? 30 : 15,
       defaultDuration: 5,
-      ticks: is25 ? [4, 10, 15, 20, 30] : [4, 6, 10, 15],
+      ticks: limitedFullVersion ? [1, 5, 10, 15] : is25 ? [4, 10, 15, 20, 30] : [4, 6, 10, 15],
       capabilitySummary: '通用 HTTP 协议 · 支持多图参考（最多 30 张）',
     }
   }
@@ -443,13 +445,14 @@ function buildRunwayCapabilities(model: string): VideoCapabilities {
 export function canvasVideoOptions(
   active: Provider | undefined,
   model: string,
-  duration = 5,
+  requestedDuration?: number,
   mode?: VideoModeKey,
 ) {
+  const duration = Number.isFinite(requestedDuration) ? Math.round(requestedDuration!) : undefined
   const activeRunway = active ? isRunwayProvider(active) : false
   const doubao = active?.transport === 'doubao_cli'
   const flow = active?.transport === 'flow'
-  const yanzu = yanzuVideoOptions(active?.baseUrl ?? '', model, duration)
+  const yanzu = yanzuVideoOptions(active?.baseUrl ?? '', model, duration ?? 5)
   const video6789 = video6789Options(active?.baseUrl ?? '', model, mode)
 
   let caps: VideoCapabilities
@@ -560,7 +563,11 @@ export function canvasVideoOptions(
     caps = buildGenericHttpCapabilities(model, is6789VideoBase(active?.baseUrl ?? ''))
   }
 
-  return { caps, yanzu, video6789 }
+  const target = duration ?? caps.defaultDuration
+  const seconds = caps.durations
+    ? caps.durations.findLast(s => s <= target) ?? caps.durations[0]
+    : Math.min(caps.maxDuration, Math.max(caps.minDuration, target))
+  return { caps, yanzu, video6789, duration: seconds }
 }
 
 export function resolveVideoResolution(caps: VideoCapabilities, saved?: string): string {

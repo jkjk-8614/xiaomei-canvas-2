@@ -388,6 +388,45 @@
   .canvas-fullscreen:not([data-connecting='true']) .react-flow__node:not(.selected)
     .canvas-kind-video:not(:hover, :focus-within) > .xm-handle .canvas-output-add { opacity: 0; }
 }
+.canvas-video-product,
+.canvas-video-product label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--desktop-fg);
+}
+.canvas-video-product label {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.canvas-video-product input {
+  margin: 0;
+  accent-color: var(--desktop-accent);
+}
+.canvas-video-product select {
+  font: inherit;
+  color: inherit;
+  background-color: var(--desktop-panel);
+  border: 1px solid var(--desktop-line);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.canvas-video-product select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--desktop-accent) 40%, transparent);
+}
+.canvas-video-product > span {
+  color: var(--desktop-muted);
+}
+.canvas-video-product-tag {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  background: var(--desktop-accent);
+  color: white;
+  font-size: 10px;
+  line-height: 14px;
+}
 .canvas-video-dock-head {
   display: flex;
   align-items: center;

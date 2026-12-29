@@ -78,11 +78,15 @@ export function buildPaintRequest(data: PaintNodeData, providers: Provider[], pr
   const resolved = caps.isFlow || caps.isDreaminaCanvas || selected8K || referenceSize
     ? resolvePaintParams(data, provider, model, referenceSize) : undefined
   const size = resolved?.size ?? data.size
+  const [width, height] = size?.split('x').map(Number) ?? []
+  const gridLayout = gridPrompt && width && height
+    ? `整图为${width}×${height}像素，每格均为${width === height ? '正方形' : width < height ? '竖幅' : '横幅'}。三行各占总高度的三分之一，三列各占总宽度的三分之一，每格独立构图，禁止先拼图再居中裁切。`
+    : ''
   return {
     kind: referencePaths.length ? 'image2image' : 'text2image',
     providerId: provider.id,
     model,
-    prompt,
+    prompt: prompt + gridLayout,
     referencePaths,
     params: { size: size || '1024x1024', n: data.assetKind === 'multi_angle_grid' ? 1 : caps.isFlow ? Math.min(data.n || 1, 4) : data.n || 1,
       ...(data.localTypography ? { localTypography: data.localTypography } : {}),
@@ -118,6 +122,7 @@ export async function paintRequest(data: PaintNodeData, providers: Provider[], p
       return [0, 0]
     })
     if (width > 0 && height > 0) size = { width, height }
+    else if (data.assetKind === 'multi_angle_grid') throw new Error('无法读取参考图尺寸，请更换图片或手动选择比例')
   }
   return buildPaintRequest(data, providers, prompts, images, size)
 }

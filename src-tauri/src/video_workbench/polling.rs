@@ -27,51 +27,9 @@ pub(super) fn poll_video_content(
         "completed" | "succeeded" | "success" if value["video_available"] == false || value["data"]["video_available"] == false => Ok(("running".into(), None, None)),
         "completed" | "succeeded" | "success" => {
             let content_url = format!("{endpoint}/content");
-            let resp = client
-                .get(&content_url)
-                .bearer_auth(key)
-                .send()
-                .map_err(|e| format!("下载视频失败：{}", e.without_url()))?;
-            let resp = if resp.status().is_redirection() {
-                let location = resp
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|h| h.to_str().ok())
-                    .ok_or_else(|| "成片重定向缺少下载地址，稍后继续查询".to_string())?;
-                let base_parsed = reqwest::Url::parse(&content_url)
-                    .map_err(|_| "视频下载地址格式无效".to_string())?;
-                let resolved = base_parsed
-                    .join(location)
-                    .map_err(|_| "成片重定向地址无效".to_string())?;
-                let allowed_scheme = resolved.scheme() == "https"
-                    || (resolved.scheme() == "http"
-                        && matches!(resolved.host_str(), Some("127.0.0.1" | "localhost")));
-                if !allowed_scheme {
-                    return Err("成片重定向地址不安全，已阻止下载".into());
-                }
-                // Follow redirects without forwarding the Bearer API key.
-                video_download_client()?
-                    .get(resolved)
-                    .send()
-                    .map_err(|e| format!("下载视频失败：{}", e.without_url()))?
-            } else {
-                resp
-            };
-            if resp.status().as_u16() != 200
-                || resp.content_length() == Some(0)
-                || resp
-                    .headers()
-                    .get("content-type")
-                    .and_then(|h| h.to_str().ok())
-                    .is_some_and(|t| t.contains("json") || t.starts_with("text/") || t.contains("xml") || t.starts_with("image/"))
-            {
-                return Err(format!("成片暂不可用（HTTP {}），稍后继续查询", resp.status()));
-            }
-            Ok((
-                "succeeded".into(),
-                Some(save_video_response(resp, dir, job)?),
-                None,
-            ))
+            let request = client.get(content_url).bearer_auth(key);
+            let saved = receive_video(request, dir, &video_stem(job), &job.id)?;
+            Ok(("succeeded".into(), Some(saved), None))
         }
         "failed" | "error" | "expired" => Ok(("failed".into(), None, Some(remote_video_error(&value)))),
         "cancelled" | "canceled" => Ok(("cancelled".into(), None, None)),

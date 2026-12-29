@@ -7,7 +7,8 @@ pub fn canvas_video_poster(path: &Path) -> AppResult<AssetPreview> {
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("mp4" | "mov") => "mov",
+        Some("mp4" | "mov" | "m4v") => "mov",
+        Some("avi") => "avi",
         Some("webm" | "mkv") => "matroska",
         _ => return Err(AppError::Invalid("请选择视频文件".into())),
     };

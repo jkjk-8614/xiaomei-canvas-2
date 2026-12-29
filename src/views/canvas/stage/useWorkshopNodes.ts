@@ -10,6 +10,7 @@ import { buildItemImagePrompt, resolveItemReferences, getActiveItemImagePath, ty
 import type { VideoModeKey } from '../video/canvasVideoOptions'
 import type { VideoNodeData } from '../video/videoModel'
 import { workshopInput } from '../video/workshopPlan'
+import { arrangeWorkshop } from './workshopLayout'
 import { waitForWorkflow, type WorkflowJob } from '../workflow/canvasWorkflowRun'
 import type { useStageGraph } from './useStageGraph'
 import type { useStagePanels } from './useStagePanels'
@@ -17,7 +18,7 @@ import type { useStageDocument } from './useStageDocument'
 import type { useNodeExecution } from './useNodeExecution'
 
 export type WorkshopBatch = {
-  paint: (row: string) => Promise<Task>
+  paint: (row: string, concurrentBatch: boolean) => Promise<Task>
   video: (row: string, input: VideoNodeData) => Promise<string>
   release: () => void
 }
@@ -65,8 +66,9 @@ export function useWorkshopNodes(graphState: ReturnType<typeof useStageGraph>, p
       const paintId = direct ? undefined : paint?.id ?? crypto.randomUUID()
       const videoId = video?.id ?? crypto.randomUUID()
       pairs.set(row.id, {paint:paintId, video:videoId})
-      const box = {width: direct ? 520 : 1120, height: 660}
-      const position = (direct ? video?.position : paint?.position) ?? findNonOverlappingPosition({x:left,y:origin.y + index*720}, box, occupied,
+      const box = {width: 880, height: 400}
+      const position = direct ? video?.position ?? { x:left, y:origin.y }
+        : paint?.position ?? findNonOverlappingPosition({x:left,y:origin.y + index*440}, box, occupied,
         { rightOnly:true, gap:32 })
       const binding = { workshopOwner: owner, workshopRow: row.id, workshopManaged: true, workshopRevision:revision }
       const refs = resolveItemReferences(story,row,[],styles)
@@ -86,13 +88,13 @@ export function useWorkshopNodes(graphState: ReturnType<typeof useStageGraph>, p
       }
       const { connected: _connected, ...input } = workshopInput(story,row,mode,[],styles)
       const videoNode: Node = { ...video, id:videoId, type:'specialistNode',
-        position:direct ? position : !paint && video?.data.workshopDirect ? { x:position.x+600, y:position.y }
-          : video?.position ?? { x:position.x+600, y:position.y },
+        position:direct ? position : !paint && video?.data.workshopDirect ? { x:position.x+460, y:position.y }
+          : video?.position ?? { x:position.x+460, y:position.y },
         data:{ ...entry,...video?.data,...binding,...input,title:row.title+' · 视频',
-          workshopDirect:direct, workshopPrompt:input.request, request:'', videoReferences:[],
+          ...(story.movie?.strictProduct && { videoFramesReversed:false, videoEnhancePrompt:false, videoLockCamera:false }),
+          workshopDirect:direct, workshopColumnOffset:video?.data.workshopColumnOffset ?? 460, workshopPrompt:input.request, request:'', videoReferences:[],
           videoReference:null, excludedLinkedPaths:[], imageOrder:input.videoReferences, flowCount:1, videoTask:null, resultPath:row.clip?.resultPath, videoStatus:row.clip?.resultPath ? 'SUCCEEDED' : undefined } }
       updates.set(videoId,videoNode)
-      if (direct) occupied.push({...videoNode,...box})
       link(owner,videoId,'mixed','video-input')
       for (const target of !paintId ? [videoId] : mode === 'auto' ? [paintId,videoId] : [paintId]) {
         for (const edge of screenInputEdges(graph,imagePathsByNodeRef.current,source,target,refs.allPaths)) {
@@ -107,7 +109,10 @@ export function useWorkshopNodes(graphState: ReturnType<typeof useStageGraph>, p
     setMountWorkflow(true)
     batches.current++
     const release = () => { if (--batches.current === 0 && !activeCodexRun.current) setMountWorkflow(false) }
-    setNodes(current => [...current.map(n => updates.get(n.id) ?? n), ...added])
+    setNodes(current => {
+      const next = [...current.map(n => updates.get(n.id) ?? n), ...added]
+      return arrangeWorkshop(next, owner, direct, story)
+    })
     setEdges(current => [...current.filter(e => !updates.has(e.target) ||
       (!(e as Edge & { workshopOwner?:string }).workshopOwner && e.source !== owner &&
         !updates.has(e.source) && !graph.nodes.some(n => n.id === e.source && n.data.workshopOwner === owner))),
@@ -129,11 +134,11 @@ export function useWorkshopNodes(graphState: ReturnType<typeof useStageGraph>, p
       void reactFlow.fitView({nodes:[{id:owner},...(first.paint ? [{id:first.paint}] : []),{id:first.video}],padding:0.12,maxZoom:1,duration:200})
       return {
         release,
-        async paint(row) {
+        async paint(row, concurrentBatch) {
           const id = pairs.get(row)!.paint
           if (!id) throw Error('参考图直出模式无需生图')
           const submitted:Task[] = []
-          await runPaintNode(id,jobFor(id, task => submitted.push(task)))
+          await runPaintNode(id, jobFor(id, task => submitted.push(task)), concurrentBatch)
           if (!submitted.length) throw Error('生图节点未提交，请检查运行状态')
           return submitted[0]
         },

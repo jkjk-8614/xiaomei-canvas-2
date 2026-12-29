@@ -394,7 +394,7 @@ fn process(state: &AppState, input: MediaRequest, flag: &AtomicBool) -> AppResul
     if !(0.0..=1.0).contains(&input.original_volume) {
         return Err(invalid("原声音量应在 0–100% 之间"));
     }
-    let output_dir = state.current_output_dir().join(if depth {
+    let output_dir = state.current_output_dir().join("生成素材").join("视频").join(if depth {
         "深度视频"
     } else {
         "视频配音"

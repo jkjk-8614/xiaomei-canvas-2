@@ -1272,7 +1272,7 @@ export function useNodeExecution({
   )
 
   const runPaintNode = useCallback(
-    async (paintId: string, workflow?:WorkflowJob) => {
+    async (paintId: string, workflow?: WorkflowJob, concurrentBatch = false) => {
       const target = graphRef.current.nodes.find((n) => n.id === paintId)
       if (!target || runningNodes.current.has(paintId)) return
       const initialData = target.data as PaintNodeData
@@ -1293,6 +1293,7 @@ export function useNodeExecution({
           taskByIdRef.current,
         )
         const input = await paintRequest(gData, imageProviders, promptParts, imagePaths)
+        if (concurrentBatch) input.params = { ...input.params, concurrentBatch }
         if (gData.retouchRunId && !input.referencePaths?.length) throw new Error('请添加商品原图后再精修')
         const retry = gData.renderResult && previous && ['failed', 'cancelled'].includes(previous.status)
           && samePaintRequest(input, previous)

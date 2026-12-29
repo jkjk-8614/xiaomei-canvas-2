@@ -5,7 +5,6 @@ import { type CanvasGridLayout, type CanvasLayerSource } from '../../../api'
 import { useWorkbench } from '../../../store'
 import { type CanvasProject } from '../../../types'
 import { type CanvasLayerOutputData } from '../images/CanvasImageLayers'
-import { pickDefaultImageModel } from '../paint/canvasPaintParams'
 import { cloneResultSize } from '../graph/canvasNodeData'
 import { canvasPorts, fileName } from '../graph/canvasNodePorts'
 import {
@@ -13,7 +12,6 @@ import {
   canvasResultPositionBeside, canvasSelectionIds, prepareMemberForImageGroup, restoreMemberFromGroup,
   ungroupCanvasEdges, ungroupCanvasMembers,
 } from '../graph/canvasGraph'
-import { type PaintNodeData } from '../graph/nodeTypes'
 import { IMPORTED_IMAGE_EDGE, uploadedImagePreviewSize } from '../media/uploadGeometry'
 import { LAYER_OUTPUT_SIZE, LAYER_OUTPUT_GAP } from '../graph/canvasDefaults'
 import { type ResizeGroup } from '../graph/GroupNodeCard'
@@ -23,7 +21,7 @@ import { type useStoryboardActions } from './useStoryboardActions'
 
 type Options = Pick<StageBindings,
   'graphRef' | 'recordEdit' | 'setNodes' | 'pushToast' | 'setEdges' |
-  'imageProviders' | 'addCanvasFiles' | 'setLayerDialog'
+  'addCanvasFiles' | 'setLayerDialog'
 > &
   Pick<ReturnType<typeof useCanvasResults>, 'imagePathsByNodeRef'> &
   Pick<ReturnType<typeof useStoryboardActions>, 'revealCanvasResult'> & {
@@ -32,7 +30,7 @@ type Options = Pick<StageBindings,
 }
 
 export function useGroupActions({
-  graphRef, imagePathsByNodeRef, recordEdit, setNodes, pushToast, setEdges, imageProviders,
+  graphRef, imagePathsByNodeRef, recordEdit, setNodes, pushToast, setEdges,
   revealCanvasResult, addCanvasFiles, canvas, setLayerDialog, removeGroupBackground,
 }: Options) {
 
@@ -90,37 +88,40 @@ export function useGroupActions({
     setEdges(current => current.filter(edge => !ids.has(edge.source) && !ids.has(edge.target)))
   }, [graphRef, recordEdit, setEdges, setNodes])
 
-  const outputCanvasGrid = useCallback((id: string, paths: string[], gridLayout?: CanvasGridLayout, splitGap?: number) => {
+  const outputSlices = useCallback((id: string, paths: string[], grouped: boolean, columns = 3) => {
     const current = graphRef.current.nodes
     const source = current.find(node => node.id === id)
     if (!source || !paths.length) return
-    if (!gridLayout && source.type !== 'group') {
-      const width = 406
-      const rows = Math.ceil(paths.length / Math.min(3, Math.ceil(Math.sqrt(paths.length))))
-      const height = Math.min(420, rows * 185 + 32)
-      const position = canvasResultPositionBeside(source, current, { width, height }, 40)
-      const original = source.data as PaintNodeData
-      const provider = imageProviders.find(item => item.id === original.providerId) ?? imageProviders[0]
-      const data: PaintNodeData = {
-        title: '绘画', renderResult: true, resultDisplayWidth: width, gridSlices: paths, gridSliceGap: splitGap, referencePaths: paths,
-        providerId: provider?.id, model: pickDefaultImageModel(provider, provider?.id === original.providerId ? original.model : undefined),
-        size: '4096x4096', quality: 'auto', n: 1, extraPrompt: '',
-      }
+    const step = IMPORTED_IMAGE_EDGE + 35
+    const width = (grouped ? 0 : Math.min(columns, paths.length) - 1) * step + IMPORTED_IMAGE_EDGE
+    const height = (grouped ? 0 : Math.ceil(paths.length / columns) - 1) * step + IMPORTED_IMAGE_EDGE
+    const position = canvasResultPositionBeside(source, current, { width, height }, 62)
+    if (grouped || paths.length === 1) {
+      addCanvasFiles(paths, position, { groupUploads: grouped })
+    } else {
       recordEdit()
-      setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })),
-        { id: crypto.randomUUID(), type: 'paintNode', position, data, selected: true }])
-      revealCanvasResult(source, current, position, 0, width + 40, height + 250, 64)
-      return
+      setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), ...paths.map((path, index): Node => ({
+        id: crypto.randomUUID(), type: 'uploadNode', data: { path, label: fileName(path) }, selected: index === 0,
+        position: { x: position.x + index % columns * step, y: position.y + Math.floor(index / columns) * step },
+      }))])
     }
+    revealCanvasResult(source, current, position, 30, width, height)
+    pushToast({ title: `已输出 ${paths.length} 张切片`, body: '', tone: 'success' })
+  }, [graphRef, addCanvasFiles, pushToast, recordEdit, revealCanvasResult, setNodes])
+
+  const outputCanvasGrid = useCallback((id: string, paths: string[], gridLayout?: CanvasGridLayout, splitColumns?: number) => {
+    if (!gridLayout) return outputSlices(id, paths, false, splitColumns)
+    const current = graphRef.current.nodes
+    const source = current.find(node => node.id === id)
+    if (!source || !paths.length) return
     const position = canvasResultPositionBeside(source, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 62)
-    addCanvasFiles(paths, position, { labels: gridLayout ? [source.type === 'group' ? '分组拼图.png' : '宫格拼图.png']
-      : paths.map((_, index) => `宫格裁片 ${index + 1}.png`), groupUploads: !gridLayout })
-    if (gridLayout && source.type === 'group') {
+    addCanvasFiles(paths, position, { labels: [source.type === 'group' ? '分组拼图.png' : '宫格拼图.png'] })
+    if (source.type === 'group') {
       setNodes(nodes => nodes.map(node => node.id === id ? { ...node, data: { ...node.data, gridLayout, gridResult: paths[0] } } : node))
     }
-    if (gridLayout && source.type !== 'group') pushToast({ title: '已输出拼接图片', body: '', tone: 'success' })
+    if (source.type !== 'group') pushToast({ title: '已输出拼接图片', body: '', tone: 'success' })
     revealCanvasResult(source, current, position, 30)
-  }, [graphRef, addCanvasFiles, imageProviders, pushToast, recordEdit, revealCanvasResult, setNodes])
+  }, [graphRef, addCanvasFiles, outputSlices, pushToast, revealCanvasResult, setNodes])
 
   const ungroupByIds = useCallback((groupIds: string[]) => {
     if (!groupIds.length) return
@@ -179,24 +180,6 @@ export function useGroupActions({
     pushToast({ title: '已解散分组', body: '', tone: 'success' })
   }, [imagePathsByNodeRef, graphRef, pushToast, recordEdit, setNodes, setEdges])
 
-  const outputLongSlices = useCallback((id: string, paths: string[], grouped: boolean) => {
-    const current = graphRef.current.nodes
-    const source = current.find(node => node.id === id)
-    if (!source || !paths.length) return
-    const position = canvasResultPositionBeside(source, current, { width: IMPORTED_IMAGE_EDGE, height: IMPORTED_IMAGE_EDGE }, 62)
-    if (grouped || paths.length === 1) {
-      addCanvasFiles(paths, position, { groupUploads: grouped })
-    } else {
-      recordEdit()
-      setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), ...paths.map((path, index): Node => ({
-        id: crypto.randomUUID(), type: 'uploadNode', data: { path, label: fileName(path) }, selected: index === 0,
-        position: { x: position.x + index % 3 * 555, y: position.y + Math.floor(index / 3) * 555 },
-      }))])
-    }
-    revealCanvasResult(source, current, position, 30)
-    pushToast({ title: `已输出 ${paths.length} 张切片`, body: '', tone: 'success' })
-  }, [graphRef, addCanvasFiles, pushToast, recordEdit, revealCanvasResult, setNodes])
-
   const openLayers = useCallback(
     (sourceNodeId: string, sourcePath: string) => {
       const source: CanvasLayerSource = { canvasId: canvas.id, sourceNodeId, sourcePath }
@@ -251,6 +234,6 @@ export function useGroupActions({
 
   return {
     arrangeGroup, startGroupResize, outputCanvasGrid, ungroupByIds, deleteGroupById, openLayers,
-    removeSingleImageBackground, outputLongSlices,
+    removeSingleImageBackground, outputLongSlices: outputSlices,
   }
 }

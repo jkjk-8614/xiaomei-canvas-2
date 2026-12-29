@@ -11,4 +11,5 @@ import '../src/App.css'
 import '../src/index.css'
 import '../src/views/canvas/CanvasEditor.css'
 
-window.fixture={api,react,dom,useWorkbench,CanvasImageCrop,CanvasLogs,ReactFlowProvider,CanvasZoomImage}
+import {canvasGenerationLogs} from '../src/views/canvas/stage/canvasGenerationLogs.ts'
+window.fixture={api,react,dom,useWorkbench,CanvasImageCrop,CanvasLogs,ReactFlowProvider,CanvasZoomImage,canvasGenerationLogs}

@@ -24,7 +24,8 @@ export function videoSignature(data: VideoNodeData, text: string, settings: Retu
     : null
   return JSON.stringify(['video-v2', active?.id, model, selectedMode, aspect, resolution, duration,
     flow ? count : 1, text.trim(), data.request?.trim() ?? '', !!data.videoLockCamera, !!data.videoEnhancePrompt,
-    data.videoEnhancePrompt ? data.textModel : null, keyframeMode ? frames.slots : visibleReferences, storage])
+    data.videoEnhancePrompt ? data.textModel : null, keyframeMode ? frames.slots : visibleReferences, storage,
+    ...(data.videoProductPath ? [data.videoProductPath] : [])])
 }
 
 export function mediaInputSignature(data: Record<string, unknown>, text: string, inputs: ConnectedInputs, providers: Provider[] = []) {
@@ -43,6 +44,7 @@ const legacyVideoFields = ['request', 'imageModel', 'textModel', 'videoMode', 'v
 export function matchesVideoSignature(saved: string, data: Record<string, unknown>, text: string,
   inputs: ConnectedInputs, providers: Provider[] = []) {
   if (!saved.startsWith('[[')) return saved === mediaInputSignature(data, text, inputs, providers)
+  if (data.videoProductPath) return false
   if (saved === legacyMediaSignature(data, text, inputs)) return true
   try {
     const [values, prompt, image, video, audio, , first, last, videoRefs, audioRefs] = JSON.parse(saved)

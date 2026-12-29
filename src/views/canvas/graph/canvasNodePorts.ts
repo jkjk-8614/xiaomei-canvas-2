@@ -33,7 +33,7 @@ export function linkedGalleryPaths(source: Pick<Node, 'type' | 'data'>, target?:
   if (source.type !== 'uploadNode' && source.type !== 'assetNode') return
   const videoTarget = !!target?.data.creativeKind || ['video', 'video_timeline', 'drama_sell', 'drama_remake', 'long_remix'].includes(String(target?.data.kind))
   if (!videoTarget && target?.type !== 'paintNode' && target?.type !== 'generatorNode' &&
-      target?.data.kind !== 'one_click_clone' && target?.data.kind !== 'product_retouch' &&
+      target?.data.kind !== 'one_click_clone' && target?.data.kind !== 'product_retouch' && target?.data.kind !== 'multi_table' &&
       target?.data.kind !== 'shot_manager' && target?.data.kind !== 'smart_storyboard' && target?.data.kind !== 'batch_gen' && target?.data.kind !== 'batch_loop') return
   const images = canvasUploadImages(source.data)
   return images.length ? images.map(item => item.path) : undefined
@@ -69,7 +69,7 @@ export function canvasPortMatches(source: string | null | undefined, target: str
     (input === 'chat-input' && (output === 'video' || output === 'prompt' || output === 'image' || output === 'file')) ||
     (input === 'fusion-input' && output === 'image') ||
     (input === 'video-input' && (output === 'image' || output === 'video' || output === 'audio' || output === 'prompt')) ||
-    (input === 'table' && (output === 'prompt' || output === 'file'))
+    (input === 'table' && (output === 'prompt' || output === 'file' || output === 'image'))
 }
 
 const imageSlots: Record<string, [string, string][]> = {

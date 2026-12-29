@@ -1,3 +1,4 @@
+import { shotTextRule, withShotTextRule } from '../graph/scriptTextRules'
 import { useLayoutEffect, useRef } from 'react'
 import { resolveVideoSettings } from './videoSettings'
 import { videoSignature } from './mediaInputs'
@@ -94,6 +95,12 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
       frames: effectiveFrames, keyframes: effectiveKeyframes, references: effectiveReferences,
       multimodal: effectiveMultimodal, mode: effectiveMode, reference: effectiveReference,
       visibleReferences: workbenchPaths } = settings
+    if (settings.productIssue) throw Error(settings.productIssue)
+    if (data.workshopApprovedFrame !== undefined && (!data.workshopApprovedFrame ||
+      workbenchPaths.length !== 1 || workbenchPaths[0] !== data.workshopApprovedFrame ||
+      !(selectedMode === 'image' || (keyframeMode && effectiveFrames.frameMode === 'first')))) {
+      throw Error('商品首帧未确认或已变化，请回到分镜工坊核对')
+    }
     if (signal && data.workshopDirect) {
       const approved = data.imageOrder ?? []
       if (!approved.length || approved.length !== workbenchPaths.length ||
@@ -167,12 +174,13 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
       const enhancedPrompt = data.videoEnhancePrompt
         ? await Promise.race([stopped, optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)])
         : baseText
-      const finalPrompt = [enhancedPrompt, data.videoLockCamera ? '固定镜头，保持相机位置、焦距和构图。' : '']
+      const videoText = effectiveUpstreamText?.includes(shotTextRule) ? withShotTextRule(enhancedPrompt) : enhancedPrompt
+      const finalPrompt = [settings.productPrompt, videoText, data.videoLockCamera ? '固定镜头，保持相机位置、焦距和构图。' : '']
         .filter(Boolean)
         .join('\n')
 
       if (caps.promptLimit && finalPrompt.length > caps.promptLimit) {
-        throw new Error(model + ' 最终提示词超出上限，请缩短提示词或关闭提示词增强、固定镜头')
+        throw new Error(model + ' 最终提示词超出上限，请缩短提示词或关闭附加提示选项')
       }
       if (yanzu || genericHttp) {
         const happyFrames = caps.adapterKind === 'api_6789' && caps.frameRequirementKind === 'first_required'

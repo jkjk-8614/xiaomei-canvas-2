@@ -1,3 +1,4 @@
+import { scriptTextGuide } from './scriptTextRules.ts'
 import { timeScript, type ScriptBatch } from './scriptTiming'
 import type { Table } from './canvasNodeData'
 import { durationMs } from './multiTableModel'
@@ -5,8 +6,9 @@ import { durationMs } from './multiTableModel'
 export const scriptDirectorPrompt = `你是视频分镜导演。将用户的创意、提示词或现成脚本整理成按时间顺序拍摄的分镜表。
 如果输入是创意，补全为可拍摄的短视频脚本。如果是已有脚本，保留原有剧情、人物、台词、镜头顺序和时间要求，不擅自改写。按场景或叙事节奏划分切片，每段有简短标题。
 逐镜设计可拍摄的画面。按动作起落、视线变化、对白或产品露出划分镜头，每镜一个主要动作。相邻镜头保持人物外观、朝向、道具位置和光线连续，跨镜对白不重复。按用户指定的总时长、切片数、镜数核对，seconds 必须是大于零的整数秒，禁止小数秒，已有明确镜号和时间码时一镜对应一行，不拆短也不合并。按指定画幅构图，把风格落实到光线与色彩，遵循叙事视角、人物关系、主题、场景和原对白。逐段核对合计时长，未指定时按动作和对白估算。
+${scriptTextGuide}明确要求的叠字写入对应镜头的 effects，格式为“指定字幕：内容及显示时间”，不写入 visual、场景或动作。
 每镜逐项填写，不能把所有信息只写进 visual。即使与前镜相同也要简写，不写“同上”。
-- visual 简述画面重点，scene 写地点与空间关系，subject 写人物或主体的位置、朝向或状态。无人空镜写视觉中心。
+- visual 简述画面重点，scene 写地点与空间关系，subject 写画面主体的位置、朝向或状态。无人空镜写视觉中心。
 - action 写动作起点、变化与落点，静物写保持的状态。scale 同时写景别与角度，movement 写摄影机移动方向、速度和终点，静止写固定机位。区分主体移动和摄影机运动。
 - lighting 写光向、明暗或软硬、主色和冷暖。原创脚本主动设计拍法，若要求忠实还原素材，无法确认的细节注明具体缺口。
 - props 只写参与画面的产品或道具及其状态，effects 仅写需要的特效，transition 仅写本镜到下镜的特殊衔接。普通直切和末镜无特殊收尾时留空。audio 写说话人及对白、音效或配乐。以上四项不适用时用空字符串，禁止为填表添加物件、特效或转场。
@@ -16,7 +18,7 @@ export const scriptDirectorPrompt = `你是视频分镜导演。将用户的创�
 // 前六列与手工脚本对齐，时长计算和下游输出沿用第六列。
 const directorColumns = [
   '镜号', '景别与角度', '摄影机运动', '画面内容', '参考对白 / 音效 / BGM', '时长',
-  '场景', '人物/主体', '动作过程', '光线与色彩', '产品/道具', '特效', '转场方式',
+  '场景', '画面主体', '动作过程', '光线与色彩', '产品/道具', '特效', '转场方式',
 ]
 
 function record(value: unknown): Record<string, unknown> {
@@ -69,7 +71,7 @@ export function parseScriptBreakdown(reply: string, batch?: ScriptBatch): { tabl
       const scale = field(shot.scale ?? shot.shotAndAngle ?? shot['景别与角度'])
       const movement = field(shot.movement ?? shot.cameraMove ?? shot['摄影机运动'])
       const scene = field(shot.scene ?? shot['场景'])
-      const subject = field(shot.subject ?? shot['人物/主体'])
+      const subject = field(shot.subject ?? shot['画面主体'] ?? shot['人物/主体'] ?? shot['产品/主体'])
       const action = field(shot.action ?? shot['动作过程'])
       const lighting = field(shot.lighting ?? shot.lightingAndColor ?? shot['光线与色彩'])
       if (!scale || !movement || !scene || !subject || !action || !lighting) incomplete.push(number)

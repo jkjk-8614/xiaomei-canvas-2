@@ -56,6 +56,7 @@ fn sample_task(params: serde_json::Value) -> Task {
         updated_at: 0,
         started_at: Some(0),
         canvas_log_hidden: false,
+        transfer_details: None,
     }
 }
 
@@ -408,4 +409,83 @@ fn clamps_4k_sizes_to_2k_and_filters_quality_by_model() {
     assert!(!is_seedream_model("gpt-image-2"));
     assert!(supports_openai_quality("gpt-image-2"));
     assert!(!supports_openai_quality("seedream-5.5"));
+}
+
+#[test]
+fn gemini_transfer_records_one_post_and_separates_slow_body() {
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (headers, body) = read_http_request(&mut stream);
+        assert!(headers.starts_with("POST "));
+        let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["contents"][0]["parts"][0]["inlineData"]["data"].as_str().unwrap().len(), 4 * 1024 * 1024);
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![42u8; 3 * 1024 * 1024]);
+        let reply = serde_json::json!({"candidates":[{"content":{"parts":[{"inlineData":{"data":data}}]}}]}).to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len()).unwrap();
+        stream.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(180));
+        stream.write_all(reply.as_bytes()).unwrap();
+        (body.len(), reply.len())
+    });
+    let dir = std::env::temp_dir().join(format!("xm-transfer-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("private-reference.png");
+    std::fs::write(&input, vec![37u8; 3 * 1024 * 1024]).unwrap();
+    let mut task = sample_task(serde_json::json!({"n":1}));
+    task.kind = TaskKind::Image2Image;
+    task.model = "gemini-nano-banana-3".into();
+    task.reference_paths.push(input.to_string_lossy().into_owned());
+    let recording = transfer::Recording::start();
+    let paths = execute(&format!("http://{address}"), "secret-fixture", &task, &dir).unwrap();
+    let details = recording.finish().unwrap();
+    let (sent, received) = server.join().unwrap();
+    println!("POST {sent} bytes, response {received} bytes\n{details}");
+    assert_eq!(paths.len(), 1);
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), vec![42u8; 3 * 1024 * 1024]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(details.matches("构建 Gemini 请求").count(), 1);
+    assert_eq!(details.matches("4.00 MiB").count(), 2);
+    assert!(details.contains("解码内嵌图片") && !details.contains("下载结果图"));
+    assert!(!details.contains("secret-fixture") && !details.contains(&task.prompt) && !details.contains("private-reference"));
+}
+
+#[test]
+fn gemini_url_result_measures_download_without_forwarding_credentials() {
+    use std::io::Write;
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for step in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (headers, _) = read_http_request(&mut stream);
+            let reply = if step == 0 {
+                assert!(headers.starts_with("POST "));
+                serde_json::json!({"candidates":[{"content":{"parts":[{"fileData":{
+                    "fileUri":format!("http://{address}/image?private")
+                }}]}}]}).to_string()
+            } else {
+                assert!(headers.starts_with("GET /image?private "));
+                assert!(!headers.contains("secret-fixture"));
+                "image bytes".to_string()
+            };
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("xm-transfer-{}", uuid::Uuid::new_v4()));
+    let mut task = sample_task(serde_json::json!({}));
+    task.model = "gemini-nano-banana-3".into();
+    let recording = transfer::Recording::start();
+    let paths = execute(&format!("http://{address}"), "secret-fixture", &task, &dir).unwrap();
+    let details = recording.finish().unwrap();
+    server.join().unwrap();
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), b"image bytes");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(details.matches("下载结果图").count(), 1);
+    assert!(!details.contains("private") && !details.contains("解码内嵌图片"));
 }

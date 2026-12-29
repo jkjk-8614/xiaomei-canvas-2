@@ -175,7 +175,7 @@ pub async fn read_canvas_media(path: String) -> AppResult<tauri::ipc::Response> 
         let path = Path::new(&path);
         if !matches!(
             extension(path).as_str(),
-            "mp4" | "mov" | "mkv" | "webm" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac"
+            "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac"
         ) {
             return Err(failed("请选择视频或音频文件"));
         }
@@ -254,7 +254,8 @@ pub async fn drag_history_image(window: tauri::Window, path: String) -> AppResul
 #[tauri::command]
 pub fn open_canvas_file(path: String) -> AppResult<()> {
     let path = fs::canonicalize(path)?;
-    if !path.is_file() || !FILE_TYPES.contains(&extension(&path).as_str()) {
+    let ext = extension(&path);
+    if !path.is_file() || !(FILE_TYPES.contains(&ext.as_str()) || matches!(ext.as_str(), "avi" | "m4v")) {
         return Err(failed("请选择可打开的画布素材"));
     }
     #[cfg(windows)]

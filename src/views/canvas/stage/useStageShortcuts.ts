@@ -136,6 +136,8 @@ export function useStageShortcuts({
     return false
   }
 
+  const pendingPaste = useRef<number | undefined>(undefined)
+
   function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
     if (returning || event.isComposing || event.defaultPrevented) return
     if (document.querySelector('dialog[open]')) return
@@ -214,7 +216,13 @@ export function useStageShortcuts({
 
     if (inText || inSideDrawer) return
 
-    if ((code === 'KeyA' || key === 'a') && !event.shiftKey) {
+    if ((code === 'KeyV' || key === 'v') && !event.shiftKey) {
+      // WebView2 may omit paste entirely for a shell file list. A normal paste cancels this check.
+      window.clearTimeout(pendingPaste.current)
+      pendingPaste.current = window.setTimeout(() => {
+        if (!event.defaultPrevented && canvasAcceptsGlobalInput(stageRef.current)) void pasteExplorerFiles()
+      }, 0)
+    } else if ((code === 'KeyA' || key === 'a') && !event.shiftKey) {
       event.preventDefault()
       window.getSelection()?.removeAllRanges()
       setNodes((current) => current.map((node) => ({
@@ -266,7 +274,7 @@ export function useStageShortcuts({
     return true
   }
 
-  function pasteImageFiles(images: File[]) {
+  function pasteImageFiles(images: (File | string)[]) {
     if (!images.length) return
     const stage = stageRef.current
     if (!stage) return
@@ -283,6 +291,7 @@ export function useStageShortcuts({
     const position = upload ? canvasNodePosition(upload, currentNodes)
       : reactFlow.screenToFlowPosition({ x: center.x - 130, y: center.y - 100 })
     void Promise.allSettled(images.map(async (file) => {
+      if (typeof file === 'string') return file
       if (file.size > 50 * 1024 * 1024) throw new Error('图片超过 50 MB')
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
@@ -292,9 +301,12 @@ export function useStageShortcuts({
       })
       return api.saveCanvasClipboardImage(data)
     })).then((results) => {
-      if (!stage.isConnected) return
-      const saved = results.flatMap((result, index) => result.status === 'fulfilled'
-        ? [{ path: result.value, label: images[index].name || fileName(result.value) }] : [])
+      if (!stage.isConnected || !canvasAcceptsGlobalInput(stage)) return
+      const saved = results.flatMap((result, index) => {
+        if (result.status !== 'fulfilled') return []
+        const source = images[index]
+        return [{ path: result.value, label: typeof source === 'string' ? fileName(source) : source.name || fileName(result.value) }]
+      })
       const owner = graphRef.current.nodes.find(node => node.id === upload?.id)
       const replaceId = owner && (!owner.data.path || canvasFileKind(String(owner.data.path)) === 'image') ? owner.id : undefined
       const centerGroup = !replaceId && saved.length > 1
@@ -321,36 +333,51 @@ export function useStageShortcuts({
     }
   }
 
-  function handleWindowPaste(event: globalThis.ClipboardEvent) {
-    if (returning || document.querySelector('dialog[open]')) return
+  async function pasteExplorerFiles() {
+    try {
+      const paths = await api.canvasClipboardFiles()
+      if (!paths.length) return false
+      if (!canvasAcceptsGlobalInput(stageRef.current)) return true
+      const images = paths.filter(path => canvasFileKind(path) === 'image')
+      if (images.length) pasteImageFiles(images)
+      else pushToast({ title: '没有可粘贴的图片', body: '请选择 PNG、JPEG、WebP 或 GIF 图片', tone: 'error' })
+    } catch (error) {
+      pushToast({ title: '无法读取剪贴板文件', body: String(error), tone: 'error' })
+    }
+    return true
+  }
+
+  async function handleWindowPaste(event: globalThis.ClipboardEvent) {
+    window.clearTimeout(pendingPaste.current)
+    if (event.defaultPrevented || returning || document.querySelector('dialog[open]')) return
     const target = event.target instanceof HTMLElement ? event.target : document.activeElement
     if (isTextInput(target)) return
     const encodedGraph = event.clipboardData?.getData(GRAPH_CLIPBOARD_TYPE)
+    const plainText = event.clipboardData?.getData('text/plain')?.trim()
     const images = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith('image/'))
+    if (images.length || encodedGraph || lastCopiedCanvasGraph || !plainText) event.preventDefault()
+    if (!encodedGraph && await pasteExplorerFiles()) return
+    if (!canvasAcceptsGlobalInput(stageRef.current)) return
     if (images.length) {
-      event.preventDefault()
       pasteImageFiles(images)
       return
     }
     // 画布内最近一次复制始终优先；系统剪贴板里的旧节点快照可能来自更早的复制。
     if (preferInternalGraphPaste && lastCopiedCanvasGraph) {
-      event.preventDefault()
       pasteGraphPayload(lastCopiedCanvasGraph)
       return
     }
     if (encodedGraph) {
-      event.preventDefault()
       pasteGraphPayload(encodedGraph)
       return
     }
-    const plainText = event.clipboardData?.getData('text/plain')?.trim()
     if (!plainText && lastCopiedCanvasGraph) {
-      event.preventDefault()
       pasteGraphPayload(lastCopiedCanvasGraph)
     }
   }
 
   async function pasteFromShortcutTrigger() {
+    if (await pasteExplorerFiles()) return
     if (navigator.clipboard && 'read' in navigator.clipboard) {
       try {
         const items = await navigator.clipboard.read()
@@ -468,6 +495,7 @@ export function useStageShortcuts({
     window.addEventListener('paste', onPaste)
     window.addEventListener('blur', onBlur)
     return () => {
+      window.clearTimeout(pendingPaste.current)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('copy', onCopy)
       window.removeEventListener('paste', onPaste)

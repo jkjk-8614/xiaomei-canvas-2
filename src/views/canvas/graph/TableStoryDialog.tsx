@@ -27,6 +27,7 @@ export function TableStoryDialog({ ref, table, data, patch, disabled, onDone }: 
   const all = shots.map(s => s.index)
 
   function open(index?: number) {
+    if (disabled || busy) return
     const next = readShotTable(table)
     if (index !== undefined) {
       next.shots = next.shots.filter(s => s.index === index)
@@ -82,8 +83,7 @@ export function TableStoryDialog({ ref, table, data, patch, disabled, onDone }: 
     finally { setBusy(false) }
   }
 
-  return <>
-    <button type="button" className="canvas-mt-head-btn" disabled={disabled || busy} onClick={() => open()}>转分镜</button>
+  return (
     <NodeDialogFrame dialog={dialog} title="表格转分镜" className="canvas-mt-dialog mt-story"
       onOpenChange={open => { if (!open) setDraft(undefined) }} closeIcon
       heading={<span>{shots.length} 镜</span>}>
@@ -166,5 +166,5 @@ export function TableStoryDialog({ ref, table, data, patch, disabled, onDone }: 
         </footer>
       </>}
     </NodeDialogFrame>
-  </>
+  )
 }

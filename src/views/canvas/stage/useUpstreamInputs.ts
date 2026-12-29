@@ -1,3 +1,4 @@
+import { shotTextRule } from '../graph/scriptTextRules'
 import { useWorkbench } from '../../../store'
 import { resolveVideoSettings, videoChoices } from '../video/videoSettings'
 import { workshopVideoPrompt } from '../video/workshopMentions'
@@ -201,7 +202,12 @@ export function useUpstreamInputs({
           else if (src.data.kind === 'product_guard') promptParts.push(guardPrompt(src))
           else if (src.data.kind === 'multi_table' || src.data.kind === 'video_breakdown') {
             const output = shotOutput(src.data.kind, src.data.table as Table | undefined, note, edge.sourceHandle)
-            if (output) promptParts.push(output)
+            if (output) {
+              promptParts.push(output)
+              const table = src.data.table as Table | undefined
+              if (src.data.kind === 'multi_table' && (table?.sections?.length || table?.shotRows) &&
+                (target?.data.kind === 'video' || target?.type === 'paintNode')) promptParts.push(shotTextRule)
+            }
           } else if (note) promptParts.push(note)
         } else if (src.type === 'chatNode') {
           const cData = src.data as ChatNodeData

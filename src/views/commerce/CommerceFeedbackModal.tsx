@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type CommerceQaItem, type CommerceReviewItem } from '../../api'
-import { type CanvasProject } from '../../types'
+import { CommerceCanvasSelect, type CanvasSelection } from './CommerceCanvasSelect'
 import { IconDownload, IconExternal, IconImageTool, IconLayers, IconRefresh, IconSearch, IconSparkle, IconX } from '../../components/NavIcons'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
 import { filterQaItems, filterReviewItems, type QaFilterMode, type ReviewFilterMode } from './commerceFeedbackUtils'
@@ -30,7 +30,7 @@ export function CommerceFeedbackModal({
   onAnalyzeWithXiaomei,
   onSendReviewImagesToCanvas,
   onOpenExternalImage,
-}: {
+}: CanvasSelection & {
   open: boolean
   kind: 'reviews' | 'qa'
   productTitle: string
@@ -38,10 +38,6 @@ export function CommerceFeedbackModal({
   qa: CommerceQaItem[]
   totalHint?: number | null
   totalLabel?: string
-  canvases: CanvasProject[]
-  selectedCanvasId: string
-  onSelectCanvasId: (id: string) => void
-  sendingToCanvas: boolean
   exporting: boolean
   onClose: () => void
   onCollectMore: () => void
@@ -386,24 +382,10 @@ export function CommerceFeedbackModal({
         {/* 底部操作栏：导出 CSV / TXT / 复制 / 送画布 / 交给小美深度诊断 */}
         <footer className="cxm-modal-foot">
           <div className="cxm-modal-canvas-target">
-            <label className="cxm-canvas-select-wrap">
-              <span>画布</span>
-              <select
-                aria-label="选择目标画布"
-                className="cxm-canvas-select"
-                value={selectedCanvasId}
-                disabled={canvases.length === 0 || sendingToCanvas}
-                onChange={(event) => onSelectCanvasId(event.target.value)}
-              >
-                {canvases.length === 0 ? (
-                  <option value="">自动新建商品画布</option>
-                ) : (
-                  canvases.map((c) => (
-                    <option key={c.id} value={c.id}>{c.title}</option>
-                  ))
-                )}
-              </select>
-            </label>
+            <CommerceCanvasSelect
+              label="画布" canvases={canvases} selectedCanvasId={selectedCanvasId}
+              onSelectCanvasId={onSelectCanvasId} sendingToCanvas={sendingToCanvas}
+            />
           </div>
           <div className="cxm-modal-foot-actions">
             <button

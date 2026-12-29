@@ -435,23 +435,10 @@ pub async fn canvas_video_status(
                 .timeout(Duration::from_secs(300))
                 .build()
                 .map_err(|err| failed(err.to_string()))?;
-            let mut video = download_client
-                .get(url)
-                .send()
-                .and_then(|res| res.error_for_status())
-                .map_err(request_error)?;
-            crate::video_workbench::validate_video_response(&video).map_err(failed)?;
-            let path = output_path(&state, "mp4")?;
-            let saved = video.copy_to(&mut fs::File::create(&path)?);
-            if matches!(saved, Ok(0)) {
-                let _ = fs::remove_file(&path);
-                return Err(failed("下载的视频为空"));
-            }
-            if let Err(error) = saved {
-                let _ = fs::remove_file(&path);
-                return Err(request_error(error));
-            }
-            Some(path.to_string_lossy().into_owned())
+            let dir = state.0.data_dir.join("canvas-outputs");
+            Some(crate::video_workbench::receive_video(
+                download_client.get(url), &dir, &format!("runway_{task_id}"), &task_id.to_string(),
+            ).map_err(failed)?)
         } else {
             None
         };

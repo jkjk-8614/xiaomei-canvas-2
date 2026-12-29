@@ -11,24 +11,6 @@ mod happywan;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VideoAssetGroup {
-    pub id: String,
-    pub name: String,
-    pub image_paths: Vec<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VideoAssetGroupInput {
-    pub name: String,
-    #[serde(default)]
-    pub image_paths: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct VideoWorkbenchJob {
     pub id: String,
     pub group_id: String,
@@ -283,7 +265,18 @@ pub fn submit_remote_video_job(
     }
     if let Some(url) = extract_video_url(&parsed) {
         let download_client = video_download_client()?;
-        let saved = download_video_file(&download_client, &url, output_dir, job)?;
+        // An immediate result has no pollable task. Retry only the GET, never
+        // the paid generation request.
+        let mut result = download_video_file(&download_client, &url, output_dir, job);
+        for delay in [1, 3] {
+            if result.is_ok() { break; }
+            std::thread::sleep(Duration::from_secs(delay));
+            result = download_video_file(&download_client, &url, output_dir, job);
+        }
+        if result.is_err() {
+            discard_video_partial(output_dir, job);
+        }
+        let saved = result?;
         return Ok((None, Some(saved)));
     }
 
@@ -301,18 +294,6 @@ pub fn submit_remote_video_job(
     } else {
         Err("视频接口响应中未包含任务编号或成片地址".to_string().into())
     }
-}
-
-fn map_group(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoAssetGroup> {
-    let paths_raw: String = row.get(2)?;
-    let image_paths = serde_json::from_str(&paths_raw).unwrap_or_default();
-    Ok(VideoAssetGroup {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        image_paths,
-        created_at: row.get(3)?,
-        updated_at: row.get(4)?,
-    })
 }
 
 fn map_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoWorkbenchJob> {
@@ -336,9 +317,6 @@ fn map_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoWorkbenchJob> {
         attempts: row.get(14)?,
     })
 }
-
-mod groups;
-pub use groups::*;
 
 mod jobs;
 pub use jobs::*;

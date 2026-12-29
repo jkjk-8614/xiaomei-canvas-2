@@ -488,6 +488,7 @@ export const api = {
   readInlineCanvasPreview: (path: string) =>
     call<AssetPreview>('read_canvas_image_preview', { path, inline: true }),
   readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
+  canvasClipboardFiles: () => isTauri() ? call<string[]>('canvas_clipboard_files') : Promise.resolve([] as string[]),
   saveCanvasClipboardImage: (data: string) => call<string>('save_canvas_clipboard_image', { data }),
   pickCanvasFiles: (multiple: boolean) => call<string[]>('pick_canvas_files', { multiple }),
   copyCanvasImage: (path: string) => call<void>('copy_canvas_image', { path }),
@@ -522,8 +523,6 @@ export const api = {
   prepareCanvasBackground: () => call<void>('prepare_canvas_background'),
   removeCanvasBackground: (source: string) => call<string>('remove_canvas_background', { source }),
   vectorizeCanvasImage: (source: string, settings: CanvasVectorSettings) => call<string>('vectorize_canvas_image', { source, settings }),
-  layerExample: (canvasId:string,sourceNodeId:string,settings:CanvasLayerSettings,images:string[]) =>
-    call<[string,string]>('canvas_layer_example',{canvasId,sourceNodeId,settings,images}),
   layerStudio: (source: CanvasLayerSource, jobId: string, request: {
     action: StudioAction; scale?: number; library?: boolean; revision: number; planes: LayerPlane[]; input?: string; model?: CanvasLayerModel
   }) => call<string[]>('canvas_layer_studio', { source, jobId, request }),
@@ -593,6 +592,7 @@ export const api = {
   restoreAsset: (id: string) => call<Asset>('restore_asset', { id }),
   purgeAsset: (id: string) => call<void>('purge_asset', { id }),
 
+  pickAssetFiles: () => call<string[]>('pick_image_files', { multiple: true, media: true }),
   pickImageFiles: (multiple: boolean) =>
     call<string[]>('pick_image_files', { multiple }),
   createCanvas: (input: CanvasCreateInput) =>
@@ -709,13 +709,6 @@ export const api = {
   saveEcommercePreset: (input: import('./types').SaveEcommercePresetInput) =>
     call<import('./types').EcommercePreset>('save_ecommerce_preset', { input }),
   deleteEcommercePreset: (id: string) => call<void>('delete_ecommerce_preset', { id }),
-  listVideoGroups: () => call<import('./types').VideoAssetGroup[]>('list_video_groups'),
-  createVideoGroup: (input: import('./types').VideoAssetGroupInput) =>
-    call<import('./types').VideoAssetGroup>('create_video_group', { input }),
-  updateVideoGroup: (id: string, input: import('./types').VideoAssetGroupInput) =>
-    call<import('./types').VideoAssetGroup>('update_video_group', { id, input }),
-  deleteVideoGroup: (id: string) => call<void>('delete_video_group', { id }),
-  scanVideoGroups: () => call<number>('scan_video_groups'),
   listVideoJobs: () => call<import('./types').VideoWorkbenchJob[]>('list_video_jobs'),
   submitVideoWorkbenchJob: (input: import('./types').CreateVideoJobInput, background = false,
     onQueued?: (job: import('./types').VideoWorkbenchJob) => void) =>
@@ -726,12 +719,13 @@ export const api = {
     call<import('./types').VideoWorkbenchJob>('retry_video_workbench_job', {
       id, queued: onQueued ? new Channel(onQueued) : null,
     }),
+  videoDownloadProgress: () =>
+    call<Record<string, { received: number; total: number | null }>>('video_download_progress'),
   pollVideoWorkbenchJob: (id: string) =>
     call<import('./types').VideoWorkbenchJob>('poll_video_workbench_job', { id }),
   cancelVideoWorkbenchJob: (id: string) =>
     call<import('./types').VideoWorkbenchJob>('cancel_video_workbench_job', { id }),
   deleteVideoWorkbenchJob: (id: string) => call<void>('delete_video_workbench_job', { id }),
-  clearFinishedVideoJobs: () => call<number>('clear_finished_video_jobs'),
   saveRetouchToCanvas: (canvasId: string, name: string, png: string) =>
     call<CanvasProject>('save_retouch_to_canvas', { canvasId, name, png }),
   detectComfyInstalls: () => call<ComfyInstall[]>('detect_comfy_installs'),

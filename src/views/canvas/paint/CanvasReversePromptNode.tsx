@@ -1,3 +1,4 @@
+import { useNodeSettings } from '../useNodeSettings'
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useStore } from '@xyflow/react'
 import { api } from '../../../api'
@@ -41,13 +42,12 @@ export function CanvasReversePromptNode({ id, data, selected }: {
   const action = useNodeAction()
   const surfaceRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const settingsRef = useRef<HTMLDivElement>(null)
   const editIntentRef = useRef<'select' | 'caret' | null>(null)
   const scrollTopRef = useRef(0)
   const prevSelectedRef = useRef(selected)
   const [editing, setEditing] = useState(false)
   const [hasOverflow, setHasOverflow] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { settingsRef, settingsOpen, setSettingsOpen } = useNodeSettings()
   const [defaultFromPrefs, setDefaultFromPrefs] = useState('')
 
   const patch: NodePatch = (change, undoable) => data.onChange?.(id, change, undoable)
@@ -69,22 +69,6 @@ export function CanvasReversePromptNode({ id, data, selected }: {
     }).catch(() => {})
     return () => { active = false }
   }, [])
-
-  useEffect(() => {
-    if (!settingsOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!settingsRef.current?.contains(event.target as Node)) setSettingsOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSettingsOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [settingsOpen])
 
   async function runReverse() {
     const refreshed = data.onEnsureUpstream ? await data.onEnsureUpstream() : null

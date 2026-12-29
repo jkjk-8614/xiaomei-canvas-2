@@ -1,3 +1,5 @@
+import { withShotTextRule } from './scriptTextRules.ts'
+import { shotColumnLabels } from '../video/videoBreakdownModel.ts'
 import { wholeSeconds } from './scriptTiming.ts'
 import type { Table } from './canvasNodeData'
 import { createBlankItem, createDefaultStoryboardState, createStoryboardSubject } from '../video/storyboard/defaults.ts'
@@ -17,18 +19,19 @@ export function matchShotFiles(refs: ShotReference[], files: string[]) {
 }
 
 export function readShotTable(table: Table) {
+  const columns = shotColumnLabels(table)
   const refs = new Map<string, ShotReference>()
   const shots = table.rows.flatMap((row, index) => {
     const still: string[] = []
     const motion: string[] = []
     let title = '', prompt = '', video = '', duration = 4, cameraMove = ''
-    table.columns.forEach((label, col) => {
+    columns.forEach((label, col) => {
       const key = label.replace(/\s/g, '')
       const value = row[col]?.trim()
       if (!value || /^(—+|-+|无)$/.test(value)) return
       if (/^(镜号|镜头|镜头号|序号|编号|分镜号|镜头编号|#|id)$/i.test(key)) {
         title = /^\d+$/.test(value) ? '镜头 ' + value : value
-      } else if (/参考(图|图片|素材|文件)|^(角色|人物|场景|道具)图$/.test(key) && !/对白|音效/.test(key)) {
+      } else if (/参考(图|图片|素材|文件)|^(角色|人物|场景|道具|商品|产品)图$/.test(key) && !/对白|音效/.test(key)) {
         const role = key.match(/人物|角色|场景|产品|道具|商品|风格/)?.[0] ?? '参考'
         for (const part of value.split(/[,，、;；\n|]/)) {
           if (!part.trim()) continue
@@ -49,8 +52,9 @@ export function readShotTable(table: Table) {
       } else still.push(label + '：' + value)
     })
     const visual = prompt || still.join('\n')
-    const image = visual && [visual, table.scriptSpecs?.style && '风格：' + table.scriptSpecs.style].filter(Boolean).join('\n')
-    if (!image) return []
+    const content = visual && [visual, table.scriptSpecs?.style && '风格：' + table.scriptSpecs.style].filter(Boolean).join('\n')
+    if (!content) return []
+    const image = table.sections?.length || table.shotRows ? withShotTextRule(content) : content
     return [{ index, ratio: table.scriptSpecs?.ratio, title: title || '镜头 ' + (index + 1), prompt: image, duration, cameraMove,
       videoPrompt: video || [image, ...motion].join('\n') }]
   })
@@ -95,7 +99,7 @@ export function tablePaintDrafts(shots: ReturnType<typeof readShotTable>['shots'
     })
     return {
       title, ratio: ratio || '16:9', referencePaths,
-      prompt: ['绘制单幅分镜画面，不拼图，不添加镜号或字幕。', prompt,
+      prompt: ['绘制单幅分镜画面，不拼图，不添加镜号。', withShotTextRule(prompt),
         ...descriptions, descriptions.length && '按标注使用参考图，保持出镜人物的脸型、五官、发型和服装一致。仅绘制本镜描述的角色。'
       ].filter(Boolean).join('\n'),
     }

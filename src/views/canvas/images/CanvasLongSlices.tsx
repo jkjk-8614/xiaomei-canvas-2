@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent 
 import { api, type CanvasLongSliceInput } from '../../../api'
 import { IconImageTool, IconPlus, IconTrash, IconX } from '../../../components/NavIcons'
 import { useWorkbench } from '../../../store'
-import { applyScrollZoomAnchor, captureScrollZoomAnchor, type ScrollZoomAnchor } from './canvasImagePreview'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, clamp, type ScrollZoomAnchor } from './canvasImagePreview'
 import { useNodeAction } from '../graph/canvasNodeData'
 import { fileName } from '../graph/canvasNodePorts'
 import './CanvasLongSlices.css'
@@ -21,7 +21,6 @@ const minPreviewWidth = 260
 const edgeScrollZone = 56
 
 const ordinal = (number: number) => String(number).padStart(2, '0')
-const clamp = (number: number, min: number, max: number) => Math.min(max, Math.max(min, number))
 
 export function CanvasLongSlices({ path, onClose, onOutput }: {
   path: string

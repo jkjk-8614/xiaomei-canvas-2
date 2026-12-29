@@ -63,7 +63,7 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
   const {
     saved, linked, references, savedKeyframes, frames,
     keyframes, active, doubao, flow, runway, count, model, selectedMode,
-    caps, yanzu, genericHttp, modeLabel, keyframeMode, reference, visibleReferences,
+    caps, yanzu, genericHttp, modeLabel, keyframeMode, reference, visibleReferences, productOptions, productIssue, productPrompt,
     discreteDurations, duration, sliderMin, sliderMax, durationIndex, resolution, aspect,
   } = resolveVideoSettings(data, choices)
   const vertical = (() => {
@@ -75,15 +75,12 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
 
   function setSeconds(seconds: number) {
     if (!Number.isFinite(seconds)) return
-    const next = Math.min(caps.maxDuration, Math.max(caps.minDuration, Math.round(seconds)))
-    const nextOptions = canvasVideoOptions(active, model, next, selectedMode)
+    const nextOptions = canvasVideoOptions(active, model, seconds, selectedMode)
     const allowed = nextOptions.caps
     const nextMode: VideoModeKey = allowed.modes.includes(selectedMode)
       ? selectedMode
       : allowed.modes.includes('auto') ? 'auto' : allowed.modes[0]
-    const finalCaps = canvasVideoOptions(active, model, next, nextMode).caps
-    const finalDuration = nextOptions.yanzu?.duration
-      ?? (finalCaps.durations ? finalCaps.durations.findLast(s => s <= next) ?? finalCaps.durations[0] : next)
+    const { caps: finalCaps, duration: finalDuration } = canvasVideoOptions(active, model, nextOptions.duration, nextMode)
     patch({
       videoDuration: finalDuration,
       ...(nextMode !== selectedMode && { videoMode: nextMode }),
@@ -120,7 +117,7 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
     if (kind !== 'file') activeMediaCounts[kind] += 1
   }
 
-  let mediaIssue = ''
+  let mediaIssue = productIssue
   if (visibleReferences.length > 0) {
     if (caps.maxVideos === 0 && activeMediaCounts.video > 0) {
       mediaIssue = `当前模型「${model}」暂不支持视频参考素材，请移除视频或切换支持多模态的平台`
@@ -190,7 +187,7 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
     updateNodeInternals, savedKeyframes, saved, duration, resolution, referencePicker, action, doubao,
     yanzu, runway, genericHttp, choices, imageOnlyStorage, storageWarning, configured,
     aspect, referenceSource, uploadToMediaStorage, count, ratioForApi, prompts, storageChoice,
-    sliderMax, sliderMin, discreteDurations, durationIndex, visibleReferences, files, modeLabel,
+    sliderMax, sliderMin, discreteDurations, durationIndex, visibleReferences, productOptions, productPrompt, files, modeLabel,
     prepareFrames, composerRef, findOpen, linked, keyframes, references, switchMode, selectionLocked,
     storageNeedsAction, needsMediaStorage, savedProfileReady, mediaStorage, setFindQuery, setFindOpen,
     providers, modelsByProvider, changeDuration, setSeconds, baseStorageInfo, effectivePublicPrefix,

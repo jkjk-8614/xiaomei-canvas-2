@@ -154,6 +154,10 @@ html[data-theme='dark'] .canvas-picker-layer :is(.node-picker-panel, .node-picke
   scrollbar-width: thin;
 }
 
+.canvas-picker-layer .node-picker-panel:not(.node-picker-panel--connection) .node-picker-menu-list:has(> .node-picker-category) {
+  scrollbar-width: none;
+}
+
 .canvas-picker-layer .node-picker-divider {
   height: 1px;
   margin: 4px 8px;
@@ -489,10 +493,6 @@ html[data-theme='dark'] .canvas-picker-layer .node-picker-highlight {
 
   .canvas-picker-layer .node-picker-submenu.is-ready.is-side-below {
     animation: node-picker-submenu-in-below 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .canvas-picker-layer .node-picker-submenu.is-ready {
-    transition: top 155ms cubic-bezier(0.22, 1, 0.36, 1), left 155ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .canvas-picker-layer .node-picker-highlight.is-animated {
