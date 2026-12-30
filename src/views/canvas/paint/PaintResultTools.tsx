@@ -1,6 +1,8 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { api, type CanvasImageRotation } from '../../../api'
 import { IconImageTool, IconLayers, IconX } from '../../../components/NavIcons'
+import { ImageDirection, type ImageDirectionTool } from '../images/ImageDirection'
 import { useWorkbench } from '../../../store'
 import { CanvasNodeImageEditor, type CanvasImageEditorHandle, type CanvasImageEditorMode } from '../images/CanvasImageCrop'
 import { CanvasImageCompression } from '../images/CanvasImageCompression'
@@ -12,7 +14,7 @@ import { emptyRotation, type RotationPreview } from '../media/uploadGeometry'
 
 export function PaintResultTools({ id, path, originalPath, data, onReplace, onPreviewRotation, style, tallImage, gridImages, gridFold, downloadPaths, svgPath }: {
   id: string; path: string; originalPath?: string
-  data: Pick<PaintNodeData, 'assetKind' | 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onRefineImage' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
+  data: Pick<PaintNodeData, 'assetKind' | 'canvasImages' | 'onChange' | 'onCrop' | 'onCreateMask' | 'onDetailRepair' | 'onEditImage' | 'onSaveBrush' | 'onEraseRegion' | 'onExpandImage' | 'onOpenOcr' | 'onOpenSmartEdit' | 'onAddCamera' | 'onOpenLayers' | 'onOpenLongSlices' | 'onRemoveImageBackground' | 'onOutputImageGrid' | 'gridSliceGap'>
     & { providerId?: string; model?: string; groupCutoutBusy?: boolean }
   onReplace: (path: string) => void
   onPreviewRotation: (preview?: RotationPreview) => void
@@ -25,12 +27,13 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
 }) {
   const toolbar = useRef<HTMLDivElement>(null)
   const imageEditor = useRef<CanvasImageEditorHandle>(null)
-  const settings = useRef<HTMLDialogElement>(null)
+  const settings = useRef<HTMLDivElement>(null)
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const settingsId = useId()
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsHost, setSettingsHost] = useState<Element | null>(null)
   const [compressionOpen, setCompressionOpen] = useState(false)
   const [vectorOpen, setVectorOpen] = useState(false)
+  const [direction, setDirection] = useState<ImageDirectionTool>()
   const [rotation, setRotation] = useState<CanvasImageRotation>()
   const rotating = !!rotation
   const showLongSlices = tallImage && !!data.onOpenLongSlices
@@ -69,10 +72,55 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
 
   useEffect(() => () => onPreviewRotation(undefined), [onPreviewRotation])
 
-  function startTool(run: () => void) {
+  useLayoutEffect(() => {
+    const button = settingsTrigger.current
     const panel = settings.current
-    if (panel?.open) panel.close()
-    else panel?.hidePopover()
+    if (!settingsHost || !button || !panel) return
+
+    // React Flow 平移和缩放只改变 transform，不会触发 resize 或 scroll。
+    let frame: number
+    const position = () => {
+      const rect = button.getBoundingClientRect()
+      const { clientWidth, clientHeight } = document.documentElement
+      const above = rect.top - 13
+      const below = clientHeight - rect.bottom - 13
+      const height = Math.min(panel.scrollHeight + panel.offsetHeight - panel.clientHeight, 520, clientHeight * 0.7)
+      const flip = below < height && above > below
+      const available = Math.max(0, flip ? above : below)
+      const left = Math.max(8, Math.min(rect.right - panel.offsetWidth, clientWidth - panel.offsetWidth - 8))
+      const top = flip ? rect.top - 5 - Math.min(height, available) : rect.bottom + 5
+      panel.style.maxHeight = Math.min(height, available) + 'px'
+      panel.style.left = left + 'px'
+      panel.style.top = top + 'px'
+      frame = requestAnimationFrame(position)
+    }
+    const dismiss = (event: Event) => {
+      const path = event.composedPath()
+      if (!path.includes(button) && !path.includes(panel)) setSettingsHost(null)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setSettingsHost(null)
+      button.focus({ preventScroll: true })
+    }
+    position()
+    panel.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  }, [settingsHost])
+
+  function startTool(run: () => void) {
+    setDirection(undefined)
+    setSettingsHost(null)
     settingsTrigger.current?.focus({ preventScroll: true })
     run()
   }
@@ -138,11 +186,9 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
         <IconImageTool tool="repair" />局部修复</button>
       <button type="button" aria-haspopup="dialog" disabled={!data.onOpenSmartEdit || action.busy}
         onClick={() => data.onOpenSmartEdit?.(id, path)}><IconImageTool tool="edit" />智能改图</button>
-      <button ref={settingsTrigger} type="button" popoverTarget={settingsId} aria-expanded={settingsOpen} aria-haspopup="dialog"
-        onClick={() => {
-          const panel = settings.current
-          if (panel && typeof panel.showPopover !== 'function') { panel.showModal(); setSettingsOpen(true) }
-        }}><IconImageTool tool="settings" />设置</button>
+      <button ref={settingsTrigger} type="button" aria-controls={settingsHost ? settingsId : undefined} aria-expanded={!!settingsHost} aria-haspopup="dialog"
+        onClick={event => setSettingsHost(settingsHost ? null : event.currentTarget.closest('.shell') ?? document.body)}>
+        <IconImageTool tool="settings" />设置</button>
       <button type="button" aria-disabled={action.busy} onClick={() => void action.run(async () => {
         await api.saveCanvasFiles(downloadPaths ?? [path])
       })}><IconImageTool tool="download" />下载</button>
@@ -152,29 +198,38 @@ export function PaintResultTools({ id, path, originalPath, data, onReplace, onPr
         })}><IconImageTool tool="download" />SVG</button>}
       </>}
     </div>
-    <dialog ref={settings} id={settingsId} popover="auto" aria-label="图片设置" className="canvas-image-settings nodrag nopan nowheel"
-      onBeforeToggle={event => setSettingsOpen(event.newState === 'open')} onClose={() => setSettingsOpen(false)}
+    {settingsHost && createPortal(<div ref={settings} id={settingsId} role="dialog" aria-label="图片设置" className="canvas-image-settings nodrag nopan nowheel"
       onKeyDown={event => event.stopPropagation()}>
+      <button type="button" disabled={action.busy || !data.onOutputImageGrid}
+        onClick={() => startTool(() => setDirection('深度提取'))}><IconImageTool tool="grid" />深度提取</button>
       <button type="button" disabled={!data.onRemoveImageBackground || action.busy || data.groupCutoutBusy}
         onClick={() => startTool(() => void action.run(async () => { await data.onRemoveImageBackground?.(id, path) }))}>
         <IconImageTool tool="eraser" />去背景</button>
-      <button type="button" onClick={() => startTool(() => data.onRefineImage?.(id, path))} disabled={!data.onRefineImage}>
-        <IconImageTool tool="edit" />产品精修</button>
       <button type="button" onClick={() => startTool(() => setCompressionOpen(true))} aria-haspopup="dialog">
         <IconImageTool tool="compress" />压缩体积</button>
       <button type="button" onClick={() => startTool(() => data.onOpenLongSlices?.(id, path))} disabled={!data.onOpenLongSlices} aria-haspopup="dialog">
         <IconImageTool tool="crop" />长图切片</button>
       <button type="button" onClick={() => startTool(() => editRotation(emptyRotation))}><IconImageTool tool="rotateRight" />旋转</button>
-      <button type="button" onClick={() => openEditor('expand')} disabled={!data.onExpandImage}><IconImageTool tool="expand" />扩图</button>
+      <button type="button" onClick={() => openEditor('expand')} disabled={!data.onExpandImage}><IconImageTool tool="expand" />智能扩图</button>
       <button type="button" onClick={() => startTool(() => data.onOpenLayers?.(id, path))} disabled={!data.onOpenLayers}><IconLayers size={15} />AI 分层</button>
-      <button type="button" onClick={() => openEditor('erase')} disabled={!data.onEraseRegion}><IconImageTool tool="eraser" />抹除</button>
+      <button type="button" onClick={() => openEditor('erase')} disabled={!data.onEraseRegion}><IconImageTool tool="eraser" />橡皮擦（抹除）</button>
       <button type="button" onClick={() => openEditor('mask')} disabled={!data.onCreateMask}><IconImageTool tool="repair" />蒙版</button>
       <button type="button" onClick={() => startTool(() => data.onOpenOcr?.(id, path))}
         disabled={!data.onOpenOcr}><IconImageTool tool="text" />OCR 改字</button>
       <button type="button" onClick={() => openEditor('brush')} disabled={!data.onSaveBrush}><IconImageTool tool="brush" />画笔</button>
       <button type="button" onClick={() => openEditor('grid')} disabled={!data.onOutputImageGrid}><IconImageTool tool="grid" />宫格切分</button>
       <button type="button" onClick={() => startTool(() => setVectorOpen(true))} aria-haspopup="dialog"><IconImageTool tool="vector" />矢量</button>
-    </dialog>
+    </div>, settingsHost)}
+    {direction && <ImageDirection key={direction + path} mode={direction} id={id} path={path} close={() => setDirection(undefined)}
+      addCamera={camera => { setDirection(undefined); data.onAddCamera?.(id, path, camera) }}
+      extract={() => {
+        setDirection(undefined)
+        void action.run(async () => {
+          const output = await api.canvasImageDepth(path)
+          data.onOutputImageGrid?.(id, [output])
+        })
+      }} />}
+    {action.busy && <span role="status">正在处理图片…</span>}
     {compressionOpen && <CanvasImageCompression path={path} onClose={() => setCompressionOpen(false)} onSave={onReplace} />}
     {vectorOpen && <CanvasImageVector path={path} onClose={() => setVectorOpen(false)} />}
     <NodeError error={action.error} />

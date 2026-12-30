@@ -2,6 +2,13 @@ use super::*;
 use crate::tasks::TaskStatus;
 
 #[test]
+fn reference_headers_do_not_default_to_png() {
+    assert_eq!(reference_mime(b"\0\0\0\x18ftypmp42"), None);
+    assert_eq!(reference_mime(b"ID3"), None);
+    assert_eq!(reference_mime(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
+}
+
+#[test]
 fn image_timeout_depends_on_resolution_and_output_format() {
     let mut req = UnifiedImageRequest {
         model: "gemini-nano-banana-3", prompt: "test", kind: TaskKind::Text2Image,
@@ -435,7 +442,9 @@ fn gemini_transfer_records_one_post_and_separates_slow_body() {
     let dir = std::env::temp_dir().join(format!("xm-transfer-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let input = dir.join("private-reference.png");
-    std::fs::write(&input, vec![37u8; 3 * 1024 * 1024]).unwrap();
+    let mut payload = vec![37u8; 3 * 1024 * 1024];
+    payload[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    std::fs::write(&input, payload).unwrap();
     let mut task = sample_task(serde_json::json!({"n":1}));
     task.kind = TaskKind::Image2Image;
     task.model = "gemini-nano-banana-3".into();

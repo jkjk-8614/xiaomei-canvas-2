@@ -14,7 +14,7 @@ export function HistoryMedia({ item, selecting, checked, onActivate }: {
   const video = item.mediaType === 'video'
   const path = video ? item.downloadPaths[0] : item.thumbPath
   const dragPath = !selecting && item.kind === 'image_task' && item.mediaType === 'image'
-    ? item.task.resultPaths[0] : undefined
+    ? path : undefined
   const origin = useRef<{ id: number; x: number; y: number } | null>(null)
   const preview = useWorkbench(s => path && s.canvasPreviewCache[path]?.url)
   const original = useWorkbench(s => path && s.imageCache[path])

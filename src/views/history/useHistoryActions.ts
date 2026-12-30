@@ -85,8 +85,12 @@ export function useHistoryActions({ historyViewState, historyFilters }: Inputs) 
           firstError ||= String(error)
         }
       }
-      setVideoJobs(curr => curr.filter(job => !removed.has(`video:${job.id}`)))
-      setChatSessions(curr => curr.filter(session => !removed.has(`chat:${session.id}`)))
+      if (targets.some(item => item.kind === 'video_job' && removed.has(item.id))) {
+        setVideoJobs(curr => curr.filter(job => !removed.has(`video:${job.id}`)))
+      }
+      if (targets.some(item => item.kind === 'chat_session' && removed.has(item.id))) {
+        setChatSessions(curr => curr.filter(session => !removed.has(`chat:${session.id}`)))
+      }
       setSelectedIds(curr => curr.filter(id => !removed.has(id)))
       if (targets.some(item => item.kind === 'image_task')) await refreshTasks()
       const failed = targets.length - removed.size
@@ -129,12 +133,13 @@ export function useHistoryActions({ historyViewState, historyFilters }: Inputs) 
     }
   }
 
-  function openLightboxFor(item: UnifiedHistoryItem, listSource: UnifiedHistoryItem[]) {
+  function openLightboxFor(item: UnifiedHistoryItem, listSource: UnifiedHistoryItem[], selectedPath = item.thumbPath) {
     if (!item.thumbPath) return
     const previewables = listSource
       .filter((u): u is UnifiedHistoryItem & { thumbPath: string } => Boolean(u.thumbPath))
-      .map((u) => ({ id: u.id, path: u.thumbPath, title: u.title }))
-    const idx = Math.max(0, previewables.findIndex((p) => p.id === item.id))
+      .flatMap(u => (u.kind === 'image_task' ? u.task.resultPaths : [u.thumbPath])
+        .map(path => ({ id: u.id, path, title: u.title })))
+    const idx = Math.max(0, previewables.findIndex((p) => p.id === item.id && p.path === selectedPath))
     setLightboxList(previewables)
     setLightboxIndex(idx)
     setLightboxView({ zoom: 1, x: 0, y: 0 })

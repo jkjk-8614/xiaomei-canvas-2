@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -9,8 +9,9 @@ import { CanvasWorkspace } from './CanvasWorkspace'
 import { recordCanvasUse } from './canvasRecents'
 import { readCanvasGraph, serializeCanvasGraph, type CanvasGraph } from './graph/canvasGraph'
 import { comfyCanvasNode } from './graph/nodeInputs'
-import { flushCanvasEditors, pendingCanvasSaves } from './stage/useStageDocument'
-import { CanvasStageInner } from './CanvasStage'
+import { flushCanvasEditors, pendingCanvasSaves } from './stage/editorSaves'
+
+const CanvasStageInner = lazy(() => import('./CanvasStage').then(module => ({ default: module.CanvasStageInner })))
 
 export type { BlueprintKind } from './graph/nodeCatalog'
 export type { NodeCatalogEntry } from './graph/nodeCatalog'
@@ -194,10 +195,12 @@ export function CanvasView() {
     </>}
     {editors.map(({ canvas, graph }) => (
       <div key={canvas.id} className="canvas-view-host" hidden={activeId !== canvas.id}>
-        <ReactFlowProvider>
-          <CanvasStageInner canvas={canvas} initialGraph={graph} visible={canvasVisible && activeId === canvas.id}
-            onBack={pendingSave => closeEditor(canvas.id, pendingSave)} />
-        </ReactFlowProvider>
+        <Suspense fallback={<p role="status">正在打开画布…</p>}>
+          <ReactFlowProvider>
+            <CanvasStageInner canvas={canvas} initialGraph={graph} visible={canvasVisible && activeId === canvas.id}
+              onBack={pendingSave => closeEditor(canvas.id, pendingSave)} />
+          </ReactFlowProvider>
+        </Suspense>
       </div>
     ))}
   </>

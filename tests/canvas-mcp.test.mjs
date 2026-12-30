@@ -48,6 +48,7 @@ test('Codex operates the visible canvas, confirms generation and disconnects on 
       metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
       transformCallback:()=>1, convertFileSrc:()=>'', invoke:async (name, args)=>{
         window.jobs ??= []
+        if(name==='protect_canvas_images') return args.items.map(({path})=>({path,missing:false}))
         if(name==='create_task'){
           const id=crypto.randomUUID()
           const status=window.nextStatus || 'succeeded'

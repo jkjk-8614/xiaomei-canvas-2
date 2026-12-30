@@ -12,6 +12,10 @@
 
 Depth Anything V2 Small（Depth Anything 作者，onnx-community 转换），Apache License 2.0。首次使用本地深度视频功能时下载原始 ONNX 权重，未修改模型，权重不随安装包分发。[模型与版本](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d) · [许可文本](https://www.apache.org/licenses/LICENSE-2.0)
 
+## 可选本地人像关键点模型
+
+MediaPipe Face Landmarker（478 点人脸网格）与 MediaPipe Pose Landmarker Lite（33 点人体姿态），Google LLC，Apache License 2.0。首次使用画布「人像精修」及「身材塑形」时按需下载原始 `.task` 模型包至本机缓存目录，未修改模型，权重不随安装包分发。[MediaPipe Solutions](https://github.com/google-ai-edge/mediapipe) · [许可文本](https://www.apache.org/licenses/LICENSE-2.0)
+
 ## 一、前端依赖 (Frontend Dependencies)
 
 | 组件名称 | 许可证 | 版权声明 / 上游地址 |
@@ -20,6 +24,7 @@ Depth Anything V2 Small（Depth Anything 作者，onnx-community 转换），Apa
 | `@xyflow/react` (React Flow) | MIT | Copyright (c) 2019-present webkid GmbH (https://github.com/xyflow/xyflow) |
 | `zustand` | MIT | Copyright (c) 2019 Paul Henschel (https://github.com/pmndrs/zustand) |
 | `@tauri-apps/api` / `@tauri-apps/cli` | Apache-2.0 OR MIT | Copyright (c) 2019 - present, The Tauri Programme within The Commons Conservancy (https://github.com/tauri-apps/tauri) |
+| `@mediapipe/tasks-vision` | Apache-2.0 | Copyright (c) Google LLC (https://github.com/google-ai-edge/mediapipe) — 同源离线 WASM 运行时位于 `public/mediapipe/wasm/` |
 | `PhotoCraft` (`photocraft-web` v0.23.1) | MIT OR Apache-2.0 | Copyright (c) ArtCraft / storytold contributors (https://github.com/storytold/photocraft) — 完整许可证与归属声明见 `public/photocraft/LICENSE-MIT`、`LICENSE-APACHE`、`NOTICE`、`ATTRIBUTION.md` |
 
 ---

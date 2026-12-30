@@ -1,6 +1,8 @@
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Handle, Position, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
 import { api } from '../../../api'
+import { protectImports } from './protectImports'
+import { ImagePrompt } from './ImagePrompt'
 import { pickCanvasPreviewEdge, previewSatisfiesEdge } from '../../../canvasPreviewLoader'
 import { CanvasInitialViewportContext } from '../canvasViewport'
 import { IconCanvas, IconFilm, IconImageTool, IconLayers, IconPlus, IconTrash, IconX } from '../../../components/NavIcons'
@@ -370,7 +372,7 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
 
   function append() {
     void action.run(async () => {
-      const picked = await api.pickCanvasFiles(true)
+      const picked = await protectImports(await api.pickCanvasFiles(true))
       if (picked.length) data.onAppendUploads?.(id, picked)
     })
   }
@@ -378,13 +380,13 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
   function replace(item: CanvasUploadItem) {
     void action.run(async () => {
       if (clone && data.onReplaceCloneResult && canvasFileKind(item.path) === 'image') {
-        const [path] = await api.pickImageFiles(false)
+        const [path] = await protectImports(await api.pickImageFiles(false))
         if (!path) return
         const origin = Object.entries(data.resultReplacements ?? {}).find(([, replacement]) => replacement === item.path)?.[0]
         data.onReplaceCloneResult(id, origin ?? item.path, path)
         return
       }
-      const [path] = await api.pickCanvasFiles(false)
+      const [path] = await protectImports(await api.pickCanvasFiles(false))
       if (!path || path === item.path) return
       if (paths.includes(path)) throw new Error('此文件已在当前节点中')
       updateItems(items.map(current => current === item ? { path, label: fileName(path) } : current),
@@ -451,6 +453,7 @@ export function CanvasUploadGallery({ id, data, selected, items, onPreviewImage 
           onReplace={selected && clone && canvasFileKind(item.path) === 'image' ? () => replace(item) : undefined}
           onPreview={canvasFileKind(item.path) === 'image' ? onPreviewImage && (() => onPreviewImage(item.path)) : () => openPreview(item)} />)}
       </div>}
+    {selected && !folded && <ImagePrompt key={active.path} prompt={data.savedImagePrompts?.[active.path]} />}
     <p className="canvas-upload-sr-only" role="status" aria-live="polite">{reorderAnnouncement}</p>
     {(selected && !folded || Boolean(clone) && folded) && <GalleryToolbarOverlay id={id} data={data}
       layout={layout} paths={paths} action={action} mixed={mixed} hasImages={outputs.includes('image')}

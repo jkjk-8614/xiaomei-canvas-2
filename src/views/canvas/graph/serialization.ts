@@ -1,3 +1,4 @@
+import { isAdjustment } from '../images/imageAdjustments'
 import { expandInlineCharacterResults, repairDisplacedCharacterResults } from './characterResults.ts'
 import { canvasPorts } from './canvasNodePorts.ts'
 import { normalizeStoryboardState, formatStoryboardScriptMarkdown, getOrderedOutputImages } from '../video/canvasStoryboardModel.ts'
@@ -98,6 +99,7 @@ export function readCanvasGraph(json: string): CanvasGraph {
   const chatLikeNodes = new Set(nodes.filter(node => node.type === 'chatNode' || node.data.kind === 'expert_team').map(node => node.id))
   const mixedOutputNodes = new Set(nodes.filter(node =>
     node.type === 'chatNode' || node.data.kind === 'expert_team'
+    || (isAdjustment(node.data.kind) && node.data.kind !== 'portrait_retouch')
     || node.data.kind === 'camera_control' || node.data.kind === 'product_guard'
     || node.data.kind === 'smart_storyboard').map(node => node.id))
   const fusionNodes = new Set(nodes.filter(node => node.data.kind === 'local_fusion').map(node => node.id))

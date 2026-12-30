@@ -375,7 +375,7 @@ pub(crate) fn upload_generation_inputs<P: AsRef<Path>>(
             },
         };
         if !uploader.supports_reference(mime) {
-            return Err(invalid("6789 临时图床仅支持图片，请在资产管理中选择支持音视频的存储服务"));
+            return Err(invalid("6789 临时图床不支持此格式，请使用 PNG、JPEG、WebP、MP4、MOV、WebM、MP3、WAV 或 M4A"));
         }
         uploader.upload_file(path, mime, !video)?;
     }

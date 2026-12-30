@@ -2,6 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 async function openCanvas(t, { mockClose = false, testPreviewLoading = false, nodes, edges, zoom } = {}) {
   const bundle = await build({ configFile: false, define: { 'process.env.NODE_ENV': '"production"' },
@@ -571,6 +575,36 @@ test('comparison divider can be dragged repeatedly in a node and zoomed preview'
   }
 })
 
+test('arrangement stays closed until requested and works without the Popover API', async t => {
+  const page = await openCanvas(t, { nodes: [0, 1].map(i => ({
+    id: String(i), type: 'uploadNode', data: { path: 'sample.png' },
+    position: { x: 200 + i * 300, y: 180 + i * 150 },
+  })) })
+  await page.evaluate(() => {
+    delete HTMLElement.prototype.showPopover
+    delete HTMLElement.prototype.hidePopover
+  })
+  await page.locator('.react-flow__node-uploadNode').first().click()
+  await page.keyboard.press('Control+a')
+  const trigger = page.getByRole('button', { name: '整理', exact: true })
+  await trigger.waitFor()
+  const menu = page.locator('.canvas-arrange-menu')
+  assert.equal(await menu.isVisible(), false)
+  await trigger.click()
+  const anchor = await trigger.boundingBox()
+  const box = await menu.boundingBox()
+  assert.ok(box.y + box.height <= anchor.y || box.y >= anchor.y + anchor.height)
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  await trigger.click()
+  await page.getByRole('button', { name: '水平排列' }).click()
+  await menu.waitFor({ state: 'hidden' })
+  const rows = await page.locator('.react-flow__node-uploadNode').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().y))
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0], rows[1])
+})
+
 test('arrangement menu switches between rows, columns and grid and supports undo', async t => {
   const images = Array.from({ length: 4 }, (_, i) => ({
     id: String(i), type: 'uploadNode', data: { path: 'sample.png' },
@@ -619,4 +653,229 @@ test('arrangement menu switches between rows, columns and grid and supports undo
   assert.equal(tiles.length, 4)
   assert.equal(new Set(tiles.map(tile => tile.x)).size, 1)
   assert.equal(new Set(tiles.map(tile => tile.y)).size, 4)
+})
+
+test('video node retries a failed load, samples frames, and keeps the original', async t => {
+  try { execFileSync('ffmpeg', ['-version']) } catch { return t.skip('FFmpeg unavailable') }
+  const root = mkdtempSync(join(tmpdir(), 'xm-video-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const file = join(root, 'fixture.webm')
+  execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=12','-t','2','-c:v','libvpx',file])
+  const page = await openCanvas(t, { nodes: [
+    { id: 'vid', type: 'uploadNode', data: { path: 'fixture.webm' }, position: { x: 250, y: 155 } },
+  ] })
+  await page.getByText('重新加载', { exact: true }).first().waitFor()
+  await page.evaluate(encoded => {
+    window.captures = []
+    window.api.readCanvasMedia = async () => Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+    window.api.saveCanvasClipboardImage = async data => {
+      window.captures.push(data)
+      return window.captures.length % 2 ? 'sample.png' : 'second.png'
+    }
+  }, readFileSync(file).toString('base64'))
+  await page.locator('.uv-status button').click()
+  await page.waitForFunction(() => document.querySelector('.uploaded-video video')?.readyState >= 2)
+  await page.locator('.uploaded-video video').click()
+  await page.locator('.uploaded-video-controls [aria-label="取消静音"]').click()
+  assert.equal(await page.locator('.uploaded-video video').evaluate(el => el.muted), false)
+  await page.locator('.uploaded-video-controls [aria-label="播放"]').click()
+  await page.waitForFunction(() => document.querySelector('.uploaded-video video').currentTime > 0)
+  await page.locator('.uploaded-video-controls [aria-label="暂停"]').click()
+  await page.getByRole('button', { name: '提取视频帧' }).click()
+  await page.locator('.uv-menu').getByText('自定义').click()
+  await page.locator('.uv-thumbs img').nth(9).waitFor()
+  await page.locator('.uv-row').getByText('截取帧').click()
+  await page.locator('.uv-picks img').waitFor()
+  await page.locator('.uv-bar [title="工具"]').click()
+  await page.locator('.uv-menu').getByText('画幅裁切').waitFor()
+  await page.locator('.uv-menu').getByText('时长裁切').click()
+  await page.locator('.uv-form [name=start]').fill('1.8')
+  await page.locator('.uv-form [name=end]').fill('0.2')
+  await page.locator('.uv-form [type=submit]').click()
+  await page.locator('.uv-form [role=alert]').waitFor()
+  await page.locator('.uv-form [aria-label=关闭]').click()
+  await page.locator('.uv-row .uv-primary').click()
+  await page.waitForFunction(() => window.captures.length === 1)
+  await page.locator('.uploaded-video video').click()
+  await page.locator('.uv-bar [title="提取视频帧"]').click()
+  await page.locator('.uv-menu').getByText('提取首尾帧').click()
+  await page.waitForFunction(() => window.captures.length === 3)
+  const [first, last] = await page.evaluate(() => window.captures.slice(1))
+  assert.match(first, /^data:image\/png/)
+  assert.notEqual(first, last)
+  await page.locator('.uv-capture').click()
+  await page.waitForFunction(() => window.captures.length === 4)
+  assert.equal(await page.locator('.uploaded-video video').count(), 1)
+})
+
+test('generated video offers the same player and confirms before CLI submission', async t => {
+  const page = await openCanvas(t, { nodes: [
+    { id: 'render', type: 'specialistNode', position: { x: 220, y: 150 },
+      data: { kind: 'video', title: '视频', resultPath: 'render.mp4' } },
+  ] })
+  await page.locator('.canvas-video-result-wrap .uv-status').click()
+  await page.evaluate(() => {
+    window.edits = []
+    window.api.canvasEditVideo = async (path, input) => {
+      window.edits.push({ path, input })
+      return 'result.mp4'
+    }
+  })
+  await page.locator('.uv-bar [title="工具"]').click()
+  await page.locator('.uv-menu').getByText('即梦 CLI 补帧').click()
+  assert.deepEqual(await page.evaluate(() => window.edits), [])
+  await page.locator('.uv-form [type=submit]').click()
+  await page.waitForFunction(() => window.edits.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.edits[0]), {
+    path: 'render.mp4', input: { kind: 'interpolate', fps: 60, credits: 0 },
+  })
+  await page.locator('.react-flow__node-uploadNode .uploaded-video').waitFor()
+})
+
+test('图片工具移除角度调整后仍支持智能扩图和编辑已有视角节点', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'angle', type: 'uploadNode', position: { x: 665, y: 130 }, data: { path: 'sample.png' } },
+    { id: 'camera', type: 'specialistNode', position: { x: 1100, y: 130 },
+      data: { kind: 'camera_control', title: '视角控制', cameraView: 'third',
+        camera: { yaw: 0.5, pitch: 0, distance: 6.5, fov: 50, roll: 0, target: 'camera' } } },
+  ], edges: [{ id: 'link', source: 'angle', sourceHandle: 'image', target: 'camera', targetHandle: 'image' }] })
+  await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = 360; c.height = 450
+    const g = c.getContext('2d')
+    g.fillStyle = '#80aa93'; g.fillRect(0,0,360,450)
+    g.fillStyle = '#f8ebc3'; g.fillRect(120,100,120,250)
+    const url = c.toDataURL()
+    window.workbench.setState({ imageCache: { 'sample.png': url },
+      canvasPreviewCache: { 'sample.png': { url, width: 360, height: 450 } } })
+  })
+  await page.locator('[data-id="angle"]').first().click()
+  const toolbar = page.locator('.paint-result-toolbar')
+  await toolbar.getByText('替换').waitFor()
+  assert.equal(await toolbar.getByRole('button', { name: '角度调整' }).count(), 0)
+  await page.locator('.canvas-camera-card-preview img').waitFor()
+  await page.locator('.react-flow__edge').first().waitFor({state:'attached'})
+  await page.getByRole('button',{name:'编辑视角'}).click()
+  const dialog = page.locator('.canvas-camera-dialog')
+  assert.equal(await dialog.getByLabel('偏航角数值').inputValue(), '0.5')
+  assert.equal(await dialog.getByRole('button',{name:'摄像头'}).getAttribute('aria-pressed'), 'true')
+  await dialog.getByRole('button',{name:'主体'}).click()
+  const cube = await dialog.locator('.xm-angle-preview').boundingBox()
+  await page.mouse.move(cube.x+60,cube.y+80)
+  await page.mouse.down()
+  await page.mouse.move(cube.x+90,cube.y+95)
+  await page.mouse.up()
+  assert.equal(await dialog.getByLabel('俯仰角数值').inputValue(), '15')
+  await dialog.getByRole('button',{name:'完成'}).click()
+  await page.locator('[data-id="angle"]').first().click()
+  await page.locator('.paint-result-toolbar').getByText('设置').click()
+  await page.getByText('智能扩图',{exact:true}).click()
+  await page.locator('.xm-expand-quick').getByText('原比例').click()
+  await page.locator('.outpaint-edge[data-edge="右边"]').press('ArrowRight')
+  const frame = await page.locator('.outpaint-frame').boundingBox()
+  assert.ok(Math.abs(frame.width/frame.height - 0.8)<0.01)
+})
+
+test('视角控制将主体姿态和镜头参数传入下游绘画', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'camera', type: 'specialistNode', position: { x: 60, y: 100 },
+      data: { kind: 'camera_control', slotPaths: { image: ['sample.png'] },
+        camera: { target: 'subject', pitch: 16, yaw: -33, roll: 5, distance: 4, fov: 45 } } },
+    { id: 'draw', type: 'paintNode', position: { x: 600, y: 120 }, data: {} },
+  ], edges: [{ id: 'link', source: 'camera', sourceHandle: 'mixed', target: 'draw', targetHandle: 'image' }] })
+  await page.locator('[data-id="draw"]').first().click()
+  assert.match(await page.locator('.paint-upstream pre').textContent(), /主体自身中心.*向左旋转33度.*向前倾斜16度.*拉近景别.*距离 4.*45°.*5°/)
+})
+
+test('图片设置跟随缩放后的按钮且无需选择工具即可退出', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'photo', type: 'uploadNode', position: { x: 450, y: 210 }, data: { path: 'sample.png' } },
+  ], edges: [] })
+  const photo = page.locator('[data-id="photo"]').first()
+  await photo.click()
+  const trigger = page.locator('.paint-result-toolbar').getByText('设置')
+  const menu = page.locator('.canvas-image-settings')
+  await trigger.click()
+  await menu.waitFor()
+  const anchor = await trigger.boundingBox()
+  const box = await menu.boundingBox()
+  assert.ok(Math.abs(box.x + box.width - anchor.x - anchor.width) < 1)
+  assert.ok(Math.abs(box.y - anchor.y - anchor.height - 5) < 1)
+  // 模拟画布平移到左下角，菜单应上翻并留在窗口内。
+  const viewport = page.locator('.react-flow__viewport')
+  await viewport.evaluate((el, rect) => {
+    el.style.translate = `${150 - rect.x}px ${690 - rect.y}px`
+  }, anchor)
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.canvas-image-settings').getBoundingClientRect()
+    const button = document.querySelector('.paint-result-toolbar [aria-expanded="true"]').getBoundingClientRect()
+    return panel.left >= 8 && panel.top >= 8 && Math.abs(panel.bottom + 5 - button.top) < 1
+  })
+  await viewport.evaluate(el => { el.style.translate = '' })
+  await trigger.click()
+  await menu.waitFor({ state: 'hidden' })
+  await trigger.click()
+  await menu.waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  await trigger.click()
+  await menu.waitFor()
+  await page.mouse.click(940, 540)
+  await menu.waitFor({ state: 'hidden' })
+  await photo.click()
+  await trigger.click()
+  await menu.getByText('旋转').click()
+  await page.getByLabel('关闭旋转').click()
+})
+
+test('图片调整节点不重复出现在图片设置，重打光保留预设', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'photo', type: 'uploadNode', position: { x: 150, y: 150 }, data: { path: 'sample.png' } },
+    { id: 'light', type: 'specialistNode', position: { x: 700, y: 150 }, data: { kind: 'relight', title: '重打光' } },
+  ], edges: [{ id: 'link', source: 'photo', sourceHandle: 'image', target: 'light', targetHandle: 'image' }] })
+  await page.locator('[data-id="photo"]').first().click()
+  await page.locator('.paint-result-toolbar').getByText('设置').click()
+  const settings = page.locator('.canvas-image-settings')
+  await settings.getByText('深度提取').waitFor()
+  assert.doesNotMatch(await settings.textContent(), /人像精修|重打光|人像质感调节|情绪调节|产品精修/)
+  await page.keyboard.press('Escape')
+  const card = page.locator('.canvas-kind-relight')
+  await card.getByText(/调整灯光/).click()
+  await page.locator('.xm-relight').getByText('黄金时刻').click()
+  await page.getByLabel('关闭工具', { exact: true }).click()
+  assert.match(await card.textContent(), /黄金时刻/)
+  await page.locator('.react-flow__edge').first().waitFor({ state: 'attached' })
+})
+
+test('图片调整节点将新参数传给绘画，换图不会沿用人像精修旧结果', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'emotion', type: 'specialistNode', position: { x: 60, y: 100 },
+      data: { kind: 'expression', title: '情绪调节', slotPaths: { image: ['sample.png'] } } },
+    { id: 'draw', type: 'paintNode', position: { x: 600, y: 120 }, data: {} },
+  ], edges: [{ id: 'link', source: 'emotion', sourceHandle: 'mixed', target: 'draw', targetHandle: 'image' }] })
+  await page.locator('.canvas-kind-expression').getByText('惊喜').click()
+  await page.locator('.canvas-kind-expression input[type=range]').press('ArrowRight')
+  await page.locator('[data-id="draw"]').first().click()
+  assert.match(await page.locator('.paint-upstream pre').textContent(), /惊喜.*41%/)
+  assert.deepEqual(await page.evaluate(async () => {
+    const { collectOutputImages } = window
+    const data = { kind: 'portrait_retouch', resultSource: 'a.png', resultPath: 'done.png' }
+    return ['a.png', 'b.png'].map(path => collectOutputImages(
+      { id: 'p', data: { ...data, slotPaths: { image: [path] } } }, [], [], new Map()))
+  }), [['done.png'], []])
+})
+
+test('图片调整节点支持质感选项和人像编辑，缺少原图时禁用编辑', async t => {
+  const page = await openCanvas(t, { zoom: 0.7, nodes: [
+    { id: 'texture', type: 'specialistNode', position: { x: 50, y: 100 },
+      data: { kind: 'portrait_texture', title: '人像质感调节' } },
+    { id: 'portrait', type: 'specialistNode', position: { x: 550, y: 100 },
+      data: { kind: 'portrait_retouch', title: '人像精修', slotPaths: { image: ['sample.png'] } } },
+  ] })
+  const texture = page.locator('.canvas-kind-portrait_texture')
+  assert.ok(await texture.getByText('进入智能改图').isDisabled())
+  await texture.getByText('胶片颗粒').click()
+  assert.equal(await texture.getByText('胶片颗粒').getAttribute('aria-pressed'), 'true')
+  await page.getByText('打开人像精修').click()
+  await page.locator('.canvas-portrait-dialog[open]').waitFor()
 })

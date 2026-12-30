@@ -12,21 +12,20 @@ import { UploadNodeCard, LayerOutputCard } from '../media/UploadNodeCard'
 import { PromptNodeCard } from '../paint/PromptNodeCard'
 import { ChatNodeCard } from '../chat/ChatNodeCard'
 import { PaintNodeCard } from '../paint/PaintNodeCard'
+import { detachPaintReferences } from '../paint/canvasReferenceImages'
+import { linkedOutputImages } from '../batch/batchOutputs'
 import { StoryboardGroupCard } from '../video/StoryboardGroupCard'
 import { SpecialistNodeCard } from '../graph/SpecialistNodeCard'
 import { GroupNodeCard } from '../graph/GroupNodeCard'
 import { useCanvasResults } from './useCanvasResults'
+import { useImageProtection } from './useImageProtection'
 import { useCanvasUploads } from './useCanvasUploads'
 import { type CanvasStageProps } from './stageTypes'
 import { type useStageGraph } from './useStageGraph'
 import { type useStagePanels } from './useStagePanels'
 import { type usePointerState } from './usePointerState'
 
-const openCanvasWriters = new Set<() => Promise<void>>()
-export async function flushCanvasEditors() {
-  await Promise.all([...pendingCanvasSaves.values(), ...Array.from(openCanvasWriters, write => write())])
-}
-export const pendingCanvasSaves = new Map<string, Promise<void>>()
+import { openCanvasWriters, pendingCanvasSaves } from './editorSaves'
 
 interface Inputs {
   props: CanvasStageProps
@@ -52,6 +51,7 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
   } = useCanvasResults({
     nodes, tasks, edges, graphRef, setNodes, setEdges, initialGraph,
   })
+  const protection = useImageProtection(contentNodes, taskById, setNodes, recordEdit)
   const savedGraph = useRef<string | null>(null)
   if (savedGraph.current === null) savedGraph.current = serializeCanvasGraph(storedGraph.nodes, storedGraph.edges)
 
@@ -205,9 +205,17 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
         setEdges(current => pruneUploadEdges(current, id, ports))
       }
       if (typeof patch !== 'function' && Array.isArray(patch.excludedLinkedPaths) && patch.excludedLinkedPaths.length) {
+        const { nodes, edges } = graphRef.current
+        const removal = node?.type === 'paintNode' && !node.data.workshopManaged
+          ? detachPaintReferences(edges, node, patch.excludedLinkedPaths, edge => {
+            const source = nodes.find(item => item.id === edge.source)
+            return source ? linkedOutputImages(source, node, nodes, edges, imagePathsByNodeRef.current, edge.sourceHandle) : []
+          }) : undefined
         const excluded = new Set(patch.excludedLinkedPaths)
+        if (removal) patch = { ...patch, excludedLinkedPaths: removal.excludedLinkedPaths }
         setEdges(current => current.filter((edge: ScreenInputEdge) =>
-          edge.target !== id || !edge.screenInputPath || !excluded.has(edge.screenInputPath)))
+          !removal?.disconnect.has(edge.id) &&
+          (edge.target !== id || !edge.screenInputPath || !excluded.has(edge.screenInputPath))))
       }
       const story = typeof patch === 'function' ? undefined : patch.story as import('../video/storyboard/types').StoryboardState | undefined
       const applyPatch = (curr: Node[]) => curr.map(n => {
@@ -244,7 +252,7 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
       graphRef.current = { ...graphRef.current, nodes: applyPatch(graphRef.current.nodes) }
       setNodes(applyPatch)
     },
-    [graphRef, recordEdit, setNodes, setEdges],
+    [graphRef, recordEdit, setNodes, setEdges, imagePathsByNodeRef],
   )
 
   const deleteNode = useCallback(
@@ -319,6 +327,6 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
     structuralNodes, imagePathsByNode, isAnyNodeInteracting, taskById, comfyResults, cloneRuns,
     importGroupImages, canvasImages, retouchRuns, deleteNode, appendCanvasUploads, manageUploadGallery,
     replaceCloneResult, contentNodes, removeEdgeById, returnToWorkspace, saveGraph, nodeTypes,
-    edgeTypes, canvasTasks,
+    edgeTypes, canvasTasks, protection,
   }
 }

@@ -1,6 +1,15 @@
 type Size = readonly [number, number]
 type View = { zoom: number; x: number; y: number }
 
+export function cropLayout([width, height]: Size, [availableWidth, availableHeight]: Size, gallery: boolean) {
+  if (Math.min(width, height, availableWidth, availableHeight) <= 0) return
+  const fitWidth = Math.max(120, availableWidth - 28)
+  const fitHeight = Math.min(gallery ? 840 : 750, Math.max(120, availableHeight - 28))
+  const baseWidth = Math.min(1120, fitWidth, fitHeight * (width / height))
+  // 保留至少四倍适配尺寸，长图可放至适宽或原始像素的四倍。
+  return { baseWidth, maxZoom: Math.max(4, fitWidth / baseWidth, width * 4 / baseWidth) }
+}
+
 export function previewLayout([width, height]: Size, [availableWidth, availableHeight]: Size, centered: boolean) {
   if (Math.min(width, height, availableWidth, availableHeight) <= 0) return
   const aspect = width / height

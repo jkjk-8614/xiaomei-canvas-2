@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Edge, type Node } from '@xyflow/react'
 import { type Task } from '../../../types'
+import { savedTask } from '../graph/imageProtection'
 import { canvasGenerationLogs } from './canvasGenerationLogs'
 import { type CanvasComfyData } from '../workflow/CanvasComfyNode'
 import { type RetouchResultState } from '../graph/CanvasAdvancedNodes'
@@ -31,7 +32,17 @@ export function useCanvasResults({
   const contentNodes = useStableNodes(nodes, sameContentNode)
   const structuralNodes = useStableNodes(nodes, sameStructuralNode)
   const isAnyNodeInteracting = nodes.some(node => node.dragging || node.resizing)
-  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
+  const taskNodes = useStableNodes(contentNodes, (a, b) => a.id === b.id && a.type === b.type &&
+    a.data.lastTaskId === b.data.lastTaskId && a.data.savedGeneration === b.data.savedGeneration)
+  const taskById = useMemo(() => {
+    const byId = new Map(tasks.map(task => [task.id, task]))
+    for (const node of taskNodes) {
+      if (node.type !== 'paintNode' || !node.data.savedGeneration) continue
+      const task = savedTask(node.data, byId.get(String(node.data.lastTaskId)))
+      if (task) byId.set(task.id, task)
+    }
+    return byId
+  }, [tasks, taskNodes])
   const taskByIdRef = useRef(taskById)
   useLayoutEffect(() => { taskByIdRef.current = taskById }, [taskById])
   const cloneRuns = useMemo(() => {

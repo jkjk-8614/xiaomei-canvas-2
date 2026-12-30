@@ -78,6 +78,10 @@ const imageSlots: Record<string, [string, string][]> = {
   one_click_clone: [['image', '产品图'], ['image:template', '版式模板']],
   product_retouch: [['image', '商品原图']],
   color_restore: [['image', '待恢复图'], ['image:reference', '配色参考图']],
+  portrait_retouch: [['image', '原图']],
+  relight: [['image', '参考图']],
+  portrait_texture: [['image', '参考图']],
+  expression: [['image', '参考图']],
   camera_control: [['image', '参考图']],
   shot_manager: [['image', '参考图']],
   reverse_prompt: [['image', '源图片']],
@@ -149,6 +153,8 @@ export function canvasPorts(node: Pick<Node, 'type' | 'data'>) {
         case 'long_remix': return { inputs: ['video', 'image', 'chat-input'], outputs: ['video'] }
         case 'video_breakdown': return { inputs: ['video'], outputs: ['prompt'] }
         case 'video_timeline': return { inputs: ['visual', 'audio', 'media'], outputs: ['video'] }
+        case 'portrait_retouch': return { inputs: ['image'], outputs: ['image'] }
+        case 'relight': case 'portrait_texture': case 'expression':
         case 'camera_control':
         case 'product_guard': return { inputs: ['image'], outputs: ['mixed'] }
         case 'color_restore': return { inputs: slots, outputs: ['image'] }

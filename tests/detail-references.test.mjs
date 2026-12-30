@@ -85,6 +85,13 @@ test('模型重排与越界兜底，超过参考数量后不循环', async () =>
   assert.equal(items[2].detail.arrangement, '')
 })
 
+test('参考足够时补齐跳过或重复的屏，保留其他屏的绑定', async () => {
+  const { args } = fixture([1, 2, 0, 5, 0, 2])
+  const { items } = await planWithReferences(args)
+  assert.deepEqual(items.map(x => x.detail.reference), ['a.jpg','b.jpg','c.jpg','e.jpg','d.jpg',null])
+  assert.equal(items[2].detail.arrangement, '')
+})
+
 test('无文案和预留模式不复用样本印刷文字规则', async () => {
   const { args } = fixture()
   const { items, studies } = await planWithReferences(args)

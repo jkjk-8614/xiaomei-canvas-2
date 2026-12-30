@@ -25,7 +25,7 @@ interface Inputs {
 export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: Inputs) {
   const {
     patch, action, active, flow, doubao, yanzu, runway, genericHttp, choices,
-    imageOnlyStorage, storageWarning, configured, referenceSource, uploadToMediaStorage, ratioForApi,
+    configured, referenceSource, uploadToMediaStorage, ratioForApi,
   } = canvasVideoNodeState
   const { remote, setQueryError, running, inputHint, setNow, setSubmitting, setRefresh } = videoPrompt
 
@@ -127,7 +127,6 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
       const kind = canvasFileKind(path)
       if (kind !== 'file') counts[kind] += 1
     }
-    if (imageOnlyStorage && caps.supportsReferenceStorage && (counts.video || counts.audio)) throw new Error(storageWarning)
     if (caps.maxVideos === 0 && counts.video > 0) {
       throw new Error(`当前模型「${model}」暂不支持视频参考素材，请移除视频参考后重试`)
     }
@@ -286,6 +285,7 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
             setQueryError(error instanceof Error ? error.message : String(error))
           }
         }
+        useWorkbench.getState().trackSubmittedTask(task)
         void useWorkbench.getState().refreshTasks()
         patch({
           videoTask: { providerId: active.id, id: task.id, queued: true, signature: mediaSignature },

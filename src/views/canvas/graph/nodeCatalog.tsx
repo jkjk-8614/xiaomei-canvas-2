@@ -1,3 +1,4 @@
+import { adjustmentLabels, type AdjustmentKind } from '../images/imageAdjustments'
 import {
   IconCube,
   IconDoc,
@@ -18,6 +19,8 @@ import { VIDEO_TIMELINE_DESCRIPTION } from './canvasNodeData'
 
 import { assetPresets, type AssetKind } from '../paint/assetPresets'
 
+const adjustments = adjustmentLabels()
+
 export type BlueprintKind =
   | AssetKind
   | 'upload'
@@ -29,6 +32,7 @@ export type BlueprintKind =
   | 'ai_render'
   | 'one_click_clone'
   | 'color_restore'
+  | AdjustmentKind
   | 'camera_control'
   | 'group_box'
   | 'prompt_text'
@@ -97,6 +101,7 @@ export const NODE_CATALOG_CATEGORIES: NodeCategoryDefinition[] = [
       'local_fusion',
       'color_restore',
       'camera_control',
+      ...(Object.keys(adjustments) as AdjustmentKind[]),
       'sketch_board',
       'compare_slider',
     ],
@@ -227,7 +232,7 @@ export function filterNodeCatalog(entries: NodeCatalogEntry[], rawQuery: string)
 export function renderCatalogIcon(kind: BlueprintKind, size = 16) {
   switch (kind) {
     case 'upload': return <IconUpload size={size} />
-    /* 图片节点（12） */
+    /* 图片节点 */
     case 'paint': return <IconPalette size={size} />
     case 'ai_render': return <IconImageTool tool="aiRender" size={size} />
     case 'one_click_clone': return <IconImageTool tool="cloneStamp" size={size} />
@@ -236,6 +241,8 @@ export function renderCatalogIcon(kind: BlueprintKind, size = 16) {
     case 'product_guard': return <IconImageTool tool="shield" size={size} />
     case 'local_fusion': return <IconImageTool tool="localFusion" size={size} />
     case 'color_restore': return <IconImageTool tool="eyedropper" size={size} />
+    case 'portrait_retouch': case 'expression': case 'portrait_texture': case 'relight':
+      return <IconImageTool tool={kind} size={size} />
     case 'camera_control': return <IconImageTool tool="cameraOrbit" size={size} />
     case 'smart_storyboard': return <IconImageTool tool="storyboardStrip" size={size} />
     case 'sketch_board': return <IconImageTool tool="pencil" size={size} />
@@ -441,6 +448,12 @@ export const NODE_CATALOG: NodeCatalogEntry[] = [
     accent: 'light-dark(#0891b2, #67e8f9)',
     engineType: 'specialistNode',
   },
+  ...(Object.keys(adjustments) as AdjustmentKind[]).map(kind => ({
+    kind, title: adjustments[kind], icon: '✧',
+    subtitle: kind === 'portrait_retouch' ? '本地精修并输出人像' : '设置' + adjustments[kind] + '参数，传给下游绘画',
+    accent: 'light-dark(#be185d, #f9a8d4)',
+    engineType: 'specialistNode' as const,
+  })),
   {
     kind: 'camera_control',
     icon: '⌖',

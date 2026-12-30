@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { linkedGalleryPaths } from '../src/views/canvas/graph/canvasNodePorts.ts'
-import { moveReferenceImage, resolveOrderedReferenceImages, restoreLinkedReferences } from '../src/views/canvas/paint/canvasReferenceImages.ts'
+import { detachPaintReferences, moveReferenceImage, resolveOrderedReferenceImages, restoreLinkedReferences } from '../src/views/canvas/paint/canvasReferenceImages.ts'
+
+test('removing three paint thumbnails disconnects only their links and batch reconnect restores all three', () => {
+  const target = { id: 'paint', type: 'paintNode', data: {} }
+  const paths = ['front.png', 'side.png', 'scene.png']
+  const links = paths.map(source => ({ id: source, source, target: target.id, sourceHandle: 'image' }))
+  const other = { ...links[1], id: 'other', target: 'second' }
+  let edges = [...links, other]
+  const imagesFor = edge => linkedGalleryPaths({ type: 'uploadNode', data: { path: edge.source } }, target)
+  for (const path of [...paths].reverse()) {
+    const removal = detachPaintReferences(edges, target, [path], imagesFor)
+    edges = edges.filter(edge => !removal.disconnect.has(edge.id))
+    target.data.excludedLinkedPaths = removal.excludedLinkedPaths
+    assert.deepEqual(removal.excludedLinkedPaths, [])
+  }
+  assert.deepEqual(edges, [other])
+  const [restored] = restoreLinkedReferences([target], links, imagesFor)
+  assert.deepEqual(resolveOrderedReferenceImages(links.flatMap(imagesFor), [], [], restored.data.excludedLinkedPaths), paths)
+})
+
+test('gallery and mixed inputs retain the link and suppress only the removed image', () => {
+  const target = { id: 'paint', data: { excludedLinkedPaths: ['old.png'] } }
+  const links = ['image', 'mixed', 'image'].map((sourceHandle, id) => ({ id: String(id), target: target.id, sourceHandle }))
+  const removal = detachPaintReferences(links, target, ['old.png', 'a.png', 'b.png'], edge =>
+    edge.id === '0' ? ['a.png', 'keep.png'] : ['b.png'])
+  assert.deepEqual([...removal.disconnect], ['2'])
+  assert.deepEqual(removal.excludedLinkedPaths, ['old.png', 'a.png', 'b.png'])
+})
 
 test('reconnecting restores only images from new links on the intended node', () => {
   const data = { excludedLinkedPaths: ['a.png', 'b.png', 'c.png'], imageOrder: ['c.png', 'a.png'] }

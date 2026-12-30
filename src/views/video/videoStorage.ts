@@ -24,14 +24,14 @@ export function videoStorageStatus(settings: MediaStorageSettings | null | undef
       : { label: '请填写自有公网地址', detail: '填写可公开访问的 HTTP 或 HTTPS 目录地址，不含账号、查询参数或片段。', uploading: false, blocked: true }
   }
   if (source === 'temp6789' && settings) {
-    return { label: '6789 临时图床', detail: '无需自有公网。提交时将原图上传到 6789，链接通常有效 72 小时，持链接者可查看原图。', uploading: true }
+    return { label: '6789 临时图床', detail: '无需自有公网。提交时将参考素材上传到 6789，链接通常有效 72 小时，持链接者可查看参考素材。', uploading: true }
   }
   if (settings === undefined) return { label: '正在读取图床设置', detail: '', uploading: false }
   if (settings === null) return { label: '图床设置读取失败', detail: '请在资产管理设置中检查图床配置。', uploading: false }
   const profile = settings.profiles[settings.provider]
   const name = PROVIDERS.find(item => item.id === settings.provider)?.label
   if (settings.provider === 'temp6789' && profile) {
-    return { label: '6789 临时图床自动上传', detail: '提交视频时，参考原图会上传到 6789。持链接者可查看，链接通常有效 72 小时。', uploading: true }
+    return { label: '6789 临时图床自动上传', detail: '提交视频时，参考素材会上传到 6789。持链接者可查看，链接通常有效 72 小时。', uploading: true }
   }
   if (profile?.hasCredentials) {
     const url = profile.config.publicBaseUrl.trim()

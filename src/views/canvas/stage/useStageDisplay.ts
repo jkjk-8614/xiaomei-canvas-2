@@ -42,7 +42,7 @@ export function useStageDisplay({
   const {
     nodes, edges, imageSelection, openImageSelection, paintNeedsRefresh, providers, composerInsets,
     groupCutoutBusy, openImageOcr, openSmartEdit, registerComfyRetry, retryComfy, promptRuns,
-    openLongSlices, recordEdit, setNodeSize,
+    openLongSlices, openPortraitRetouch, recordEdit, setNodeSize,
   } = graphState
   const { showFavorites, multiConnectTargetId } = panels
   const { dropHoverGroupId, altDraggedIds, draggedNodeIds, eraserTrail } = pointerState
@@ -61,7 +61,7 @@ export function useStageDisplay({
     viewRetouchSource, retryRetouchUpload, outputWorkshop, outputStoryImages, spawnFrameVideo, prepareVideoFrames,
     spawnTablePaint, spawnBatchPaint, addEditedResult, ensureBatchLoopPaint, executePromptLlmOnly,
     ensureUpstreamExecuted, runChatNode, cancelChatNode, spawnPaintFromChat, spawnVideoFromCreative, expandRemix, runStoryboardScreen,
-    spawnPaintFromScreen, duplicateStoryboardGroup, addImageRetouch, openLayers, editLayerOutput,
+    spawnPaintFromScreen, duplicateStoryboardGroup, addCamera, addImageRetouch, openLayers, editLayerOutput,
     publishLayerOutput, extractLayerNodes, removeSingleImageBackground, runVideoBreakdownNode, executeDubOnly,
     spawnStoryboardFromBreakdown, spawnTableFromBreakdown, spawnBreakdownMedia,
   } = actions
@@ -248,6 +248,7 @@ export function useStageDisplay({
           onExpandImage: expandImage,
           onOpenOcr: openImageOcr,
           onOpenSmartEdit: openSmartEdit,
+          onAddCamera: addCamera,
           onSaveBrush: saveImageBrush,
           onDetailRepair: addDetailRepair,
           onEditImage: editPaintResult,
@@ -319,9 +320,9 @@ export function useStageDisplay({
           onAppendUploads: appendCanvasUploads,
           onManageUploads: manageUploadGallery,
           onReplaceCloneResult: n.data.cloneBatch ? replaceCloneResult : undefined,
-          onRefineImage: addImageRetouch,
           onOpenLayers: openLayers,
           onOpenLongSlices: openLongSlices,
+          onOpenPortraitRetouch: openPortraitRetouch,
           onEditLayerOutput: editLayerOutput,
           onPublishLayerOutput: publishLayerOutput,
           onExtractLayerNodes: extractLayerNodes,
@@ -355,6 +356,7 @@ export function useStageDisplay({
     openImageOcr,
     openSmartEdit,
     openLongSlices,
+    openPortraitRetouch,
     openLayers,
     editLayerOutput,
     publishLayerOutput,
@@ -419,7 +421,7 @@ export function useStageDisplay({
     appendCanvasUploads,
     manageUploadGallery,
     replaceCloneResult,
-    addImageRetouch,
+    addCamera, addImageRetouch,
     recordEdit,
     setNodeSize,
   ])

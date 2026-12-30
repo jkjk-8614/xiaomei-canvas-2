@@ -265,7 +265,7 @@ export function CanvasBatchOverview({
             const elapsedSec = Math.max(0, nowSec - (phaseStartedAt ?? nowSec))
             return (
               <article key={index} className={`canvas-batch-overview-card${resultPath ? ' has-result' : ''}${isWorking ? ' is-working' : ''}`}>
-                <div className="canvas-batch-overview-preview" style={{ aspectRatio: item.detail?.pageRatio?.replace(':', '/') || previewRatio }}>
+                <div className="canvas-batch-overview-card-header">
                   <span className="canvas-batch-overview-badge">{label}</span>
                   <div className="canvas-batch-overview-card-top-actions">
                     <button
@@ -297,7 +297,8 @@ export function CanvasBatchOverview({
                       </button>
                     )}
                   </div>
-
+                </div>
+                <div className="canvas-batch-overview-preview" style={{ aspectRatio: item.detail?.pageRatio?.replace(':', '/') || previewRatio }}>
                   {resultPath ? (
                     <button type="button" className="canvas-batch-result-preview"
                       title="双击放大预览" aria-label={`放大预览${label}成图`} aria-haspopup="dialog"
@@ -337,7 +338,6 @@ export function CanvasBatchOverview({
                     </div>
                   )}
 
-                  <span className="canvas-batch-overview-seq">{index + 1}</span>
                 </div>
 
                 <div className="canvas-batch-overview-meta">

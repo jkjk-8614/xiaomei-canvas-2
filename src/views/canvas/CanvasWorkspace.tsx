@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { api } from '../../api'
 import { IconCanvas, IconDoc, IconFolder, IconLink, IconRefresh, IconShare, IconTray, IconX } from '../../components/NavIcons'
-import { CanvasCollabDialog } from './CanvasExtraPanels'
 import { useWorkbench } from '../../store'
 import type { CanvasFolder, CanvasProject, CanvasWorkspace as Workspace } from '../../types'
 import { CanvasCardContent, CanvasProjectCover } from './images/CanvasThumbnail'
 import { lastCanvasUse, readCanvasRecents, recordCanvasUse } from './canvasRecents'
 import { downloadGraph, formatCanvasDate } from './graph/canvasGraph'
 import './CanvasWorkspace.css'
+
+const CanvasCollabDialog = lazy(() => import('./CanvasExtraPanels').then(module => ({ default: module.CanvasCollabDialog })))
 
 type Edit =
   | { kind: 'new-folder' | 'new-canvas' }
@@ -579,7 +580,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
           </div>
         </form>}
       </dialog>
-      {collabMode && (
+      {collabMode && <Suspense fallback={<p role="status">正在打开协作面板…</p>}>
         <CanvasCollabDialog
           key={collabMode}
           open
@@ -587,7 +588,7 @@ export function CanvasWorkspace({ folderId, onFolderChange, onOpen }: {
           canvases={visibleCanvases}
           onClose={() => setCollabMode(null)}
         />
-      )}
+      </Suspense>}
     </section>
   )
 }

@@ -8,7 +8,7 @@ test('Dreamina Canvas labels only apply to its own model IDs', () => {
   assert.equal(modelDisplayName('dreamina_canvas', 'seedream_5.0_pro'), 'Seedream 5.0 Pro')
   assert.equal(modelDisplayName('http', '5.0'), '5.0')
 })
-import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions, canvasVideoProviders } from '../src/providerCapabilities.ts'
+import { canvasChatOptions, canvasImageEditProviders, canvasImageOptions, canvasVideoProviders, mediaServiceOptions } from '../src/providerCapabilities.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -218,6 +218,43 @@ test('a slow provider refresh does not overwrite a newly saved model list', asyn
   assert.deepEqual(useWorkbench.getState().providers, [updated])
 })
 
+test('video processing services stay available without becoming generation defaults', async () => {
+  const { videoChoices, resolveVideoSettings } = await import('../src/views/canvas/video/videoSettings.ts')
+  const services = ['video-depth', 'video-depth-anything', 'video-dub', 'video-dubbing']
+  const models = [...services, 'veo-3']
+  for (const modelKinds of [{}, Object.fromEntries(models.map(id => [id, 'video']))]) {
+    const platforms = [{ ...provider, models, modelKinds }]
+    const choices = videoChoices(platforms)
+    assert.deepEqual(choices.modelsByProvider.get(provider.id), ['veo-3'])
+    for (const model of [undefined, ...services]) {
+      const imageModel = model && { providerId: provider.id, model }
+      assert.equal(resolveVideoSettings({ connected: {}, imageModel }, choices).model, 'veo-3')
+    }
+    const ids = op => mediaServiceOptions(platforms, op, new Map())[0].options.map(item => item.id)
+    assert.deepEqual(ids('depthApi'), services.slice(0, 2))
+    assert.deepEqual(ids('dubbing'), services.slice(2))
+    assert.deepEqual(canvasVideoProviders([{ ...provider, models: services, modelKinds }]), [])
+  }
+})
+
+test('other models cannot become image, editing or chat defaults', () => {
+  for (const model of ['music-01', 'voice-clone', 'opaque-id', 'custom-image']) {
+    const saved = { providerId: provider.id, model }
+    const only = { ...provider, models: [model], modelKinds: { [model]: 'other' } }
+    assert.deepEqual(canvasImageOptions([only], saved).providers, [])
+    assert.deepEqual(canvasImageEditProviders([only]), [])
+    assert.deepEqual(canvasChatOptions([only], saved).providers, [])
+    const mixed = { ...provider, models: [model, ...provider.models], modelKinds: { ...provider.modelKinds, ...only.modelKinds } }
+    assert.equal(canvasImageOptions([mixed], saved).selection.model, 'seedream-5.5')
+    assert.equal(canvasChatOptions([mixed], saved).selection.model, 'gemini-4-neon')
+    if (model === 'music-01' || model === 'voice-clone') {
+      const manual = [{ ...provider, models: [], modelKinds: {} }]
+      assert.equal(canvasImageOptions(manual, saved).selection.model, '')
+      assert.equal(canvasChatOptions(manual, saved).selection.model, '')
+    }
+  }
+})
+
 test('chat selection skips media-only providers and rejects manual video models', () => {
   const media = { ...provider, id: 'media', models: ['seedream-5.5', 'veo-3'] }
   const chat = canvasChatOptions([media, provider], { providerId: media.id, model: 'veo-3' })
@@ -343,6 +380,51 @@ for (const [field, refresh, list] of [
     assert.equal(useWorkbench.getState().bannerError, null)
   })
 }
+
+for (const [field, list, save, remove] of [
+  ['skills', 'listSkills', 'updateSkill', 'deleteSkill'],
+  ['prompts', 'listPromptTemplates', 'updatePromptTemplate', 'deletePromptTemplate'],
+  ['assets', 'listAssets', 'updateAsset', 'purgeAsset'],
+  ['providers', 'listProviders', 'clearProviderKey', 'deleteProvider'],
+]) {
+  test(`${field} keep confirmed changes if the next list read fails`, async t => {
+    const old = { ...provider, id: 'edited' }
+    const updated = { ...old, name: 'new name', hasKey: false }
+    const kept = { ...provider, id: 'kept' }
+    t.mock.method(api, list, async () => { throw new Error('refresh failed') })
+    t.mock.method(api, save, async () => updated)
+    t.mock.method(api, remove, async () => {})
+    useWorkbench.setState({ [field]: [old, kept], bannerError: null })
+    const store = useWorkbench.getState()
+    await store[save](old.id, {})
+    assert.deepEqual(useWorkbench.getState()[field], [updated, kept])
+    assert.equal(useWorkbench.getState().bannerError, 'refresh failed')
+    await store[remove](old.id)
+    assert.deepEqual(useWorkbench.getState()[field], [kept])
+  })
+}
+
+test('asset import, trash and restore use confirmed results without guessing failed writes', async t => {
+  const asset = { id: 'one', path: 'one.png', deletedAt: null }
+  const trashed = { ...asset, deletedAt: 42 }
+  t.mock.method(api, 'listAssets', async () => { throw new Error('refresh failed') })
+  t.mock.method(api, 'importAsset', async () => asset)
+  t.mock.method(api, 'trashAsset', async () => trashed)
+  t.mock.method(api, 'restoreAsset', async () => asset)
+  t.mock.method(api, 'purgeAsset', async () => { throw new Error('rejected') })
+  useWorkbench.setState({ assets: [] })
+  const store = useWorkbench.getState()
+  await store.importAsset({ path: asset.path })
+  await store.importAsset({ path: asset.path })
+  assert.deepEqual(useWorkbench.getState().assets, [asset])
+  await store.trashAsset(asset.id)
+  assert.deepEqual(useWorkbench.getState().assets, [trashed])
+  await store.purgeAsset(asset.id)
+  assert.deepEqual(useWorkbench.getState().assets, [trashed])
+  assert.equal(useWorkbench.getState().bannerError, 'rejected')
+  await store.restoreAsset(asset.id)
+  assert.deepEqual(useWorkbench.getState().assets, [asset])
+})
 
 for (const retry of [false, true]) {
   test(`a queued ${retry ? 'retry' : 'draft'} remains observable when history fails`, async t => {

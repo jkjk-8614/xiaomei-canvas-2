@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   applyScrollZoomAnchor,
   captureScrollZoomAnchor,
+  cropLayout,
   previewAnchor,
   previewLayout,
   zoomAroundOrigin,
@@ -10,6 +11,24 @@ import {
 } from '../src/views/canvas/images/canvasImagePreview.ts'
 
 const initial = { zoom: 1, x: 0, y: 0 }
+
+test('crop wheel zoom passes 400% on tall images and stops at the source-based limit', () => {
+  for (const gallery of [false, true]) {
+    const { baseWidth, maxZoom } = cropLayout([750, 24000], [1300, 900], gallery)
+    assert.equal(baseWidth, (gallery ? 840 : 750) / 32)
+    const next = zoomPreview({ ...initial, zoom: 4 }, 1.12, maxZoom, [0, 0])
+    assert.ok(next.zoom > 4)
+    assert.equal(zoomPreview(next, 100, maxZoom, [0, 0]).zoom * baseWidth, 3000)
+  }
+})
+
+test('crop zoom allows narrow images to fill the stage and ignores invalid sizes', () => {
+  const narrow = cropLayout([100, 5000], [1228, 800], false)
+  assert.equal(narrow.baseWidth * narrow.maxZoom, 1200)
+  assert.equal(cropLayout([200, 200], [800, 800], false).maxZoom, 4)
+  assert.equal(cropLayout([750, 0], [800, 800], false), undefined)
+  assert.equal(cropLayout([750, 15000], [0, 800], true), undefined)
+})
 
 test('long previews can pass 400% with both wheel and button steps and stop at four times source size', () => {
   const { baseWidth, maxZoom } = previewLayout([750, 15000], [1200, 800], true)

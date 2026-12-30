@@ -8,6 +8,7 @@ import { canvasNodePosition } from './geometry.ts'
 const chatRunFields = ['chatRun', 'chatStartedAt', 'activeRunId', 'thinkingActive', 'reasoningText']
 const videoRunFields = ['videoTask', 'videoRun', 'videoStatus', 'videoError', 'resultPath', 'flowVideos']
 const paintRunFields = [
+  'savedGeneration',
   'lastTaskId', 'taskIds', 'activeTaskIds', 'paintSubmissionError', 'expansionSubmissionError', 'resultPath', 'resultReplacements', 'resultDisplayWidth',
   'resultSplitTaskId', 'resultSplitNodeIds', 'resultTaskIndex', 'resultSplitFrom',
   'importedMedia', 'gridSlices', 'gridSlicesFolded', 'gridSliceGap',

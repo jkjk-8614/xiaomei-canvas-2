@@ -29,6 +29,15 @@ export type MediaModel = {
   id: string; wav?: boolean; voices: string[]; speed: [number, number] | null; instructions: boolean; chinese: boolean
 }
 
+function videoService(id: string) {
+  switch (shortModelName(id)) {
+    case 'video-dub':
+    case 'video-dubbing': return 'dubbing'
+    case 'video-depth':
+    case 'video-depth-anything': return 'depthApi'
+  }
+}
+
 export function mediaServiceOptions(providers: Provider[], operation: MediaOperation, catalogs: Map<string, MediaModel[]>) {
   return providers.filter(p => providerChannel(p.transport) === 'api' && p.hasKey).map(p => {
     const prefix = p.baseUrl.replace(/\/+$/, '')
@@ -54,8 +63,7 @@ export function mediaServiceOptions(providers: Provider[], operation: MediaOpera
         }
       } else if (operation === 'transcribe' && /^(whisper-1|gpt-4o-(?:mini-)?transcribe(?:-\d{4}-\d\d-\d\d)?)$/.test(id)) {
         options.push(item)
-      } else if ((operation === 'dubbing' && /^(video-dub|video-dubbing)$/.test(id))
-        || (operation === 'depthApi' && /^(video-depth|video-depth-anything)$/.test(id))) {
+      } else if (videoService(id) === operation) {
         options.push(item)
       }
     }
@@ -175,7 +183,7 @@ const IMAGE_MODEL_SUBSTRINGS = [
 const OTHER_NON_IMAGE_WORDS = new Set([
   'embedding', 'embeddings', 'embed', 'rerank', 'reranker', 'moderation',
   'tts', 'whisper', 'transcribe', 'transcription', 'realtime', 'asr',
-  'speech', 'audio', 'suno', 'udio', 'bge',
+  'speech', 'audio', 'suno', 'udio', 'bge', 'music', 'voice',
 ])
 
 const CHAT_MODEL_WORDS = new Set([
@@ -250,7 +258,7 @@ export function isNonImageModelForProvider(provider: Provider, model: string): b
   if (provider.transport === 'flow' && FLOW_VIDEO_MODELS.includes(model)) return true
   const kind = provider.modelKinds?.[model]
   if (kind === 'image') return false
-  if (kind === 'chat' || kind === 'video') return true
+  if (kind !== undefined) return true
   return isLikelyNonImageModelName(model)
 }
 
@@ -269,7 +277,7 @@ function computeImageModelsForProvider(provider: Provider): string[] {
   const explicitImages = cleaned.filter(model => {
     const kind = provider.modelKinds?.[model]
     if (kind === 'image') return true
-    if (kind === 'chat' || kind === 'video') return false
+    if (kind !== undefined) return false
     return isLikelyImageModelName(model)
   })
   if (explicitImages.length > 0) return explicitImages
@@ -333,7 +341,8 @@ export function videoModelsForProvider(provider: Provider): string[] {
     if (!provider.models.length) return ['gen4.5', 'seedance2_5']
   }
   return provider.models.filter(model =>
-    provider.modelKinds?.[model] === 'video' || (!provider.modelKinds?.[model] && isLikelyVideoModelName(model)))
+    !videoService(model) && (provider.modelKinds?.[model] === 'video'
+      || (!provider.modelKinds?.[model] && isLikelyVideoModelName(model))))
 }
 
 export function canvasVideoProviders(providers: Provider[]) {
@@ -389,7 +398,7 @@ function computeCanvasChatOptions(providers: Provider[], saved: { providerId?: s
     const compatible = (model: string) => {
       if (usesImageTool(provider) && model.endsWith(toolSuffix)) return false
       const explicit = kind(model)
-      return explicit === 'chat' || (explicit !== 'image' && explicit !== 'video'
+      return explicit === 'chat' || (explicit === undefined
         && !isLikelyImageModelName(model) && !isLikelyVideoModelName(model)
         && !modelWords(shortModelName(model)).some(word => OTHER_NON_IMAGE_WORDS.has(word)))
     }

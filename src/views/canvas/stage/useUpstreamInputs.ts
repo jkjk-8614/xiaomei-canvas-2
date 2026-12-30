@@ -1,3 +1,4 @@
+import { adjustmentPrompt, isAdjustment } from '../images/imageAdjustments'
 import { shotTextRule } from '../graph/scriptTextRules'
 import { useWorkbench } from '../../../store'
 import { resolveVideoSettings, videoChoices } from '../video/videoSettings'
@@ -164,6 +165,7 @@ export function useUpstreamInputs({
               }
             }
           }
+          if (isAdjustment(kind) && kind !== 'portrait_retouch') promptParts.push(adjustmentPrompt(kind, src.data))
           if (kind === 'camera_control') promptParts.push(cameraPrompt(src.data.camera as Camera | undefined))
           if (kind === 'product_guard') promptParts.push(guardPrompt(src))
           if (kind === 'expert_team') {
@@ -198,7 +200,8 @@ export function useUpstreamInputs({
         } else if (src.type === 'specialistNode') {
           if (sourcePort !== 'prompt' && sourcePort !== 'mixed') continue
           const note = String(src.data.outputText ?? src.data.note ?? '').trim()
-          if (src.data.kind === 'camera_control') promptParts.push(cameraPrompt(src.data.camera as Camera | undefined))
+          if (isAdjustment(src.data.kind)) promptParts.push(adjustmentPrompt(src.data.kind, src.data))
+          else if (src.data.kind === 'camera_control') promptParts.push(cameraPrompt(src.data.camera as Camera | undefined))
           else if (src.data.kind === 'product_guard') promptParts.push(guardPrompt(src))
           else if (src.data.kind === 'multi_table' || src.data.kind === 'video_breakdown') {
             const output = shotOutput(src.data.kind, src.data.table as Table | undefined, note, edge.sourceHandle)

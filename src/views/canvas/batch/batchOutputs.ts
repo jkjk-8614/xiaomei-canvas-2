@@ -1,3 +1,4 @@
+import { isAdjustment } from '../images/imageAdjustments'
 import { characterOutput } from '../graph/characterViews.ts'
 import { type Edge, type Node } from '@xyflow/react'
 import { resolveOrderedReferenceImages } from '../paint/canvasReferenceImages'
@@ -41,7 +42,7 @@ export function collectOutputImages(
   const kind = node.data.kind
   const isChat = node.type === 'chatNode'
   const forwardsAnalysis = isChat || kind === 'expert_team'
-  const forwardsReference = kind === 'camera_control' || kind === 'product_guard'
+  const forwardsReference = isAdjustment(kind) || kind === 'camera_control' || kind === 'product_guard'
   if (kind === 'character_views') return (pathsByNode.get(node.id) ?? []).filter(Boolean)
   if (!forwardsAnalysis && !forwardsReference) return pathsByNode.get(node.id) ?? []
   if (forwardsAnalysis && (node.data.downstreamMode ?? (isChat ? 'text_and_image' : 'text_only')) !== 'text_and_image') return []
@@ -68,6 +69,10 @@ export function collectOutputImages(
     return cData.creativeKind === 'precise_remix' ? [...new Set(linkedFrames.length ? linkedFrames : selectedFrames(cData.creative?.frames)), ...refs] : refs
   }
   const original = inputs.length ? inputs : (node.data.slotPaths as ConnectedInputs | undefined)?.image ?? []
+  if (kind === 'portrait_retouch') {
+    return original[0] && original[0] === node.data.resultSource && typeof node.data.resultPath === 'string' ? [node.data.resultPath] : []
+  }
+  if (isAdjustment(kind)) return original.slice(0, 1)
   const reference = node.data.resultSource === original[0] ? pathsByNode.get(node.id) ?? [] : []
   const settings = node.data.guardSettings as GuardSettings | undefined
   const details = kind === 'product_guard' && node.data.keepMarks !== false && settings?.detailMode && settings.detailMode !== '只用商品原图'

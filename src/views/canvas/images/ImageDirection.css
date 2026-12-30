@@ -1,0 +1,28 @@
+.xm-direction {
+  width: min(454px, 90vw); padding: 12px; border: 1px solid var(--c-line); border-radius: 16px;
+  background: var(--c-panel); color: var(--c-text); font-size: 12px; box-shadow: 0 6px 22px #10182013;
+  display: grid; gap: 10px; max-height: 70vh; overflow: auto;
+}
+.xm-direction header,.xm-direction footer,.xm-direction label,.xm-direction-tabs { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+.xm-direction button { cursor: pointer; font: inherit; background: transparent; border-radius: 8px; color: inherit; padding: 6px 8px; border: none; }
+.xm-direction-tabs { flex-wrap: wrap; border-radius: 9px; padding: 3px; background: var(--c-soft); }
+.xm-direction-tabs button { flex: 1; white-space: nowrap; }
+.xm-direction-tabs button[aria-pressed=true] { background: var(--c-panel); box-shadow: 0 1px 4px #0001; font-weight: 600; }
+.xm-angle-layout { display: grid; grid-template-columns: 42% minmax(0, 1fr); gap: 14px; }
+.xm-angle-preview { position: relative; display: grid; place-items: center; height: 176px; background: var(--c-soft); border-radius: 14px; perspective: 440px; user-select: none; touch-action: none; cursor: grab; }
+.xm-angle-preview:active { cursor: grabbing; }
+.xm-angle-preview button { position: absolute; bottom: 0; left: 0; color: var(--c-muted); }
+.xm-angle-cube { width: 82px; height: 82px; transform-style: preserve-3d; pointer-events: none; }
+.xm-angle-cube span { position: absolute; inset: 0; display: grid; place-items: center; background: var(--c-panel); color: var(--c-muted); border: 1px solid var(--c-line); border-radius: 5px; backface-visibility: hidden; overflow: hidden; }
+.xm-angle-cube img { width: 100%; height: 100%; object-fit: cover; min-height: 0; }
+.xm-direction-fields { display: grid; align-content: center; gap: 12px; }
+.xm-direction input[type=range] { min-width: 0; width: 0; flex: 1; padding: 0; accent-color: var(--c-accent); cursor: pointer; }
+.canvas-camera-dialog .xm-direction-tabs { margin-bottom: 10px; }
+.canvas-camera-dialog .xm-direction-tabs button { padding: 6px; border: none; border-radius: 7px; color: inherit; cursor: pointer; }
+.canvas-camera-dialog .xm-direction-tabs button[aria-pressed=false] { background: transparent; }
+.canvas-camera-dialog .xm-angle-preview { width: 100%; height: 100%; background: transparent; perspective: 900px; }
+.canvas-camera-dialog .xm-angle-cube { zoom: 1.9; }
+.xm-direction output { width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.xm-direction footer button { margin-left: auto; background: var(--c-text); color: var(--c-panel); padding: 8px 14px; }
+.xm-direction footer small { color: var(--c-muted); font-size: 11px; }
+.xm-direction button:disabled { opacity: .45; cursor: default; }

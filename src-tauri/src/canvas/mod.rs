@@ -11,6 +11,7 @@ pub(crate) mod canvas_mcp;
 pub(crate) mod canvas_nodes;
 pub(crate) mod canvas_perspective;
 pub(crate) mod canvas_poisson;
+pub(crate) mod canvas_portrait;
 pub(crate) mod canvas_storyboard;
 pub(crate) mod canvas_vector;
 pub(crate) mod canvas_video_analysis;

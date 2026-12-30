@@ -288,7 +288,7 @@ function CanvasLogsBody({ tasks, providers, statusLabels, onShowImage }: {
 
   async function remove(task: Task, cleanMedia: boolean) {
     if (busy || !window.confirm(cleanMedia
-      ? '删除这条日志并清理生成图片？使用这些文件的画布节点将无法再读取原图。'
+      ? '删除这条日志并清理生成图片？已保存的画布副本会保留，仍引用原文件的节点可能无法预览。'
       : '删除这条日志？生成图片会保留。')) return
     setBusy(true)
     setError('')

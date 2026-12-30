@@ -9,6 +9,26 @@ import {
   loadIdSet, RATED_KEY, BOOKMARKED_KEY, type SourceCategory, type QuickFilter, type MediaTypeFilter,
 } from './historyFilters'
 
+// Manual refreshes and polling can finish after a successful deletion or retry.
+function useHistoryList<T>() {
+  const [items, setItems] = useState<T[]>([])
+  const requested = useRef(0)
+  const applied = useRef(0)
+  const beginRead = useCallback(() => {
+    const request = ++requested.current
+    return (rows: T[]) => {
+      if (request < applied.current) return
+      applied.current = request
+      setItems(rows)
+    }
+  }, [])
+  const update = useCallback((change: (rows: T[]) => T[]) => {
+    applied.current = ++requested.current
+    setItems(change)
+  }, [])
+  return [items, update, beginRead] as const
+}
+
 export function useHistoryViewState() {
 
   const {
@@ -48,8 +68,8 @@ export function useHistoryViewState() {
   const [feedback, setFeedback] = useState<Omit<Toast, 'id'> | null>(null)
 
   // 关联数据
-  const [videoJobs, setVideoJobs] = useState<VideoWorkbenchJob[]>([])
-  const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
+  const [videoJobs, setVideoJobs, beginVideoRead] = useHistoryList<VideoWorkbenchJob>()
+  const [chatSessions, setChatSessions, beginChatRead] = useHistoryList<ChatSession>()
   const [workspace, setWorkspace] = useState<CanvasWorkspace | null>(null)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [ratedIds, setRatedIds] = useState<string[]>(() => loadIdSet(RATED_KEY))
@@ -78,14 +98,16 @@ export function useHistoryViewState() {
 
   useEffect(() => {
     let active = true
+    const applyVideos = beginVideoRead()
+    const applyChats = beginChatRead()
     void Promise.allSettled([
       api.listVideoJobs(),
       api.listChatSessions(),
       api.getCanvasWorkspace(),
     ]).then(([vJobs, sessions, ws]) => {
       if (!active) return
-      if (vJobs.status === 'fulfilled') setVideoJobs(vJobs.value)
-      if (sessions.status === 'fulfilled') setChatSessions(sessions.value)
+      if (vJobs.status === 'fulfilled') applyVideos(vJobs.value)
+      if (sessions.status === 'fulfilled') applyChats(sessions.value)
       if (ws.status === 'fulfilled') setWorkspace(ws.value)
       const failure = [vJobs, sessions, ws].find(result => result.status === 'rejected')
       if (failure) notify({ title: '部分历史记录读取失败', body: String(failure.reason), tone: 'error' })
@@ -93,7 +115,7 @@ export function useHistoryViewState() {
     return () => {
       active = false
     }
-  }, [historyRevision, notify])
+  }, [historyRevision, notify, beginVideoRead, beginChatRead])
 
   // Downloads continue without a mounted canvas. Read local progress only.
   useEffect(() => {
@@ -102,15 +124,16 @@ export function useHistoryViewState() {
     let timer: number
     async function refreshVideos() {
       try {
+        const applyVideos = beginVideoRead()
         const jobs = await api.listVideoJobs()
-        if (active) setVideoJobs(jobs)
+        if (active) applyVideos(jobs)
       } catch {
         if (active) timer = window.setTimeout(refreshVideos, 10000)
       }
     }
     timer = window.setTimeout(refreshVideos, 5000)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [videoJobs])
+  }, [videoJobs, beginVideoRead])
 
   // 同步管理大模态窗 <dialog>
   useEffect(() => {

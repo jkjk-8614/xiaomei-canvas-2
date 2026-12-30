@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react'
+import type { RoleBindings } from '../shared/referenceRoles'
+import type { EcommerceWorkflowId } from './ecommerceModel'
 import type { CanvasMaskStroke, CanvasRegion } from '../../api'
 import { useDialogLightDismiss } from '../../components/dialogLightDismiss'
 import type { CanvasProject, EcommercePreset } from '../../types'
 import type { LocalInpaintResult } from './EcommerceResults'
 
 export function useWorkflowInputs() {
+  const [rolesByWorkflow, setRolesByWorkflow] = useState<Partial<Record<EcommerceWorkflowId, RoleBindings>>>({})
 
   // 3. 自定分批
   const [customRefs, setCustomRefs] = useState<string[]>([])
@@ -16,9 +19,13 @@ export function useWorkflowInputs() {
   const [copyRefs, setCopyRefs] = useState<string[]>([])
   const [copyProducts, setCopyProducts] = useState<string[]>([])
   const [copyMode, setCopyMode] = useState<'copy' | 'resize'>('copy')
-  const [copyPrompt, setCopyPrompt] = useState(
+  const [resizePrompt, setResizePrompt] = useState('')
+  const [copyInstruction, setCopyInstruction] = useState(
     '参考构图与视觉排版，将场景中的主体替换为指定商品，保持商品外形、色彩和材质稳定一致。',
   )
+
+  const [copyPrompt, setCopyPrompt] = copyMode === 'resize'
+    ? [resizePrompt, setResizePrompt] as const : [copyInstruction, setCopyInstruction] as const
 
   // 5. 批量 SKU
   const [skuProducts, setSkuProducts] = useState<string[]>([])
@@ -76,6 +83,7 @@ export function useWorkflowInputs() {
   const lightDismiss = useDialogLightDismiss()
 
   return {
+    rolesByWorkflow, setRolesByWorkflow,
     skillDialogRef, presetDialogRef, showPresetModal, canvasDialogRef, canvasTargets, trackedTaskIds,
     inpaintResults, previewPath, setError, setPresets, setPresetName, setShowPresetModal, presetName,
     setBusy, setTrackedTaskIds, customLines, skuAttributes, customRefs, copyRefs, copyMode, copyPrompt,

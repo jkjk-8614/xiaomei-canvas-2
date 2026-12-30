@@ -3,6 +3,7 @@ import { Handle, Position, useStoreApi, useUpdateNodeInternals, type Node, type 
 import { CANVAS_PREVIEW_THUMB_EDGE, previewSatisfiesEdge } from '../../../canvasPreviewLoader'
 import { IconCheck, IconPalette, IconTrash } from '../../../components/NavIcons'
 import { canvasImageEditProviders, canvasImageOptions } from '../../../providerCapabilities'
+import { ImageBatchStatus } from '../../shared/ImageBatchStatus'
 import { useWorkbench } from '../../../store'
 import { CanvasInitialViewportContext } from '../canvasViewport'
 import { CanvasImageInfo } from '../images/CanvasImageInfo'
@@ -27,10 +28,11 @@ import { RenderTaskCard } from './RenderTaskCard'
 import { PaintResultThumbnail } from '../images/ResultThumbnail'
 import { ImageOutputPort } from '../media/UploadNodeCard'
 import { PaintNodeFloatingOverlays } from './PaintNodeFloatingOverlays'
+import { savedTask } from '../graph/imageProtection'
 
 export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, dragging, parentId }: NodeProps<Node<PaintNodeData>>) {
   const allProviders = useWorkbench(state => state.providers)
-  const linkedTask = useWorkbench(state => data.lastTaskId ? state.tasksById[data.lastTaskId] : undefined)
+  const linkedTask = useWorkbench(state => savedTask(data, data.lastTaskId ? state.tasksById[data.lastTaskId] : undefined))
   const comfyOutcome = data.comfyOutcome
   const busy = isPaintBusy(data.running || data.batchPending, linkedTask?.status)
   const keepPreviousResult = Boolean(
@@ -88,14 +90,17 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
   const updateNodeInternals = useUpdateNodeInternals()
   const resultIndex = Math.min(activeResult, results.length - 1)
   const result = results[resultIndex]
-  const svgPath = !comfyOutcome && result && result === originals[resultIndex]
-    ? resultTask?.svgPaths?.find(path => path === result.replace(/\.png$/, '.svg'))
+  const originalResult = originals[resultIndex]
+  const unedited = result && (result === originalResult ||
+    (/[\\/]canvas-images[\\/]result-[a-f0-9]{64}[\\/]/i.test(result) && fileName(result) === fileName(originalResult)))
+  const svgPath = !comfyOutcome && unedited
+    ? resultTask?.svgPaths?.find(path => path === originalResult.replace(/\.png$/, '.svg'))
     : undefined
   const resultPreview = useWorkbench(state => result ? state.canvasPreviewCache[result] : undefined)
   const resultFallback = useWorkbench(state => result ? state.imageCache[result] : undefined)
   const resultUrl = resultPreview?.url ?? resultFallback
   const originalPath = linkedTask?.status === 'succeeded' && linkedTask.kind === 'image2image'
-    && linkedTask.referencePaths.length === 1 && linkedTask.resultPaths.includes(result) && linkedTask.referencePaths[0] !== result
+    && unedited && linkedTask.referencePaths.length === 1 && linkedTask.resultPaths.includes(originalResult) && linkedTask.referencePaths[0] !== result
     ? linkedTask.referencePaths[0] : undefined
   const hasResult = Boolean(result)
   const sliceGallery = Boolean(data.gridSlices && data.gridSlices.length > 1 && !linkedTask?.resultPaths.length)
@@ -284,7 +289,7 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
         </div>
         {!busy && !inGroup && !comfyOutcome && linkedTask?.status === 'succeeded' &&
           activeTaskPaths === linkedTask.resultPaths && linkedTask.resultPaths.length < requestedImages &&
-          <div className="paint-partial-result" role="status">请求 {requestedImages} 张，仅返回 {linkedTask.resultPaths.length} 张</div>}
+          <div className="paint-partial-result"><ImageBatchStatus task={linkedTask} /></div>}
         {!busy && results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
           {results.map((path, index) => <button type="button" key={originals[index]}
             title={fileName(path)} aria-pressed={index === resultIndex} aria-label={'选择绘画结果 ' + (index + 1)}

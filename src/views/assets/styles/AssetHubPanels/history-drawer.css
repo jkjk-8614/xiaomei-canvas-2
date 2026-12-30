@@ -50,6 +50,34 @@
   cursor: pointer;
 }
 
+.history-image-grid {
+  display: grid;
+  gap: 2px;
+  aspect-ratio: 1;
+  align-content: center;
+}
+.history-image-grid .history-visual-media { width: 100%; min-width: 0; }
+.history-image-grid .history-source-tag,
+.history-image-grid .history-drag-hint,
+.history-image-grid .history-visual-media:not(:first-child) .hm-check-circle { display: none; }
+.image-batch-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 4px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.image-batch-status button {
+  color: var(--desktop-accent);
+  background: var(--desktop-tint);
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+.image-batch-status button:hover { text-decoration: underline; }
+
 .history-visual-media:disabled {
   cursor: default;
 }

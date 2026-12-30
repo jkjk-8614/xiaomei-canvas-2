@@ -395,6 +395,7 @@ export function useGalleryDrag({
     const firstSize = sizeForExtractedUploadItem(movingItems[0])
     let cursorX = Math.round(pointerFlow.x - firstSize.width * extract.relX)
     const baseY = Math.round(pointerFlow.y - firstSize.height * extract.relY)
+    const prompts = sourceNode.data.savedImagePrompts as Record<string, string> | undefined
     const createdNodes: Node[] = movingItems.map((item, idx) => {
       const size = idx === 0 ? firstSize : sizeForExtractedUploadItem(item)
       const position = { x: cursorX, y: baseY }
@@ -404,7 +405,8 @@ export function useGalleryDrag({
         type: 'uploadNode',
         position,
         selected: true,
-        data: { path: item.path, label: item.label },
+        data: { path: item.path, label: item.label,
+          savedImagePrompts: prompts?.[item.path] ? { [item.path]: prompts[item.path] } : undefined },
       }
     })
     recordEdit()

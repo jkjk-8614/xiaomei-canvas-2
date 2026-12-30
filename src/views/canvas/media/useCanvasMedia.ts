@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../../../api'
 import { canvasFileKind } from '../graph/canvasNodePorts'
 
-export function useCanvasMedia(path: string) {
-  const [media, setMedia] = useState<{ path: string; url?: string; error?: string }>()
+export function useCanvasMedia(path: string, attempt = 0) {
+  const [media, setMedia] = useState<{ path: string; attempt: number; url?: string; error?: string }>()
   const kind = /\.(avi|m4v)$/i.test(path) ? 'video' : canvasFileKind(path)
   useEffect(() => {
     if (kind !== 'video' && kind !== 'audio') return
@@ -24,8 +24,8 @@ export function useCanvasMedia(path: string) {
         void api.unregisterMainMediaDownload(url).catch(() => {})
         return
       }
-      setMedia({ path, url })
-    }).catch(error => { if (!cancelled) setMedia({ path, error: String(error) }) })
+      setMedia({ path, url, attempt })
+    }).catch(error => { if (!cancelled) setMedia({ path, error: String(error), attempt }) })
     return () => {
       cancelled = true
       if (loadedUrl) {
@@ -35,6 +35,6 @@ export function useCanvasMedia(path: string) {
         void api.unregisterMainMediaDownload(url).catch(() => {})
       }
     }
-  }, [kind, path])
-  return media?.path === path ? media : undefined
+  }, [kind, path, attempt])
+  return media?.path === path && media.attempt === attempt ? media : undefined
 }

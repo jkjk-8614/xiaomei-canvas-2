@@ -7,7 +7,7 @@ import { useNodeAction } from '../graph/canvasNodeData'
 import { NodeError } from '../graph/CanvasNodeTools'
 import { CanvasMaskOverlay } from '../paint/CanvasGuardMask'
 import { copyCanvasImage } from './canvasImageClipboard'
-import { applyScrollZoomAnchor, captureScrollZoomAnchor, clamp, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
+import { applyScrollZoomAnchor, captureScrollZoomAnchor, clamp, cropLayout, previewAnchor, previewLayout, zoomPreview, type ScrollZoomAnchor } from './canvasImagePreview'
 import { ImageBrushSurface, ImageBrushToolbar } from './CanvasImageBrush'
 import { CanvasImageExpand } from './CanvasImageExpand'
 import { assetGridSize, type AssetKind } from '../paint/assetPresets'
@@ -157,6 +157,12 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const maskBrush = useMaskBrush()
   const eraseBrush = useMaskBrush()
   const [copied, setCopied] = useState(false)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  useEffect(() => {
+    if (saveState !== 'saved') return
+    const timer = window.setTimeout(() => setSaveState('idle'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [saveState])
   const action = useNodeAction()
   const heading = useId()
   const preview = mode === 'preview'
@@ -172,11 +178,12 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   const annotations = useImageBrush()
   const centered = !!galleryPaths
   const layout = preview && dimensions && viewport ? previewLayout(dimensions, viewport, centered) : undefined
-  const maxZoom = layout?.maxZoom ?? 4
+  const editLayout = !preview && dimensions && viewport ? cropLayout(dimensions, viewport, centered) : undefined
+  const maxZoom = (mode === 'crop' ? editLayout : layout)?.maxZoom ?? 4
   const widthView = layout?.fitWidth
 
   function setMode(next: CanvasImageEditorMode) {
-    if (preview && next !== 'preview' && view.zoom > 4) setView(initialView)
+    if ((preview || mode === 'crop') && next !== mode && view.zoom > 4) setView(initialView)
     setEditorMode(next)
   }
 
@@ -243,12 +250,8 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   }, [view.zoom, preview])
 
   const aspect = dimensions ? dimensions[0] / dimensions[1] : 1
-  const cropHeight = galleryPaths ? 840 : 750
-  const fitWidth = viewport ? Math.max(120, viewport[0] - 28) : 0
-  const fitHeight = viewport ? Math.max(120, viewport[1] - 28) : 0
   const box = dimensions && viewport
-    ? (preview ? layout?.baseWidth ?? 0
-      : Math.min(1120, fitWidth, Math.min(cropHeight, fitHeight) * aspect)) * view.zoom
+    ? (layout?.baseWidth ?? editLayout?.baseWidth ?? 0) * view.zoom
     : undefined
   const fixedRatio = cropRatio(ratio, aspect)
   const minimum: Direction = dimensions ? [Math.min(.05, 1 / dimensions[0]), Math.min(.05, 1 / dimensions[1])] : [.01, .01]
@@ -339,7 +342,15 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
   }
 
   function savePreview() {
-    void action.run(async () => { await api.saveCanvasFiles([path]) })
+    void action.run(async () => {
+      setSaveState('saving')
+      let count = 0
+      try {
+        count = await api.saveCanvasFiles([path])
+      } finally {
+        setSaveState(count > 0 ? 'saved' : 'idle')
+      }
+    })
   }
 
   const previewTools = <div className="canvas-image-preview-actions" role="group" aria-label="原图操作">
@@ -351,7 +362,8 @@ function CropEditor({ path, originalPath, initialMode, references, submit, prepa
     <button type="button" disabled={!url || failed || action.busy} aria-label="复制图片" onClick={copyPreview}>
       <IconImageTool tool="copy" size={13} /><span role="status">{copied ? '已复制' : '复制图片'}</span></button>
     <button type="button" disabled={!url || failed || action.busy} onClick={savePreview}>
-      <IconImageTool tool="download" size={13} />下载</button>
+      <IconImageTool tool="download" size={13} />
+      <span role="status">{saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存' : '下载'}</span></button>
     {galleryPaths && galleryPaths.length > 1 && <button type="button" disabled={action.busy}
       onClick={() => void action.run(async () => { await api.saveCanvasFiles(galleryPaths) })}>
       <IconImageTool tool="download" size={13} />下载全部

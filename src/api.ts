@@ -473,6 +473,7 @@ export const api = {
   answerDreaminaQuote: (id: string, approved: boolean) =>
     call<void>('answer_dreamina_quote', { id, approved }),
   cancelTask: (id: string) => call<Task>('cancel_task', { id }).then(localizedTask),
+  supplementTask: (id: string, missing: number) => call<Task>('supplement_task', { id, missing }).then(localizedTask),
   retryTask: (id: string) => call<Task>('retry_task', { id }).then(localizedTask),
   deleteTask: (id: string) => call<void>('delete_task', { id }),
   removeCanvasLog: (id: string, cleanMedia: boolean) =>
@@ -490,6 +491,8 @@ export const api = {
   readCanvasVideoPoster: (path: string) => call<AssetPreview>('read_canvas_video_poster', { path }),
   canvasClipboardFiles: () => isTauri() ? call<string[]>('canvas_clipboard_files') : Promise.resolve([] as string[]),
   saveCanvasClipboardImage: (data: string) => call<string>('save_canvas_clipboard_image', { data }),
+  protectCanvasImages: (items: { path: string; taskId?: string }[]) =>
+    call<{ path?: string; error?: string; missing: boolean }[]>('protect_canvas_images', { items }),
   pickCanvasFiles: (multiple: boolean) => call<string[]>('pick_canvas_files', { multiple }),
   copyCanvasImage: (path: string) => call<void>('copy_canvas_image', { path }),
   saveCanvasFiles: (paths: string[], screens?: { number: number, title: string }[]) =>
@@ -522,6 +525,9 @@ export const api = {
   cancelCanvasFusion: (jobId: string) => call<boolean>('cancel_canvas_fusion', { jobId }),
   prepareCanvasBackground: () => call<void>('prepare_canvas_background'),
   removeCanvasBackground: (source: string) => call<string>('remove_canvas_background', { source }),
+  readCanvasPortraitModel: (kind: 'face' | 'pose') => call<ArrayBuffer>('read_canvas_portrait_model', { kind }),
+  saveCanvasPortraitImage: (data: string, sourceName?: string) =>
+    call<string>('save_canvas_portrait_image', sourceName ? { data, sourceName } : { data }),
   vectorizeCanvasImage: (source: string, settings: CanvasVectorSettings) => call<string>('vectorize_canvas_image', { source, settings }),
   layerStudio: (source: CanvasLayerSource, jobId: string, request: {
     action: StudioAction; scale?: number; library?: boolean; revision: number; planes: LayerPlane[]; input?: string; model?: CanvasLayerModel
@@ -546,6 +552,8 @@ export const api = {
     wav?: boolean; text?: string; prompt?: string; reference?: string; originalVolume?: number
     speed?: number; fps?: number; invert?: boolean
   }) => call<string>('canvas_process_video', { input }),
+  canvasEditVideo: (path: string, input: import('./views/canvas/media/videoEdit').VideoEdit) =>
+    call<string>('canvas_edit_video', { path, input }),
   canvasVideoCuts: (path: string) => call<number[]>('canvas_video_cuts', { path }),
   canvasVideoSegment: (path: string, times: number[], mode: 'sheet' | 'clip' | 'frame' | 'still' | 'preview') =>
     call<string>('canvas_video_segment', { path, times, mode }),
@@ -553,6 +561,7 @@ export const api = {
     call<void>('install_video_tools', { progress: new Channel<number>(onProgress) }),
   canvasVideoProbe: (path: string) => call<CanvasVideoProbe>('canvas_video_probe', { path }),
   canvasImageSize: (path: string) => call<[number, number]>('canvas_image_size', { path }),
+  canvasImageDepth: (path: string) => call<string>('canvas_image_depth', { path }),
   exportCanvasTimeline: (input: CanvasTimelineInput) => call<string>('export_canvas_timeline', { input }),
   getTask: (id: string) => call<Task>('get_task', { id }).then(localizedTask),
   startCanvasVideo: (input: CanvasVideoInput, requestId?: string) => call<string>('start_canvas_video', { input, requestId }),

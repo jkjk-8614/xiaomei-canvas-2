@@ -16,7 +16,8 @@ export function DetailReferenceFields({ screen, studies, paths, change, disabled
       <label className="field">
         <span>本屏参考图</span>
         <select disabled={disabled} value={screen.reference ?? ''}
-          onChange={e => change({ reference: e.target.value || null, arrangement: '' })}>
+          onChange={e => change({ reference: e.target.value || null, arrangement: '',
+            textPosition: studies.find(x => x.path === e.target.value)?.textPosition ?? screen.textPosition })}>
           <option value="">仅用全组风格</option>
           {missing && <option value={screen.reference!} disabled>参考图已断开，请换绑</option>}
           {paths.map((path, i) => {

@@ -39,4 +39,27 @@ test('智能改图框选层在悬停和按下时不遮挡原图，拖动仍能�
   await page.locator('.smart-edit-mark.is-active').waitFor()
   await page.mouse.up()
   await page.locator('.smart-edit-region-editor').waitFor()
+  const confirm = async text => {
+    await page.getByLabel('区域修改要求').fill(text)
+    await page.getByRole('button', { name: '确认区域修改' }).click()
+  }
+  await confirm('调整亮度')
+  for (const [tool, text] of [['箭头','换成蓝色'], ['圆形','柔化'], ['文字','夏天']]) {
+    await page.getByRole('button', { name: tool, exact: true }).click()
+    const rect = await surface.boundingBox()
+    await page.mouse.move(rect.x + 160, rect.y + 200)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + 240, rect.y + 280)
+    await page.mouse.up()
+    await confirm(text)
+  }
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  assert.equal(await page.locator('.smart-edit-chip').count(), 3)
+  await page.getByLabel('重做选区').click()
+  await page.locator('.smart-edit-submit').click()
+  const result = await page.evaluate(() => window.edited)
+  assert.match(result.prompt, /箭头指向.*换成蓝色/)
+  assert.match(result.prompt, /椭圆内.*柔化/)
+  assert.match(result.prompt, /排印文字「夏天」/)
+  assert.ok(result.mask.length > 4)
 })

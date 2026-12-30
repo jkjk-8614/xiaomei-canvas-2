@@ -132,7 +132,7 @@ export function useStageActions({ props, graphState, panels, documentState }: In
 
   const {
     cropUpload, createImageMask, eraseImageRegion, expandImage, saveImageBrush, addDetailRepair,
-    editPaintResult, addFromPaintResult, addEditedResult, addImageRetouch, editLayerOutput,
+    editPaintResult, addFromPaintResult, addEditedResult, addCamera, addImageRetouch, editLayerOutput,
     publishLayerOutput, extractLayerNodes, generateEditedImage, attachLayerOutput,
   } = useImageActions({
     graphRef, addCanvasFiles, batchOverviewExtraWidth, imagePathsByNodeRef, recordEdit, setNodes,
@@ -158,7 +158,7 @@ export function useStageActions({ props, graphState, panels, documentState }: In
     viewRetouchSource, retryRetouchUpload, outputWorkshop, outputStoryImages, spawnFrameVideo, prepareVideoFrames,
     spawnTablePaint, spawnBatchPaint, addEditedResult, ensureBatchLoopPaint, executePromptLlmOnly,
     ensureUpstreamExecuted, runChatNode, cancelChatNode, spawnPaintFromChat, spawnVideoFromCreative, expandRemix, runStoryboardScreen,
-    spawnPaintFromScreen, duplicateStoryboardGroup, addImageRetouch, openLayers, editLayerOutput,
+    spawnPaintFromScreen, duplicateStoryboardGroup, addCamera, addImageRetouch, openLayers, editLayerOutput,
     publishLayerOutput, extractLayerNodes, removeSingleImageBackground, executeChatNodeOnly,
     executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, runVideoBreakdownNode,
     spawnStoryboardFromBreakdown, spawnTableFromBreakdown, spawnBreakdownMedia, generateEditedImage, attachLayerOutput, outputLongSlices,

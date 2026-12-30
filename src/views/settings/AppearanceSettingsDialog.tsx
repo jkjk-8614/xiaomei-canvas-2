@@ -1,3 +1,4 @@
+import { mountMoye } from '../../moye/skin'
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -24,6 +25,7 @@ const SKINS = [
   { value: 'paper', label: '暖纸复古' },
   { value: 'light', label: '亮色背景' },
   { value: 'pink', label: '奶油粉彩' },
+  { value: 'moye', label: '墨夜' },
 ] as const
 
 const ACCENTS = [
@@ -359,27 +361,31 @@ export function AppearanceSettingsDialog({ dialogRef }: { dialogRef: RefObject<H
                     </div>
                   </div>
 
-                  <SettingsRow title="界面主色" hint="按钮、开关和选中项的高亮颜色。">
-                    <div className="appearance-accents" role="group" aria-label="界面主色">
-                      {ACCENTS.map(({ value, label }) => {
-                        const active = prefs.accentColor === value
-                        return (
-                          <button
-                            key={value}
-                            type="button"
-                            data-accent={value}
-                            className="appearance-swatch"
-                            aria-label={label}
-                            title={label}
-                            aria-pressed={active}
-                            onClick={() => update({ accentColor: value })}
-                          >
-                            {active && <IconCheck size={14} />}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </SettingsRow>
+                  {prefs.themeMode === 'moye' ? (
+                    <div className="gs-block-row" ref={mountMoye} />
+                  ) : (
+                    <SettingsRow title="界面主色" hint="按钮、开关和选中项的高亮颜色。">
+                      <div className="appearance-accents" role="group" aria-label="界面主色">
+                        {ACCENTS.map(({ value, label }) => {
+                          const active = prefs.accentColor === value
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              data-accent={value}
+                              className="appearance-swatch"
+                              aria-label={label}
+                              title={label}
+                              aria-pressed={active}
+                              onClick={() => update({ accentColor: value })}
+                            >
+                              {active && <IconCheck size={14} />}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </SettingsRow>
+                  )}
                 </SettingsSection>
 
                 <SettingsSection title="字体与缩放">

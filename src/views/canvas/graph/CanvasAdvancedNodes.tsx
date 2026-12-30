@@ -1,3 +1,5 @@
+import { isAdjustment } from '../images/imageAdjustments'
+import { AdjustmentTool } from './AdjustmentTool'
 import { BATCH_GENERATION_TYPES } from '../canvasCommerceOptions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
@@ -129,7 +131,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
   const retouchCount = retouch ? retouchSourcePaths(data).length : 0
   const repairMode = fusion && data.fusionMode === '双图细节修复'
   const hasOutputShortcut = selected && Boolean(data.onAddFromResult)
-    && (data.kind === 'video_timeline' || data.kind === 'character_views' || render || clone || color || camera || expert || batch || batchLoop || storyboard || fusion || data.kind === 'product_guard' || retouch)
+    && (data.kind === 'video_timeline' || data.kind === 'character_views' || render || clone || color || camera || isAdjustment(data.kind) || expert || batch || batchLoop || storyboard || fusion || data.kind === 'product_guard' || retouch)
   const batchSlotKeys = batchIsSku ? ['image', 'image:gift', 'image:style'] : ['image', 'image:reference']
   const batchSourceCount = batch ? new Set([
     ...batchSlotKeys.flatMap(slot => connected[slot]?.length ? connected[slot] : data.slotPaths?.[slot] ?? []),
@@ -300,6 +302,7 @@ export function AdvancedNodeCard({ id, data, selected, dragging }: { id: string;
             : storyboard ? <CanvasStoryboard id={id} data={data} patch={patch} />
             : batchLoop ? <BatchLoopTool action={batchAction} id={id} data={data} patch={patch} />
             : data.kind === 'batch_gen' ? <BatchTool action={batchAction} id={id} data={data} patch={patch} />
+            : isAdjustment(data.kind) ? <AdjustmentTool id={id} kind={data.kind} data={data} patch={patch} />
             : color ? <ColorTool data={data} patch={patch} onPreview={setColorPreview} />
               : <ImageOperation id={id} data={data} patch={patch} guardFull={guardFull} />}
         </div>

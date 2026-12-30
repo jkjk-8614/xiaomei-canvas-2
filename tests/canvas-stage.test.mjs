@@ -10,8 +10,22 @@ const server = await createServer({
 after(() => server.close())
 const { createNodeSelector, createBatchSelector } =
   await server.ssrLoadModule('/src/views/canvas/stage/nodeSelectors.ts')
-const { orderedCodexImages } = await server.ssrLoadModule('/src/views/canvas/assistant/codexImageOrder.ts')
+const { orderedCodexImages, codexSelectionImages } = await server.ssrLoadModule('/src/views/canvas/assistant/codexImageOrder.ts')
+
 const { canvasResultPosition } = await server.ssrLoadModule('/src/views/canvas/graph/resultLayout.ts')
+
+test('Codex uses visible paint inputs only when the node has no output', () => {
+  const node = { type: 'paintNode', data: {
+    referencePaths: ['a.png'], imageOrder: ['b.png', 'a.png'], excludedLinkedPaths: ['hidden.png'],
+  } }
+  const linked = ['a.png', 'hidden.png', 'b.png', 'c.png', 'd.png', 'e.png', 'text.txt']
+  const empty = { paths: [] }
+  assert.deepEqual(codexSelectionImages(node, empty, linked).paths, ['b.png', 'a.png', 'c.png', 'd.png', 'e.png'])
+  const result = { paths: ['out.png'] }
+  assert.equal(codexSelectionImages(node, result, linked), result)
+  assert.deepEqual(codexSelectionImages({ ...node, data: {} }, empty), empty)
+  assert.equal(codexSelectionImages({ ...node, type: 'chatNode' }, empty, linked), empty)
+})
 
 test('ComfyUI repeats stay on their own row even with pending results and adjacent workflows', () => {
   const source = { id: 'flow', data: { kind: 'comfy_flow' }, position: { x: 10, y: 20 } }

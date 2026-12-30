@@ -124,7 +124,8 @@ export async function paintRequest(data: PaintNodeData, providers: Provider[], p
     if (width > 0 && height > 0) size = { width, height }
     else if (data.assetKind === 'multi_angle_grid') throw new Error('无法读取参考图尺寸，请更换图片或手动选择比例')
   }
-  return buildPaintRequest(data, providers, prompts, images, size)
+  const input = buildPaintRequest(data, providers, prompts, images, size)
+  return { ...input, params: { ...input.params, protectCanvasResult: true } }
 }
 
 export function paintReferenceImages(data: PaintNodeData, linkedImages = data.linkedImagePaths) {
@@ -168,6 +169,10 @@ export function samePaintRequest(input: TaskInput, task: Task) {
     && input.params?.localTypography?.title === task.params.localTypography?.title
     && input.params?.localTypography?.body === task.params.localTypography?.body
     && input.params?.localTypography?.align === task.params.localTypography?.align
+    && input.params?.localTypography?.titleScale === task.params.localTypography?.titleScale
+    && input.params?.localTypography?.bodyRatio === task.params.localTypography?.bodyRatio
+    && (['titleColor', 'bodyColor', 'barColor'] as const).every(key =>
+      JSON.stringify(input.params?.localTypography?.[key]) === JSON.stringify(task.params.localTypography?.[key]))
     && JSON.stringify(input.params?.localTypography?.area) === JSON.stringify(task.params.localTypography?.area)
     && input.params?.doubaoDispatchModel === task.params.doubaoDispatchModel
     && input.params?.dreaminaCanvasResolution === task.params.dreaminaCanvasResolution

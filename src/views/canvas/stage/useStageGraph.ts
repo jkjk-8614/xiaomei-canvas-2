@@ -10,6 +10,7 @@ import { estimateInitialCanvasZoom, isFlowRectInViewport, pickCanvasPreviewEdge 
 import { canvasImageOptions } from '../../../providerCapabilities'
 import { useWorkbench, type CanvasPreviewPromoteTarget } from '../../../store'
 import { type Task } from '../../../types'
+import { savedTask } from '../graph/imageProtection'
 import {
   MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, readCanvasViewport, rememberCanvasViewport,
   type CanvasInitialViewportHint,
@@ -137,11 +138,12 @@ export function useStageGraph({ props }: Inputs) {
           }
         } else if (internal.type === 'paintNode' || internal.type === 'generatorNode') {
           const lastTaskId = typeof d.lastTaskId === 'string' ? d.lastTaskId : undefined
-          const linked = lastTaskId ? tasksById[lastTaskId] : undefined
+          const linked = savedTask(d, lastTaskId ? tasksById[lastTaskId] : undefined)
+          const replacements = d.resultReplacements as Record<string, string> | undefined
           if (linked?.resultPaths.length) {
             const idx = typeof d.resultTaskIndex === 'number' ? d.resultTaskIndex : 0
             const chosen = linked.resultPaths[idx] ?? linked.resultPaths[0]
-            if (chosen) visibleItems.push({ path: chosen, maxEdge })
+            if (chosen) visibleItems.push({ path: replacements?.[chosen] ?? chosen, maxEdge })
           } else if (typeof d.resultPath === 'string' && d.resultPath) {
             visibleItems.push({ path: d.resultPath, maxEdge })
           } else if (Array.isArray(d.gridSlices) && typeof d.gridSlices[0] === 'string') {
@@ -172,9 +174,10 @@ export function useStageGraph({ props }: Inputs) {
   const addNodeOrb = useRef<HTMLButtonElement>(null)
   const [composerInsets, setComposerInsets] = useState(DEFAULT_COMPOSER_INSETS)
   const [ocrSource, setOcrSource] = useState<{ id: string; path: string }>()
-  const [smartEditSource, setSmartEditSource] = useState<{ id: string; path: string }>()
+  const [smartEditSource, setSmartEditSource] = useState<{ id: string; path: string; initialPrompt?: string }>()
   const [layerDialog, setLayerDialog] = useState<{ source: CanvasLayerSource; jobId?: string; nodeId?: string }>()
   const [sliceSource, setSliceSource] = useState<{ id: string; path: string }>()
+  const [portraitSource, setPortraitSource] = useState<{ id: string; path: string }>()
   const [imageSelection, setImageSelection] = useState<{
     nodeId: string; paths: string[]; limit: number; apply: (paths: string[]) => void; media: CanvasSelectionMedia
   }>()
@@ -216,8 +219,9 @@ export function useStageGraph({ props }: Inputs) {
     setOcrSource({ id, path })
     setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node))
   }, [setNodes])
-  const openSmartEdit = useCallback((id: string, path: string) => setSmartEditSource({ id, path }), [])
+  const openSmartEdit = useCallback((id: string, path: string, initialPrompt?: string) => setSmartEditSource({ id, path, initialPrompt }), [])
   const openLongSlices = useCallback((id: string, path: string) => setSliceSource({ id, path }), [])
+  const openPortraitRetouch = useCallback((id: string, path: string) => setPortraitSource({ id, path }), [])
   const navPrefs = useNavSettings()
   const { followDownstream, alignGuides, snapGrid, autoAvoid, showMap } = navPrefs
   const controls = useSettings()
@@ -402,12 +406,12 @@ export function useStageGraph({ props }: Inputs) {
     chatStreamBuffersRef, activeChatRunIdsRef, imageProviders, promptRuns, refreshTasks,
     paintNeedsRefresh, topToolbar, bottomToolbar, setLayerDialog, imageSelection, openImageSelection,
     composerInsets, groupCutoutBusy, openImageOcr, openSmartEdit, registerComfyRetry, retryComfy,
-    openLongSlices, setNodeSize, lastCanvasPointer, followDownstream, alignGuides, contextHoverTimer,
+    openLongSlices, openPortraitRetouch, setNodeSize, lastCanvasPointer, followDownstream, alignGuides, contextHoverTimer,
     contextMenuTarget, contextSwap, controls, spaceHeld, panGesture, setImageSelection,
     selectingLocalFiles, setSelectingLocalFiles, imageSelectionRef, nearbyImageOutput, undo, redo,
     groupCutout, initialViewportHint, measureNewNodes, onEdgesChange, snapGrid, initialViewport,
     markViewportReady, beginSpacePan, handleViewportMoveEnd, canvasGridStyle, navPrefs, showMap,
     addNodeOrb, ocrSource, setOcrSource, smartEditSource, setSmartEditSource, layerDialog, sliceSource,
-    setSliceSource,
+    setSliceSource, portraitSource, setPortraitSource,
   }
 }

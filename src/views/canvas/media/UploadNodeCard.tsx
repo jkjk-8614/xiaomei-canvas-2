@@ -1,6 +1,8 @@
 import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { Handle, Position, useStoreApi, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react'
 import { api, type CanvasRegion } from '../../../api'
+import { protectImports } from './protectImports'
+import { ImagePrompt } from './ImagePrompt'
 import { previewSatisfiesEdge } from '../../../canvasPreviewLoader'
 import { IconImageTool, IconRefresh, IconTrash, IconUpload, IconX } from '../../../components/NavIcons'
 import { useWorkbench } from '../../../store'
@@ -135,7 +137,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
         : <div className="canvas-upload-preview-status nodrag">
           <span role="status">{failed ? '图片无法预览' : '正在读取图片…'}</span>
           {failed && <button type="button" disabled={action.busy} onClick={() => void action.run(async () => {
-            const [path] = await api.pickCanvasFiles(false)
+            const [path] = await protectImports(await api.pickCanvasFiles(false))
             if (path) replace(path)
           })}>更换素材</button>}
           <NodeError error={action.error} />
@@ -158,6 +160,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
         onClick={() => data.onDelete?.(id)}><IconTrash size={12} /></button>}
     </div>
     {selected && <span className="canvas-uploaded-name" title={label}>{label}</span>}
+    {showSingleChrome && <ImagePrompt prompt={data.savedImagePrompts?.[data.path]} />}
     {!inGroup && <ImageOutputPort id={id} onAdd={inMultiSelection ? undefined : data.onAddFromResult} />}
     {showSingleChrome && url && !failed && <UploadedImageToolsOverlay id={id} path={data.path} originalPath={originalPath} data={data}
       dragging={dragging}
@@ -373,7 +376,7 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
   }, [data.path, imported, ensureCanvasPreview, kind])
 
   async function handlePick() {
-    const [first, ...rest] = frameLabel ? await api.pickImageFiles(false) : await api.pickCanvasFiles(!data.path && !imported)
+    const [first, ...rest] = await protectImports(frameLabel ? await api.pickImageFiles(false) : await api.pickCanvasFiles(!data.path && !imported))
     if (!first) return
     if (rest.length && data.onAppendUploads) data.onAppendUploads(id, [first, ...rest])
     else data.onChange?.(id, { path: first, label: fileName(first), importedMedia: undefined })
@@ -387,7 +390,8 @@ function UploadPlaceholderCard({ id, data }: NodeProps<Node<UploadNodeData>>) {
 
   if (kind === 'video') return <>
     <ArchivedConnectionPorts data={data} />
-    <UploadedVideo key={data.path} path={data.path} onReplace={handlePick} onDelete={() => data.onDelete?.(id)} />
+    <UploadedVideo key={data.path} path={data.path} onReplace={handlePick} onDelete={() => data.onDelete?.(id)}
+      onAdd={data.onAddFromResult} />
     {details}
   </>
 

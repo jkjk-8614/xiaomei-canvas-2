@@ -1,3 +1,4 @@
+import { applySkin } from './moye/skin'
 import { playTaskAlert } from './globalSettings'
 import { create } from 'zustand'
 import { api, resolveCanvasPreviewUrl, type MediaStorageSettings } from './api'
@@ -204,6 +205,15 @@ function formatErr(err: unknown): string {
   return String(err)
 }
 
+// Keep confirmed writes visible even if the follow-up list request fails.
+function upsertById<T extends { id: string }>(rows: T[], saved: T): T[] {
+  const index = rows.findIndex(row => row.id === saved.id)
+  if (index < 0) return [...rows, saved]
+  const next = rows.slice()
+  next[index] = saved
+  return next
+}
+
 function providerSelection(providers: Provider[], draft: DraftTask) {
   const { selection } = canvasImageOptions(providers, draft)
   return {
@@ -214,13 +224,13 @@ function providerSelection(providers: Provider[], draft: DraftTask) {
 
 export function applyPreferencesToDom(prefs: AppearancePreferences) {
   const root = document.documentElement
-  root.dataset.theme = prefs.themeMode
+  const themeMode = applySkin(prefs.themeMode)
   root.dataset.uiFont = prefs.uiFont
   root.dataset.accent = prefs.accentColor
   root.dataset.canvasGrid = prefs.canvasGridStyle
   // 字体大小：4 档固定基准字号（小 14 / 标准 16 / 大 18 / 特大 20），与旧版一致
   root.style.fontSize = `${resolveFontBase(prefs.uiScale)}px`
-  useWorkbench.setState({ themeMode: prefs.themeMode, canvasGridStyle: prefs.canvasGridStyle })
+  useWorkbench.setState({ themeMode, canvasGridStyle: prefs.canvasGridStyle })
 }
 
 const FONT_BASES = [14, 16, 18, 20]
@@ -258,6 +268,14 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   let taskRequest = 0
   let appliedTaskRequest = 0
   let pollingTasks = false
+  function applyProvider(saved: Provider) {
+    providerRevision++
+    set(state => ({
+      ...providerSelection(upsertById(state.providers, saved), state.draft),
+      bannerError: null,
+    }))
+  }
+
   const previewScheduler = createCanvasPreviewScheduler<CanvasImagePreview>({
     maxConcurrent: 4,
     batchDelayMs: 20,
@@ -459,7 +477,13 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
       set(tasksStatePatch(tasks))
       playTaskAlert(finished)
       for (const t of finished) {
-        if (t.status === 'succeeded') {
+        if (t.status === 'succeeded' && t.kind !== 'video' && t.resultPaths.length < (t.params?.n ?? 1)) {
+          get().pushToast({
+            title: '小美画布 · 生图部分完成',
+            body: `${t.model} 已生成 ${t.resultPaths.length}/${t.params.n} 张，请查看历史记录`,
+            tone: 'error',
+          })
+        } else if (t.status === 'succeeded') {
           get().pushToast({
             title: t.kind === 'video' ? '小美画布 · 视频生成完成' : '小美画布 · 生图完成',
             body: `${t.model} 已完成，生成 ${t.resultPaths.length} ${t.kind === 'video' ? '条视频' : '张图片'}`,
@@ -531,8 +555,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   createSkill: async (input) => {
     try {
       const created = await api.createSkill(input)
+      set(state => ({ skills: upsertById(state.skills, created), bannerError: null }))
       await get().refreshSkills()
-      set({ bannerError: null })
       return created
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -543,8 +567,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   updateSkill: async (id, input) => {
     try {
       const updated = await api.updateSkill(id, input)
+      set(state => ({ skills: upsertById(state.skills, updated), bannerError: null }))
       await get().refreshSkills()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -555,6 +579,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   deleteSkill: async (id) => {
     try {
       await api.deleteSkill(id)
+      set(state => ({ skills: state.skills.filter(item => item.id !== id), bannerError: null }))
       await get().refreshSkills()
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -575,8 +600,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   createProvider: async (input) => {
     try {
       const created = await api.createProvider(input)
+      applyProvider(created)
       await get().refreshProviders()
-      set({ bannerError: null })
       return created
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -587,13 +612,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   updateProvider: async (id, input) => {
     try {
       const updated = await api.updateProvider(id, input)
-      providerRevision++
-      set((state) => {
-        const providers = state.providers.some((provider) => provider.id === updated.id)
-          ? state.providers.map((provider) => provider.id === updated.id ? updated : provider)
-          : [...state.providers, updated]
-        return { ...providerSelection(providers, state.draft), bannerError: null }
-      })
+      applyProvider(updated)
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -604,8 +623,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   deleteProvider: async (id) => {
     try {
       await api.deleteProvider(id)
+      set(state => ({ ...providerSelection(state.providers.filter(item => item.id !== id), state.draft), bannerError: null }))
       await get().refreshProviders()
-      set({ bannerError: null })
       return true
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -616,8 +635,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   setProviderKey: async (id, key) => {
     try {
       const updated = await api.setProviderKey(id, key)
+      applyProvider(updated)
       await get().refreshProviders()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -628,8 +647,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   addProviderKey: async (id, key, label) => {
     try {
       const updated = await api.addProviderKey(id, key, label)
+      applyProvider(updated)
       await get().refreshProviders()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -640,8 +659,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   activateProviderKey: async (id, keyId) => {
     try {
       const updated = await api.activateProviderKey(id, keyId)
+      applyProvider(updated)
       await get().refreshProviders()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -652,8 +671,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   deleteProviderKey: async (id, keyId) => {
     try {
       const updated = await api.deleteProviderKey(id, keyId)
+      applyProvider(updated)
       await get().refreshProviders()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -664,8 +683,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   clearProviderKey: async (id) => {
     try {
       const updated = await api.clearProviderKey(id)
+      applyProvider(updated)
       await get().refreshProviders()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -783,8 +802,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   createPromptTemplate: async (input) => {
     try {
       const created = await api.createPromptTemplate(input)
+      set(state => ({ prompts: upsertById(state.prompts, created), bannerError: null }))
       await get().refreshPrompts()
-      set({ bannerError: null })
       return created
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -795,8 +814,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   updatePromptTemplate: async (id, input) => {
     try {
       const updated = await api.updatePromptTemplate(id, input)
+      set(state => ({ prompts: upsertById(state.prompts, updated), bannerError: null }))
       await get().refreshPrompts()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -807,8 +826,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   deletePromptTemplate: async (id) => {
     try {
       await api.deletePromptTemplate(id)
+      set(state => ({ prompts: state.prompts.filter(item => item.id !== id), bannerError: null }))
       await get().refreshPrompts()
-      set({ bannerError: null })
       return true
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -819,8 +838,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   importAsset: async (input) => {
     try {
       const imported = await api.importAsset(input)
+      set(state => ({ assets: upsertById(state.assets, imported), bannerError: null }))
       await get().refreshAssets()
-      set({ bannerError: null })
       return imported
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -831,8 +850,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   updateAsset: async (id, input) => {
     try {
       const updated = await api.updateAsset(id, input)
+      set(state => ({ assets: upsertById(state.assets, updated), bannerError: null }))
       await get().refreshAssets()
-      set({ bannerError: null })
       return updated
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -842,7 +861,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
 
   trashAsset: async (id) => {
     try {
-      await api.trashAsset(id)
+      const updated = await api.trashAsset(id)
+      set(state => ({ assets: upsertById(state.assets, updated), bannerError: null }))
       await get().refreshAssets()
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -851,7 +871,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
 
   restoreAsset: async (id) => {
     try {
-      await api.restoreAsset(id)
+      const updated = await api.restoreAsset(id)
+      set(state => ({ assets: upsertById(state.assets, updated), bannerError: null }))
       await get().refreshAssets()
     } catch (err) {
       set({ bannerError: formatErr(err) })
@@ -861,6 +882,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   purgeAsset: async (id) => {
     try {
       await api.purgeAsset(id)
+      set(state => ({ assets: state.assets.filter(item => item.id !== id), bannerError: null }))
       await get().refreshAssets()
     } catch (err) {
       set({ bannerError: formatErr(err) })

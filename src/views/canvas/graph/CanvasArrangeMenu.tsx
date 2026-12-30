@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react'
+import { closeDialogOrPopover, useDialogLightDismiss } from '../../../components/dialogLightDismiss'
 import { IconImageTool } from '../../../components/NavIcons'
 import type { CanvasArrangement } from './groupLayout'
 
@@ -15,22 +16,34 @@ export function CanvasArrangeMenu({ label, disabled, onArrange }: {
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDialogElement>(null)
+  const lightDismiss = useDialogLightDismiss()
+  const nativePopover = typeof HTMLElement.prototype.showPopover === 'function'
+
+  function positionMenu() {
+    const menu = panel.current
+    if (!menu || !trigger.current || !menu.offsetWidth) return
+    const anchor = trigger.current.getBoundingClientRect()
+    const above = anchor.top - menu.offsetHeight - 6
+    menu.style.left = Math.max(8, Math.min(anchor.left, innerWidth - menu.offsetWidth - 8)) + 'px'
+    menu.style.top = (above >= 8 ? above : anchor.bottom + 6) + 'px'
+  }
+
   return <>
-    <button ref={trigger} type="button" disabled={disabled} popoverTarget={id}>
+    <button ref={trigger} type="button" disabled={disabled} aria-haspopup="dialog"
+      popoverTarget={nativePopover ? id : undefined}
+      onClick={() => {
+        if (nativePopover) return
+        panel.current?.showModal()
+        positionMenu()
+      }}>
       <IconImageTool tool="grid" size={13} />{label}
     </button>
-    <div id={id} popover="auto" className="canvas-arrange-menu nodrag nopan nowheel"
-      role="group" aria-label="排列方式"
-      onToggle={event => {
-        const menu = event.currentTarget
-        if (!menu.matches(':popover-open') || !trigger.current) return
-        const anchor = trigger.current.getBoundingClientRect()
-        const above = anchor.top - menu.offsetHeight - 6
-        menu.style.left = Math.max(8, Math.min(anchor.left, innerWidth - menu.offsetWidth - 8)) + 'px'
-        menu.style.top = (above >= 8 ? above : anchor.bottom + 6) + 'px'
-      }}>
+    <dialog ref={panel} id={id} popover={nativePopover ? 'auto' : undefined}
+      className="canvas-arrange-menu nodrag nopan nowheel" aria-label="排列方式"
+      closedby="any" {...lightDismiss} onToggle={positionMenu}>
       {options.map(([mode, title]) => <button key={mode} type="button" onClick={event => {
-        event.currentTarget.parentElement?.hidePopover()
+        closeDialogOrPopover(event.currentTarget)
         onArrange(mode)
       }}>
         {mode === 'grid' ? <IconImageTool tool="grid" size={14} /> :
@@ -42,6 +55,6 @@ export function CanvasArrangeMenu({ label, disabled, onArrange }: {
           </svg>}
         {title}
       </button>)}
-    </div>
+    </dialog>
   </>
 }

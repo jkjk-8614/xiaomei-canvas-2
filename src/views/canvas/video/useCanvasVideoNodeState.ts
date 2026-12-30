@@ -149,12 +149,7 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
       ? 'auto'
       : storageChoice
   const baseStorageInfo = videoStorageStatus(mediaStorage, effectivePublicPrefix, globalVideoSource)
-  const imageOnlyStorage = referenceSource === 'temp6789' ||
-    (mediaStorage?.provider === 'temp6789' && (uploadToMediaStorage ||
-      (storageChoice === 'auto' && baseStorageInfo.uploading)))
-  const storageWarning = '6789 临时图床仅支持图片。音视频请使用支持对应格式的已存图床或自有 HTTPS 公网地址'
   const needsMediaStorage = Boolean(activeMediaCounts.audio || activeMediaCounts.video)
-  if (!mediaIssue && imageOnlyStorage && needsMediaStorage && caps.supportsReferenceStorage) mediaIssue = storageWarning
   const savedProfileReady = Boolean(
     mediaStorage && (
       mediaStorage.provider === 'temp6789' ? mediaStorage.profiles.temp6789
@@ -185,11 +180,11 @@ export function useCanvasVideoNodeState({ data, id, selected }: Inputs) {
     expandedPromptId, caps, findQuery, promptInputRef, findIndex, setFindIndex, patch,
     setExpandedPromptId, active, keyframeMode, frames, selectedMode, reference, mediaIssue, model, flow,
     updateNodeInternals, savedKeyframes, saved, duration, resolution, referencePicker, action, doubao,
-    yanzu, runway, genericHttp, choices, imageOnlyStorage, storageWarning, configured,
+    yanzu, runway, genericHttp, choices, configured,
     aspect, referenceSource, uploadToMediaStorage, count, ratioForApi, prompts, storageChoice,
     sliderMax, sliderMin, discreteDurations, durationIndex, visibleReferences, productOptions, productPrompt, files, modeLabel,
     prepareFrames, composerRef, findOpen, linked, keyframes, references, switchMode, selectionLocked,
-    storageNeedsAction, needsMediaStorage, savedProfileReady, mediaStorage, setFindQuery, setFindOpen,
+    storageNeedsAction, needsMediaStorage, savedProfileReady, setFindQuery, setFindOpen,
     providers, modelsByProvider, changeDuration, setSeconds, baseStorageInfo, effectivePublicPrefix,
   }
 }

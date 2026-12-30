@@ -1,3 +1,4 @@
+import type { Camera } from '../graph/canvasNodeData'
 import { useCallback } from 'react'
 import { addEdge, type Node, type Rect } from '@xyflow/react'
 import {
@@ -58,27 +59,29 @@ export function useImageActions({
     addCanvasFiles([result], position, { labels })
   }, [graphRef, addCanvasFiles, batchOverviewExtraWidth])
 
-  const addImageRetouch = useCallback((id: string, path?: string) => {
+  const addImageControl = useCallback((id: string, path?: string, camera?: Camera) => {
     const current = graphRef.current.nodes
     const source = current.find(node => node.id === id)
     if (!source) return
     const multipleSourceImages = canvasUploadImages(source.data).length > 1
     if (!path && !multipleSourceImages) return
-    const entry = NODE_CATALOG.find(item => item.kind === 'product_retouch')!
+    const entry = NODE_CATALOG.find(item => item.kind === (camera ? 'camera_control' : 'product_retouch'))!
     const origin = canvasNodePosition(source, current)
     const target = crypto.randomUUID()
     const outputs = imagePathsByNodeRef.current.get(id)
     const connected = !path || (!multipleSourceImages && outputs?.length === 1 && outputs[0] === path && canvasPorts(source).outputs.includes('image'))
-    const position = path ? canvasResultPositionBeside(source, current, { width: 400, height: 536 }, 60)
+    const size = camera ? { width: 330, height: 340 } : { width: 400, height: 536 }
+    const position = path ? canvasResultPositionBeside(source, current, size, 60)
       : { x: origin.x + (source.measured?.width ?? 398) + 62, y: origin.y }
     recordEdit()
     setNodes(nodes => [...nodes.map(node => ({ ...node, selected: false })), {
       id: target, type: 'specialistNode', selected: true, position,
       data: { kind: entry.kind, title: entry.title, subtitle: entry.subtitle, icon: entry.icon,
+        ...(camera && { camera, cameraView: 'third' }),
         ...(path && !connected && { slotPaths: { image: [path] } }) },
     }])
     if (connected) setEdges(edges => addEdge({ source: id, target, type: 'removable', sourceHandle: 'image', targetHandle: 'image' }, edges))
-    if (path) revealCanvasResult(source, current, position, 80, 400, 536)
+    if (path) revealCanvasResult(source, current, position, 80, size.width, size.height)
   }, [imagePathsByNodeRef, graphRef, recordEdit, revealCanvasResult, setEdges, setNodes])
 
   const editLayerOutput = useCallback(
@@ -367,6 +370,9 @@ export function useImageActions({
     }, edges))
   }, [graphRef, imageProviders, recordEdit, setEdges, setNodes])
 
+  const addImageRetouch = useCallback((id: string, path?: string) => addImageControl(id, path), [addImageControl])
+  const addCamera = useCallback((id: string, path: string, camera: Camera) => addImageControl(id, path, camera), [addImageControl])
+
   const addFromPaintResult = useCallback((id: string, left: number, top: number, sourceHandle = 'image') => {
     setPicker({
       position: reactFlow.screenToFlowPosition({ x: left, y: top }),
@@ -378,7 +384,7 @@ export function useImageActions({
 
   return {
     cropUpload, createImageMask, eraseImageRegion, expandImage, saveImageBrush, addDetailRepair,
-    editPaintResult, addFromPaintResult, addEditedResult, addImageRetouch, editLayerOutput,
+    editPaintResult, addFromPaintResult, addEditedResult, addCamera, addImageRetouch, editLayerOutput,
     publishLayerOutput, extractLayerNodes, generateEditedImage, attachLayerOutput,
   }
 }

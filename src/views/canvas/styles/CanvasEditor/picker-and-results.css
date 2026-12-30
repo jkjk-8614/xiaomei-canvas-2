@@ -154,7 +154,7 @@ html[data-theme='dark'] .canvas-picker-layer :is(.node-picker-panel, .node-picke
   scrollbar-width: thin;
 }
 
-.canvas-picker-layer .node-picker-panel:not(.node-picker-panel--connection) .node-picker-menu-list:has(> .node-picker-category) {
+.canvas-picker-layer .node-picker-panel .node-picker-menu-list:has(> .node-picker-category) {
   scrollbar-width: none;
 }
 

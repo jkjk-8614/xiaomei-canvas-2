@@ -40,6 +40,96 @@ fn inference(e: impl std::fmt::Display) -> AppError {
     invalid(&format!("深度估计失败：{e}"))
 }
 
+fn estimate(
+    model: &mut Session,
+    frame: &[u8],
+    w: usize,
+    h: usize,
+    bounds: &mut Option<(f32, f32)>,
+    invert: bool,
+) -> AppResult<Vec<u8>> {
+    let mut pixels = Vec::with_capacity(frame.len());
+    for (c, (mean, std)) in [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
+        .into_iter()
+        .enumerate()
+    {
+        pixels.extend(
+            frame
+                .chunks_exact(3)
+                .map(|p| (p[c] as f32 / 255. - mean) / std),
+        );
+    }
+    let t = Tensor::from_array(([1, 3, h, w], pixels)).map_err(inference)?;
+    let y = model.run(ort::inputs![t]).map_err(inference)?;
+    let (_, v) = y[0].try_extract_tensor::<f32>().map_err(inference)?;
+    if v.len() != w * h {
+        return Err(invalid("深度图尺寸异常"));
+    }
+    let mut lo = v.iter().copied().fold(f32::INFINITY, f32::min);
+    let mut hi = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if let Some((a, b)) = *bounds {
+        lo = 0.7 * a + 0.3 * lo;
+        hi = 0.7 * b + 0.3 * hi;
+    }
+    *bounds = Some((lo, hi));
+    let gray: Vec<_> = v
+        .iter()
+        .map(|x| {
+            let n = ((x - lo) * 255. / (hi - lo).max(1e-6)) as u8;
+            if invert {
+                255 - n
+            } else {
+                n
+            }
+        })
+        .collect();
+
+    Ok(gray)
+}
+
+#[tauri::command]
+pub async fn canvas_image_depth(state: State<'_, AppState>, path: String) -> AppResult<String> {
+    let root = state.0.data_dir.clone();
+    let dir = state.current_output_dir().join("生成素材").join("深度图");
+    worker(move || render_image(&root, &dir, &path)).await
+}
+
+fn render_image(root: &Path, dir: &Path, path: &str) -> AppResult<String> {
+    let source = crate::canvas_nodes::open_image(path)?;
+    let width = source.width();
+    let height = source.height();
+    let scale = |n: u32| ((37.0 * n as f64 / width.max(height) as f64).round() as u32).max(6) * 14;
+    let (w, h) = (scale(width), scale(height));
+    let frame = source
+        .resize_exact(w, h, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    let mut model = Session::builder()
+        .map_err(inference)?
+        .with_intra_threads(4)
+        .map_err(inference)?
+        .commit_from_memory(&weights(&root)?)
+        .map_err(inference)?;
+    let pixels = estimate(
+        &mut model,
+        frame.as_raw(),
+        w as usize,
+        h as usize,
+        &mut None,
+        false,
+    )?;
+    let gray = image::GrayImage::from_raw(w, h, pixels).ok_or_else(|| invalid("深度图尺寸异常"))?;
+    fs::create_dir_all(&dir)?;
+    let out = dir.join(format!("{}.png", uuid::Uuid::new_v4()));
+    image::imageops::resize(
+        &gray,
+        width,
+        height,
+        image::imageops::FilterType::CatmullRom,
+    )
+    .save(&out)
+    .map_err(inference)?;
+    Ok(out.to_string_lossy().into_owned())
+}
 pub(super) fn render(
     root: &Path,
     source: &Path,
@@ -122,37 +212,7 @@ pub(super) fn render(
                     break;
                 }
                 input.read_exact(&mut frame[1..])?;
-                let mut pixels = Vec::with_capacity(frame.len());
-                for (c, (mean, std)) in [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    pixels.extend(
-                        frame
-                            .chunks_exact(3)
-                            .map(|p| (p[c] as f32 / 255. - mean) / std),
-                    );
-                }
-                let t = Tensor::from_array(([1, 3, h, w], pixels)).map_err(inference)?;
-                let y = model.run(ort::inputs![t]).map_err(inference)?;
-                let (_, v) = y[0].try_extract_tensor::<f32>().map_err(inference)?;
-                if v.len() != w * h {
-                    return Err(invalid("深度图尺寸异常"));
-                }
-                let mut lo = v.iter().copied().fold(f32::INFINITY, f32::min);
-                let mut hi = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                if let Some((a, b)) = bounds {
-                    lo = 0.7 * a + 0.3 * lo;
-                    hi = 0.7 * b + 0.3 * hi;
-                }
-                bounds = Some((lo, hi));
-                let gray: Vec<_> = v
-                    .iter()
-                    .map(|x| {
-                        let n = ((x - lo) * 255. / (hi - lo).max(1e-6)) as u8;
-                        if invert { 255 - n } else { n }
-                    })
-                    .collect();
+                let gray = estimate(&mut model, &frame, w, h, &mut bounds, invert)?;
                 output.write_all(&gray)?;
             }
             Ok(())
@@ -181,6 +241,22 @@ pub(super) fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires cached depth model"]
+    fn depth_image_roundtrip() -> AppResult<()> {
+        let root = PathBuf::from(std::env::var("APPDATA").unwrap()).join("com.xiaomei.canvas");
+        let tmp = Scratch(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        fs::create_dir(&tmp.0)?;
+        let source = tmp.0.join("source.png");
+        image::RgbImage::from_fn(320, 180, |x, y| image::Rgb([x as u8, y as u8, 64]))
+            .save(&source)
+            .unwrap();
+        let result = render_image(&root, &tmp.0, source.to_str().unwrap())?;
+        let map = image::open(result).unwrap().to_luma8();
+        assert_eq!(map.dimensions(), (320, 180));
+        assert!(map.as_raw().iter().max() > map.as_raw().iter().min());
+        Ok(())
+    }
     #[test]
     #[ignore = "requires FFmpeg and cached ONNX model"]
     fn render_and_mix() -> AppResult<()> {

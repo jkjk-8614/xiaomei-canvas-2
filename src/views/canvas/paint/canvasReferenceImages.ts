@@ -1,4 +1,31 @@
 import type { Edge, Node } from '@xyflow/react'
+import type { ScreenInputEdge } from '../graph/graphTypes'
+
+// A single image can be disconnected. Shared inputs must keep forwarding their other contents.
+export function detachPaintReferences(
+  edges: ScreenInputEdge[], target: Node, excluded: string[], imagesFor: (edge: Edge) => string[],
+) {
+  const previous = new Set(Array.isArray(target.data.excludedLinkedPaths) ? target.data.excludedLinkedPaths : [])
+  const removed = new Set(excluded.filter(path => !previous.has(path)))
+  const disconnect = new Set<string>()
+  const detached = new Set<string>()
+  const shared = new Set<string>()
+  for (const edge of edges) {
+    if (edge.target !== target.id || edge.targetHandle === 'archive') continue
+    const port = edge.sourceHandle?.split(':')[0] ?? 'image'
+    if (!edge.screenInputPath && port !== 'image' && port !== 'mixed') continue
+    const paths = edge.screenInputPath ? [edge.screenInputPath] : imagesFor(edge)
+    for (const raw of paths) {
+      const path = raw.trim()
+      if (!removed.has(path)) continue
+      if (edge.screenInputPath || (paths.length === 1 && port === 'image')) {
+        disconnect.add(edge.id)
+        detached.add(path)
+      } else shared.add(path)
+    }
+  }
+  return { disconnect, excludedLinkedPaths: excluded.filter(path => !detached.has(path) || shared.has(path)) }
+}
 
 // Only a newly added link can restore images previously removed from the composer.
 export function restoreLinkedReferences(

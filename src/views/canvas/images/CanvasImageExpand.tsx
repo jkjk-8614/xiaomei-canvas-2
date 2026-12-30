@@ -56,13 +56,14 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
   const [selection, select] = useState(preferred)
   const provider = providers.find(item => item.id === selection?.providerId) ?? providers[0]
   const model = provider ? pickDefaultImageModel(provider, provider.id === selection?.providerId ? selection.model : undefined) : ''
-  const [ratio, setRatio] = useState<Ratio>('Auto')
+  const [ratio, setRatio] = useState<Ratio | '原比例'>('Auto')
+  const [dark, setDark] = useState(true)
   const [resolution, setResolution] = useState<Resolution>('4K')
   const [multiple, setMultiple] = useState(1.5)
   const [count, setCount] = useState(1)
   const [quality, setQuality] = useState<CanvasExpansion['quality']>('auto')
   const [prompt, setPrompt] = useState('')
-  const [frame, setFrame] = useState(() => presetFrame(dimensions, multiple, ratio))
+  const [frame, setFrame] = useState(() => presetFrame(dimensions, multiple, 'Auto'))
   const [viewport, setViewport] = useState<Size>([1200, 640])
   const [manualView, setView] = useState<ExpansionView>()
   const [space, setSpace] = useState(false)
@@ -117,7 +118,7 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
   }, [frame, viewport, action.busy])
 
   function adjust(origin: Frame, startView: ExpansionView, dx: number, dy: number, edge: Edge | undefined, alt: boolean) {
-    const next = changeFrame(origin, dimensions, dx, dy, edge, alt, aspectRatio(ratio))
+    const next = changeFrame(origin, dimensions, dx, dy, edge, alt, ratio === '原比例' ? width / height : aspectRatio(ratio))
     setFrame(next)
     if (edge) setView(resizeView(startView, origin, next))
   }
@@ -164,7 +165,7 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
   function reset(nextMultiple = multiple, nextRatio = ratio) {
     setMultiple(nextMultiple)
     setRatio(nextRatio)
-    setFrame(presetFrame(dimensions, nextMultiple, nextRatio))
+    setFrame(presetFrame(dimensions, nextMultiple, nextRatio === '原比例' ? 'Auto' : nextRatio))
     setView(undefined)
   }
 
@@ -185,7 +186,8 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
 
   return <>
     <div className="outpaint-range" role="group" aria-label="扩图范围" onClick={restoreStageFocus}>
-      <ExpansionChoice label="选择扩图比例" title="比例" value={ratio} options={ratios} render={ratioTile}
+      <ExpansionChoice label="选择扩图比例" title="比例" value={ratio} options={['原比例', ...ratios] as const}
+        render={(value, menu) => value === '原比例' ? '原比例' : ratioTile(value, menu)}
         onSelect={value => reset(multiple, value)} disabled={action.busy} />
       <div className="outpaint-multiples" role="group" aria-label="扩图倍数">
         <span>倍数</span>
@@ -205,7 +207,7 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
       <div ref={stage} className="outpaint-stage" role="region" aria-label="扩图工作区" tabIndex={0} data-pan={space || undefined}
         onPointerDown={begin} onPointerMove={move} onPointerUp={move}
         onLostPointerCapture={() => { gesture.current = undefined }} onKeyDown={stageKey}>
-        <div className="outpaint-frame" style={{
+        <div className="outpaint-frame" data-dark={dark} style={{
           width: frame.width * scale, height: frame.height * scale,
           transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px))`,
         }}>
@@ -228,6 +230,17 @@ export function CanvasImageExpand({ url, dimensions, preferred, action, onExpand
     </div>
     <footer className="outpaint-footer" aria-label="扩图参数">
       <NodeError error={output.error || action.error} />
+      <div className="xm-expand-quick" role="group" aria-label="快捷画幅" onClick={restoreStageFocus}>
+        {(['原比例', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'Auto'] as const).map(value =>
+          <button type="button" key={value} aria-pressed={ratio === value} disabled={action.busy}
+            onClick={() => reset(multiple, value)}>
+            <i style={{ aspectRatio: value === '原比例' ? width / height : aspectRatio(value) ?? 1 }} />
+            {value === 'Auto' ? '自适应' : value}
+          </button>)}
+        <button type="button" title="切换扩图区域的预览底色，不影响生成" onClick={() => setDark(!dark)}>
+          {dark ? '棋盘格预览' : '深色预览'}
+        </button>
+      </div>
       <div className="outpaint-description">
         <label><IconSparkle size={16} />
           <input aria-label="扩图描述" placeholder="补充扩展画面描述（可选），如：自然延伸桌布材质与柔和自然光" value={prompt}

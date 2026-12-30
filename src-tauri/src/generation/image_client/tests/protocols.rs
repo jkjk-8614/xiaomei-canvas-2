@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn supplement_sends_one_and_preserves_first_output() {
+    use std::{io::Write, net::TcpListener};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for n in [4, 1, 1, 1] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (_, body) = read_http_request(&mut stream);
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["n"], n);
+            let response = r#"{"data":[{"b64_json":"dGVzdA=="}]}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("xm-fill-{}", uuid::Uuid::new_v4()));
+    let mut task = sample_task(serde_json::json!({"n":4}));
+    task.model = "gpt-image-2".into();
+    for i in 0..4 {
+        let paths = execute(&url, "mock", &task, &dir).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with(&format!("t1-{i}.png")));
+        task.result_paths.extend(paths);
+    }
+    server.join().unwrap();
+    assert!(task.result_paths.iter().all(|p| std::path::Path::new(p).is_file()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn gemini_retries_two_references_only_once_after_413() {
     use std::{io::Write, net::TcpListener};
 
@@ -161,7 +189,7 @@ fn falls_back_from_openai_images_400_to_gemini_generate_content() {
     let dir = std::env::temp_dir().join(format!("xm-fb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let ref_path = dir.join("input.png");
-    std::fs::write(&ref_path, b"raw-img").unwrap();
+    image::RgbaImage::new(1, 1).save(&ref_path).unwrap();
 
     let mut task = sample_task(serde_json::json!({"size": "2048x2048", "n": 1}));
     task.kind = TaskKind::Image2Image;
@@ -364,7 +392,7 @@ fn gpt_image_preserves_the_images_endpoint_error() {
     let dir = std::env::temp_dir().join(format!("xm-gpt-image-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let reference = dir.join("input.png");
-    std::fs::write(&reference, b"reference-image").unwrap();
+    image::RgbaImage::new(1, 1).save(&reference).unwrap();
     let mut task = sample_task(serde_json::json!({"size": "2160x3840", "n": 1}));
     task.kind = TaskKind::Image2Image;
     task.model = "gpt-image-2-medium".into();

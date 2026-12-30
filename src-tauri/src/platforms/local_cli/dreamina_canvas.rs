@@ -143,6 +143,34 @@ fn resources(data: &Value) -> Result<Vec<&str>, String> {
     Ok(ids)
 }
 
+pub(crate) fn interpolate(source: &Path, output: &Path, fps: u32, credits: u32) -> Result<(), String> {
+    let (backend, _) = super::detect(KIND)?;
+    let call = |args: &[&str], timeout| invoke(backend, args, timeout, || false);
+    let created = call(&["canvas", "create", "小美画布 · 视频补帧"], 45)?;
+    let project = field(&created["project"], "projectId")?;
+    let input = process_path(backend, source)?;
+    let uploaded = call(&[
+        "resource", "upload", "--project-id", project, "--type", "video", "--file", &input,
+    ], 300)?;
+    let imported = call(&[
+        "node", "create", "video", "--project-id", project, "--resource-id",
+        field(&uploaded, "resourceId")?, "--import-kind", "local_upload",
+    ], 120)?;
+    let node = field(&imported["node"], "nodeId")?;
+    let submit = uuid::Uuid::new_v4().to_string();
+    let finish = || -> Result<(), String> {
+        call(&[
+            "node", "interpolate", "video", "--project-id", project, "--node-id", node,
+            "--submit-id", &submit, "--fps", &fps.to_string(), "--credit-ceiling", &credits.to_string(), "--yes",
+        ], 120)?;
+        let result = call(&["operation", "wait", &submit, "--project-id", project, "--timeout", "10m"], 630)?;
+        let target = process_path(backend, output)?;
+        call(&["resource", "download", resources(&result)?[0], "--project-id", project, "--output", &target], 300)?;
+        Ok(())
+    };
+    finish().map_err(|e| format!("{e}。请先在即梦核对项目 {project} 的任务 {submit}，避免重复扣费。"))
+}
+
 fn quote_total(quote: &Value, node: &str) -> Result<u64, String> {
     let item = &quote["items"][0];
     if quote["confirmable"] != true

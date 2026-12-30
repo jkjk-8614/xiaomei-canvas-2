@@ -35,8 +35,19 @@ pub struct DiscoveredModel {
     pub kind: ModelKind,
 }
 
+pub(crate) fn is_media_service(id: &str) -> bool {
+    let full = id.trim().to_ascii_lowercase();
+    let short = full.rsplit('/').next().unwrap_or(&full);
+    matches!(short, "video-dub" | "video-dubbing" | "video-depth" | "video-depth-anything")
+        || short.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "music" | "voice"))
+}
+
 fn model_kind_with_endpoints(id: &str, outputs: &[String], endpoints: &[String]) -> ModelKind {
     use ModelKind::*;
+
+    if is_media_service(id) {
+        return Other;
+    }
 
     for (modality, kind) in [("video", Video), ("image", Image), ("text", Chat)] {
         if outputs.iter().any(|output| output.eq_ignore_ascii_case(modality)) {
@@ -53,21 +64,6 @@ fn model_kind_with_endpoints(id: &str, outputs: &[String], endpoints: &[String])
     }
     if endpoint_lower.iter().any(|e| e.contains("image") || e.contains("mj") || e.contains("midjourney")) {
         return Image;
-    }
-
-    model_kind(id, &[])
-}
-
-pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
-    use ModelKind::*;
-
-    for (modality, kind) in [("video", Video), ("image", Image), ("text", Chat)] {
-        if outputs.iter().any(|output| output.eq_ignore_ascii_case(modality)) {
-            return kind;
-        }
-    }
-    if !outputs.is_empty() {
-        return Other;
     }
 
     let full = id.trim().to_ascii_lowercase();
@@ -117,6 +113,10 @@ pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
         return Chat;
     }
     Other
+}
+
+pub fn model_kind(id: &str, outputs: &[String]) -> ModelKind {
+    model_kind_with_endpoints(id, outputs, &[])
 }
 
 pub fn models_endpoint(base_url: &str) -> String {
@@ -169,6 +169,15 @@ pub(super) fn parse_models(text: &str) -> Result<Vec<DiscoveredModel>, String> {
         }
     }
     Ok(out)
+}
+
+#[test]
+fn separates_video_processing_from_generation() {
+    for id in ["video-dub", "video-dubbing", "video-depth", "vendor/VIDEO-DEPTH-ANYTHING"] {
+        assert_eq!(model_kind(id, &[]), ModelKind::Other);
+        assert_eq!(model_kind_with_endpoints(id, &["video".into()], &["video".into()]), ModelKind::Other);
+    }
+    assert_eq!(model_kind_with_endpoints("custom", &[], &["video".into()]), ModelKind::Video);
 }
 
 #[test]

@@ -1,6 +1,17 @@
 import type { Node } from '@xyflow/react'
 import { canvasNodePosition } from '../graph/geometry'
+import { canvasFileKind } from '../graph/canvasNodePorts'
+import type { PaintNodeData } from '../graph/nodeTypes'
+import { paintReferenceImages } from '../paint/paintRequest'
 import type { CodexImageSelection } from './CanvasCodexImages'
+
+export function codexSelectionImages(node: Node, media: Omit<CodexImageSelection, 'nodeId'>, linked?: string[]) {
+  if (node.type !== 'paintNode' || media.paths.length) return media
+  const data = node.data as PaintNodeData
+  const fixed = data.smartEdit?.source ?? data.canvasExpansion?.source
+  const paths = fixed ? [fixed] : paintReferenceImages(data, linked)
+  return { paths: paths.filter(path => canvasFileKind(path) === 'image') }
+}
 
 export function orderedCodexImages(
   selected: Node[],

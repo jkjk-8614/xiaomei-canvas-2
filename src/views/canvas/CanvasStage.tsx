@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { attachTimeline } from './video/mediaInputs'
 import { DramaOutput, dramaGraph } from './video/dramaGraph'
+import { VideoOutput } from './media/videoEdit'
 import { canvasResultPosition as dramaPosition } from './graph/resultLayout'
 import { WorkflowRunners } from './workflow/useWorkflowRunner'
 import { toggleNavPref } from '../../globalSettings'
@@ -15,13 +16,14 @@ import { CanvasAgentDrawer, CanvasNetworkPopover, CanvasPromptQuickPanel } from 
 import { CanvasAlignmentGuides, CanvasNavDock } from './CanvasNavDock'
 import { CanvasAssetLibrary } from './media/CanvasAssetLibrary'
 import { CanvasImageLayers } from './images/CanvasImageLayers'
+import { CanvasImagePortrait } from './images/CanvasImagePortrait'
 import { CanvasLongSlices } from './images/CanvasLongSlices'
 import { CanvasImageOcr } from './images/CanvasImageOcr'
 import { CanvasSmartEdit } from './images/CanvasSmartEdit'
 import { newCanvasPaintDefaults } from './paint/canvasPaintParams'
 import { canvasFileKind, canvasUploadImages } from './graph/canvasNodePorts'
 import { isCanvasImageNode, serializeCanvasGraph } from './graph/canvasGraph'
-import { orderedCodexImages } from './assistant/codexImageOrder'
+import { codexSelectionImages, orderedCodexImages } from './assistant/codexImageOrder'
 import { CanvasCodex } from './assistant/CanvasCodex'
 import { handleCanvasRequest } from './assistant/canvasMcpTools'
 import { type PaintNodeData, type UploadNodeData } from './graph/nodeTypes'
@@ -56,6 +58,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
   const panels = useStagePanels({ graphState })
   const pointerState = usePointerState()
   const documentState = useStageDocument({ props, graphState, panels, pointerState })
+  const { protection } = documentState
   const actions = useStageActions({ props, graphState, panels, documentState })
   const display = useStageDisplay({
     graphState, panels, pointerState, documentState, actions,
@@ -79,7 +82,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
     initialViewport, initialGraph, markViewportReady, contextMenuTarget,
     handleViewportMoveEnd, canvasGridStyle, bottomToolbar, navPrefs, showMap, addNodeOrb,
     imageProviders, ocrSource, setOcrSource, smartEditSource, setSmartEditSource, layerDialog,
-    setLayerDialog, sliceSource, setSliceSource,
+    setLayerDialog, sliceSource, setSliceSource, portraitSource, setPortraitSource,
   } = graphState
   const {
     activeCodexRun, setMountWorkflow, runningNodes, runningNodePromises, workflowRunners, returning,
@@ -101,7 +104,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
   const {
     triggerCanvasBatchLoop, runPaintNode, ensureUpstreamExecuted, executeChatNodeOnly,
     executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, runChatNode, generateEditedImage,
-    extractLayerNodes, attachLayerOutput, outputLongSlices,
+    extractLayerNodes, attachLayerOutput, outputLongSlices, addEditedResult,
   } = actions
   const { decoratedSpecsById, decoratedNodes, decoratedEdges } = display
   const {
@@ -133,6 +136,11 @@ export function CanvasStageInner(props: CanvasStageProps) {
     executePromptLlmOnly, executeReversePromptOnly, executeVideoBreakdownOnly, executeDubOnly, workflowRunners, taskByIdRef, refreshTasks,
     imagePathsByNodeRef,
   })
+
+  function selectedMedia(node: Node) {
+    return codexSelectionImages(node, codexImages(node),
+      decoratedSpecsById.get(node.id)?.data.linkedImagePaths as string[] | undefined)
+  }
 
   function codexImages(node: Node) {
     const videos = selectableCanvasPaths(node,imagePathsByNode,'video')
@@ -218,7 +226,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
           <div className="row canvas-toolbar-actions" role="group" aria-label="画布工具">
             {visible && !returning && <CanvasCodex runWorkflow={runCodexWorkflow} id={canvas.id} title={canvas.title}
               reattachImage={reattachImage}
-              selectedImages={orderedCodexImages(directlySelected, nodes, codexImages)}
+              selectedImages={orderedCodexImages(directlySelected, nodes, selectedMedia)}
               handle={(request, confirm) => {
                 const stage = stageRef.current
                 if (!stage || stage.closest('[hidden]') || useWorkbench.getState().tab !== 'canvas') throw Error('画布已切换')
@@ -349,6 +357,15 @@ export function CanvasStageInner(props: CanvasStageProps) {
         {showFavorites && <CanvasAssetLibrary panelRef={favoritesRef} actionsRef={favoritesActions} id={favoritesId}
           onClose={closeFavorites} onInsert={insertAsset} dragOver={dragOverLibrary} dropScope={libraryDragGhost?.dropScope} />}
       </div>
+      {!saveError && protection.failed.length > 0 && <div className="canvas-save-error workspace-error" role="alert"
+        title={protection.failed.join('\n')}>
+        {protection.missing.length === protection.failed.length
+          ? `${protection.missing.length} 张图片找不到原文件`
+          : `${protection.failed.length} 张图片未保存副本 · ${protection.reason}`}
+        <button className="btn small" disabled={protection.busy} onClick={protection.retry}>重新检查</button>
+        {protection.missing.length > 0 && <button className="btn small" disabled={protection.busy}
+          onClick={() => void protection.relink()}>按文件名批量关联</button>}
+      </div>}
       {saveError && <div className="canvas-save-error workspace-error" role="alert">
         画布保存失败。{saveError}
         <button type="button" className="btn small"
@@ -387,7 +404,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
           if (!node || (node.selected && (event.ctrlKey || event.metaKey || event.shiftKey))) return
           const media = target.closest<HTMLElement>('[data-canvas-image], [data-preview-path], [data-upload-tile-path], [data-original-image]')?.dataset
           if (!media && target.closest('button, input, textarea, select, .react-flow__handle')) return
-          const { paths } = codexImages(node)
+          const { paths } = selectedMedia(node)
           const path = media?.canvasImage ?? media?.previewPath ?? media?.uploadTilePath ?? media?.originalImage
             ?? (paths.length === 1 ? paths[0] : undefined)
           if (path && paths.includes(path)) reattachImage.current(path)
@@ -417,6 +434,23 @@ export function CanvasStageInner(props: CanvasStageProps) {
           }
         }}>
         <WorkflowRunners value={workflowRunners}>
+        <VideoOutput value={(id, event) => {
+          const current = graphRef.current.nodes
+          const source = current.find(node => node.id === id)
+          if (!source) return
+          if ('paths' in event) {
+            documentState.addCanvasFiles(event.paths, dramaPosition(source, current, 624, 86, 624), {
+              labels: event.labels, groupUploads: event.paths.length > 1,
+            })
+          } else if ('order' in event) {
+            recordEdit()
+            setNodes(nodes => {
+              const levels = nodes.map(n => n.zIndex ?? 0)
+              const zIndex = event.order === 'front' ? Math.max(...levels) + 1 : Math.min(...levels) - 1
+              return nodes.map(n => n.id === id ? { ...n, zIndex } : n)
+            })
+          } else documentState.patchNodeData(id, event)
+        }}>
         <ReactFlow
           onlyRenderVisibleElements={!mountWorkflow && shouldCullCanvasNodes(nodes.length)}
           nodes={decoratedNodes}
@@ -528,6 +562,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
             />
           )}
         </ReactFlow>
+        </VideoOutput>
         </WorkflowRunners>
         </DramaOutput>
         </CanvasInitialViewportContext>
@@ -700,6 +735,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
         onClose={() => { setOcrSource(current => current === ocrSource ? undefined : current); stageRef.current?.focus({ preventScroll: true }) }}
         onGenerate={input => generateEditedImage(ocrSource, input)} />}
       {smartEditSource && <CanvasSmartEdit key={`${smartEditSource.id}:${smartEditSource.path}`} path={smartEditSource.path}
+        initialPrompt={smartEditSource.initialPrompt}
         preferred={nodes.find(node => node.id === smartEditSource.id)?.data as PaintNodeData | undefined}
         onClose={() => setSmartEditSource(undefined)} onSubmit={input => generateEditedImage(smartEditSource, input)} />}
       {layerDialog && (
@@ -715,6 +751,12 @@ export function CanvasStageInner(props: CanvasStageProps) {
       )}
       {sliceSource && <CanvasLongSlices path={sliceSource.path} onClose={() => setSliceSource(undefined)}
         onOutput={(paths, grouped) => outputLongSlices(sliceSource.id, paths, grouped)} />}
+      {portraitSource && <CanvasImagePortrait key={`${portraitSource.id}:${portraitSource.path}`} path={portraitSource.path}
+        onClose={() => { setPortraitSource(undefined); stageRef.current?.focus({ preventScroll: true }) }}
+        onOutput={savedPath => {
+          documentState.patchNodeData(portraitSource.id, { resultSource: portraitSource.path, resultPath: savedPath })
+          addEditedResult(portraitSource.id, savedPath)
+        }} />}
 
       {picker && (
         <CanvasNodePicker

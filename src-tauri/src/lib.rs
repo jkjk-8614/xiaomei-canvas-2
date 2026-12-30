@@ -18,8 +18,8 @@ mod video_workbench;
 use canvas::{
     canvas_background, canvas_chats, canvas_compression, canvas_documents, canvas_fonts,
     canvas_layer_psd, canvas_layers, canvas_long_slices, canvas_mcp, canvas_nodes,
-    canvas_perspective, canvas_poisson, canvas_storyboard, canvas_vector, canvas_video_analysis,
-    canvas_workflow_zip, canvases,
+    canvas_perspective, canvas_poisson, canvas_portrait, canvas_storyboard, canvas_vector,
+    canvas_video_analysis, canvas_workflow_zip, canvases,
 };
 use chat::{chat_client, chat_sessions, chat_stream, video_breakdown};
 use comfy::{comfy_editor, comfy_manager, comfy_workflows};
@@ -201,6 +201,7 @@ pub fn run() {
       dreamina_approval::answer_dreamina_quote,
       commands::cancel_task,
       commands::retry_task,
+      commands::supplement_task,
       commands::delete_task,
       commands::remove_canvas_log,
       commands::discover_provider_models,
@@ -232,6 +233,7 @@ pub fn run() {
       commands::read_canvas_video_poster,
       commands::canvas_clipboard_files,
       commands::save_canvas_clipboard_image,
+      commands::protect_canvas_images,
       canvas_fonts::list_canvas_fonts,
       canvas_fonts::check_canvas_fonts,
       canvas_workflow_zip::read_canvas_workflow_zip,
@@ -260,6 +262,8 @@ pub fn run() {
       canvas_nodes::cancel_canvas_fusion,
       canvas_background::prepare_canvas_background,
       canvas_background::remove_canvas_background,
+      canvas_portrait::read_canvas_portrait_model,
+      canvas_portrait::save_canvas_portrait_image,
       canvas_layers::studio::canvas_layer_studio,
       canvas_layers::get_canvas_layer_jobs,
       canvas_layers::start_canvas_layer_job,
@@ -270,9 +274,11 @@ pub fn run() {
       canvas_nodes::canvas_image_size,
       canvas_video_analysis::segments::canvas_video_cuts,
       canvas_video_analysis::processing::canvas_process_video,
+      canvas_video_analysis::processing::depth::canvas_image_depth,
       canvas_video_analysis::processing::media_catalog::canvas_media_models,
       canvas_video_analysis::segments::canvas_dialogue_pauses,
       canvas_video_analysis::segments::canvas_video_segment,
+      canvas_video_analysis::edits::canvas_edit_video,
       canvas_video_analysis::canvas_video_sheet,
       canvas_video_analysis::canvas_video_probe,
       video_tools::install_video_tools,

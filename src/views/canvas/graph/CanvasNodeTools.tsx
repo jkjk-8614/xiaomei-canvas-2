@@ -1,3 +1,4 @@
+import { AngleCube, CameraTarget } from '../images/AngleCube'
 import { useCanvasMedia } from '../media/useCanvasMedia'
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { shotHandle } from '../video/videoBreakdownModel'
@@ -9,7 +10,7 @@ import { ProviderSelectOptions } from '../../../components/ProviderSelectOptions
 import { useWorkbench } from '../../../store'
 import type { PromptTemplate, Provider } from '../../../types'
 import { canvasFileKind, fileName, portType } from './canvasNodePorts'
-import { DEFAULT_CAMERA, useNodeAction, type Camera } from './canvasNodeData'
+import { CAMERA_INPUTS, DEFAULT_CAMERA, useNodeAction, type Camera } from './canvasNodeData'
 import { CanvasMagneticAddButton } from '../CanvasMagneticAddButton'
 import { CanvasZoomImage } from '../images/CanvasZoomImage'
 import { asPickerPromptTemplates } from '../../prompts/promptLibraryData'
@@ -358,14 +359,6 @@ export function CanvasTemplatePicker({ label, templates, onUse, icon, iconOnly, 
   </NodeDialog>
 }
 
-const CAMERA_INPUTS = [
-  { key: 'pitch', label: '俯仰角', name: 'Pitch', min: -85, max: 85, step: 0.5 },
-  { key: 'yaw', label: '偏航角', name: 'Yaw', min: -180, max: 180, step: 0.5 },
-  { key: 'distance', label: '距离', name: 'Distance', min: 1.4, max: 18, step: 0.1 },
-  { key: 'fov', label: '视野角', name: 'FOV', min: 18, max: 120, step: 0.5 },
-  { key: 'roll', label: '翻滚角', name: 'Roll', min: -45, max: 45, step: 0.5 },
-] as const
-
 function wrapCameraYaw(value: number) {
   return value >= -180 && value <= 180 ? value : ((value + 180) % 360 + 360) % 360 - 180
 }
@@ -376,7 +369,12 @@ export function CameraTool({ path, camera, patch, view, onPickReference }: {
   const values = { ...DEFAULT_CAMERA, ...camera }
   const start = useRef<{ x: number; y: number; pitch: number; yaw: number } | null>(null)
   const scale = 6.5 / values.distance * 50 / values.fov
-  const preview = <div className={`canvas-camera-preview ${view === 'third' ? 'third-person' : ''}`}
+  const sign = values.target === 'subject' ? 1 : -1
+  const preview = view === 'third' ? <div className="canvas-camera-preview third-person">
+    <AngleCube camera={values} change={camera => patch({ camera })}>
+      {path && <NodeImage path={path} label="视角参考图" />}
+    </AngleCube>
+  </div> : <div className="canvas-camera-preview"
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -388,10 +386,10 @@ export function CameraTool({ path, camera, patch, view, onPickReference }: {
         yaw: wrapCameraYaw(Math.round(start.current.yaw + (event.clientX - start.current.x) / 2)) } })
     }} onLostPointerCapture={() => { start.current = null }}
     onWheel={event => patch({ camera: { ...values, distance: Math.round(Math.max(1.4, Math.min(18, values.distance + Math.sign(event.deltaY) * 0.4)) * 10) / 10 } })}>
-    {path ? <div style={{ transform: `perspective(700px) scale(${Math.min(3, scale)}) rotateZ(${values.roll}deg) rotateX(${values.pitch}deg) rotateY(${values.yaw}deg)` }}><NodeImage path={path} label="视角参考图" /></div>
+    {path ? <div style={{ transform: `perspective(700px) scale(${Math.min(3, scale)}) rotateZ(${values.roll}deg) rotateX(${-sign * values.pitch}deg) rotateY(${sign * values.yaw}deg)` }}><NodeImage path={path} label="视角参考图" /></div>
       : <div className="canvas-camera-stage-empty">
           <div className="canvas-camera-stage-plane"
-            style={{ transform: `perspective(700px) scale(${Math.min(1.6, Math.max(0.5, scale * 0.72))}) rotateZ(${values.roll}deg) rotateX(${values.pitch}deg) rotateY(${values.yaw}deg)` }} />
+            style={{ transform: `perspective(700px) scale(${Math.min(1.6, Math.max(0.5, scale * 0.72))}) rotateZ(${values.roll}deg) rotateX(${-sign * values.pitch}deg) rotateY(${sign * values.yaw}deg)` }} />
           <span>请先连接参考图像，当前显示为空场景</span>
         </div>}
   </div>
@@ -403,7 +401,7 @@ export function CameraTool({ path, camera, patch, view, onPickReference }: {
     <NodeDialog title="编辑视角" button="编辑视角" className="canvas-camera-dialog" closeIcon
       heading={<span className="camera-dialog-caption">CAINFLOW CAMERA CONTROL</span>} icon={<IconImageTool tool="camera" size={15} />}>
       <div className="canvas-camera-layout">
-        <div>{preview}<p className="camera-preview-tip">拖拽调整水平 / 垂直视角，滚轮调整距离</p></div>
+        <div><CameraTarget camera={values} change={camera => patch({ camera })} />{preview}<p className="camera-preview-tip">拖拽调整水平 / 垂直视角，滚轮调整距离</p></div>
         <div className="canvas-node-tools canvas-camera-controls">
           <div className="canvas-camera-mode">
             <span>预览模式</span>
@@ -427,7 +425,7 @@ export function CameraTool({ path, camera, patch, view, onPickReference }: {
             </div>
           </div>)}
           <div className="canvas-tool-row camera-dialog-actions">
-            <button type="button" onClick={() => patch({ camera: DEFAULT_CAMERA, cameraView: 'first' })}>
+            <button type="button" onClick={() => patch({ camera: values.target ? { ...DEFAULT_CAMERA, pitch: 0, yaw: 0, target: values.target } : DEFAULT_CAMERA, cameraView: values.target ? view : 'first' })}>
               <IconImageTool tool="undo" size={13} />重置</button>
             <form method="dialog"><button type="submit" className="primary"><IconCheck size={13} />完成</button></form>
           </div>
@@ -441,7 +439,7 @@ export function CameraTool({ path, camera, patch, view, onPickReference }: {
       <small>{key === 'fov' || key === 'roll' ? name : `${label.replace(/角$/, '')} ${name}`}</small>
       <strong>{values[key]}{key === 'distance' ? '' : '°'}</strong>
     </div>)}</div>
-    <div className="canvas-camera-callout"><IconImageTool tool="camera" size={13} />相机提示词已内置，下游绘画节点自动使用</div>
+    <div className="canvas-camera-callout"><IconImageTool tool="camera" size={13} />{values.target === 'subject' ? '主体姿态' : '相机视角'}已设置，下游绘画节点自动使用</div>
     <div className="canvas-camera-footer">连接参考图像<span>连接下游绘画节点或提示词节点</span></div>
   </>
 }

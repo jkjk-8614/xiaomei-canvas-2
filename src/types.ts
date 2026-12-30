@@ -84,6 +84,11 @@ export interface LocalFont {
 }
 
 export interface LocalTypography {
+  titleColor?: number[]
+  bodyColor?: number[]
+  barColor?: number[]
+  titleScale?: number
+  bodyRatio?: number
   family: string
   title: string
   body: string
@@ -101,6 +106,7 @@ export interface TaskParams {
   n?: number
   quality?: 'auto' | 'low' | 'medium' | 'high'
   concurrentBatch?: boolean
+  protectCanvasResult?: boolean
   outputFormat?: ImageOutputFormat
   canvasExpansion?: {
     margins: { left: number; right: number; top: number; bottom: number }
@@ -346,7 +352,7 @@ export interface ChatStreamEvent {
 export interface AppearancePreferences {
   taskNotifications?: boolean
   notificationKind?: 'all' | 'image' | 'video'
-  themeMode: 'dark' | 'soft' | 'paper' | 'light' | 'pink'
+  themeMode: 'moye' | 'dark' | 'soft' | 'paper' | 'light' | 'pink'
   uiFont: 'system' | 'sans' | 'rounded' | 'serif'
   uiScale: number
   interfaceScale: number

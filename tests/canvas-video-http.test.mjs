@@ -504,14 +504,12 @@ test('6789 Happywan 首尾帧入口可选，拒绝单尾帧，双帧与普通图
   assert.deepEqual(job.imagePaths, ['start.png', 'end.png'])
 })
 
-test('6789 Happywan 单图指定首帧，全能参考可传音频但不可用临时图片存储', async t => {
+test('6789 Happywan 单图指定首帧，全能参考可用临时图床上传音频', async t => {
   const page = await mountVideoNode(t, { providers: [happyProvider],
     initialData: { ...happyData, videoMode: 'auto', videoReferenceSource: 'temp6789',
       connected: { image: ['a.png'], audio: ['voice.wav'] } } })
   const run = page.getByRole('button', { name: /运行/ })
-  assert.equal(await run.isDisabled(), true)
-  assert.match(await run.getAttribute('title'), /临时图床/)
-  await chooseStorage(page, '自有公网前缀')
+  assert.equal(await run.isDisabled(), false)
   await page.evaluate(() => { window.mockSubmitMode = 'sync' })
   await run.click()
   await page.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
@@ -520,6 +518,7 @@ test('6789 Happywan 单图指定首帧，全能参考可传音频但不可用临
   await page.waitForFunction(() => window.submittedJobs.length === 2)
   const [mixed, first] = await page.evaluate(() => window.submittedJobs)
   assert.equal(mixed.params.frameMode, undefined)
+  assert.equal(mixed.params.referenceSource, 'temp6789')
   assert.deepEqual(mixed.imagePaths, ['a.png', 'voice.wav'])
   assert.equal(first.params.frameMode, 'first')
   assert.deepEqual(first.imagePaths, ['a.png'])
@@ -577,7 +576,7 @@ test('通用 HTTP 视频平台可在画布直接提交、透传节点级图床�
     initialData: {
       title: '视频',
       kind: 'video',
-      connected: { image: ['a.png', 'b.png', 'c.png'] },
+      connected: { image: ['a.png', 'b.png', 'c.png'], video: ['clip.mp4'], audio: ['voice.wav'] },
       request: '周岁成长纪念相框商业广告短片',
       imageModel: { providerId: 'preset-6789api', model: 'Magi2' },
       videoMode: 'auto',
@@ -603,7 +602,7 @@ test('通用 HTTP 视频平台可在画布直接提交、透传节点级图床�
   assert.equal(submitted.length, 1)
   assert.equal(submitted[0].providerId, 'preset-6789api')
   assert.equal(submitted[0].model, 'Magi2')
-  assert.deepEqual(submitted[0].imagePaths, ['a.png', 'b.png', 'c.png'])
+  assert.deepEqual(submitted[0].imagePaths.toSorted(), ['a.png', 'b.png', 'c.png', 'clip.mp4', 'voice.wav'])
   assert.equal(submitted[0].params.referenceSource, 'temp6789')
   assert.equal(submitted[0].params.uploadToMediaStorage, false)
   assert.equal(submitted[0].params.ratio, '3:4')
@@ -694,6 +693,23 @@ test('Runway 首尾帧仅选首帧时不传空尾帧，Veo 3.1 按离散秒数�
   const veoData = await page.evaluate(() => window.latestNodeData)
   assert.equal(veoData.videoDuration, 4)
   assert.equal(veoData.videoMode, 'keyframes')
+})
+
+test('Flow 入队后历史刷新失败仍能追踪当前视频任务', async t => {
+  const model = 'Omni 1.2 Flash'
+  const provider = { ...provider6789, id: 'flow', transport: 'flow', baseUrl: '', models: [model], modelKinds: { [model]: 'video' } }
+  const page = await mountVideoNode(t, { providers: [provider], initialData: {
+    ...frameNode, imageModel: { providerId: 'flow', model }, videoMode: 'auto', connected: { image: ['ref.png'] },
+  } })
+  await page.evaluate(() => {
+    const { api } = window.fixture
+    api.createTask = async input => ({ ...input, id: 'local', status: 'queued', attempts: 0, resultPaths: [] })
+    api.listTasks = async () => { throw Error('offline') }
+    api.getTask = () => new Promise(() => {})
+  })
+  await page.getByRole('button', { name: /运行/ }).click()
+  await page.waitForFunction(() => window.latestNodeData.videoTask?.id === 'local')
+  assert.equal(await page.evaluate(() => window.fixture.useWorkbench.getState().tasksById.local?.status), 'queued')
 })
 
 for (const transport of ['flow', 'doubao_cli']) {

@@ -19,7 +19,7 @@ use std::{
 use tauri::State;
 
 #[path = "video_depth.rs"]
-mod depth;
+pub mod depth;
 #[path = "media_catalog.rs"]
 pub mod media_catalog;
 

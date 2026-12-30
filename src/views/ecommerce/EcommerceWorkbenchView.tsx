@@ -1,4 +1,6 @@
 import { api } from '../../api'
+import { useRef } from 'react'
+import { ReferenceRoles } from '../shared/ReferenceRolePicker'
 import {
   IconCanvas, IconCheck, IconCube, IconDoc, IconFolder, IconImageTool, IconLayers, IconSparkle, IconX,
 } from '../../components/NavIcons'
@@ -95,6 +97,19 @@ export function EcommerceWorkbenchView() {
   } = ecommerceGeneration
   const { submitButtonLabel, activePlan, requestSendToCanvas, confirmSendToCanvas } = sendToCanvas
   const { renderGenerationParams } = generationParams
+  const roleInput = useRef<HTMLTextAreaElement>(null)
+  const [rolePaths, roleText, setRoleText] = ({
+    main_image: [[...mainProducts, ...mainRefs], mainRequirement, setMainRequirement],
+    detail_page: [[...detailProducts, ...detailRefs], detailExtra, setDetailExtra],
+    custom_batch: [customRefs, customLines, setCustomLines],
+    batch_copy: [[...copyRefs, ...copyProducts], copyPrompt, setCopyPrompt],
+    batch_sku: [[...skuTemplate, ...skuProducts], skuRule, setSkuRule],
+    local_crop: [[...cropScene, ...cropProducts], cropPrompt, setCropPrompt],
+    local_inpaint: [inpaintTarget, inpaintPrompt, setInpaintPrompt],
+  } as const)[workflow]
+  const rolePanel = <ReferenceRoles key={workflow} paths={[...rolePaths]} bindings={workflowInputs.rolesByWorkflow[workflow]}
+    onChange={bindings => workflowInputs.setRolesByWorkflow(prev => ({ ...prev, [workflow]: bindings }))}
+    prompt={roleText} setPrompt={setRoleText} editor={() => roleInput.current} />
 
   const skillBar = (
     <div className="ec-skill-bar">
@@ -219,6 +234,8 @@ export function EcommerceWorkbenchView() {
           <div className="ec-form-scroll">
             {workflow === 'main_image' && (
               <MainImageForm
+                rolePanel={rolePanel}
+                roleInput={roleInput}
                 mainProducts={mainProducts}
                 mainRefs={mainRefs}
                 skillBar={skillBar}
@@ -301,11 +318,13 @@ export function EcommerceWorkbenchView() {
                         )}
                       </div>
                     )}
+                    {rolePanel}
                     {presetActions}
                   </div>
                 </details>
 
                 <DetailOptions
+                  roleInput={roleInput}
                   detailLang={detailLang}
                   detailCopyMode={detailCopyMode}
                   setDetailLang={setDetailLang}
@@ -388,6 +407,7 @@ export function EcommerceWorkbenchView() {
                         setPickerState({ max: 4, current: customRefs, onApply: setCustomRefs })
                       }
                     />
+                    {rolePanel}
                   </div>
                 </details>
 
@@ -407,7 +427,7 @@ export function EcommerceWorkbenchView() {
                       <span>每行一个提示词</span>
                       <textarea
                         rows={6}
-                        value={customLines}
+                        ref={roleInput} value={customLines}
                         onChange={(e) => setCustomLines(e.target.value)}
                       />
                     </label>
@@ -455,6 +475,7 @@ export function EcommerceWorkbenchView() {
                         setPickerState({ max: 4, current: copyProducts, onApply: setCopyProducts })
                       }
                     />
+                    {rolePanel}
                   </div>
                 </details>
 
@@ -492,7 +513,7 @@ export function EcommerceWorkbenchView() {
                       <span>{copyMode === 'copy' ? '复制要求' : '改尺寸说明'}</span>
                       <textarea
                         rows={4}
-                        value={copyPrompt}
+                        ref={roleInput} value={copyPrompt}
                         onChange={(e) => setCopyPrompt(e.target.value)}
                       />
                     </label>
@@ -539,6 +560,7 @@ export function EcommerceWorkbenchView() {
                         setPickerState({ max: 1, current: skuTemplate, onApply: setSkuTemplate })
                       }
                     />
+                    {rolePanel}
                   </div>
                 </details>
 
@@ -558,7 +580,7 @@ export function EcommerceWorkbenchView() {
                       <span>SKU 替换规则</span>
                       <textarea
                         rows={3}
-                        value={skuRule}
+                        ref={roleInput} value={skuRule}
                         onChange={(e) => setSkuRule(e.target.value)}
                       />
                     </label>
@@ -614,6 +636,7 @@ export function EcommerceWorkbenchView() {
                         setPickerState({ max: 4, current: cropProducts, onApply: setCropProducts })
                       }
                     />
+                    {rolePanel}
                   </div>
                 </details>
 
@@ -640,7 +663,7 @@ export function EcommerceWorkbenchView() {
                       <span>局部构图要求</span>
                       <textarea
                         rows={3}
-                        value={cropPrompt}
+                        ref={roleInput} value={cropPrompt}
                         onChange={(e) => setCropPrompt(e.target.value)}
                       />
                     </label>
@@ -685,6 +708,7 @@ export function EcommerceWorkbenchView() {
                         })
                       }
                     />
+                    {rolePanel}
                   </div>
                 </details>
 
@@ -711,7 +735,7 @@ export function EcommerceWorkbenchView() {
                       <span>重绘要求</span>
                       <textarea
                         rows={3}
-                        value={inpaintPrompt}
+                        ref={roleInput} value={inpaintPrompt}
                         onChange={(e) => setInpaintPrompt(e.target.value)}
                       />
                     </label>

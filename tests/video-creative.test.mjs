@@ -63,7 +63,7 @@ test('分段完整覆盖裁切范围，限制时长、段数、跨段帧与短�
   assert.deepEqual(frameWindow(10,20), [10,20])
 })
 
-test('五个视频创作节点调用所选平台、改稿、重绘与分段合片连线', async t => {
+async function mountCreative(t) {
   const bundle = await build({ configFile: false, logLevel: 'error', define: { 'process.env.NODE_ENV': '"production"' },
     build: { write: false, lib: { entry: 'tests/video-creative-fixture.js', name: 'creativeFixture', formats: ['iife'] } } })
   const browser = await chromium.launch({ executablePath: chromium.executablePath() })
@@ -78,6 +78,81 @@ test('五个视频创作节点调用所选平台、改稿、重绘与分段合�
     else if (item.fileName.endsWith('.css')) await page.addStyleTag({ content: item.source })
   }
   await page.locator('.vc-input-port').first().waitFor()
+  return page
+}
+
+test('手动生图与下游视频同时启动时只提交一次，并把新图传给视频', async t => {
+  const page = await mountCreative(t)
+  const result = await page.evaluate(async () => {
+    const { nodes, edges } = window.graph
+    nodes.push({ id: 'paint', type: 'paintNode', data: { extraPrompt: '商品图', providerId: 'own', model: 'image-test' } },
+      { id: 'video', type: 'specialistNode', data: { kind: 'video' } })
+    edges.push({ id: 'link', source: 'paint', sourceHandle: 'image', target: 'video', targetHandle: 'video-input' })
+    nodes.push({ id: 'second', type: 'specialistNode', data: { kind: 'video' } })
+    edges.push({ ...edges.at(-1), id: 'link2', target: 'second' })
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const tasks = []
+    window.paintApi.createTask = async input => {
+      const task = { ...input, id: 'job' + tasks.length, status: 'queued', attempts: 0, resultPaths: [] }
+      tasks.push(task)
+      started.resolve()
+      await release.promise
+      return task
+    }
+    window.paintApi.listTasks = async () => tasks.map(task => ({ ...task, status: 'succeeded', resultPaths: ['new.png'] }))
+    const manual = window.paint('paint')
+    await started.promise
+    const video = window.prepare('video')
+    const second = window.prepare('second')
+    release.resolve()
+    await manual
+    const inputs = await video
+    return { count: tasks.length, images: inputs.connected.image, second: (await second).connected.image }
+  })
+  assert.deepEqual(result, { count: 1, images: ['new.png'], second: ['new.png'] })
+})
+
+test('视频等待上游生图期间断开连线，不能降级为纯文字提交', async t => {
+  const page = await mountCreative(t)
+  const message = await page.evaluate(async () => {
+    const { nodes, edges } = window.graph
+    nodes.push({ id: 'paint', type: 'paintNode', data: { extraPrompt: '商品图', providerId: 'own', model: 'image-test' } },
+      { id: 'video', type: 'specialistNode', data: { kind: 'video', request: '推近' } })
+    edges.push({ id: 'link', source: 'paint', sourceHandle: 'image', target: 'video', targetHandle: 'video-input' })
+    window.paintApi.createTask = async input => {
+      edges.pop()
+      return { ...input, id: 'job', status: 'succeeded', resultPaths: ['new.png'] }
+    }
+    window.paintApi.listTasks = async () => []
+    return window.prepare('video').then(() => 'unexpected success', error => error.message)
+  })
+  assert.match(message, /连线/)
+})
+
+test('读取参考图尺寸期间删除生图节点，不再提交任务', async t => {
+  const page = await mountCreative(t)
+  const count = await page.evaluate(async () => {
+    const { nodes } = window.graph
+    nodes.push({ id: 'paint', type: 'paintNode', data: { extraPrompt: '产品图', providerId: 'own',
+      model: 'image-test', paintRatio: 'match_input', referencePaths: ['original.png'] } })
+    const reading = Promise.withResolvers()
+    const size = Promise.withResolvers()
+    let submitted = 0
+    window.paintApi.canvasImageSize = () => { reading.resolve(); return size.promise }
+    window.paintApi.createTask = async () => { submitted++; throw Error('unexpected submit') }
+    const run = window.paint('paint')
+    await reading.promise
+    nodes.pop()
+    size.resolve([800, 800])
+    await run
+    return submitted
+  })
+  assert.equal(count, 0)
+})
+
+test('五个视频创作节点调用所选平台、改稿、重绘与分段合片连线', async t => {
+  const page = await mountCreative(t)
   const ports = await page.locator('.video-creative').evaluateAll(cards => cards.slice(0, 5).map(card =>
     [...card.querySelectorAll('.vc-input-port')].map(port => {
       const box = port.getBoundingClientRect()

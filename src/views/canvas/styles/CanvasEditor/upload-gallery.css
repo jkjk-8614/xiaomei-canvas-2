@@ -120,6 +120,13 @@
   .canvas-uploaded-surface > :is(.canvas-uploaded-delete, .canvas-uploaded-preview-btn) { right: 0; }
   .canvas-uploaded-surface > .canvas-uploaded-preview-btn.has-delete { right: 24px; }
 }
+.canvas-image-prompt.paint-upstream {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 3;
+  width: max-content; max-width: 100%; padding: 6px 10px;
+  background: var(--desktop-panel); border: 1px solid var(--desktop-line); border-radius: 7px;
+  user-select: text;
+}
+.canvas-image-prompt[open] { width: min(360px, 100%); }
 .canvas-uploaded-name {
   position: absolute; inset: auto 44px 100% 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--desktop-muted); font-size: 12px; font-weight: 500; line-height: 12px;

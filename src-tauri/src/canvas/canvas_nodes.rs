@@ -478,7 +478,7 @@ fn canvas_dimensions(path: &str) -> image::ImageResult<(u32, u32)> {
     crate::assets::display_geometry(canvas_reader(path)?).map(|(size, _)| size)
 }
 
-fn open_image(path: &str) -> AppResult<DynamicImage> {
+pub(crate) fn open_image(path: &str) -> AppResult<DynamicImage> {
     let read_error = |err| failed(format!("无法读取图片 {path}：{err}"));
     let mut decoder = canvas_reader(path).and_then(ImageReader::into_decoder).map_err(read_error)?;
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
@@ -966,9 +966,22 @@ pub async fn save_canvas_files(
     if paths.len() == 1 {
         let source = PathBuf::from(&paths[0]);
         let suffix = extension(&source);
-        if !is_exportable_file(&suffix) || !source.is_file() {
-            return Err(failed("找不到可导出的素材"));
-        }
+        #[cfg(windows)]
+        let owner = window.clone();
+        let (source, suffix, directory) = worker(move || {
+            if !is_exportable_file(&suffix) || !source.is_file() {
+                return Err(failed("找不到可导出的素材"));
+            }
+            #[cfg(windows)]
+            let directory = save_dialog::initial_directory(&owner);
+            #[cfg(not(windows))]
+            let directory = None::<PathBuf>;
+            Ok((source, suffix, directory))
+        }).await?;
+        let dialog = match directory {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        };
         let name = source
             .file_name()
             .and_then(|name| name.to_str())
@@ -991,8 +1004,10 @@ pub async fn save_canvas_files(
         }
         return worker(move || {
             if source.canonicalize()? != path.canonicalize().unwrap_or_else(|_| path.clone()) {
-                fs::copy(source, path)?;
+                fs::copy(source, &path)?;
             }
+            #[cfg(windows)]
+            save_dialog::remember(&path);
             Ok(1)
         })
         .await;

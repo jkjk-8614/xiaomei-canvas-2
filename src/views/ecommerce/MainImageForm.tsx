@@ -20,12 +20,16 @@ interface Props {
   mainName: string
   setMainName: Dispatch<SetStateAction<string>>
   mainRequirement: string
+  roleInput: React.RefObject<HTMLTextAreaElement | null>
+  rolePanel: JSX.Element
   setMainRequirement: Dispatch<SetStateAction<string>>
   mainSellingPoints: string
   setMainSellingPoints: Dispatch<SetStateAction<string>>
 }
 
 export function MainImageForm({
+  roleInput,
+  rolePanel,
   mainProducts,
   mainRefs,
   skillBar,
@@ -82,6 +86,7 @@ export function MainImageForm({
               setPickerState({ current: mainRefs, onApply: setMainRefs })
             }
           />
+          {rolePanel}
           {presetActions}
         </div>
       </details>
@@ -159,7 +164,7 @@ export function MainImageForm({
             <span>用户要求</span>
             <textarea
               rows={2}
-              value={mainRequirement}
+              ref={roleInput} value={mainRequirement}
               onChange={(e) => setMainRequirement(e.target.value)}
               placeholder="例如：突出礼盒送礼氛围，第 1 张做高点击率首图"
             />

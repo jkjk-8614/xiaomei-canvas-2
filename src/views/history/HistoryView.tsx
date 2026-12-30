@@ -1,3 +1,4 @@
+import { ImageBatchStatus } from '../shared/ImageBatchStatus'
 import { api } from '../../api'
 import {
   IconArrowDown, IconArrowUp, IconBookmark, IconCalendar, IconCanvas, IconChat, IconCheck,
@@ -50,7 +51,9 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     const isRated = ratedIds.includes(item.id)
     const deferClass = isManageView && index >= 10 ? 'hm-card-deferred' : ''
 
-    function preview() {
+    const imageTask = item.kind === 'image_task' && item.mediaType === 'image' ? item.task : undefined
+    const paths = imageTask && imageTask.resultPaths.length > 1 ? imageTask.resultPaths : undefined
+    function preview(path = item.thumbPath) {
       if (item.kind === 'chat_session') {
         setManageOpen(false)
         onClose()
@@ -59,7 +62,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
         void api.openCanvasFile(item.downloadPaths[0]).catch(error =>
           notify({ title: '打开视频失败', body: String(error), tone: 'error' }))
       } else {
-        openLightboxFor(item, listSource)
+        openLightboxFor(item, listSource, path)
       }
     }
 
@@ -73,7 +76,11 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           }
         }}
       >
-        <HistoryMedia
+        {paths && item.kind === 'image_task' ? <div className="history-image-grid" style={{ gridTemplateColumns: 'repeat(' + Math.ceil(Math.sqrt(paths.length)) + ', minmax(0, 1fr))' }}>
+          {paths.map((path, i) => <HistoryMedia key={path} item={{ ...item, thumbPath: path }}
+            selecting={isManageView && selectMode} checked={checked && i === 0}
+            onActivate={() => isManageView && selectMode ? toggleSelect(item.id) : preview(path)} />)}
+        </div> : <HistoryMedia
           key={item.mediaType === 'video' ? item.downloadPaths[0] : item.thumbPath}
           item={item}
           selecting={isManageView && selectMode}
@@ -85,7 +92,8 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             }
             preview()
           }}
-        />
+        />}
+        {imageTask && <ImageBatchStatus task={imageTask} />}
 
         <p className="history-visual-title" title={item.title}>
           {item.title}
@@ -107,7 +115,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             title="预览"
             aria-label="预览"
             disabled={item.kind !== 'chat_session' && !item.thumbPath && !(item.mediaType === 'video' && item.downloadPaths.length)}
-            onClick={preview}
+            onClick={() => preview()}
           >
             <IconImageTool tool="expand" size={13} />
           </button>

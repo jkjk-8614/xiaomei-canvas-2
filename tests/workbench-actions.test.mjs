@@ -101,6 +101,41 @@ test('history shows an accepted retry even when the following list read fails', 
   assert.equal(await page.evaluate(() => window.app.store.getState().tasksById.retry.status), 'queued')
 })
 
+test('a late history refresh cannot restore deleted chats or undo video retries', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, show } = window.app
+    const video = { id: 'v1', groupName: 'demo', imagePaths: [], status: 'failed', model: 'video', prompt: 'clip', createdAt: 2 }
+    api.listTasks = async () => []
+    api.listChatSessions = async () => [{ id: 'c1', title: 'old chat', groupName: '', model: 'chat', updatedAt: 1, createdAt: 1 }]
+    api.listVideoJobs = async () => [video]
+    api.deleteChatSession = async () => {}
+    api.retryVideoWorkbenchJob = async () => ({ ...video, status: 'running' })
+    show('history')
+  })
+  const rows = page.locator('.history-card-grid li')
+  const chat = rows.filter({ hasText: 'old chat' })
+  const retry = rows.filter({ hasText: 'clip' }).getByLabel('重试任务')
+  await chat.waitFor()
+  await page.evaluate(() => {
+    window.app.api.getCanvasWorkspace = () => new Promise(resolve => {
+      window.finishRefresh = () => resolve({ folders: [], canvases: [] })
+    })
+  })
+  await page.getByTitle('刷新历史记录').click()
+  await page.waitForFunction(() => !!window.finishRefresh)
+  await chat.getByLabel('从历史记录移除').click()
+  await chat.waitFor({ state: 'detached' })
+  await retry.click()
+  await retry.waitFor({ state: 'detached' })
+  await page.evaluate(() => {
+    window.finishRefresh()
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  })
+  assert.equal(await chat.count(), 0)
+  assert.equal(await retry.count(), 0)
+})
+
 test('cleanup protects draft and library assets and never proceeds on a failed check or dismissal', async t => {
   const page = await openWorkbench(t)
   await page.evaluate(() => {
@@ -361,4 +396,25 @@ test('chat ignores repeated Enter while creating a session and preserves edits o
   await page.locator('.ds-messages').getByText('next draft', { exact: true }).waitFor()
   assert.equal(await input.inputValue(), '')
   assert.equal(await page.evaluate(() => window.creations), 1)
+})
+
+test('图生图只列出未删除的图片，并拒绝手动添加视频', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { store, show } = window.app
+    store.setState({
+      providers: [{ id: 'manual', name: 'manual', transport: 'http', models: [], modelKinds: {}, hasKey: true }],
+      assets: ['商品.JPG', '片段.mp4', '音乐.wav', '说明.txt', '删除.png'].map((path, i) =>
+        ({ id: String(i), path, name: path, deletedAt: i === 4 ? 'deleted' : null })),
+    })
+    store.getState().patchDraft({ kind: 'image2image', providerId: 'manual', referencePaths: [] })
+    show('generate')
+  })
+  const select = page.locator('select').filter({ hasText: '从素材库选取参考图' })
+  await select.waitFor()
+  assert.deepEqual(await select.locator('option').evaluateAll(options => options.map(o => o.value)), ['', '商品.JPG'])
+  await select.selectOption('商品.JPG')
+  await page.getByPlaceholder(/商品原图/).fill('片段.mp4')
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  assert.deepEqual(await page.evaluate(() => window.app.store.getState().draft.referencePaths), ['商品.JPG'])
 })

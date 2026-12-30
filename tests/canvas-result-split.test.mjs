@@ -282,8 +282,53 @@ test('a running two-image edit shows two side-by-side slots with one cancel butt
     window.currentTasks = [{ ...window.currentTasks[0], status: 'succeeded', resultPaths: ['only.jpg'] }]
     useWorkbench.setState(tasksStatePatch(window.currentTasks))
   })
-  await page.getByText('请求 2 张，仅返回 1 张').waitFor()
+  await page.locator('.paint-partial-result').getByText('已生成 1/2 张', { exact: true }).waitFor()
   assert.equal(await page.locator('.paint-pending-images').count(), 0)
+})
+
+test('protect a live result, auto-save and keep showing it after task removal', async t => {
+  const graph = paintGraph({ lastTaskId: 'live' })
+  const page = await setup(t, graph, [])
+  await page.locator('.react-flow__node').first().waitFor()
+  await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench, tasksStatePatch } = await import('/src/store.ts')
+    api.updateCanvasGraph = async (id, json) => { window.saved = JSON.parse(json) }
+    api.protectCanvasImages = async items => items.map(({ path }) => ({
+      path: path.startsWith('vault/') ? path : 'vault/' + path,
+    }))
+    window.__TAURI_INTERNALS__ = {}
+    useWorkbench.setState(tasksStatePatch([{
+      id: 'live', kind: 'text2image', status: 'succeeded', prompt: 'full submitted prompt',
+      providerId: 'flow', model: 'Nano Banana 3', params: { n: 1 }, referencePaths: [], resultPaths: ['out.png'],
+      attempts: 1, createdAt: 1, updatedAt: 2, error: null,
+    }]))
+  })
+  await page.locator('[data-paint-result="vault/out.png"]').waitFor()
+  await page.waitForFunction(() => window.saved?.nodes[0].data.resultReplacements?.['out.png'] === 'vault/out.png')
+  const snapshot = await page.evaluate(async () => {
+    const { useWorkbench, tasksStatePatch } = await import('/src/store.ts')
+    useWorkbench.setState(tasksStatePatch([]))
+    return window.saved.nodes[0].data
+  })
+  assert.equal(snapshot.savedGeneration.prompt, 'full submitted prompt')
+  assert.equal(snapshot.extraPrompt, 'test')
+  await page.getByText('查看上次生成的完整提示词').click()
+  await page.getByText('full submitted prompt').waitFor()
+  await page.locator('[data-paint-result="vault/out.png"]').waitFor()
+})
+
+test('reopen a protected paint node without history and with an edited prompt', async t => {
+  const savedGeneration = {
+    id: 'saved', kind: 'text2image', status: 'succeeded', prompt: '完整提示词和上游内容',
+    providerId: 'flow', model: 'Nano Banana 3', params: { n: 1 }, referencePaths: [], resultPaths: ['old.png'],
+  }
+  const graph = paintGraph({ lastTaskId: 'saved', savedGeneration, resultReplacements: { 'old.png': 'protected.png' } })
+  const page = await setup(t, graph, [])
+  await page.locator('[data-paint-result="protected.png"]').waitFor()
+  await page.getByText('查看上次生成的完整提示词').click()
+  await page.getByText(savedGeneration.prompt).waitFor()
+  assert.equal(await page.locator('.react-flow__node').count(), 1)
 })
 
 test('reopening a two-result task shows both images on the original card', async t => {

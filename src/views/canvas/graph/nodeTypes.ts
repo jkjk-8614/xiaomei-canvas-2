@@ -11,7 +11,7 @@ import {
   type CanvasExpansion, type CanvasGridLayout, type CanvasMaskStroke, type CanvasPerspectiveRepair,
   type CanvasRegion,
 } from '../../../api'
-import { DEFAULT_COMPOSER_INSETS, type CloneRun, type CloneRunState } from './canvasNodeData'
+import { type Camera, DEFAULT_COMPOSER_INSETS, type CloneRun, type CloneRunState } from './canvasNodeData'
 import { type CanvasUploadItem } from './canvasNodePorts'
 import { type ImportedMedia } from '../media/CanvasImportedMedia'
 import { GROUP_IMAGE_SIZE } from './canvasGraph'
@@ -29,6 +29,7 @@ export interface UploadNodeData extends Record<string, unknown>, CanvasNodeResiz
   groupImageSize?: typeof GROUP_IMAGE_SIZE
   path: string
   label: string
+  savedImagePrompts?: Record<string, string>
   cloneBatch?: CloneRun
   cloneResult?: CloneRunState
   retouchRunId?: string
@@ -49,8 +50,8 @@ export interface UploadNodeData extends Record<string, unknown>, CanvasNodeResiz
   onEraseRegion?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
   onExpandImage?: (id: string, path: string, input: CanvasExpansion) => Promise<void>
   onOpenOcr?: (id: string, path: string) => void
-  onOpenSmartEdit?: (id: string, path: string) => void
-  onRefineImage?: (id: string, path: string) => void
+  onOpenSmartEdit?: (id: string, path: string, initialPrompt?: string) => void
+  onAddCamera?: (id: string, path: string, camera: Camera) => void
   onOpenLayers?: (id: string, path: string) => void
   onOpenLongSlices?: (id: string, path: string) => void
   onRemoveImageBackground?: (id: string, path: string) => Promise<void>
@@ -134,6 +135,8 @@ export interface ChatNodeData extends Record<string, unknown>, CanvasNodeResizeD
 }
 
 export interface PaintNodeData extends Record<string, unknown> {
+  savedGeneration?: import('../../../types').Task
+  referenceRoles?: import('../../shared/referenceRoles').RoleBindings
   localTypography?: TaskParams['localTypography']
   groupImageSize?: typeof GROUP_IMAGE_SIZE
   title?: string
@@ -204,8 +207,8 @@ export interface PaintNodeData extends Record<string, unknown> {
   onEraseRegion?: (id: string, path: string, strokes: CanvasMaskStroke[]) => Promise<void>
   onExpandImage?: (id: string, path: string, input: CanvasExpansion) => Promise<void>
   onOpenOcr?: (id: string, path: string) => void
-  onOpenSmartEdit?: (id: string, path: string) => void
-  onRefineImage?: (id: string, path: string) => void
+  onOpenSmartEdit?: (id: string, path: string, initialPrompt?: string) => void
+  onAddCamera?: (id: string, path: string, camera: Camera) => void
   onOpenLayers?: (id: string, path: string) => void
   onOpenLongSlices?: (id: string, path: string) => void
   onRemoveImageBackground?: (id: string, path: string) => Promise<void>

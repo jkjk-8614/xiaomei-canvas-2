@@ -1,11 +1,8 @@
 .canvas-image-settings {
-  box-sizing: border-box; width: min(218px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+  position: fixed; z-index: 1100; box-sizing: border-box; width: min(292px, calc(100vw - 16px)); overflow-y: auto;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px;
   padding: 8px; border: 1px solid var(--desktop-line); border-radius: 13px;
   color: var(--desktop-fg); background: var(--desktop-panel); box-shadow: 0 14px 36px rgb(19 27 37 / 14%);
-}
-.canvas-image-settings:is([open], :popover-open) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.canvas-image-settings.canvas-image-menu:popover-open {
-  position: fixed; inset: auto; margin: 0; width: max-content; grid-template-columns: 1fr;
 }
 .canvas-image-settings button {
   display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; min-height: 34px;
@@ -15,12 +12,6 @@
 .canvas-image-settings button:hover { background: var(--desktop-neutral); color: var(--desktop-fg); }
 .canvas-image-settings button:focus-visible { outline: 2px solid var(--desktop-accent); outline-offset: -2px; }
 .canvas-image-settings button:disabled { opacity: .45; cursor: default; }
-@supports (position-area: block-end) {
-  .canvas-image-settings:popover-open {
-    inset: auto; margin: 5px 0; position-area: block-end span-inline-start; justify-self: end;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  }
-}
 .canvas-node-edit-dialog.canvas-image-vector {
   --vector-rail: 190px;
   inset-inline-start: var(--vector-rail); width: min(920px, calc(100vw - var(--vector-rail) - 28px));

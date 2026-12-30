@@ -342,7 +342,8 @@ export function CanvasCodex({ id, title, handle, run, runWorkflow, selectedImage
                 } else if (suffix && !cached?.partial && e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey
                   && e.currentTarget.selectionStart === draft.length) {
                   e.preventDefault()
-                  setDismissed(thumbnails)
+                  // A consumed suggestion must not suppress prediction for the new draft.
+                  setCandidates([])
                   setDraft(draft + suffix)
                 } else if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()

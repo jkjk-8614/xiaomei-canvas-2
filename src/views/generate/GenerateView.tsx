@@ -16,6 +16,8 @@ const FLOW_RATIOS = new Map<string, string>(FLOW_IMAGE_RATIOS.map(key => {
 }))
 const SIZE_OPTIONS = ['1024x1024', '1536x1024', '1024x1536', '512x512']
 
+const isReferenceImage = (path: string) => /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(path)
+
 const STATUS_LABEL: Record<TaskStatus, string> = {
   queued: '排队中',
   running: '生成中',
@@ -45,7 +47,7 @@ export function GenerateView() {
 
   const imageOptions = canvasImageOptions(allProviders, { providerId: draft.providerId, model: draft.model })
   const providers = imageOptions.providers
-  const activeAssets = assets.filter((a) => a.deletedAt === null)
+  const activeAssets = assets.filter((a) => a.deletedAt === null && isReferenceImage(a.path))
 
   const [refInput, setRefInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -69,6 +71,10 @@ export function GenerateView() {
   function addReferencePath() {
     const trimmed = refInput.trim()
     if (!trimmed) return
+    if (!isReferenceImage(trimmed)) {
+      pushToast({ title: '无法添加参考图', body: '请选择 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片。', tone: 'error' })
+      return
+    }
     if (!draft.referencePaths.includes(trimmed)) {
       patchDraft({ referencePaths: [...draft.referencePaths, trimmed] })
     }

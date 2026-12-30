@@ -2,6 +2,7 @@ import { useRef, useCallback, useEffect, type RefObject, type Dispatch, type Set
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { type Node, type XYPosition } from '@xyflow/react'
 import { api } from '../../../api'
+import { protectImports } from '../media/protectImports'
 import { findNonOverlappingPosition } from '../canvasNavHelpers'
 import { type CanvasLibraryActions } from '../media/CanvasAssetLibrary'
 import { canvasFileKind, canvasFilePattern, canvasPorts, canvasUploadImages, canvasUploadItems, fileName } from '../graph/canvasNodePorts'
@@ -127,7 +128,7 @@ export function useCanvasUploads({
   }, [graphRef, addCanvasFiles])
 
   const importGroupImages = useCallback(async (id: string) => {
-    const paths = await api.pickImageFiles(true)
+    const paths = await protectImports(await api.pickImageFiles(true))
     const group = graphRef.current.nodes.find(node => node.id === id && node.type === 'group')
     if (group && paths.length) addCanvasFiles(paths, group.position, { groupId: group.id })
   }, [graphRef, addCanvasFiles])
@@ -169,7 +170,7 @@ export function useCanvasUploads({
     if (!('__TAURI_INTERNALS__' in window)) return
     const webview = getCurrentWebview()
     let stopped = false
-    const listen = webview.onDragDropEvent(({ payload }) => {
+    const listen = webview.onDragDropEvent(async ({ payload }) => {
       if (stopped || payload.type !== 'drop' || !canvasAcceptsGlobalInput(stageRef.current)) return
       const stage = stageRef.current
       const point = { x: payload.position.x / window.devicePixelRatio, y: payload.position.y / window.devicePixelRatio }
@@ -183,7 +184,12 @@ export function useCanvasUploads({
       }
       const codexPanel = target.closest('.xm-codex-panel')
       if (!target.closest('.react-flow') && !codexPanel) return
-      const paths = payload.paths.filter((path) => canvasFilePattern.test(path))
+      const files = payload.paths.filter((path) => canvasFilePattern.test(path))
+      const paths = await protectImports(files).catch(error => {
+        pushToast({ title: '未导入素材，图片副本保存失败', body: String(error), tone: 'error' })
+        return null
+      })
+      if (!paths || stopped || stageRef.current !== stage) return
       if (!paths.length) {
         pushToast({ title: '无法导入素材', body: '请选择图片、影音、Office/WPS、PDF 或 XMind 文件', tone: 'error' })
         return

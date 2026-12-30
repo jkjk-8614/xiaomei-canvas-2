@@ -1,6 +1,12 @@
 // rfd opens each modal dialog on a new STA thread. An obscured modal still
 // disables the canvas. Locate it by owner and title only while save_file awaits.
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{mpsc, Mutex},
+    thread,
+    time::Duration,
+};
+use tauri::Manager;
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -10,8 +16,47 @@ use windows_sys::Win32::{
         SWP_NOSIZE,
     },
 };
+use windows_sys::Win32::{
+    Storage::FileSystem::GetDriveTypeW, System::WindowsProgramming::DRIVE_FIXED,
+};
 
 pub(super) const TITLE: &str = "另存为 · 画布素材";
+
+// Let users save to shares, but never ask Explorer to reopen one on the next save.
+static LAST_LOCAL: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn fixed_drive(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    path.is_absolute() && unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED }
+}
+
+pub(super) fn initial_directory(window: &tauri::Window) -> Option<PathBuf> {
+    let last = LAST_LOCAL.lock().ok().and_then(|dir| dir.clone());
+    let paths = window.path();
+    [
+        last,
+        paths.download_dir().ok(),
+        paths.home_dir().ok(),
+        std::env::var_os("SystemDrive").map(|drive| PathBuf::from(drive).join(r"\")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|dir| fixed_drive(dir) && dir.is_dir())
+}
+
+pub(super) fn remember(path: &Path) {
+    if let Some(dir) = path.parent().filter(|dir| fixed_drive(dir)) {
+        if let Ok(mut last) = LAST_LOCAL.lock() {
+            *last = Some(dir.to_owned());
+        }
+    }
+}
 
 pub(super) fn watch(owner: usize) -> Option<mpsc::Sender<()>> {
     let (stop, closed) = mpsc::channel();
@@ -92,6 +137,21 @@ fn centered(start: i32, end: i32, size: i32, low: i32, high: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_restore_network_or_relative_save_locations() {
+        for path in [
+            r"\\server\share",
+            r"\\?\UNC\server\share",
+            r"C:relative",
+            "relative",
+        ] {
+            assert!(!fixed_drive(Path::new(path)));
+        }
+        assert!(fixed_drive(Path::new(
+            &std::env::var_os("SystemRoot").unwrap()
+        )));
+    }
 
     #[test]
     fn save_dialog_stays_on_owner_monitor() {

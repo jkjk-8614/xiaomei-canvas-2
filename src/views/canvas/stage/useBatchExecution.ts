@@ -56,15 +56,21 @@ export function useBatchExecution({
         id, nodes, edges, paths, taskByIdRef.current, undefined, undefined, batchId,
       )
       const submitted: string[] = []
-      await run(async (job, concurrentBatch) => {
+      const checkConnection = () => {
         const current = graphRef.current
-        if (!current.edges.some(edge => edge.source === batchId && edge.sourceHandle === 'image' && edge.target === id)) {
+        if (!current.nodes.some(node => node.id === id) ||
+          !current.edges.some(edge => edge.source === batchId && edge.sourceHandle === 'image' && edge.target === id)) {
           throw new Error('下游绘画节点的连线已断开')
         }
+      }
+      await run(async (job, concurrentBatch) => {
+        checkConnection()
         const input = await paintRequest(data, imageProviders, [...promptParts, job.prompt], [...job.paths, ...imagePaths])
+        checkConnection()
         const created = await api.createTask(concurrentBatch
           ? { ...input, params: { ...input.params, concurrentBatch } }
           : input)
+        useWorkbench.getState().trackSubmittedTask(created)
         submitted.push(created.id)
         recordPaintTask(id, created.id, [...submitted])
         return created

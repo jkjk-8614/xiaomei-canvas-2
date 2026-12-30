@@ -61,6 +61,14 @@ html[data-theme='dark'] .appearance-dialog {
   box-shadow: 0 28px 68px -12px rgb(0 0 0 / 60%), 0 0 0 1px rgb(255 255 255 / 6%);
 }
 
+html[data-moye='on'] .appearance-dialog {
+  --gs-sidebar-bg: var(--ink-sidebar);
+  --gs-card-bg: var(--ink-node);
+  --gs-well-bg: var(--ink-field);
+  --gs-well-active-bg: var(--ink-hover);
+  --gs-accent: var(--ink-link);
+}
+
 /* 奶油粉彩主题轻拟物柔和玻璃材质 */
 html[data-theme='pink'] .appearance-dialog {
   --gs-surface: rgb(255 253 251 / 96%);
@@ -706,7 +714,7 @@ label.gs-row-title {
 
 .nx-appearance-skins {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.6rem;
 }
 
@@ -760,6 +768,7 @@ label.gs-row-title {
   color: var(--gs-accent);
 }
 
+.nx-appearance-skin[data-skin='moye'] { --preview-bg: #181818; --preview-line: #414141; --preview-soft: #282828; --preview-dot: #559fff; }
 .nx-appearance-skin[data-skin='dark'] { --preview-bg: #15181e; --preview-line: #363e49; --preview-soft: #252b34; --preview-dot: #58c2dc; }
 .nx-appearance-skin[data-skin='soft'] { --preview-bg: #e6f0e8; --preview-line: #b4d2bf; --preview-soft: #f8fcf9; --preview-dot: #23836b; }
 .nx-appearance-skin[data-skin='paper'] { --preview-bg: #f3ecd9; --preview-line: #d9be92; --preview-soft: #fffaf0; --preview-dot: #b66a17; }

@@ -126,7 +126,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
           <label className="media-storage-routing">
             <div>
               <strong>全局素材上传 · {autoUpload ? '全部生成' : '仅视频生成'}</strong>
-              <small className="muted">开启后，所有生成任务都会将参考素材上传到公网图床。关闭后，仅视频生成时上传。{temporary && '6789 临时图床仅支持图片。'}</small>
+              <small className="muted">开启后，所有生成任务都会将参考素材上传到公网图床。关闭后，仅视频生成时上传。</small>
             </div>
             <input name="autoUpload" type="checkbox" role="switch" checked={autoUpload} disabled={Boolean(busy)}
               onChange={(event) => { clearFeedback(); setAutoUpload(event.target.checked) }} />
@@ -150,7 +150,7 @@ export function MediaStorageSettings({ currentPrefix }: { currentPrefix: string 
           {temporary ? (
             <div className="field">
               <small className="muted">小美画布已内置应用来源，无需个人域名。首次使用请先测试上传，确认服务方已开通权限。</small>
-              <small className="muted">支持 PNG、JPEG、WebP，每张最多 25 MiB。链接通常有效 72 小时，任何持链接者都能查看原图和可能保留的位置信息。请勿上传隐私图片。</small>
+              <small className="muted">图片（PNG、JPEG、WebP）每张最多 25 MiB，视频（MP4、MOV、WebM）每段最多 250 MiB，音频（MP3、WAV、M4A）每段最多 50 MiB。链接通常有效 72 小时，任何持链接者都能查看素材和可能保留的位置信息。请勿上传隐私素材。</small>
             </div>
           ) : (
           <div className="media-storage-grid">

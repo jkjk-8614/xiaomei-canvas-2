@@ -5,7 +5,6 @@ import { PaintPopover } from '../paint/CanvasPaintControls'
 import { CanvasPromptActions } from '../paint/CanvasPromptActions'
 import { type VideoNodeData, type StorageChoice } from './videoModel'
 import { type Dispatch, type SetStateAction, type RefObject } from 'react'
-import type { MediaStorageSettings } from '../../../api'
 import type { PromptTemplate } from '../../../types'
 import type { VideoCapabilities } from './canvasVideoOptions'
 
@@ -24,8 +23,6 @@ interface Props {
   baseStorageInfo: ReturnType<typeof videoStorageStatus>
   savedProfileReady: boolean
   effectivePublicPrefix: string
-  needsMediaStorage: boolean
-  mediaStorage: MediaStorageSettings | null | undefined
   storageChoice: StorageChoice
   applyStorageChoice: (value: StorageChoice) => void
   inputHint: string
@@ -48,8 +45,6 @@ export function VideoRunActions({
   baseStorageInfo,
   savedProfileReady,
   effectivePublicPrefix,
-  needsMediaStorage,
-  mediaStorage,
   storageChoice,
   applyStorageChoice,
   inputHint,
@@ -134,14 +129,13 @@ export function VideoRunActions({
                 {([
                   ['auto', '跟随全局图床', baseStorageInfo.label || '按系统图床配置'],
                   ['saved', '上传到已存图床', savedProfileReady ? '默认 · 提交时上传到公网' : '默认 · 需先在资产设置配置'],
-                  ['temp6789', '6789 临时图床', '仅图片 · 约 72 小时有效'],
+                  ['temp6789', '6789 临时图床', '图片、视频、音频 · 约 72 小时有效'],
                   ['publicUrl', '自有公网前缀', effectivePublicPrefix || '请在资产管理设置中填写公网地址前缀'],
                 ] as const).map(([value, label, sub]) => (
                   <button
                     key={value}
                     type="button"
                     className="canvas-video-storage-option"
-                    disabled={needsMediaStorage && (value === 'temp6789' || (value === 'saved' && mediaStorage?.provider === 'temp6789'))}
                     aria-pressed={storageChoice === value}
                     onClick={() => applyStorageChoice(value)}
                   >
@@ -152,7 +146,7 @@ export function VideoRunActions({
               </div>
               {storageChoice === 'temp6789' && (
                 <small className="canvas-video-param-hint">
-                  原图会上传到 6789 临时图床，持链接者可查看，通常有效 72 小时。
+                  参考素材会上传到 6789 临时图床，持链接者可查看，通常有效 72 小时。
                 </small>
               )}
               {storageChoice === 'publicUrl' && (

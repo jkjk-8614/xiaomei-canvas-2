@@ -286,6 +286,15 @@ fn spawn_image_worker(
             (Ok(_), None) => Err("此平台不支持生图".into()),
         });
 
+        if task.params.get("protectCanvasResult").and_then(|v| v.as_bool()) == Some(true)
+            && let Ok(paths) = &outcome
+        {
+            // The canvas can be closed while a job is running. Keep the ordinary
+            // history files independent and let the canvas retry any failed copies.
+            for path in paths {
+                let _ = canvas_images::protect(&state.0.data_dir, Path::new(path), Some(&task.id));
+            }
+        }
         let Ok(guard) = state.0.db.lock() else {
             return;
         };
@@ -343,6 +352,8 @@ mod providers_and_tasks;
 pub use providers_and_tasks::*;
 
 mod asset_library;
+mod canvas_images;
+pub use canvas_images::*;
 pub use asset_library::*;
 
 mod workspaces;

@@ -217,6 +217,16 @@ pub fn cancel_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
 }
 
 #[tauri::command(async)]
+pub fn supplement_task(state: State<'_, AppState>, id: String, missing: usize) -> AppResult<Task> {
+    let task = {
+        let conn = lock(&state)?;
+        tasks::supplement(&conn, &id, missing)?
+    };
+    state.notify();
+    Ok(task)
+}
+
+#[tauri::command(async)]
 pub fn retry_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     let task = {
         let conn = lock(&state)?;
@@ -226,15 +236,19 @@ pub fn retry_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     Ok(task)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_task(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let conn = lock(&state)?;
+    canvas_images::before_cleanup(&conn, &state.0.data_dir, &id)?;
     tasks::delete(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_canvas_log(state: State<'_, AppState>, id: String, clean_media: bool) -> AppResult<()> {
     let conn = lock(&state)?;
+    if clean_media {
+        canvas_images::before_cleanup(&conn, &state.0.data_dir, &id)?;
+    }
     tasks::remove_canvas_log(&conn, &id, clean_media)
 }
 

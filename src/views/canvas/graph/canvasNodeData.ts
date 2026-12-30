@@ -42,11 +42,19 @@ export function useFloatingNodeMetrics(id: string, dragging?: boolean): Floating
   )
 }
 
+export const CAMERA_INPUTS = [
+  { key: 'pitch', label: '俯仰角', name: 'Pitch', min: -85, max: 85, step: 0.5 },
+  { key: 'yaw', label: '偏航角', name: 'Yaw', min: -180, max: 180, step: 0.5 },
+  { key: 'distance', label: '距离', name: 'Distance', min: 1.4, max: 18, step: 0.1 },
+  { key: 'fov', label: '视野角', name: 'FOV', min: 18, max: 120, step: 0.5 },
+  { key: 'roll', label: '翻滚角', name: 'Roll', min: -45, max: 45, step: 0.5 },
+] as const
+
 export const DEFAULT_CAMERA = { pitch: 12, yaw: 28, distance: 6.5, fov: 50, roll: 0 }
 export const DEFAULT_COMPOSER_INSETS = { top: 60, bottom: 64, right: 124 }
 export const VIDEO_TIMELINE_DESCRIPTION = '编排画面、配音、字幕并导出成片'
 export { CANVAS_IMAGE_RESOLUTIONS, sizedRatio } from './canvasImageSizing'
-export type Camera = typeof DEFAULT_CAMERA
+export type Camera = typeof DEFAULT_CAMERA & { target?: 'subject' | 'camera' }
 export type Table = { columns: string[]; rows: string[][]; scriptSpecs?: { ratio?: string; style?: string }; shotRows?: boolean; sections?: { start: number; title: string }[] }
 export type CanvasFusionAlignment = 'auto' | 'crop' | 'manual'
 export type CanvasFusionCrop = { source: string; preview: string; region: CanvasRegion }
@@ -141,6 +149,18 @@ export type GuardSettings = {
 export { EXPERT_INPUT, EXPERT_OUTPUT, expertGraphPosition, type Expert, type ExpertLink } from './expertExecution.ts'
 
 export function cameraPrompt(camera: Camera = DEFAULT_CAMERA) {
+  if (camera.target) {
+    const { yaw, pitch, distance, fov, roll } = camera
+    const subject = camera.target === 'subject'
+    const pose = [
+      subject ? '固定视点和背景，围绕主体自身中心调整姿态' : '保持主体姿态不变，围绕主体移动摄像机',
+      yaw && '向' + (yaw > 0 ? '右' : '左') + '旋转' + Math.abs(yaw) + '度',
+      pitch && (subject ? pitch > 0 ? '向前倾斜' : '向后倾斜' : pitch > 0 ? '从上方俯拍' : '从下方仰拍') + Math.abs(pitch) + '度',
+      distance === 6.5 ? '保持原景别' : distance < 6.5 ? '拉近景别' : '拉远景别',
+      '距离 ' + distance + '，视野角 ' + fov + '°，翻滚 ' + roll + '°',
+    ].filter(Boolean)
+    return pose.join('，') + '。按新视角补全遮挡和透视，保留主体身份、外形、材质和原有文字。'
+  }
   return `依据参考图重新取景，保持主体识别特征。相机俯仰 ${camera.pitch}°、偏航 ${camera.yaw}°、距离 ${camera.distance}、视野角 ${camera.fov}°、翻滚 ${camera.roll}°。`
 }
 

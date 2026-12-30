@@ -63,7 +63,8 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
     : ''
   const copyMode = data.copyMode ?? (isDetail ? '每屏需要文案' : '每屏可加短标题')
   const localFont = data.localFont
-  const lettering = (item: Screen) => localText(item, localFont, isSku ? '每屏需要文案' : copyMode, data.styling ?? '中等')
+  const lettering = (item: Screen) => localText(item, localFont, isSku ? '每屏需要文案' : copyMode, data.styling ?? '中等',
+    data.detailStudies?.find(study => study.path === item.detail?.reference))
 
   const { products, references, gifts, activeSkuTemplate } = useMemo(
     () => batchSources(data.connected, data.slotPaths, data.skuTemplatePath),
@@ -354,10 +355,12 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
     }
   }
 
-  function localArtworkJob(item: Screen, goods: string[], extras: string[], upstreamText?: string, protection?: string): ArtworkJob {
+  function localArtworkJob(item: Screen, goods: string[], extras: string[], upstreamText?: string, protection?: string, availableRefs = references): ArtworkJob {
     const localTypography = lettering(item)
     const useMask = protection && (item.detail?.visible ?? true)
-    const paths = [...new Set([...goods, ...extras, ...(useMask ? [protection] : [])])]
+    const bound = !isSku && (item.detail?.reference || item.detail?.singleImage)
+      ? detailPaths(item.detail, goods, availableRefs) : goods
+    const paths = [...new Set([...bound, ...extras, ...(useMask ? [protection] : [])])]
     const prompt = [
       isSku && data.productName && `商品：${data.productName}`,
       isSku && data.giftNote && `共用赠品说明：${data.giftNote}`,
@@ -367,6 +370,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       upstreamText && !item.detail?.manual && '上游资料仅供核对商品外观，不印出文字。\n' + upstreamText,
       !item.detail && goods.length && `前 ${goods.length} 张是商品外观依据，保持结构和标识。`,
       extras.length && `随后 ${extras.length} 张为共用赠品素材，自然组合排版。`,
+      item.detail?.manual && bound.length > goods.length && `第 ${goods.length + 1} 张为本屏构图与光色参考，不复制文字和品牌。`,
       item.prompt,
       useMask && '末图为保护标记，保持标记处的形状和边缘。',
       (!item.detail || item.detail.manual) && backgroundRule(item.detail?.textPosition ?? item.textPosition,
@@ -397,9 +401,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
     await submitBatch(indexes.map(index => {
       const screen = updated[index]
       if (localFont) {
-        // Validate the binding, but keep reference pixels out of the image model.
-        detailPaths(screen.detail, products, references)
-        return { ...localArtworkJob(screen, products, [], upstreamText, protection), size: screenSize(screen) }
+        return { ...localArtworkJob(screen, products, [], upstreamText, protection, references), size: screenSize(screen) }
       }
       if (screen.detail) {
         const useMask = protection && screen.detail.visible

@@ -3,3 +3,22 @@
 @import './styles/CanvasSmartEdit/selection.css';
 @import './styles/CanvasSmartEdit/composer.css';
 @import './styles/CanvasSmartEdit/themes-and-layout.css';
+
+dialog.canvas-smart-edit[open] { grid-template-rows: auto minmax(0,1fr) auto auto; }
+dialog.canvas-smart-edit .smart-edit-top { grid-template-columns: 1fr auto; padding-block: 8px; }
+dialog.canvas-smart-edit > .smart-edit-toolbar {
+  justify-self: center; max-width: calc(100% - 20px); margin: 0 auto 12px;
+  border-radius: 26px; padding: 5px 9px; grid-area: 3 / 1;
+}
+dialog.canvas-smart-edit .smart-edit-toolbar button { border-radius: 18px; }
+dialog.canvas-smart-edit .smart-edit-tool-group { flex-wrap: wrap; justify-content: center; }
+dialog.canvas-smart-edit .smart-edit-mark[data-shape="ellipse"] { border-radius: 50%; }
+dialog.canvas-smart-edit .smart-edit-mark b {
+  display: block; max-height: 100%; text-align: center; overflow: hidden;
+  color: white; text-shadow: 0 1px 4px #111; overflow-wrap: anywhere;
+}
+.se-guides { position: absolute; inset: 0; color: var(--se-mark-color); pointer-events: none; z-index: 1; }
+@media (max-height: 660px) {
+  dialog.canvas-smart-edit > .smart-edit-toolbar { margin-bottom: 4px; padding-block: 2px; }
+  dialog.canvas-smart-edit .smart-edit-composer { max-height: 35vh; margin-bottom: 6px; }
+}

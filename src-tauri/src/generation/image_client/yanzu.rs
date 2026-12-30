@@ -56,11 +56,12 @@ pub(super) fn generate(
     key: &str,
     req: &UnifiedImageRequest<'_>,
     task_id: &str,
+    offset: usize,
 ) -> Result<Vec<ImageItem>, String> {
     let mut items = Vec::new();
     let parse = |text: &str| parse_gemini_images(text, false);
     // One image per operation. Retrying a persisted task reuses the same IDs.
-    for index in 0..req.count {
+    for index in offset..offset + req.count {
         let id = format!("{task_id}-{index}");
         let response = request(client, base, key, req, &id)?.send();
         let receipt = response
@@ -331,7 +332,7 @@ mod tests {
             }
         });
         let client = Client::builder().no_proxy().build().unwrap();
-        let items = generate(&client, &base, "test-key", &example("Seedream-5.5"), "test-task").unwrap();
+        let items = generate(&client, &base, "test-key", &example("Seedream-5.5"), "test-task", 0).unwrap();
         assert_eq!(image_bytes(&items[0]).unwrap(), b"a");
         server.join().unwrap();
     }

@@ -1,0 +1,20 @@
+.xm-reference-roles { display: grid; gap: 6px; min-width: 0; color: var(--c-muted); font-size: 12px; }
+.xm-role-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.xm-role-line small, .xm-reference-roles > small { font-size: 12px; }
+.xm-role-line button {
+  display: inline-flex; align-items: center; gap: 5px; font: inherit; cursor: pointer;
+  border-radius: 6px; padding: 3px 7px; background: var(--c-soft); border: 1px solid transparent;
+  color: var(--c-text); min-height: 25px;
+}
+.xm-role-line button small { font-variant-numeric: tabular-nums; color: var(--c-muted); }
+.xm-role-line button:hover, .xm-role-line button[aria-expanded=true] { border-color: var(--c-accent); }
+.xm-reference-roles [role=alert] { color: var(--c-danger, #b6532a); }
+.xm-role-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px,100%),1fr));
+  gap: 6px; overflow-y: auto; max-height: 150px; padding: 2px;
+}
+.xm-role-grid label { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
+.xm-role-grid img { width: 36px; height: 36px; object-fit: contain; border-radius: 5px; background: var(--c-soft); }
+.xm-role-grid select { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--c-line); border-radius: 6px; background-color: var(--c-panel); color: var(--c-text); font: inherit; }
+.xm-reference-roles :is(select,button):focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.ec-step-body > .xm-reference-roles { padding-block: 4px; }

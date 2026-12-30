@@ -67,6 +67,17 @@ type Options = Pick<StageBindings,
   paintNeedsRefresh: (node: Node, task: Task, prompts: string[], images: string[]) => boolean
 }
 
+function guardGenerationInputs(graph: Options['graphRef'], id: string) {
+  const connections = () => JSON.stringify(graph.current.edges
+    .filter(edge => edge.target === id && edge.targetHandle !== 'archive' && edge.sourceHandle !== 'archive')
+    .map(edge => [edge.source, edge.sourceHandle, edge.targetHandle]))
+  const initial = connections()
+  return () => {
+    if (!graph.current.nodes.some(node => node.id === id)) throw Error('等待期间生成节点已删除')
+    if (initial !== connections()) throw Error('等待期间输入连线已变化，请确认素材后重新运行')
+  }
+}
+
 export function useNodeExecution({
   activeChatRunIdsRef, graphRef, pushToast, imageProviders, recordEdit, setNodes, setEdges,
   runningNodePromises, imagePathsByNodeRef, collectUpstreamFrom, taskByIdRef, providers,
@@ -858,7 +869,15 @@ export function useNodeExecution({
   const executeUpstreamPaintOnly = useCallback(
     async (paintId: string, freshPathsByNode: Map<string, string[]>): Promise<boolean> => {
       const existing = runningNodePromises.current.get(paintId)
-      if (existing) return existing
+      if (existing) {
+        // Each downstream run owns its own input snapshot, even when sharing a job.
+        if (!await existing) return false
+        const data = graphRef.current.nodes.find(node => node.id === paintId)?.data as PaintNodeData | undefined
+        const task = data?.lastTaskId && taskByIdRef.current.get(data.lastTaskId)
+        if (!task || task.status !== 'succeeded' || !task.resultPaths.length) return false
+        freshPathsByNode.set(paintId, task.resultPaths.map(path => data?.resultReplacements?.[path] ?? path))
+        return true
+      }
       const promise = (async (): Promise<boolean> => {
         const target = graphRef.current.nodes.find((n) => n.id === paintId)
         if (!target) return false
@@ -876,13 +895,16 @@ export function useNodeExecution({
           runningNodes.current.add(paintId)
           patchNodeData(paintId, { running: true }, false)
           try {
+            const verifyInputs = guardGenerationInputs(graphRef, paintId)
             const input = await paintRequest(gData, imageProviders, promptParts, imagePaths)
+            verifyInputs()
             if (task?.status === 'succeeded' && task.resultPaths.length && samePaintRequest(input, task)) {
-              freshPathsByNode.set(paintId, task.resultPaths)
+              freshPathsByNode.set(paintId, task.resultPaths.map(path => gData.resultReplacements?.[path] ?? path))
               return true
             }
             task = await api.createTask(input)
             taskByIdRef.current.set(task.id, task)
+            useWorkbench.getState().trackSubmittedTask(task)
             recordPaintTask(paintId, task.id)
             await refreshTasks()
           } catch (error) {
@@ -906,7 +928,9 @@ export function useNodeExecution({
           if (task) taskByIdRef.current.set(taskId, task)
         }
         if (task?.status === 'succeeded' && task.resultPaths.length > 0) {
-          freshPathsByNode.set(paintId, task.resultPaths)
+          const current = graphRef.current.nodes.find(node => node.id === paintId)?.data as PaintNodeData | undefined
+          if (!current || current.lastTaskId !== taskId) return false
+          freshPathsByNode.set(paintId, task.resultPaths.map(path => current.resultReplacements?.[path] ?? path))
           return true
         }
         const reason = task?.error || (task?.status === 'cancelled' ? '任务已取消' : '未生成有效图片')
@@ -1084,13 +1108,14 @@ export function useNodeExecution({
       if (!ancestors.length) return freshPathsByNode
       try {
         for (const ancestor of ancestors) {
+          if (!graphRef.current.nodes.some(node => node.id === targetId)) throw Error('等待上游期间目标节点已删除')
           const workflow = activeCodexRun.current
           if (workflow?.targets.has(targetId)) {
             workflow.signal.throwIfAborted()
             if (workflow.done.has(ancestor.id)) continue
           }
           let latestNode = graphRef.current.nodes.find((item) => item.id === ancestor.id)
-          if (!latestNode) continue
+          if (!latestNode) throw Error('等待期间上游节点已删除，请确认连线后重新运行')
           const waitingLabel = `等待上游「${nodeDisplayName(latestNode)}」`
           if (isBatchLoopTarget(latestNode) && (latestNode.data as PaintNodeData).activeTaskIds?.length) {
             // Each loop job has distinct inputs. Replaying the last one would replace the collection.
@@ -1125,7 +1150,7 @@ export function useNodeExecution({
             const ok = await ongoing
             if (!ok) throw new Error(`上游「${nodeDisplayName(latestNode)}」运行失败，已中止运行当前节点`)
             latestNode = graphRef.current.nodes.find(item => item.id === ancestor.id)
-            if (!latestNode) continue
+            if (!latestNode) throw Error('等待期间上游节点已删除，请确认连线后重新运行')
             const finishedTask = typeof latestNode.data.lastTaskId === 'string'
               ? taskByIdRef.current.get(latestNode.data.lastTaskId)
               : undefined
@@ -1210,7 +1235,10 @@ export function useNodeExecution({
   const ensureUpstreamForInteractiveNode = useCallback(
     async (nodeId: string) => {
       const previous = imagePathsByNodeRef.current
+      const verifyInputs = graphRef.current.nodes.find(node => node.id === nodeId)?.data.kind === 'video'
+        ? guardGenerationInputs(graphRef, nodeId) : undefined
       const freshPathsByNode = await ensureUpstreamExecuted(nodeId)
+      verifyInputs?.()
       const { promptParts, imagePaths, connected } = collectUpstreamFrom(
         nodeId,
         graphRef.current.nodes,
@@ -1274,17 +1302,25 @@ export function useNodeExecution({
   const runPaintNode = useCallback(
     async (paintId: string, workflow?: WorkflowJob, concurrentBatch = false) => {
       const target = graphRef.current.nodes.find((n) => n.id === paintId)
-      if (!target || runningNodes.current.has(paintId)) return
+      if (!target || runningNodes.current.has(paintId) || runningNodePromises.current.has(paintId)) return
       const initialData = target.data as PaintNodeData
       if (initialData.comfyOutcome) return
       const previous = initialData.lastTaskId ? useWorkbench.getState().tasksById[initialData.lastTaskId] : undefined
       if (previous?.status === 'queued' || previous?.status === 'running' || batchPaintPending(initialData.activeTaskIds, taskByIdRef.current)) return
+      // Downstream runs must wait for the manual submission to acquire its task ID.
+      let finishSubmission!: (accepted: boolean) => void
+      const submission = new Promise<boolean>(resolve => { finishSubmission = resolve })
+      runningNodePromises.current.set(paintId, submission)
+      let accepted = false
+      const verifyInputs = guardGenerationInputs(graphRef, paintId)
       runningNodes.current.add(paintId)
       patchNodeData(paintId, { running: true, paintSubmissionError: undefined }, false)
       try {
         const freshPathsByNode = await ensureUpstreamExecuted(paintId)
+        verifyInputs()
         const latestTarget = graphRef.current.nodes.find((n) => n.id === paintId)
-        const gData = (latestTarget?.data ?? initialData) as PaintNodeData
+        if (!latestTarget) throw Error('绘画节点已删除')
+        const gData = latestTarget.data as PaintNodeData
         const { promptParts, imagePaths } = collectUpstreamFrom(
           paintId,
           graphRef.current.nodes,
@@ -1298,10 +1334,13 @@ export function useNodeExecution({
         const retry = gData.renderResult && previous && ['failed', 'cancelled'].includes(previous.status)
           && samePaintRequest(input, previous)
         workflow?.signal.throwIfAborted()
+        verifyInputs()
         const created = retry ? await api.retryTask(previous.id) : await api.createTask(input)
+        taskByIdRef.current.set(created.id, created)
         workflow?.track(created)
         recordPaintTask(paintId, created.id)
         useWorkbench.getState().trackSubmittedTask(created)
+        accepted = true
         // Release the area under the composer. The user can reselect this card while it runs.
         if (!gData.renderResult) {
           setNodes(current => current.map(node => node.id === paintId && node.selected
@@ -1318,11 +1357,13 @@ export function useNodeExecution({
         else useWorkbench.setState({ bannerError: error })
         if (workflow) throw err
       } finally {
+        finishSubmission(accepted)
+        if (runningNodePromises.current.get(paintId) === submission) runningNodePromises.current.delete(paintId)
         runningNodes.current.delete(paintId)
         patchNodeData(paintId, { running: false }, false)
       }
     },
-    [runningNodes, graphRef, taskByIdRef, imageProviders, ensureUpstreamExecuted, collectUpstreamFrom, patchNodeData, recordPaintTask, refreshTasks, setNodes],
+    [runningNodes, runningNodePromises, graphRef, taskByIdRef, imageProviders, ensureUpstreamExecuted, collectUpstreamFrom, patchNodeData, recordPaintTask, refreshTasks, setNodes],
   )
 
   return {

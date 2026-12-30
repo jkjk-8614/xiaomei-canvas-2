@@ -1,3 +1,4 @@
+import { collectOutputImages } from '../src/views/canvas/batch/batchOutputs'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CanvasView } from '../src/views/canvas/CanvasView.tsx'
@@ -15,6 +16,7 @@ if (window.mockClose) {
   mockIPC(command => {
     if (command === 'plugin:window|destroy') window.destroyed = true
   }, { shouldMockEvents: true })
+  api.protectCanvasImages = async items => items.map(({ path }) => ({ path, missing: false }))
   window.requestClose = () => emit(TauriEvent.WINDOW_CLOSE_REQUESTED)
 }
 const canvas = document.createElement('canvas')
@@ -64,6 +66,7 @@ if (window.testPreviewLoading === 'long') {
     return preview.url
   }
 }
+window.collectOutputImages = collectOutputImages
 window.workbench = useWorkbench
 window.api = api
 api.updateCanvasGraph = async (_, json) => { window.savedGraph = JSON.parse(json) }

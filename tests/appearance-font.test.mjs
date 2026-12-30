@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { extname } from 'node:path'
 import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('./') && !specifier.endsWith('.ts')) {
+    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('./') && !extname(specifier)) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)

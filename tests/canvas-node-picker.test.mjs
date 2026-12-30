@@ -1035,3 +1035,58 @@ test('工坊严格保持商品原貌只识别商品，确认后仅提交场景�
   assert.match(calls[0].prompt,/底部蓝色格纹/)
   assert.doesNotMatch(calls[0].prompt,/添加字幕|商品旋转/)
 })
+
+
+test('绘画忽略旧素材用途，保留普通 @ 文本和参考图顺序', async t => {
+  const page = await setup(t, undefined, { nodes: [
+    { id: 'role-paint', type: 'paintNode', position: { x: 300, y: 90 },
+      data: { referencePaths: ['product.png', 'scene.png'], referenceRoles: { 'product.png': '商品正面' }, extraPrompt: '使用@商品正面', n: 1, size: '1024x1024' } },
+  ], edges: [] })
+  await page.evaluate(async () => {
+    const { api } = await import('/src/api.ts')
+    api.updateCanvasGraph = async (_, json) => { window.saved = JSON.parse(json) }
+  })
+  await page.locator('[data-id="role-paint"]').first().click()
+  await page.getByLabel('绘画提示词', { exact: true }).waitFor()
+  assert.equal(await page.locator('.xm-role-line').count(), 0)
+  const input = page.getByLabel('绘画提示词', { exact: true })
+  await input.fill('使用@商品正面和@场景')
+  await page.waitForFunction(() => window.saved?.nodes[0]?.data.extraPrompt === '使用@商品正面和@场景')
+  const task = await page.evaluate(async () => {
+    const { useWorkbench } = await import('/src/store.ts')
+    const { buildPaintRequest } = await import('/src/views/canvas/paint/paintRequest.ts')
+    return buildPaintRequest({ ...window.saved.nodes[0].data, imageOrder: ['scene.png', 'product.png'] },
+      useWorkbench.getState().providers, [], [])
+  })
+  assert.deepEqual(task.referencePaths, ['scene.png', 'product.png'])
+  assert.equal(task.prompt, '使用@商品正面和@场景')
+})
+
+test('电商分批按用途预检全部提示词，缺图不会提前创建任务', async t => {
+  const page = await setup(t)
+  await page.evaluate(async () => {
+    const { react, dom } = await import('/fixture.js')
+    const { api } = await import('/src/api.ts')
+    const { useWorkbench } = await import('/src/store.ts')
+    const { EcommerceWorkbenchView } = await import('/src/views/ecommerce/EcommerceWorkbenchView.tsx')
+    window.jobs = []
+    api.createTask = async input => { window.jobs.push(input); return { id: 'test' } }
+    useWorkbench.setState({ pickImageFiles: async () => ['front.png', 'room.png'], refreshTasks: async () => {} })
+    document.querySelector('main').style.display = 'none'
+    const host = document.body.appendChild(document.createElement('div'))
+    host.style.height = '100vh'
+    dom.createRoot(host).render(react.createElement(EcommerceWorkbenchView))
+  })
+  await page.locator('.ec-nav-btn').filter({ hasText: '自定分批' }).click()
+  await page.locator('.ec-add-tile').first().click()
+  await page.getByRole('button', { name: /素材用途/ }).click()
+  await page.getByLabel('图 1 的素材用途').selectOption('商品正面')
+  await page.locator('.ec-form-scroll textarea').first().fill('使用@商品正面\n参考@场景')
+  await page.locator('.ec-submit-btn').click()
+  await page.locator('.ec-form-footer [role=alert]').filter({ hasText: '@场景' }).waitFor()
+  assert.equal(await page.evaluate(() => window.jobs.length), 0)
+  await page.getByLabel('图 2 的素材用途').selectOption('场景')
+  await page.locator('.ec-submit-btn').click()
+  await page.waitForFunction(() => window.jobs.length === 2)
+  assert.match(await page.evaluate(() => window.jobs[1].prompt), /场景（图2）/)
+})

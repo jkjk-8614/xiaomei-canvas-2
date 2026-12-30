@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ts') && ['./canvasNodePorts', './canvasNodeData', './canvasImageSizing', '../../../api'].includes(specifier)) {
+    if (context.parentURL?.endsWith('.ts') && ['../images/imageAdjustments', './relighting', './canvasNodePorts', './canvasNodeData', './canvasImageSizing', '../../../api'].includes(specifier)) {
       return next(`${specifier}.ts`, context)
     }
     return next(specifier, context)

@@ -3,6 +3,7 @@ import { DETAIL_FONT_STYLES } from './ecommerceModel'
 import { type Dispatch, type SetStateAction } from 'react'
 
 interface Props {
+  roleInput: React.RefObject<HTMLTextAreaElement | null>
   detailLang: string
   detailCopyMode: string
   setDetailLang: Dispatch<SetStateAction<string>>
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function DetailOptions({
+  roleInput,
   detailLang,
   detailCopyMode,
   setDetailLang,
@@ -163,7 +165,7 @@ export function DetailOptions({
           <span>补充要求</span>
           <textarea
             rows={2}
-            value={detailExtra}
+            ref={roleInput} value={detailExtra}
             onChange={(e) => setDetailExtra(e.target.value)}
             placeholder="色系偏好、构图留白、重点放大部件等"
           />

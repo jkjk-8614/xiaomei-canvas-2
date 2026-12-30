@@ -117,6 +117,15 @@ pub fn clamp_size_to_2k(size: &str) -> Option<String> {
     Some(format!("{nw}x{nh}"))
 }
 
+fn reference_mime(bytes: &[u8]) -> Option<&'static str> {
+    use image::ImageFormat;
+    match image::guess_format(bytes).ok()? {
+        format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
+            | ImageFormat::Bmp | ImageFormat::Avif) => Some(format.to_mime_type()),
+        _ => None,
+    }
+}
+
 fn sniff_image_mime(bytes: &[u8], hint_name: Option<&str>) -> &'static str {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         return "image/png";
@@ -473,19 +482,15 @@ pub fn execute(
             .and_then(|s| s.to_str())
             .map(str::to_string)
             .unwrap_or_else(|| format!("ref-{idx}.png"));
-        let mime = sniff_image_mime(&bytes, Some(&file_name));
+        let mime = reference_mime(&bytes)
+            .ok_or_else(|| format!("第 {} 张参考图无法识别，请选择有效的图片文件", idx + 1))?;
         references.push(ReferenceImage { bytes, file_name, mime });
     }
     if let Some(limit) = reference_upload_limit(base_url, task) {
         fit_reference_upload(&mut references, limit, None)?;
     }
 
-    let count = task
-        .params
-        .get("n")
-        .and_then(|v| v.as_u64())
-        .map(|n| n.clamp(1, 16) as usize)
-        .unwrap_or(1);
+    let count = if task.result_paths.is_empty() { task.requested_images() } else { 1 };
 
     let output_format = ImageOutputFormat::from_params(&task.params)?;
     let req = UnifiedImageRequest {
@@ -506,11 +511,11 @@ pub fn execute(
     let channel = Channel::from_base(base_url);
     let items = match (channel, output_format) {
         (Some(Channel::Personal), _) => return Err("专用视频 Key 不能用于生图".into()),
-        (Some(Channel::Standard), _) => yanzu::generate(&client, base_url, api_key, &req, &task.id)?,
+        (Some(Channel::Standard), _) => yanzu::generate(&client, base_url, api_key, &req, &task.id, task.result_paths.len())?,
         (_, Some(format)) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
         (_, None) => execute_with_protocol_fallback(&client, base_url, api_key, req)?,
     };
-    save_image_items(&client, &items, output_dir, &task.id, output_format, channel)
+    save_image_items(&client, &items, output_dir, &task.id, output_format, channel, task.result_paths.len())
 }
 
 pub fn inpaint_marked_region(
@@ -665,7 +670,7 @@ pub fn edit_canvas_image_bytes(
             return Err("专用视频 Key 不能用于编辑图片".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        return yanzu::generate(&client, base_url, api_key, &req, &id)?
+        return yanzu::generate(&client, base_url, api_key, &req, &id, 0)?
             .iter().take(count).map(yanzu::image_bytes).collect();
     }
     let items = execute_with_protocol_fallback(&client, base_url, api_key, req)?;

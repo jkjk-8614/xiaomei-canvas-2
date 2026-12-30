@@ -8,7 +8,8 @@ import { canvasVideoOptions, formatVideoModelSpec, resolveVideoResolution, VIDEO
 import { ArchivedConnectionPorts } from '../media/CanvasImportedMedia'
 import { CanvasNodeResize } from '../graph/CanvasNodeResize'
 import { CanvasMagneticAddButton } from '../CanvasMagneticAddButton'
-import { NodeError, NodeImage, NodeMedia, NodePorts } from '../graph/CanvasNodeTools'
+import { NodeError, NodeImage, NodePorts } from '../graph/CanvasNodeTools'
+import { UploadedVideo } from '../media/UploadedVideo'
 import { CanvasModelChoices, PaintPopover } from '../paint/CanvasPaintControls'
 import { CanvasPromptActions } from '../paint/CanvasPromptActions'
 import { CanvasPromptEditor } from '../paint/CanvasPromptEditor'
@@ -47,7 +48,7 @@ export function CanvasVideoNode({
     aspect, resolution, duration, flow, runway, prepareFrames, composerRef, findOpen,
     setExpandedPromptId, linked, keyframes, references, switchMode, referencePicker,
     selectionLocked, reference, mediaIssue, storageNeedsAction, uploadToMediaStorage, needsMediaStorage,
-    savedProfileReady, mediaStorage, promptInputRef, setFindIndex, findQuery, setFindQuery, setFindOpen,
+    savedProfileReady, promptInputRef, setFindIndex, findQuery, setFindQuery, setFindOpen,
     findIndex, providers, modelsByProvider, count, changeDuration, setSeconds, baseStorageInfo,
     effectivePublicPrefix,
   } = canvasVideoNodeState
@@ -275,7 +276,7 @@ export function CanvasVideoNode({
           <div className={`canvas-video-body nodrag nopan${data.cardSized ? ' nowheel' : ''}`}>
             {data.resultPath ? (
               <div className="canvas-video-result-wrap">
-                <NodeMedia key={data.resultPath} path={data.resultPath} inline />
+                <UploadedVideo key={data.resultPath} path={data.resultPath} embedded />
                 {data.flowVideos && data.flowVideos.length > 1 && (
                   <div className="canvas-video-resolution-row" role="group" aria-label="切换视频结果">
                     {data.flowVideos.map((path, index) => (
@@ -457,10 +458,10 @@ export function CanvasVideoNode({
                 ? '请先在「资产管理 → 图床 / 媒体存储」配置并保存' + (needsMediaStorage ? '支持音视频的存储服务' : '图床')
                 : needsMediaStorage ? '请设置支持音视频的图床或自有 HTTPS 公网地址' : '请配置图床或提供可访问的 HTTPS 参考图直链'}</span>
               <div className="canvas-video-inline-alert-actions">
-                {!needsMediaStorage && <button type="button" onClick={() => applyStorageChoice('temp6789')}>
+                <button type="button" onClick={() => applyStorageChoice('temp6789')}>
                   用 6789 临时图床
-                </button>}
-                {savedProfileReady && !(needsMediaStorage && mediaStorage?.provider === 'temp6789') && (
+                </button>
+                {savedProfileReady && (
                   <button type="button" onClick={() => applyStorageChoice('saved')}>
                     用已存图床
                   </button>
@@ -695,8 +696,6 @@ export function CanvasVideoNode({
               baseStorageInfo={baseStorageInfo}
               savedProfileReady={savedProfileReady}
               effectivePublicPrefix={effectivePublicPrefix}
-              needsMediaStorage={needsMediaStorage}
-              mediaStorage={mediaStorage}
               storageChoice={storageChoice}
               applyStorageChoice={applyStorageChoice}
               inputHint={inputHint}

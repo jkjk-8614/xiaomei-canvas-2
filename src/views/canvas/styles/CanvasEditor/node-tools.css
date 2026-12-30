@@ -99,6 +99,13 @@
 }
 .canvas-image-slots.is-preview .canvas-tool-thumbs .canvas-tool-image { block-size: 158px; }
 .canvas-slot-empty small { margin-block-start: 3px; color: var(--desktop-muted); }
+.canvas-node-tools .adjustment-strength {
+  grid-template-columns: auto minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 8px;
+}
+.adjustment-strength output { text-align: end; font-variant-numeric: tabular-nums; }
+.canvas-kind-portrait_texture .canvas-node-choices { display: grid; grid-template-columns: repeat(3, 1fr); }
 .canvas-node-choices {
   display: flex; align-items: stretch; gap: 3px; min-width: 0; padding: 3px; border-radius: 8px;
   background: var(--desktop-neutral);

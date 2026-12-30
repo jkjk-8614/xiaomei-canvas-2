@@ -177,6 +177,11 @@ export function PaintNodeFloatingOverlays({
           </div>
         </div>
 
+        {data.savedGeneration?.prompt && data.savedGeneration.prompt !== promptText &&
+          <details className="paint-upstream">
+            <summary>查看上次生成的完整提示词</summary>
+            <pre className="nowheel">{data.savedGeneration.prompt}</pre>
+          </details>}
         {data.upstreamText && <details className="paint-upstream">
           <summary>查看上游提示词</summary>
           <pre className="nowheel">{data.upstreamText}</pre>

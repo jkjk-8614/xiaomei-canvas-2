@@ -110,14 +110,21 @@ pub struct Task {
     pub transfer_details: Option<String>,
 }
 
-#[cfg(any(windows, test))]
 impl Task {
+    pub fn requested_images(&self) -> usize {
+        self.params.get("n").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 16) as usize
+    }
+
+    #[cfg(any(windows, test))]
     pub fn completion_message(&self) -> Option<String> {
         let count = self.result_paths.len();
         (self.status == TaskStatus::Succeeded && count > 0)
             .then(|| {
                 let unit = if self.kind == TaskKind::Video { "条视频" } else { "张图片" };
                 let seconds = (self.updated_at - self.started_at.unwrap_or(self.created_at)).max(0);
+                if self.kind != TaskKind::Video && count < self.requested_images() {
+                    return format!("{} 部分完成，已生成 {count}/{} 张，请查看历史记录", self.model, self.requested_images());
+                }
                 format!("{} 已完成，生成 {count} {unit}，耗时 {seconds} 秒", self.model)
             })
     }
@@ -187,10 +194,23 @@ fn validate_http_image_model(provider: &providers::Provider, model: &str) -> App
         return Ok(());
     }
     let model = model.trim();
-    let kind = provider.model_kinds.get(model).copied()
-        .unwrap_or_else(|| providers::default_model_kind(provider.transport, model));
+    let configured = provider.model_kinds.get(model).copied();
+    if configured == Some(ModelKind::Other) || (configured.is_none() && crate::image_client::is_media_service(model)) {
+        return Err(AppError::Invalid("生图任务不能使用其他类型模型，请重新选择图片模型".into()));
+    }
+    let kind = configured.unwrap_or_else(|| providers::default_model_kind(provider.transport, model));
     if matches!(kind, ModelKind::Chat | ModelKind::Video) {
         return Err(AppError::Invalid("生图任务不能使用对话或视频模型，请重新选择图片模型".into()));
+    }
+    Ok(())
+}
+
+fn validate_reference_paths(paths: &[String]) -> AppResult<()> {
+    for (index, path) in paths.iter().enumerate() {
+        let extension = Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
+        if !matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif") {
+            return Err(AppError::Invalid(format!("第 {} 张参考图格式不支持，请选择 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片", index + 1)));
+        }
     }
     Ok(())
 }
@@ -206,6 +226,7 @@ fn validate(conn: &Connection, input: &TaskInput) -> AppResult<()> {
         TaskKind::Image2Image if input.reference_paths.is_empty() => {
             return Err(AppError::Invalid("图生图至少需要一张参考图".into()));
         }
+        TaskKind::Image2Image => validate_reference_paths(&input.reference_paths)?,
         TaskKind::Text2Image if !input.reference_paths.is_empty() => {
             return Err(AppError::Invalid("文生图不能包含参考图".into()));
         }
@@ -406,6 +427,32 @@ pub fn cancel(conn: &Connection, id: &str) -> AppResult<Task> {
     transition(conn, id, TaskStatus::Cancelled, None)
 }
 
+// Reopen a completed task only after confirmation for this exact shortfall.
+pub fn supplement(conn: &Connection, id: &str, missing: usize) -> AppResult<Task> {
+    let tx = conn.unchecked_transaction()?;
+    let task = get(&tx, id)?;
+    let provider = providers::get(&tx, &task.provider_id)?;
+    if task.status != TaskStatus::Succeeded || task.kind == TaskKind::Video
+        || task.result_paths.is_empty() || task.requested_images().checked_sub(task.result_paths.len()) != Some(missing)
+        || missing == 0 || task.remote_id.is_some() || provider.transport != providers::Transport::Http
+        || task.params.get("canvasExpansion").is_some() || task.params.get("canvasSmartEdit").is_some()
+    {
+        return Err(AppError::State("任务已变化或不支持补图，请刷新历史记录".into()));
+    }
+    validate_http_image_model(&provider, &task.model)?;
+    if task.kind == TaskKind::Image2Image {
+        validate_reference_paths(&task.reference_paths)?;
+    }
+    let queued = queue_supplement(&tx, id)?;
+    tx.commit()?;
+    Ok(queued)
+}
+
+fn queue_supplement(conn: &Connection, id: &str) -> AppResult<Task> {
+    conn.execute("UPDATE tasks SET status='queued', started_at=NULL, updated_at=?2, transfer_details=NULL WHERE id=?1", params![id, now()])?;
+    get(conn, id)
+}
+
 pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
     let tx = conn.unchecked_transaction()?;
     let task = get(&tx, id)?;
@@ -414,6 +461,9 @@ pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
     }
     // A remote receipt resumes the existing request without submitting a new one.
     if task.kind != TaskKind::Video && task.remote_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+        if task.kind == TaskKind::Image2Image {
+            validate_reference_paths(&task.reference_paths)?;
+        }
         validate_http_image_model(&providers::get(&tx, &task.provider_id)?, &task.model)?;
     }
     // Older clients reserved a submit ID before the CLI rejected the credit limit.
@@ -544,7 +594,17 @@ pub(crate) fn finish_with_details(
         return Ok(current);
     }
     match outcome {
-        Ok(paths) => {
+        Ok(mut paths) => {
+            // Only explicitly reopened image jobs run with existing outputs.
+            let mut more = false;
+            if current.kind != TaskKind::Video && !current.result_paths.is_empty() {
+                let added = paths.iter().filter(|p| !p.ends_with(".svg")).count();
+                if added == 0 {
+                    return transition_with_details(conn, id, TaskStatus::Failed, Some("补图未返回图片".into()), details);
+                }
+                more = current.result_paths.len() + added < current.requested_images();
+                paths = [current.result_paths, current.svg_paths, paths].concat();
+            }
             // A rejected completion must leave the previous result paths intact.
             let tx = conn.unchecked_transaction()?;
             tx.execute(
@@ -552,6 +612,8 @@ pub(crate) fn finish_with_details(
                 params![id, serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())],
             )?;
             let finished = transition_with_details(&tx, id, TaskStatus::Succeeded, None, details)?;
+            // Save each image before scheduling the next paid request.
+            let finished = if more { queue_supplement(&tx, id)? } else { finished };
             tx.commit()?;
             Ok(finished)
         }
@@ -612,6 +674,34 @@ mod tests {
             params: serde_json::Value::Null,
             reference_paths: vec![],
         }
+    }
+
+    #[test]
+    fn supplement_keeps_outputs_and_stops_at_requested_count() {
+        let conn = setup();
+        let mut input = text_input("test");
+        input.params = serde_json::json!({"n":4});
+        create(&conn, "batch", input).unwrap();
+        claim_next(&conn, false, &[]).unwrap();
+        let first = finish(&conn, "batch", Ok(vec!["0.png".into()])).unwrap();
+        assert!(first.completion_message().unwrap().contains("1/4"));
+        assert!(supplement(&conn, "batch", 2).is_err());
+        supplement(&conn, "batch", 3).unwrap();
+        assert!(supplement(&conn, "batch", 3).is_err());
+        claim_next(&conn, false, &[]).unwrap();
+        assert_eq!(finish(&conn, "batch", Ok(vec!["1.png".into()])).unwrap().status, TaskStatus::Queued);
+        claim_next(&conn, false, &[]).unwrap();
+        let failed = finish(&conn, "batch", Err("offline".into())).unwrap();
+        assert_eq!(failed.result_paths, ["0.png", "1.png"]);
+        retry(&conn, "batch").unwrap();
+        for i in 2..4 {
+            claim_next(&conn, false, &[]).unwrap().unwrap();
+            finish(&conn, "batch", Ok(vec![format!("{i}.png")])).unwrap();
+        }
+        let done = get(&conn, "batch").unwrap();
+        assert_eq!(done.result_paths, ["0.png", "1.png", "2.png", "3.png"]);
+        assert_eq!(done.status, TaskStatus::Succeeded);
+        assert!(supplement(&conn, "batch", 1).is_err());
     }
 
     #[test]
@@ -772,10 +862,10 @@ mod tests {
     fn image_queue_respects_mixed_http_model_kinds() {
         let conn = setup();
         conn.execute(
-            r#"UPDATE providers SET models = '["a","b","c"]', model_kinds = '{"a":"video","b":"chat","c":"image"}' WHERE id = 'p1'"#,
+            r#"UPDATE providers SET models = '["a","b","c","d"]', model_kinds = '{"a":"video","b":"chat","c":"image","d":"other"}' WHERE id = 'p1'"#,
             [],
         ).unwrap();
-        for model in ["a", "b"] {
+        for model in ["a", "b", "d"] {
             assert!(create(&conn, "t", TaskInput { model: model.into(), ..text_input("test") }).is_err());
         }
         create(&conn, "t", TaskInput { model: "c".into(), ..text_input("test") }).unwrap();
@@ -784,8 +874,23 @@ mod tests {
         assert!(retry(&conn, "t").is_err());
         assert_eq!(get(&conn, "t").unwrap().status, TaskStatus::Cancelled);
         conn.execute("UPDATE providers SET models = '[]' WHERE id = 'p1'", []).unwrap();
-        assert!(create(&conn, "manual", TaskInput { model: "veo-3".into(), ..text_input("test") }).is_err());
+        for model in ["veo-3", "video-depth", "music-01", "voice-clone"] {
+            assert!(create(&conn, "manual", TaskInput { model: model.into(), ..text_input("test") }).is_err());
+        }
         create(&conn, "manual", TaskInput { model: "custom-xyz".into(), ..text_input("test") }).unwrap();
+    }
+
+    #[test]
+    fn rejects_non_image_references_before_queueing() {
+        let conn = setup();
+        for invalid in ["movie.mp4", "music.wav", "document.txt", "unknown"] {
+            let input = TaskInput {
+                kind: TaskKind::Image2Image,
+                reference_paths: vec!["商品.JPG".into(), invalid.into()],
+                ..text_input("test")
+            };
+            assert!(matches!(create(&conn, "invalid", input), Err(AppError::Invalid(message)) if message.contains("第 2 张")));
+        }
     }
 
     #[test]

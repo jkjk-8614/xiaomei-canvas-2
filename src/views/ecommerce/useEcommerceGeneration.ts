@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { resolveRolePrompt } from '../shared/referenceRoles'
 import { api } from '../../api'
 import { detailPaths, planWithReferences } from './detailReferences'
 import { parseDetailPlan, planningBrief } from './detailPlanner'
@@ -43,6 +44,9 @@ export function useEcommerceGeneration({
     activeChatProvider, activeChatModel, activeSkill, forceAnalysis, activeImageProvider,
     activeImageModel,
   } = ecommerceModels
+
+  const roles = workflowInputs.rolesByWorkflow[workflow]
+  const resolve = (prompt: string, paths: string[]) => resolveRolePrompt(prompt, paths, roles)
 
   async function runPlanGeneration(mode: 'main_image' | 'detail_page') {
     setError('')
@@ -102,7 +106,7 @@ export function useEcommerceGeneration({
             forceAnalysis: shouldForce, previewLimit: 6,
             products, references: refs, settings: detailSettings, userPrompt, prefix: skillPrefix,
             model: { providerId: activeChatProvider.id, model: activeChatModel },
-            chat: runMultimodalChat, cache: workingCache, progress: setPlanStage,
+            chat: runMultimodalChat, roles, cache: workingCache, progress: setPlanStage,
           })
           setStudies(result.studies)
           setDetailPlan(result.items)
@@ -112,12 +116,13 @@ export function useEcommerceGeneration({
           setStudyCache(workingCache)
         }
       }
+      const imagePaths = [...products, ...refs].slice(0, 6)
       const res = await runMultimodalChat({
         providerId: activeChatProvider.id,
         model: activeChatModel,
         systemPrompt,
-        userPrompt,
-        imagePaths: [...products, ...refs].slice(0, 6),
+        userPrompt: resolveRolePrompt(userPrompt, imagePaths, roles, true),
+        imagePaths,
       }, { batchPlanning: true })
       if (!res || !res.reply.trim()) {
         setError('模型未返回有效策划方案，请检查平台配置后重试')
@@ -150,7 +155,7 @@ export function useEcommerceGeneration({
       kind: refs.length > 0 ? 'image2image' : 'text2image',
       providerId: activeImageProvider.id,
       model: activeImageModel,
-      prompt,
+      prompt: resolve(prompt, refs),
       params: {
         size,
         n: count,
@@ -190,6 +195,7 @@ export function useEcommerceGeneration({
       const paths = list.map(item => mode === 'main_image'
         ? [...mainProducts, ...mainRefs] : detailPaths(item.detail, detailProducts, detailRefs))
       const next: PlannedPromptItem[] = []
+      list.forEach((item, index) => resolve(item.prompt, paths[index]))
       for (const [index, item] of list.entries()) {
         if (!item.prompt.trim()) {
           next.push(item)
@@ -232,6 +238,7 @@ export function useEcommerceGeneration({
           setError('请至少输入一行有效提示词')
           return
         }
+        validCustomLines.forEach(line => resolve(line, customRefs))
         for (const line of validCustomLines) {
           await enqueueImageTask(line, customRefs, batchPerItem)
         }
@@ -247,8 +254,10 @@ export function useEcommerceGeneration({
         }
         const modeInstruction =
           copyMode === 'resize'
-            ? `保持原参考图的核心构图、产品特征与文字清晰度，适配新的目标比例 ${aspectRatio}。`
+            ? `保持原参考图的核心构图、产品特征与文字清晰度，适配新的目标比例 ${aspectRatio}。` +
+              copyPrompt.trim()
             : copyPrompt.trim() || '复刻参考图版式与光影，自然替换商品主体。'
+        copyRefs.forEach(path => resolve(modeInstruction, [path, ...copyProducts]))
         for (const refPath of copyRefs) {
           await enqueueImageTask(modeInstruction, [refPath, ...copyProducts], batchPerItem)
         }
@@ -262,13 +271,14 @@ export function useEcommerceGeneration({
           setError('请先添加至少 1 张 SKU 产品图')
           return
         }
-        for (let idx = 0; idx < skuProducts.length; idx += 1) {
-          const prod = skuProducts[idx]
+        const jobs = skuProducts.map((prod, idx) => {
           const attr = skuAttrLines[idx] ?? `SKU 规格 ${idx + 1}`
           const prompt = `${skuRule.trim() || '保持模板版式并替换产品主体。'}\n当前 SKU 属性：${attr}`
           const refs = skuTemplate.length > 0 ? [skuTemplate[0], prod] : [prod]
-          await enqueueImageTask(prompt, refs, batchPerItem)
-        }
+          resolve(prompt, refs)
+          return { prompt, refs }
+        })
+        for (const { prompt, refs } of jobs) await enqueueImageTask(prompt, refs, batchPerItem)
         await refreshTasks()
         pushToast({ title: '批量 SKU 任务已提交', body: `共提交 ${skuProducts.length} 个 SKU 任务`, tone: 'success' })
         return
@@ -302,7 +312,7 @@ export function useEcommerceGeneration({
           strokes: inpaintStrokes,
           providerId: activeImageProvider.id,
           model: activeImageModel,
-          prompt: inpaintPrompt.trim(),
+          prompt: resolve(inpaintPrompt.trim(), [inpaintTarget[0]]),
         })
         setInpaintResults((curr) => [
           {

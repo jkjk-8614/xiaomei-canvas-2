@@ -7,6 +7,7 @@ pub(super) fn save_image_items(
     task_id: &str,
     output_format: Option<ImageOutputFormat>,
     channel: Option<Channel>,
+    offset: usize,
 ) -> Result<Vec<String>, String> {
     let mut saved = Vec::with_capacity(items.len());
     let outcome = (|| {
@@ -37,6 +38,7 @@ pub(super) fn save_image_items(
                     return Err("接口返回的 PNG 没有透明通道。请确认当前 API 平台支持透明 PNG 输出".into());
                 }
             }
+            let index = offset + index;
             let target = output_dir.join(format!("{task_id}-{index}.{extension}"));
             if let Err(err) = std::fs::write(&target, bytes) {
                 let _ = std::fs::remove_file(&target);
@@ -64,7 +66,7 @@ pub(super) fn save_response_images(
     task_id: &str,
 ) -> Result<Vec<String>, String> {
     let items = response_image_items(body)?;
-    save_image_items(client, &items, output_dir, task_id, None, None)
+    save_image_items(client, &items, output_dir, task_id, None, None, 0)
 }
 
 pub(super) fn response_image_items(body: &str) -> Result<Vec<ImageItem>, String> {

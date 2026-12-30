@@ -1,5 +1,7 @@
 #[path = "video_segments.rs"]
 pub mod segments;
+#[path = "video_edits.rs"]
+pub mod edits;
 #[path = "video_processing.rs"]
 pub mod processing;
 use crate::{

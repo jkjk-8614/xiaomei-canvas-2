@@ -54,7 +54,9 @@ Object.assign(api, {
   runCanvasChatStream: reply, runCanvasVideoBreakdownStream: reply,
 })
 const ref = current => ({ current })
+window.paintApi = api
 const options = { workflowRunners: window.runners, setMountWorkflow() {}, providers, graphRef: ref(graph), activeCodexRun: ref(null), runningNodes: ref(new Set()),
+  imageProviders: providers, refreshTasks: useWorkbench.getState().refreshTasks,
   imagePathsByNodeRef: ref(new Map()), taskByIdRef: ref(new Map()), chatStreamBuffersRef: ref(new Map()),
   activeChatRunIdsRef: ref(new Map()), runningNodePromises: ref(new Map()), recordEdit() {}, pushToast() {},
   setNodes(fn) { graph.nodes = fn(graph.nodes) }, setEdges(fn) { graph.edges = fn(graph.edges) } }
@@ -62,6 +64,7 @@ function App() {
   const [, redraw] = useReducer(n => n + 1, 0)
   const patchNodeData = (id, patch) => {
     const node = graph.nodes.find(n => n.id === id)
+    if (!node) return
     node.data = { ...node.data, ...(typeof patch === 'function' ? patch(node.data) : patch) }
     redraw()
   }
@@ -70,6 +73,8 @@ function App() {
   useEffect(() => {
     window.upstream = inputs.collectUpstreamForNode
     window.ensure = actions.ensureUpstreamExecuted
+    window.paint = actions.runPaintNode
+    window.prepare = actions.ensureUpstreamForInteractiveNode
   }, [inputs, actions])
   return graph.nodes.slice(0, creativeKinds.length + 2).map(n =>
     h(n.id === 'dub' ? DubNode : n.id === 'long' ? LongRemixNode : ChatNodeCard, { key: n.id, id: n.id, data: { ...n.data, connected: inputs.collectUpstreamForNode(n.id).connected,

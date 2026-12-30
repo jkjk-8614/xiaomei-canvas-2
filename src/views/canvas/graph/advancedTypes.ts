@@ -39,7 +39,7 @@ export type BatchPaintDraft = {
   model?: ModelConfig
 }
 
-export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & ComponentProps<typeof CanvasNodeImageEditor>['data'] & {
+export type AdvancedData = import('../images/imageAdjustments').AdjustmentSettings & Record<string, unknown> & CanvasNodeResizeData & ComponentProps<typeof CanvasNodeImageEditor>['data'] & {
   kind: string
   title: string
   connected: ConnectedInputs
@@ -76,6 +76,8 @@ export type AdvancedData = Record<string, unknown> & CanvasNodeResizeData & Comp
   renderResultTaskId?: string
   canDragImage?: boolean
   pickCanvasImages?: PickCanvasImages
+  onOpenPortraitRetouch?: (id: string, path: string) => void
+  onOpenSmartEdit?: (id: string, path: string, prompt?: string) => void
   camera?: Camera
   cameraView?: string
   workshopScript?: string

@@ -138,8 +138,10 @@ export function parseDetailPlan(raw: string, s: DetailSettings): PlannedPromptIt
   if (!art) throw new Error('缺少全组美术方向，请检查模型输出。')
   let previous: Layout = '封面'
   const studies = s.studies ?? []
+  let lastPosition = ''
   // Reserve explicit assignments before filling missing indices in screen order.
-  const used = new Set<number>(rows.map(row => row?.reference).filter(Number.isInteger))
+  const reserved = new Set<number>(rows.map(row => row?.reference).filter(Number.isInteger))
+  const used = new Set<number>()
   return rows.map((row, i) => {
     const title = clean(row?.title)
     const subject = clean(row?.subject)
@@ -149,19 +151,26 @@ export function parseDetailPlan(raw: string, s: DetailSettings): PlannedPromptIt
       .map(clean).filter(Boolean)
     const visible = !!s.mainImage || i === 0 || i === rows.length - 1 || row.visible !== false
     const requested = row.reference
-    const explicit = Number.isInteger(requested) && requested >= 0 && requested <= studies.length
-    const number = explicit ? requested : studies.findIndex((_, j) => !used.has(j + 1)) + 1
+    const explicit = Number.isInteger(requested) && requested > 0 && requested <= studies.length && !used.has(requested)
+    const number = explicit ? requested : studies.findIndex((_, j) => !reserved.has(j + 1) && !used.has(j + 1)) + 1
     if (number) used.add(number)
+    const referencePosition = studies[number - 1]?.textPosition
+    let position = textPosition(referencePosition ?? row.textPosition)
+    if (s.localType && !s.refs && !referencePosition && position === lastPosition) {
+      const alternate = i % 4 < 2 ? '左侧' : '右侧'
+      position = position === alternate ? '上方居中' : alternate
+    }
+    lastPosition = position
     previous = i === 0 ? '封面' : !s.mainImage && i === rows.length - 1 ? '收束'
       : selectLayout(visible ? clean(row.topic) : '需求', layout, previous, new Set(tags).size)
     return {
       id: crypto.randomUUID(), title, focus: clean(row.focus), prompt: '',
       detail: {
-        ...(s.localType ? { textPosition: textPosition(row.textPosition ?? studies[number - 1]?.textPosition) } : {}),
+        ...(s.localType ? { textPosition: position } : {}),
         ...(studies.length ? {
           reference: studies[number - 1]?.path ?? null,
           studio: clean(result.studio) || studies[0].lighting,
-          arrangement: explicit ? clean(row.arrangement) : '',
+          arrangement: requested === number ? clean(row.arrangement) : '',
         } : {}),
         category: Object.hasOwn(categories, category) ? category as Category : '通用商品',
         art, subject, subtitle: clean(row.subtitle), tags: [...new Set(tags)].slice(0, 6).join('、'),
@@ -174,6 +183,8 @@ export function parseDetailPlan(raw: string, s: DetailSettings): PlannedPromptIt
 
 function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, model: boolean, accent: boolean) {
   const styled = d.scene ? !!(d.reference || d.singleImage) : d.reference !== undefined
+  const hasSample = !!(d.reference || d.singleImage)
+  const photoFrame = hasSample && d.visible && /相框|照片框|photo frame|picture frame/i.test([s.name, d.category, d.subject].join(' '))
   const study = d.reference ? s.studies?.find(x => x.path === d.reference) : undefined
   const typeStyle = s.font.startsWith('自动判断') ? '字形沿用整组设计' : '字形以用户指定的' + s.font + '为准'
   const params = s.copy === '每屏只标参数'
@@ -194,23 +205,24 @@ function compose(item: PlannedPromptItem, d: DetailScreen, s: DetailSettings, mo
     s.mainImage && d.visible && '独立展示商品，突出一个卖点，主体醒目，缩略图中也能辨认。',
     s.extra.trim() && `补充设计要求（服从本屏入镜和文字限制）\n${s.extra.trim()}`,
     styled && d.studio && `统一布景与拍法为${d.studio}。`,
-    !s.localType && styled && (d.reference || d.singleImage) && `第 ${s.products + 1} 张是本屏视觉样本。仅借鉴形式，忽略其中的商品、人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
+    hasSample && `第 ${s.products + 1} 张是本屏视觉样本。按此图还原机位、主体占比、前后景、使用状态与光影，适配目标画幅和文字留白。商品结构与颜色以商品图为准，不复制样本中的人物身份、品牌、文字、数字和证明材料。入镜及文案以本屏指令为准。`,
     !s.localType && !styled && s.refs > 0 && `从第 ${s.products + 1} 张起的 ${s.refs} 张仅借鉴美术风格，不复制参考中的主体和文字。`,
     d.visible && s.name.trim() && `主体识别依据为${s.name.trim()}，不作为额外标题。`,
     d.visible
       ? s.products ? `前 ${s.products} 张为商品依据，保持原有标识、比例、结构与配色，不增加款式。` : '严格依照商品描述构造主体。'
       : '仅展示需求或环境，素材中的商品及包装均不得入镜。',
     d.subject && `拍摄对象与角度为${d.subject}。`,
-    study && `本屏色调与用光为${study.palette}。${study.lighting}。`,
+    study && `本屏色调与用光为${study.palette}。${study.lighting}。以本屏样本的背景色、明暗分区、点缀色占比和光向为准，优先于全组色调和统一布景。保持样本中非文字的装饰和局部放大构图。`,
     study && `样本空间关系为${study.composition}。仅借用符合本屏出镜要求的部分，具体位置服从本屏构图。`,
     d.scene && !d.visible ? '以环境和信息区为主，保留清晰阅读动线。'
       : d.arrangement ? `本屏构图为${d.arrangement}。` : !study && layouts[d.layout],
     !s.localType && !styled && d.layout === '分区' && text && !short && tags.length > 1 && `用${tags.length}个信息区承载短语，每区一条。`,
-    model ? `人物自然参与使用，姿态按${s.pose.trim() || '日常动作'}，不遮挡关键细节。` : '不出现人物或人体局部。',
+    photoFrame && '若样本框内有照片，保留商品图的边框与开窗比例，在开窗内嵌入同类题材的原创照片，勿露出空白背板。用户明确要求空框或展示背板时除外。',
+    model ? `人物自然参与使用，姿态按${s.pose.trim() || '日常动作'}，不遮挡关键细节。` : photoFrame ? '场景中不安排真人或手部出镜，商品内部展示的照片可含人物。' : '不出现人物或人体局部。',
     styled ? '保持全组色彩关系，弱化无关道具。' : accent ? '做明暗转折，沿用主色相，以低明度背景衬托亮部，保持光向。'
       : '沿用整组主色的明亮底调，弱化背景杂物。',
     item.focus && `内部意图（严禁印出）为${item.focus}。`,
-    s.localType ? backgroundRule(d.textPosition, (text && copy.length > 0) || s.copy === '预留文案区域')
+    s.localType ? backgroundRule(d.textPosition, (text && copy.length > 0) || s.copy === '预留文案区域', study)
     : text && copy.length ? [
       `新增文字仅限以下${s.language}文案，逐字呈现，不打印引号或字段名。`,
       `${lines.length ? '标题' : ''}${lines.length > 1 ? '按顺序分行' : ''}${copy.join('，')}。`,

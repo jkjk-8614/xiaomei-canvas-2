@@ -103,7 +103,7 @@ fn attach_6789_media(
             return Err(format!("Seedance 2.5 不支持该参考格式：{mime}"));
         }
         if uploader.is_some_and(|u| !u.supports_reference(mime)) {
-            return Err("6789 临时图床仅支持图片，请为音视频选择其他图床或自有 HTTPS 地址".into());
+            return Err("6789 临时图床不支持此格式，请使用 PNG、JPEG、WebP、MP4、MOV、WebM、MP3、WAV 或 M4A".into());
         }
         if mime.starts_with("image/") {
             images.push(path.clone());

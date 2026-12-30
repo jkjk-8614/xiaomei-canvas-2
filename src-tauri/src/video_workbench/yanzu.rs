@@ -75,7 +75,7 @@ fn reference_urls(
             _ => audio += 1,
         }
         if uploader.is_some_and(|u| !u.supports_reference(mime)) {
-            return Err("当前图床不支持视频或音频，请改用支持此素材的图床或自有公网地址".into());
+            return Err("6789 临时图床不支持此格式，请使用 PNG、JPEG、WebP、MP4、MOV、WebM、MP3、WAV 或 M4A".into());
         }
         refs.push((path, mime, kind));
     }
