@@ -379,7 +379,6 @@ pub fn generate(
     };
     let mut results = Vec::new();
     for (index, path) in paths.iter().enumerate() {
-        let index = task.result_paths.len() + index;
         let dest = output.join(format!("{}-{index}.png", task.id));
         native::draw(Path::new(path), &dest, &style)
             .map_err(|e| format!("本地排版失败：{e}。底图保存在 {path}"))?;

@@ -809,13 +809,13 @@ function TableShotRail({
     const scrollRect = scrollEl.getBoundingClientRect()
     const scrollTopY = (scrollRect.top - cardRect.top) / scale
     const scrollBottomY = (scrollRect.bottom - cardRect.top) / scale
-    const theadEl = scrollEl.querySelector<HTMLElement>('thead')
-    const theadRect = theadEl?.getBoundingClientRect()
-    const headerY = theadRect && theadRect.height > 0
-      ? (theadRect.top + theadRect.height / 2 - cardRect.top) / scale
+    // 吸顶的是 th，thead 本身会随内容滚出可视区。
+    const headerRect = scrollEl.querySelector('thead th')?.getBoundingClientRect()
+    const headerY = headerRect && headerRect.height > 0
+      ? (headerRect.top + headerRect.height / 2 - cardRect.top) / scale
       : scrollTopY + 18
-    const bodyTop = theadRect && theadRect.height > 0
-      ? (theadRect.bottom - cardRect.top) / scale
+    const bodyTop = headerRect && headerRect.height > 0
+      ? (headerRect.bottom - cardRect.top) / scale
       : scrollTopY
     const bodyBottom = scrollBottomY
 

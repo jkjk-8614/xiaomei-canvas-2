@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import type { api } from '../../api'
 import { IconChevronRight, IconTrash, IconX } from '../../components/NavIcons'
-import { commerceHost } from './commerceSources'
-import { parseCommerceBookmarkFile, type CommerceBookmark } from './commerceStorage'
+import { sourceNameFor } from './commerceSources'
+import { commerceHistoryTitle, parseCommerceBookmarkFile, type CommerceBookmark, type CommerceVisit } from './commerceStorage'
 
 export type BrowserDialog = 'history' | 'bookmarks' | 'import' | 'passwords' | 'clear'
 
@@ -83,7 +83,7 @@ export function CommerceBrowserDialog({
   kind, history, bookmarks, currentPage, profileAction, onSaveBookmarks, onOpenLink, onClearHistory, onClose,
 }: {
   kind: BrowserDialog
-  history: string[]
+  history: CommerceVisit[]
   bookmarks: CommerceBookmark[]
   currentPage?: CommerceBookmark
   profileAction: typeof api.commerceProfileAction
@@ -145,7 +145,7 @@ export function CommerceBrowserDialog({
   function linkRow(url: string, title: string, remove?: () => void) {
     return (
       <li key={url} className="commerce-browser-list-row">
-        <button type="button" className="commerce-browser-list-link" title={url} onClick={() => onOpenLink(url)}>
+        <button type="button" className="commerce-browser-list-link" title={`${title}\n${url}`} onClick={() => onOpenLink(url)}>
           <strong>{title}</strong><small>{url}</small>
         </button>
         {remove && <button type="button" className="commerce-modal-close" aria-label={`移除 ${title}`} onClick={remove}><IconTrash size={14} /></button>}
@@ -178,7 +178,7 @@ export function CommerceBrowserDialog({
         </header>
 
         {kind === 'history' && (history.length ? (
-          <ul className="commerce-browser-list">{history.map((url) => linkRow(url, commerceHost(url)))}</ul>
+          <ul className="commerce-browser-list">{history.map((visit) => linkRow(visit.url, commerceHistoryTitle(visit, sourceNameFor(visit.url))))}</ul>
         ) : <p className="commerce-add-source-desc">暂无浏览记录。</p>)}
 
         {kind === 'bookmarks' && (

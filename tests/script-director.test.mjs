@@ -77,7 +77,7 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
     await page.waitForFunction(n => window.requests.length === n, i + 4)
     const prompt = await page.evaluate(index => {
       const req = window.requests.at(-1)
-      const shots = Array.from({ length: index ? 12 : 4 }, (_, j) => ({ visual: '画面' + (12 * index + j), seconds: 2.5 }))
+      const shots = Array.from({ length: index ? 12 : 4 }, (_, j) => ({ visual: '画面' + (12 * index + j), audio: j ? '风声' : '口播：天亮了。', seconds: 2.5 }))
       req.resolve({ reply: JSON.stringify({ sections: [{ shots }] }) })
       return req.userPrompt
     }, i)
@@ -112,7 +112,7 @@ test('拆镜等待上游和模型期间都能取消，旧请求不影响重试�
     await page.waitForFunction(count => window.requests.length === count, 8 - n)
     const prompt = await page.evaluate(count => {
       const req = window.requests.at(-1)
-      const sections = Array.from({ length: count }, () => ({ shots: [{ visual: '车站', seconds: 3 }] }))
+      const sections = Array.from({ length: count }, () => ({ shots: [{ visual: '车站', audio: '口播：到站了。', seconds: 3 }] }))
       req.resolve({ reply: JSON.stringify({ sections }) })
       return req.userPrompt
     }, n)

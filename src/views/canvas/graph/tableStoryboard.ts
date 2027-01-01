@@ -1,4 +1,4 @@
-import { withShotTextRule } from './scriptTextRules.ts'
+import { tableTextRule, withShotTextRule } from './scriptTextRules.ts'
 import { shotColumnLabels } from '../video/videoBreakdownModel.ts'
 import { wholeSeconds } from './scriptTiming.ts'
 import type { Table } from './canvasNodeData'
@@ -54,7 +54,7 @@ export function readShotTable(table: Table) {
     const visual = prompt || still.join('\n')
     const content = visual && [visual, table.scriptSpecs?.style && '风格：' + table.scriptSpecs.style].filter(Boolean).join('\n')
     if (!content) return []
-    const image = table.sections?.length || table.shotRows ? withShotTextRule(content) : content
+    const image = table.sections?.length || table.shotRows ? withShotTextRule(content, tableTextRule(table.scriptSpecs)) : content
     return [{ index, ratio: table.scriptSpecs?.ratio, title: title || '镜头 ' + (index + 1), prompt: image, duration, cameraMove,
       videoPrompt: video || [image, ...motion].join('\n') }]
   })

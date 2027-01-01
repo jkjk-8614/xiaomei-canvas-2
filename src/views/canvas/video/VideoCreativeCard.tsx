@@ -261,7 +261,7 @@ export function VideoCreativeCard({ id, data, selected }: NodeProps<Node<ChatNod
         </div>
         {!product && !remix && data.outputText?.includes('【成片提示词】') && <small>下游视频仅使用【成片提示词】之后的内容</small>}
         <textarea aria-label="编辑分析结果" className="vc-output-textarea" rows={product || remix || precise ? 4 : 5} value={data.outputText ?? ''}
-          readOnly={busy || data.chatRun?.status !== 'succeeded'}
+          readOnly={busy || (!product && data.chatRun?.status !== 'succeeded')}
           placeholder="分析完成后可在这里改稿，连接下游后由视频节点提交生成。"
           onChange={e => patch({ outputText: e.target.value })} />
       </div>

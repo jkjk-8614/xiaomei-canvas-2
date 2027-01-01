@@ -176,7 +176,7 @@ test('polls avoid overlapping reads and leave unchanged task and canvas state al
   const first = pollActiveTasks()
   await pollActiveTasks()
   assert.equal(activity.mock.callCount(), 1)
-  slow.resolve([{ id: 'task', status: 'running', attempts: 1, updatedAt: 2 }])
+  slow.resolve([{ id: 'task', status: 'running', attempts: 1, updatedAt: 2, outputCount: 0 }])
   await first
   assert.equal(list.mock.callCount(), 0)
   assert.equal(useWorkbench.getState().tasks, tasks)
@@ -184,6 +184,20 @@ test('polls avoid overlapping reads and leave unchanged task and canvas state al
   assert.equal(list.mock.callCount(), 1)
   assert.equal(useWorkbench.getState().tasksById.task, done)
   assert.equal(useWorkbench.getState().toasts.length, 1)
+})
+
+test('a PNG and SVG arriving in the same second trigger just one task refresh', async t => {
+  const running = { id: 'pair', status: 'running', attempts: 1, updatedAt: 2, resultPaths: [] }
+  const partial = { ...running, resultPaths: ['pair.png'], svgPaths: ['pair.svg'] }
+  useWorkbench.setState({ tasks: [running], tasksById: { pair: running }, toasts: [] })
+  t.mock.method(api, 'taskActivity', async () => [{ id: 'pair', status: 'running', attempts: 1, updatedAt: 2, outputCount: 2 }])
+  const list = t.mock.method(api, 'listTasks', async () => [partial])
+  const { pollActiveTasks } = useWorkbench.getState()
+  await pollActiveTasks()
+  assert.equal(useWorkbench.getState().tasksById.pair, partial)
+  await pollActiveTasks()
+  assert.equal(list.mock.callCount(), 1)
+  assert.equal(useWorkbench.getState().toasts.length, 0)
 })
 
 test('a late poll cannot undo a finished task or fire the completion toast twice', async t => {
@@ -312,6 +326,16 @@ test('Imagen versions stay in image pickers while standalone Gen versions stay i
   assert.deepEqual(canvasImageEditProviders(mixed)[0].models, images)
   assert.deepEqual(canvasVideoProviders(mixed)[0].models, videos)
   assert.deepEqual(canvasChatOptions(mixed).providers, [])
+})
+
+test('manual video models are trimmed and deduplicated before checking kinds and media services', () => {
+  const mixed = {
+    ...provider,
+    models: [' veo-3 ', 'veo-3', ' veo-chat ', 'video-embedding', 'video-transcribe', 'video-dub'],
+    modelKinds: { 'veo-chat': 'chat' },
+  }
+  assert.deepEqual(canvasVideoProviders([mixed])[0].models, ['veo-3'])
+  assert.deepEqual(canvasChatOptions([mixed]).selection.model, 'veo-chat')
 })
 
 test('video options respect the configured model kind, including for Runway', () => {

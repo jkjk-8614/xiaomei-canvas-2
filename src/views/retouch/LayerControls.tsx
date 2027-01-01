@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from 'react'
 import { measure } from './layerBounds'
 import { applyCanvasColorAdjustments, hasColorAdjustments, measureCanvasAlpha, renderTextLayerCanvas } from './layerRenderUtils'
 import type { Asset } from '../../types'
+import { detectMediaKind } from '../assets/assetWorkspaceIndex'
 import { api, layerMedia, type LayerPlane } from '../../api'
 
 const paths = {
@@ -144,31 +145,6 @@ export function RangeSlider({
   )
 }
 
-export function Help({ children }: { children?: ReactNode }) {
-  return (
-    <details
-      className="ls-help"
-      onBlur={e => {
-        if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
-      }}
-    >
-      <summary aria-label="使用帮助" title="使用帮助">
-        ?
-      </summary>
-      <div>
-        <strong>图层分解操作提示</strong>
-        {children ?? (
-          <>
-            <p>拖动空白区域或鼠标中键旋转 3D 视角，滚轮缩放，按住空格 + 左键平移，双击空白处复位视角。</p>
-            <p>左键直接拖动图层移动位置、拖动角点缩放；Alt 暂停智能吸附，方向键微调 1px，Shift + 方向键移动 10px。</p>
-            <p>右侧可切换「图层属性」与「智能编辑」，支持文字识别转可编辑层、实时图像调色及一键提取到画布。</p>
-          </>
-        )}
-      </div>
-    </details>
-  )
-}
-
 export function Thumbnail({
   plane,
   image,
@@ -289,7 +265,7 @@ export function AssetPicker({ onPick }: { onPick: (path?: string) => void }) {
   useEffect(() => {
     void api
       .listAssets(false)
-      .then(setAssets)
+      .then(items => setAssets(items.filter(asset => detectMediaKind(asset.path) === 'image')))
       .catch(e => setError(String(e)))
   }, [])
   const results = assets?.filter(a => a.name.toLowerCase().includes(search.toLowerCase()))

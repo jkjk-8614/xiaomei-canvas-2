@@ -113,6 +113,7 @@ interface WorkbenchStore {
   requestedRetouchResult?: { canvasId: string; path: string; label: string }
   requestedRetouchImage?: string
   tab: NavPage
+  registerSettingsGuard: (confirmLeave: () => boolean) => () => void
   providers: Provider[]
   tasks: Task[]
   tasksById: Record<string, Task>
@@ -254,13 +255,19 @@ export function resolveFontBase(value: number): number {
 let activeAssetScan: Promise<void> | undefined
 const inFlightImageUrls = new Map<string, Promise<void>>()
 
-function releasePreview(preview?: CanvasImagePreview) {
+function releasePreview(preview?: CanvasImagePreview, retained?: CanvasImagePreview) {
   for (const url of new Set([preview?.url, preview?.thumbUrl])) {
-    if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+    if (url?.startsWith('blob:') && url !== retained?.url && url !== retained?.thumbUrl) {
+      URL.revokeObjectURL(url)
+    }
   }
 }
 
 export const useWorkbench = create<WorkbenchStore>((set, get) => {
+  let settingsGuard: (() => boolean) | undefined
+  function canNavigateTo(next: NavTab) {
+    return next === 'history' || next === 'settings' || get().tab !== 'settings' || !settingsGuard || settingsGuard()
+  }
   let providerRevision = 0
   let promptRevision = 0
   let skillRevision = 0
@@ -318,6 +325,10 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         for (const [path, incoming] of entries) {
           const current = next ? next[path] : state.canvasPreviewCache[path]
           const merged = mergeCanvasPreviewEntry(current, incoming)
+          if (current) {
+            releasePreview(current, merged)
+            releasePreview(incoming, merged)
+          }
           if (merged === current) continue
           if (!next) next = { ...state.canvasPreviewCache }
           next[path] = merged
@@ -332,7 +343,13 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
   canvasGridStyle: 'dots',
   tab: readLastPage(),
   historyOpen: false,
-  openChatSession: id => set({ tab: 'deepseek', historyOpen: false, pendingChatSessionId: id }),
+  registerSettingsGuard: confirmLeave => {
+    settingsGuard = confirmLeave
+    return () => { if (settingsGuard === confirmLeave) settingsGuard = undefined }
+  },
+  openChatSession: id => {
+    if (canNavigateTo('deepseek')) set({ tab: 'deepseek', historyOpen: false, pendingChatSessionId: id })
+  },
   closeHistory: () => set({ historyOpen: false }),
   providers: [],
   tasks: [],
@@ -366,9 +383,12 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     referencePaths: [],
   },
 
-  setTab: (tab) => set((state) => tab === 'history'
-    ? { historyOpen: !state.historyOpen }
-    : { tab, historyOpen: false, pendingChatSessionId: undefined }),
+  setTab: (tab) => {
+    if (!canNavigateTo(tab)) return
+    set((state) => tab === 'history'
+      ? { historyOpen: !state.historyOpen }
+      : { tab, historyOpen: false, pendingChatSessionId: undefined })
+  },
   clearError: () => set({ bannerError: null }),
 
   patchDraft: (patch) =>
@@ -377,7 +397,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     })),
 
   reuseTaskToDraft: (task) => {
-    if (task.kind === 'video') return
+    if (task.kind === 'video' || !canNavigateTo('generate')) return
     const { selection } = canvasImageOptions(get().providers, task)
     set({
       tab: 'generate',
@@ -396,13 +416,16 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
     })
   },
 
-  applyPromptTemplate: (tpl) =>
+  applyPromptTemplate: (tpl) => {
+    if (!canNavigateTo('generate')) return
     set((state) => ({
       tab: 'generate',
       draft: { ...state.draft, prompt: tpl.body },
-    })),
+    }))
+  },
 
-  attachAssetAsReference: (asset) =>
+  attachAssetAsReference: (asset) => {
+    if (!canNavigateTo('generate')) return
     set((state) => {
       const nextRefs = state.draft.referencePaths.includes(asset.path)
         ? state.draft.referencePaths
@@ -415,7 +438,8 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
           referencePaths: nextRefs,
         },
       }
-    }),
+    })
+  },
 
   refreshProviders: async () => {
     const revision = ++providerRevision
@@ -448,6 +472,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         const before = tasksById[item.id]
         return !before || before.status !== item.status || before.attempts !== item.attempts
           || before.updatedAt !== item.updatedAt
+          || before.resultPaths.length + (before.svgPaths?.length ?? 0) !== item.outputCount
       })
       if (changed || active.length !== tasks.filter(t => t.status === 'queued' || t.status === 'running').length) {
         await get().refreshTasks()
@@ -475,8 +500,26 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
         return wasActive && (t.status === 'succeeded' || t.status === 'failed')
       })
       set(tasksStatePatch(tasks))
-      playTaskAlert(finished)
+      const alerts: Task[] = []
+      const handled = new Set<string>()
       for (const t of finished) {
+        const batch = t.params?.artworkBatch
+        if (batch && t.attempts <= 1) {
+          if (handled.has(batch.id)) continue
+          handled.add(batch.id)
+          const members = tasks.filter(item => item.params?.artworkBatch?.id === batch.id)
+          if (members.length !== batch.total || members.some(item => item.status !== 'succeeded' && item.status !== 'failed')) continue
+          alerts.push(...members)
+          const count = members.reduce((sum, item) => sum + (item.status === 'succeeded' ? item.resultPaths.length : 0), 0)
+          const complete = count === batch.total
+          get().pushToast({
+            title: complete ? '小美画布 · 批量生图完成' : count ? '小美画布 · 生图部分完成' : '小美画布 · 批量生图失败',
+            body: `${t.model} 已生成 ${count}/${batch.total} 张图片${complete ? '' : '，请查看历史记录'}`,
+            tone: complete ? 'success' : 'error',
+          })
+          continue
+        }
+        alerts.push(t)
         if (t.status === 'succeeded' && t.kind !== 'video' && t.resultPaths.length < (t.params?.n ?? 1)) {
           get().pushToast({
             title: '小美画布 · 生图部分完成',
@@ -497,6 +540,7 @@ export const useWorkbench = create<WorkbenchStore>((set, get) => {
           })
         }
       }
+      playTaskAlert(alerts)
     } catch (err) {
       if (request === taskRequest) set({ bannerError: formatErr(err) })
     }

@@ -301,7 +301,8 @@ export function CanvasBatchOverview({
                 <div className="canvas-batch-overview-preview" style={{ aspectRatio: item.detail?.pageRatio?.replace(':', '/') || previewRatio }}>
                   {resultPath ? (
                     <button type="button" className="canvas-batch-result-preview"
-                      title="双击放大预览" aria-label={`放大预览${label}成图`} aria-haspopup="dialog"
+                      data-batch-result={resultPath} data-canvas-image={canDragImage ? resultPath : undefined}
+                      title="拖到画布创建图片节点，双击放大预览" aria-label={`放大预览${label}成图`} aria-haspopup="dialog"
                       onClick={event => {
                         if (event.detail === 0) setPreviewPath(resultPath)
                       }}
@@ -331,8 +332,8 @@ export function CanvasBatchOverview({
                       ) : (
                         <>
                           <IconImage size={22} />
-                          <span>{isFailed ? (status === 'cancelled' ? '已取消' : '生成失败') : item.detail?.scene ?? '等待生成'}</span>
-                          {item.detail?.scene && !isFailed && <small>{item.headline || '待补充主标题'}</small>}
+                          <span>{isFailed ? (status === 'cancelled' ? '已取消' : '生成失败') : item.detail?.imported && item.detail.manual ? '已导入提示词' : item.detail?.scene ?? '等待生成'}</span>
+                          {item.detail?.scene && !isFailed && !(item.detail.imported && item.detail.manual) && <small>{item.headline || '待补充主标题'}</small>}
                         </>
                       )}
                     </div>

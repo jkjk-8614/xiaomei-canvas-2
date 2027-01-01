@@ -103,7 +103,7 @@ export function useStageDrag({
     handleNodeDragStop, handleSelectionDragStart, handlePaneClick, handlePaneContextMenu,
   } = useNodeDrag({
     groupMembers, pushToast, recordEdit, imagePathsByNodeRef, graphRef, setNodes, setEdges,
-    selectionImagePaths, stageRef, setAlignmentLines, dragFollowRef, followDownstream,
+    selectionImagePaths, stageRef, reactFlow, setAlignmentLines, dragFollowRef, followDownstream,
     setDraggedNodeIds, alignGuides, setDropHoverGroupId, patchNodeData, setPicker, showNodePicker,
   })
 

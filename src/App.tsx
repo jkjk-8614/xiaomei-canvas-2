@@ -192,6 +192,12 @@ export function App() {
     }
   }, [refreshAssets])
 
+  useEffect(() => {
+    if (!isTauri()) return
+    const off = listen('image-task-progress', () => { void refreshTasks() })
+    return () => { void off.then(unlisten => unlisten(), () => undefined) }
+  }, [refreshTasks])
+
   const hasActiveTasks = tasks.some(
     (t) => t.status === 'queued' || t.status === 'running',
   )

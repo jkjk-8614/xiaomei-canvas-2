@@ -122,7 +122,7 @@ export function useVideoPrompt({ canvasVideoNodeState, id, data }: Inputs) {
         : cancelled
           ? '已取消生成'
           : '生成失败')
-  const rawFault = failed ? data.videoError || '视频生成失败，请检查模型和素材后重试' : fetchingResult ? undefined : queryError
+  const rawFault = failed ? data.videoError || '视频生成失败，请检查模型和素材后重试' : download ? undefined : queryError
   const parsedFault = rawFault ? formatVideoError(rawFault) : undefined
   const modelChangedSinceFailure = Boolean(
     (failed || cancelled)

@@ -161,7 +161,7 @@ function UploadedImageCard({ id, data, selected, dragging, parentId, baseSize, o
     </div>
     {selected && <span className="canvas-uploaded-name" title={label}>{label}</span>}
     {showSingleChrome && <ImagePrompt prompt={data.savedImagePrompts?.[data.path]} />}
-    {!inGroup && <ImageOutputPort id={id} onAdd={inMultiSelection ? undefined : data.onAddFromResult} />}
+    {!inGroup && <ImageOutputPort id={id} onAdd={data.onAddFromResult} />}
     {showSingleChrome && url && !failed && <UploadedImageToolsOverlay id={id} path={data.path} originalPath={originalPath} data={data}
       dragging={dragging}
       tallImage={ratio <= 1 / LONG_IMAGE_MIN_ASPECT}

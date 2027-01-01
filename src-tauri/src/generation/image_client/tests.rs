@@ -337,7 +337,7 @@ fn seedream_multi_ref_uses_generations_json_and_recovers_from_4k_and_multi_count
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let mut seen_sizes = Vec::new();
-        for step in 0..3 {
+        for step in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
             let (headers, body) = read_http_request(&mut stream);
             let first_line = headers.lines().next().unwrap_or("");
@@ -399,10 +399,13 @@ fn seedream_multi_ref_uses_generations_json_and_recovers_from_4k_and_multi_count
 
     let out = execute(&format!("http://{address}"), "k-seedream", &task, &dir).unwrap();
     let seen_sizes = server.join().unwrap();
-    assert_eq!(seen_sizes, vec!["4096x4096", "2048x2048", "2048x2048"]);
+    assert_eq!(seen_sizes.iter().filter(|s| *s == "4096x4096").count(), 2);
+    assert_eq!(seen_sizes.iter().filter(|s| *s == "2048x2048").count(), 2);
     assert_eq!(out.len(), 2);
-    assert_eq!(std::fs::read(&out[0]).unwrap(), b"seedream-img-1");
-    assert_eq!(std::fs::read(&out[1]).unwrap(), b"seedream-img-2");
+    let first = std::fs::read(&out[0]).unwrap();
+    let second = std::fs::read(&out[1]).unwrap();
+    assert_ne!(first, second);
+    assert!(first.starts_with(b"seedream-img-") && second.starts_with(b"seedream-img-"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

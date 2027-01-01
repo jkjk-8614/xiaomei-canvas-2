@@ -88,6 +88,14 @@
   color: var(--desktop-fg);
 }
 
+.canvas-paint-progress.has-results {
+  flex-flow: row wrap;
+  gap: 4px;
+  padding: 4px;
+}
+.canvas-paint-progress.has-results .canvas-paint-progress-cancel {
+  padding: 3px 8px;
+}
 .canvas-paint-progress-time,
 .canvas-paint-progress-label,
 .canvas-paint-progress-cancel {

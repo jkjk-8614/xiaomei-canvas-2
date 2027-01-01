@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type WebPlatform, type WebSite } from '../../api'
 import { WebProviders } from '../providers/WebProviders'
 import { useWorkbench } from '../../store'
@@ -50,7 +50,7 @@ function isSamePanel(a: Panel, b: Panel): boolean {
 }
 
 export function SettingsView() {
-  const { providers, createProvider, refreshProviders } = useWorkbench()
+  const { providers, createProvider, refreshProviders, registerSettingsGuard } = useWorkbench()
   const httpProviders = providers.filter((item) => item.transport === 'http')
   const flowProvider = providers.find((item) => item.transport === 'flow')
   const [webPlatforms, setWebPlatforms] = useState<WebPlatform[]>(DEFAULT_WEB_PLATFORMS)
@@ -67,6 +67,9 @@ export function SettingsView() {
   const [enableError, setEnableError] = useState('')
   const detailRef = useRef<HTMLElement>(null)
   const formRef = useRef<ProviderFormHandle>(null)
+  const confirmLeave = useCallback(() => !formRef.current?.hasUnsavedChanges ||
+    window.confirm('有未保存的更改。放弃更改并离开当前配置？'), [])
+  useEffect(() => registerSettingsGuard(confirmLeave), [registerSettingsGuard, confirmLeave])
 
   useEffect(() => {
     let live = true
@@ -138,8 +141,7 @@ export function SettingsView() {
 
   function select(next: Panel, providerDeleted = false) {
     if (isSamePanel(panel, next)) return
-    if (!providerDeleted && formRef.current?.hasUnsavedChanges &&
-      !window.confirm('有未保存的更改。放弃更改并离开当前配置？')) return
+    if (!providerDeleted && !confirmLeave()) return
     setEnableError('')
     setPanel(next)
     const nextCat = panelCategory(next)

@@ -431,7 +431,7 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
                     rows={3}
                     value={data.request ?? ''}
                     disabled={locked}
-                    placeholder="输入产品卖点、画面要求，或连入已有分屏文案"
+                    placeholder={isDetail ? '输入产品卖点，或粘贴整套提示词，每屏以【第1屏】【第2屏】等另起一行，再点自定义策划' : '输入产品卖点、画面要求，或连入已有分屏文案'}
                     onChange={event => patch({ request: event.target.value })}
                   />
                 </div>
@@ -592,7 +592,8 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
                   <div className="canvas-batch-plan-row">
                     {planButton}
                     {isDetail && <button type="button" className="canvas-batch-plan-btn" disabled={locked}
-                      aria-label="自定义策划" title="本地创建分屏，不调用模型" onClick={() => startCustom()}>自定义策划<small>本地</small></button>}
+                      aria-label="自定义策划" title="按【第1屏】【第2屏】等标记自动拆分，按顺序配参考图。无标记时按设置屏数创建，不调用模型。"
+                      onClick={() => void action.run(async () => startCustom())}>自定义策划<small>本地</small></button>}
                     {!isDetail && screens.length > 0 && (
                       <span className="canvas-batch-ready-badge">
                         <IconCheck size={11} />
@@ -604,7 +605,7 @@ export function BatchTool({ id, data, patch, action }: { id: string; data: Advan
                     <small>将替换当前 {screens.length} 屏及编辑内容，历史图片仍保留。</small>
                     <div className="canvas-batch-plan-row">
                       <button type="button" className="canvas-batch-plan-btn" onClick={() => setReplacePlan(false)}>取消</button>
-                      <button type="button" className="canvas-batch-plan-btn" disabled={locked} onClick={() => startCustom(true)}>替换为自定义策划</button>
+                      <button type="button" className="canvas-batch-plan-btn" disabled={locked} onClick={() => void action.run(async () => startCustom(true))}>替换为自定义策划</button>
                     </div>
                   </div>}
                 </div>

@@ -1494,7 +1494,8 @@ html[data-theme='dark'] .canvas-stage-full .canvas-mt-rail-solo-add {
   min-width: 0;
   gap: 6px;
 }
-.mt-ai-panel :is(input, select) {
+.mt-ai-panel > select.mt-ai-voiceover { flex: 0 0 9em; cursor: pointer; }
+.mt-ai-panel :is(input:not([type="checkbox"]), select) {
   width: 100%;
   min-width: 0;
   height: 30px;

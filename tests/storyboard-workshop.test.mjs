@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { arrangeDirectVideos, arrangeWorkshop } from '../src/views/canvas/stage/workshopLayout.ts'
+import { arrangeWorkshop } from '../src/views/canvas/stage/workshopLayout.ts'
 import { normalizeStoryboardState, stripStoryboardTransientForCopy } from '../src/views/canvas/video/canvasStoryboardModel.ts'
 import { workshopVideoPrompt } from '../src/views/canvas/video/workshopMentions.ts'
 import { addWorkshopReferences, workshopInput, workshopTargets, clipPending, workshopVisionError, workshopVisionIssue } from '../src/views/canvas/video/workshopPlan.ts'
@@ -27,7 +27,7 @@ test('直出视频按镜头顺序排成两列，重试不漂移，长卡片撑�
   const source = { id:'w', position:{x:0,y:0}, data:{story:{modes:{film:{items}}}} }
   const cards = items.map(({id}) => ({id, position:{x:1200,y:Number(id)*720},
     data:{kind:'video',workshopDirect:true,workshopOwner:'w',workshopRow:id}}))
-  const nodes = arrangeDirectVideos([source,...cards.reverse()], 'w')
+  const nodes = arrangeWorkshop([source,...cards.reverse()], 'w', true)
   const positions = list => items.map(item => list.find(n => n.id === item.id).position)
   const [a,b,c,d,e] = positions(nodes)
   assert.ok(a.x < b.x && a.y < c.y && c.y < e.y)
@@ -36,10 +36,10 @@ test('直出视频按镜头顺序排成两列，重试不漂移，长卡片撑�
   assert.equal(a.x,c.x)
   assert.equal(a.x,e.x)
   assert.equal(b.x,d.x)
-  assert.deepEqual(positions(arrangeDirectVideos(nodes,'w')), positions(nodes))
+  assert.deepEqual(positions(arrangeWorkshop(nodes,'w',true)), positions(nodes))
   const obstacle = {id:'other',position:c,data:{},width:500,height:300}
-  const resized = arrangeDirectVideos([obstacle,...nodes.map(n => n.id === '2'
-    ? {...n, measured:{width:420,height:740}} : n)], 'w')
+  const resized = arrangeWorkshop([obstacle,...nodes.map(n => n.id === '2'
+    ? {...n, measured:{width:420,height:740}} : n)], 'w', true)
   const [first,second,third,fourth] = positions(resized)
   assert.ok(first.x > c.x + obstacle.width)
   assert.ok(third.y > second.y + 740)

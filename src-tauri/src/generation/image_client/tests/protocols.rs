@@ -1,15 +1,36 @@
 use super::*;
 
 #[test]
-fn supplement_sends_one_and_preserves_first_output() {
+fn four_images_start_before_any_response_and_each_request_asks_for_one() {
+    verify_parallel_requests(false);
+    verify_parallel_requests(true);
+}
+
+fn verify_parallel_requests(with_reference: bool) {
     use std::{io::Write, net::TcpListener};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for n in [4, 1, 1, 1] {
-            let (mut stream, _) = listener.accept().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let mut pending = Vec::new();
+        while pending.len() < 4 {
+            assert!(std::time::Instant::now() < deadline, "expected four concurrent requests");
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
             let (_, body) = read_http_request(&mut stream);
-            assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["n"], n);
+            if with_reference {
+                assert!(body.contains("name=\"n\"\r\n\r\n1\r\n"));
+                assert!(body.contains(r#"name="image""#));
+            } else {
+                assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["n"], 1);
+            }
+            pending.push(stream);
+        }
+        for mut stream in pending {
             let response = r#"{"data":[{"b64_json":"dGVzdA=="}]}"#;
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
         }
@@ -17,15 +38,57 @@ fn supplement_sends_one_and_preserves_first_output() {
     let dir = std::env::temp_dir().join(format!("xm-fill-{}", uuid::Uuid::new_v4()));
     let mut task = sample_task(serde_json::json!({"n":4}));
     task.model = "gpt-image-2".into();
-    for i in 0..4 {
-        let paths = execute(&url, "mock", &task, &dir).unwrap();
-        assert_eq!(paths.len(), 1);
-        assert!(paths[0].ends_with(&format!("t1-{i}.png")));
-        task.result_paths.extend(paths);
+    if with_reference {
+        std::fs::create_dir_all(&dir).unwrap();
+        let reference = dir.join("ref.png");
+        image::RgbImage::new(16, 16).save(&reference).unwrap();
+        task.kind = TaskKind::Image2Image;
+        task.reference_paths.push(reference.to_string_lossy().into_owned());
     }
+    let mut visible = Vec::new();
+    let paths = execute_streaming(&url, "mock", &task, &dir, |paths| {
+        assert!(paths.starts_with(&visible));
+        assert_eq!(paths.len(), visible.len() + 1);
+        visible = paths.to_vec();
+    }).unwrap();
+    assert_eq!(paths, visible);
+    let mut paths = paths;
+    paths.sort();
     server.join().unwrap();
-    assert!(task.result_paths.iter().all(|p| std::path::Path::new(p).is_file()));
+    assert_eq!(paths.len(), 4);
+    for (i, path) in paths.iter().enumerate() {
+        assert!(path.ends_with(&format!("t1-{i}.png")));
+        assert_eq!(std::fs::read(path).unwrap(), b"test");
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn first_slot_can_wait_for_a_later_preview() {
+    let (ready, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let output = parallel_images(4, |slot| {
+        if slot == 0 {
+            wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(3))
+                .map_err(|_| "preview blocked".to_string())?;
+        }
+        Ok(vec![slot])
+    }, |paths| {
+        if paths.len() == 3 { ready.send(()).unwrap(); }
+    }).unwrap();
+    assert_eq!(output.len(), 4);
+    assert_eq!(output[3], 0);
+}
+
+#[test]
+fn partial_parallel_failure_preserves_successful_slots_without_resubmitting() {
+    let result = parallel_images(4, |slot| {
+        if slot == 1 { Err("offline".into()) } else { Ok(vec![slot]) }
+    }, |_| {}).unwrap();
+    let mut result = result;
+    result.sort();
+    assert_eq!(result, [0, 2, 3]);
+    assert_eq!(parallel_images::<usize>(4, |_| Err("offline".into()), |_| {}).unwrap_err(), "offline");
 }
 
 #[test]

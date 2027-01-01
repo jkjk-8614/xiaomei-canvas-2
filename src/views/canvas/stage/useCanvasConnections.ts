@@ -1,11 +1,11 @@
-import { useCallback, useRef, type RefObject, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useRef, useState, type RefObject, type Dispatch, type SetStateAction } from 'react'
 import { addEdge, type Connection, type Edge, type OnConnectEnd, type OnConnectStart, type XYPosition } from '@xyflow/react'
 import { type CanvasSelectionMedia } from '../graph/CanvasNodeTools'
-import { canvasPortMatches, canvasPorts, portType } from '../graph/canvasNodePorts'
+import { canvasPortMatches, canvasPorts } from '../graph/canvasNodePorts'
 import { canConnectCanvasNodes } from '../graph/canvasGraph'
-import { useConnectionCandidates, type PickerConnection, type MultiResizePatch, type MultiConnectTargetMatch } from '../graph/selectionGeometry'
+import { selectedImageSources, useConnectionCandidates, type PickerConnection, type MultiResizePatch, type MultiConnectTargetMatch } from '../graph/selectionGeometry'
 import { type StagePicker, type StageBindings } from './stageTypes'
-import { linkedOutputImages } from '../batch/batchOutputs'
+import { effectiveOutputPort, linkedOutputImages } from '../batch/batchOutputs'
 import { restoreLinkedReferences } from '../paint/canvasReferenceImages'
 
 type Options = Pick<StageBindings,
@@ -102,10 +102,10 @@ export function useCanvasConnections({
     const { nodes, edges } = graphRef.current
     const paths = imagePathsByNodeRef.current
     setNodes(current => restoreLinkedReferences(current, added, (edge, target) => {
-      const port = portType(edge.sourceHandle) ?? 'image'
-      if (edge.targetHandle === 'archive' || (port !== 'image' && port !== 'mixed')) return []
       const source = nodes.find(node => node.id === edge.source)
-      return source ? linkedOutputImages(source, target, nodes, edges, paths, edge.sourceHandle) : []
+      if (!source || edge.targetHandle === 'archive') return []
+      const port = effectiveOutputPort(source, edge)
+      return port === 'image' || port === 'mixed' ? linkedOutputImages(source, target, nodes, edges, paths, edge.sourceHandle) : []
     }))
   }, [graphRef, imagePathsByNodeRef, setNodes])
 
@@ -140,8 +140,16 @@ export function useCanvasConnections({
     })
   }, [setPicker, reactFlow])
 
+  const [dragSources, setDragSources] = useState<PickerConnection[]>([])
+  const dragPort = useRef<(PickerConnection & { sources: PickerConnection[] }) | null>(null)
   const onConnect = useCallback(
     (connection: Connection) => {
+      const sources = dragPort.current?.sources
+      if (sources?.length) {
+        const match = resolveMultiConnectTarget(sources, connection.target, connection.targetHandle)
+        if (match) commitMultiConnect(match.edges, match.targetTitle)
+        return
+      }
       const current = graphRef.current.edges
       const next = addEdge({ ...connection, type: 'removable' }, current)
       if (next === current || next.length === current.length) return
@@ -149,7 +157,7 @@ export function useCanvasConnections({
       restoreReferences(next.slice(current.length))
       setEdges((edges) => addEdge({ ...connection, type: 'removable' }, edges))
     },
-    [graphRef, recordEdit, restoreReferences, setEdges],
+    [graphRef, recordEdit, restoreReferences, setEdges, resolveMultiConnectTarget, commitMultiConnect],
   )
 
   const showNodePicker = useCallback((point?: XYPosition, connection?: NonNullable<typeof picker>['connection']) => {
@@ -172,7 +180,6 @@ export function useCanvasConnections({
 
   const connectionDragged = useRef(false)
   function resetConnectionDrag() { connectionDragged.current = false }
-  const dragPort = useRef<PickerConnection | null>(null)
   const connectionCandidates = useConnectionCandidates()
   const resolveCardConnection = useCallback((from: PickerConnection, nodeId: string, preferred?: string) => {
     if (from.nodeId === nodeId || !from.handleId) return
@@ -187,20 +194,30 @@ export function useCanvasConnections({
     if (canConnectCanvasNodes(connection, edges)) return connection
   }, [graphRef, resolveMultiConnectTarget])
 
-  const findCardConnection = useCallback((from: PickerConnection, x: number, y: number) => {
+  const findCardConnection = useCallback((from: PickerConnection & { sources?: PickerConnection[] }, x: number, y: number) => {
     for (const { id, preferred } of connectionCandidates(x, y)) {
+      if (from.sources?.length) {
+        const match = resolveMultiConnectTarget(from.sources, id, preferred)
+        if (match) return { id, batch: match }
+        continue
+      }
       const connection = resolveCardConnection(from, id, preferred)
       if (connection) return { id, connection }
     }
-  }, [connectionCandidates, resolveCardConnection])
+  }, [connectionCandidates, resolveCardConnection, resolveMultiConnectTarget])
 
   const onConnectStart: OnConnectStart = useCallback((_, { nodeId, handleId, handleType }) => {
-    dragPort.current = nodeId && handleType ? { nodeId, handleId, type: handleType } : null
+    const from = nodeId && handleType ? { nodeId, handleId, type: handleType } : null
+    const sources = from ? selectedImageSources(graphRef.current.nodes, from) : []
+    dragPort.current = from ? { ...from, sources } : null
+    if (sources.length) setDragSources(sources)
     connectionDragged.current = true
     stageRef.current?.setAttribute('data-connecting', 'true')
-  }, [stageRef])
+  }, [stageRef, graphRef])
 
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
+    const sources = dragPort.current?.sources
+    if (sources?.length) setDragSources([])
     dragPort.current = null
     setMultiConnectTargetId(null)
     stageRef.current?.removeAttribute('data-connecting')
@@ -209,17 +226,20 @@ export function useCanvasConnections({
     if (!pointer) return
     const target = document.elementFromPoint(pointer.clientX, pointer.clientY)
     if (!target || !stageRef.current?.contains(target)) return
-    const from = { nodeId: state.fromNode.id, handleId: state.fromHandle.id ?? null, type: state.fromHandle.type }
+    const from = { nodeId: state.fromNode.id, handleId: state.fromHandle.id ?? null, type: state.fromHandle.type, sources }
     const match = findCardConnection(from, pointer.clientX, pointer.clientY)
-    if (match) {
+    if (match?.batch) {
+      commitMultiConnect(match.batch.edges, match.batch.targetTitle)
+    } else if (match) {
       onConnect(match.connection)
     } else if (target.classList.contains('react-flow__pane')) {
-      showNodePicker({ x: pointer.clientX, y: pointer.clientY }, from)
+      if (sources?.length) openMultiSelectionPicker(pointer.clientX, pointer.clientY, sources)
+      else showNodePicker({ x: pointer.clientX, y: pointer.clientY }, from)
     }
-  }, [setMultiConnectTargetId, stageRef, onConnect, findCardConnection, showNodePicker])
+  }, [setMultiConnectTargetId, stageRef, onConnect, findCardConnection, showNodePicker, commitMultiConnect, openMultiSelectionPicker])
 
   return {
-    showNodePicker, resetConnectionDrag, connectionDragged, dragPort, findCardConnection, onConnect, onConnectStart,
+    showNodePicker, resetConnectionDrag, connectionDragged, dragPort, dragSources, findCardConnection, onConnect, onConnectStart,
     onConnectEnd, resizeSelectionNodes, resolveMultiConnectTarget, commitMultiConnect,
     openMultiSelectionPicker,
   }

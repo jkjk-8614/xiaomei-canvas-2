@@ -46,14 +46,33 @@ test('reconnecting restores only images from new links on the intended node', ()
   assert.deepEqual(data.excludedLinkedPaths, ['a.png', 'b.png', 'c.png'])
 })
 
-test('painting receives all product views alongside a separate scene reference', () => {
+test('chat disconnects a gallery on its last removal and restores all images on relink', () => {
+  const target = { id: 'chat', type: 'chatNode', data: {} }
+  const paths = ['front.png', 'side.png', 'back.png']
+  const source = { type: 'uploadNode', data: { uploadImages: paths.map(path => ({ path, label: path })) } }
+  const gallery = { id: 'gallery', target: target.id, sourceHandle: 'image' }
+  const edges = [gallery, { ...gallery, id: 'scene' }]
+  const imagesFor = edge => edge === gallery ? linkedGalleryPaths(source, target) : ['scene.png']
+  for (const [index, path] of paths.entries()) {
+    const removal = detachPaintReferences(edges, target, [...(target.data.excludedLinkedPaths ?? []), path], imagesFor)
+    target.data.excludedLinkedPaths = removal.excludedLinkedPaths
+    assert.deepEqual([...removal.disconnect], index === paths.length - 1 ? ['gallery'] : [])
+    const linked = edges.filter(edge => !removal.disconnect.has(edge.id)).flatMap(imagesFor)
+    assert.deepEqual(resolveOrderedReferenceImages(linked, [], [], removal.excludedLinkedPaths),
+      [...paths.slice(index + 1), 'scene.png'])
+  }
+  assert.deepEqual(target.data.excludedLinkedPaths, [])
+  assert.deepEqual(resolveOrderedReferenceImages(edges.flatMap(imagesFor)), [...paths, 'scene.png'])
+})
+
+test('chat and painting receive all product views alongside a separate scene reference', () => {
   const products = ['front.jpg', 'side.png', 'back.webp']
   const data = {
     uploadImages: [...products, 'video.mp4'].map(path => ({ path, label: path })),
     uploadSelection: ['side.png'],
   }
   for (const type of ['uploadNode', 'assetNode']) {
-    for (const target of ['paintNode', 'generatorNode']) {
+    for (const target of ['chatNode', 'paintNode', 'generatorNode']) {
       const gallery = linkedGalleryPaths({ type, data }, { type: target, data: {} })
       const linked = ['scene.jpg', ...gallery]
       assert.deepEqual(resolveOrderedReferenceImages(linked), ['scene.jpg', ...products])

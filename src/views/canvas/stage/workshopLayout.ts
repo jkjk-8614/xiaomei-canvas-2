@@ -3,10 +3,6 @@ import { estimateNodeSize, findNonOverlappingPosition } from '../canvasNavHelper
 import { canvasNodePosition } from '../graph/geometry.ts'
 import type { StoryboardState } from '../video/canvasStoryboardModel'
 
-export function arrangeDirectVideos(nodes: Node[], owner: string, story?: StoryboardState): Node[] {
-  return arrangeWorkshop(nodes, owner, true, story)
-}
-
 export function arrangeWorkshop(nodes: Node[], owner: string, direct: boolean, story?: StoryboardState): Node[] {
   const source = nodes.find(node => node.id === owner)
   if (!source) return nodes

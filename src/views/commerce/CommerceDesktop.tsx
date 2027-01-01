@@ -25,7 +25,7 @@ import {
   CommerceTaskCenter,
 } from './CommercePanels'
 import { CommerceBrowserDialog, CommerceMoreMenu, type BrowserDialog } from './CommerceBrowserMenu'
-import { appendCollectRecord, commerceWebUrl, loadCommerceBookmarks, saveCommerceBookmarks } from './commerceStorage'
+import { appendCollectRecord, commerceWebUrl, loadCommerceBookmarks, saveCommerceBookmarks, type CommerceVisit } from './commerceStorage'
 import { commerceHost, commerceSourceGroups, sourceMarkFor, sourceNameFor, type SourceMark } from './commerceSources'
 import {
   CommerceXiaomeiDockOrb,
@@ -151,8 +151,8 @@ function createTab(url = ''): CommerceProductTab {
 }
 
 export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyze, onOpenAiAssistant, onAssets, visible }: {
-  recentLinks: string[]
-  onAddLink: (link: string) => void
+  recentLinks: CommerceVisit[]
+  onAddLink: (link: string, title?: string) => void
   onClearLinks: () => void
   onAnalyze: (payload: CommerceAnalyzePayload) => void
   onOpenAiAssistant: () => void
@@ -166,6 +166,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
   const [tabs, setTabs] = useState<CommerceProductTab[]>([])
+  const loadingPages = useRef(new Map<string, CommerceVisit>())
   const [activeId, setActiveId] = useState('')
   const [xiaomeiOpen, setXiaomeiOpen] = useState(false)
   const [extracting, setExtracting] = useState(false)
@@ -205,6 +206,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
       const jdKey = jdProductKey(snap.url)
       const requestedJdKey = jdProductKey(fallbackUrl ?? '')
       if (requestedJdKey && requestedJdKey !== jdKey) return
+      if (snap.title) onAddLink(snap.url, snap.title)
       setTabs((items) =>
         items.map((item) => {
           if (item.id !== tabId || jdAccessMessage(item.url)) return item
@@ -269,6 +271,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
       try {
         const meta = await api.fetchCommercePageMeta(fallbackUrl)
         if (jdAccessMessage(meta.url)) return
+        if (meta.title) onAddLink(meta.url, meta.title)
         setTabs((items) =>
           items.map((item) =>
             item.id === tabId
@@ -303,7 +306,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
     } finally {
       setExtracting(false)
     }
-  }, [])
+  }, [onAddLink])
 
   const scheduleAutoCapture = useCallback((tabId: string, url: string) => {
     window.setTimeout(() => void captureSnapshot(tabId, url), 900)
@@ -312,6 +315,10 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
 
   const handlePageUrl = useCallback((tabId: string, url: string, finished: boolean) => {
     if (!commerceWebUrl(url)) return
+    // WebView2 can deliver the title before or after the load finishes.
+    if (!finished || loadingPages.current.get(tabId)?.url !== url) {
+      loadingPages.current.set(tabId, { url })
+    }
     setTabs((items) => items.map((item) => (item.id === tabId ? { ...item, url } : item)))
     if (activeIdRef.current === tabId) {
       if (document.activeElement !== addressInput.current) setAddress(url)
@@ -321,6 +328,8 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
     }
     if (finished) {
       onAddLink(url)
+      const title = loadingPages.current.get(tabId)?.title
+      if (title) onAddLink(url, title)
       if (isProductDetailUrl(url)) scheduleAutoCapture(tabId, url)
     }
   }, [onAddLink, scheduleAutoCapture])
@@ -328,8 +337,13 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
   const handlePageTitle = useCallback((tabId: string, title: string) => {
     const clean = title.trim()
     if (!clean) return
+    const page = loadingPages.current.get(tabId)
+    if (page) {
+      page.title = clean
+      onAddLink(page.url, clean)
+    }
     setTabs((items) => items.map((item) => (item.id === tabId ? { ...item, title: clean } : item)))
-  }, [])
+  }, [onAddLink])
 
   const handleNewTabFromWebview = useCallback((rawUrl: string, sourceTabId: string) => {
     try {
@@ -486,6 +500,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
     const index = tabs.findIndex((item) => item.id === id)
     const remaining = tabs.filter((item) => item.id !== id)
     userDismissedMap.current.delete(id)
+    loadingPages.current.delete(id)
     closeTabPage(id)
     setTabs(remaining)
     if (activeId === id) switchTab(remaining[Math.min(index, remaining.length - 1)])
@@ -552,11 +567,11 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
   const mergedRecents: RecentEntry[] = [
     ...activityRecent,
     ...recentLinks
-      .filter((url) => !activityRecent.some((entry) => entry.url === url))
-      .map((url) => ({
+      .filter(({ url }) => !activityRecent.some((entry) => entry.url === url))
+      .map(({ url, title }) => ({
         id: `url:${url}`,
         kind: 'url' as const,
-        title: sourceNameFor(url),
+        title: title || sourceNameFor(url),
         subtitle: commerceHost(url),
         url,
       })),
@@ -718,7 +733,7 @@ export function CommerceDesktop({ recentLinks, onAddLink, onClearLinks, onAnalyz
 
           {taskCenterOpen ? (
             <CommerceTaskCenter
-              recentLinks={recentLinks}
+              recentLinks={recentLinks.map(({ url }) => url)}
               onBack={() => setTaskCenterOpen(false)}
               onViewReport={(url, existingReport) => {
                 setTaskCenterOpen(false)

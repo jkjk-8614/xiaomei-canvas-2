@@ -9,6 +9,14 @@ import { canvasNodePosition } from '../graph/canvasGraph'
 import { selectedFrames } from '../video/remixPlan'
 import { type ChatNodeData } from '../graph/nodeTypes'
 
+// Keep the persisted prompt / prompt:shot:N handles compatible with existing canvases.
+export function effectiveOutputPort(source: Node, edge: Edge) {
+  const port = portType(edge.sourceHandle) ?? 'image'
+  if (source.data.kind === 'multi_table' && port === 'prompt' &&
+      ['video-input', 'paint-input', 'chat-input', 'table'].includes(edge.targetHandle ?? '')) return 'mixed'
+  return port
+}
+
 export function linkedOutputImages(
   src: Node, target: Node | undefined, nodes: Node[], edges: Edge[], pathsByNode: Map<string, string[]>, handle?: string | null,
 ): string[] {
@@ -42,18 +50,19 @@ export function collectOutputImages(
   const kind = node.data.kind
   const isChat = node.type === 'chatNode'
   const forwardsAnalysis = isChat || kind === 'expert_team'
-  const forwardsReference = isAdjustment(kind) || kind === 'camera_control' || kind === 'product_guard'
+  const forwardsReference = kind === 'multi_table' || isAdjustment(kind) || kind === 'camera_control' || kind === 'product_guard'
   if (kind === 'character_views') return (pathsByNode.get(node.id) ?? []).filter(Boolean)
   if (!forwardsAnalysis && !forwardsReference) return pathsByNode.get(node.id) ?? []
   if (forwardsAnalysis && (node.data.downstreamMode ?? (isChat ? 'text_and_image' : 'text_only')) !== 'text_and_image') return []
 
   visited.add(node.id)
   const linkedFrames: string[] = []
-  const inputs = edges.filter(edge => edge.target === node.id && edge.targetHandle !== 'archive' &&
-    ((portType(edge.sourceHandle) ?? 'image') === 'image' || portType(edge.sourceHandle) === 'mixed'))
+  const inputs = edges.filter(edge => edge.target === node.id && edge.targetHandle !== 'archive')
     .flatMap(edge => {
       const source = nodes.find(item => item.id === edge.source)
       if (!source) return []
+      const port = effectiveOutputPort(source, edge)
+      if (port !== 'image' && port !== 'mixed') return []
       const paths = source.data.kind === 'character_views' ? characterOutput(pathsByNode.get(source.id) ?? [], edge.sourceHandle)
         : linkedGalleryPaths(source, node) ?? collectOutputImages(source, nodes, edges, pathsByNode, visited)
       if (edge.targetHandle === 'image:frames') {
@@ -63,6 +72,7 @@ export function collectOutputImages(
       return paths
     })
   visited.delete(node.id)
+  if (kind === 'multi_table') return [...new Set(inputs)]
   if (forwardsAnalysis) {
     const cData = node.data as ChatNodeData
     const refs = resolveOrderedReferenceImages(inputs, cData.referencePaths, cData.imageOrder, cData.excludedLinkedPaths)

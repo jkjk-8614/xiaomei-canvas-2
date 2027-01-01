@@ -36,6 +36,15 @@ impl Drop for Recording {
     }
 }
 
+pub(super) fn append_slot(slot: usize, details: Option<String>) {
+    ACTIVE.with_borrow_mut(|trace| {
+        if let (Some(trace), Some(details)) = (trace, details) {
+            trace.lines.push(format!("第 {} 张\n{details}", slot + 1));
+            trace.last = Instant::now();
+        }
+    });
+}
+
 pub(crate) fn mark(stage: &'static str, bytes: Option<usize>) {
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(trace) = slot {

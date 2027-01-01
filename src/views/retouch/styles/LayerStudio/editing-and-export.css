@@ -318,8 +318,3 @@
   text-align: center;
   font-size: 0.74rem;
 }
-
-.ls-help summary {
-  list-style: none;
-  cursor: pointer;
-}

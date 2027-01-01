@@ -4,7 +4,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
-use image::ImageDecoder;
 use reqwest::blocking::{multipart, Client};
 use serde::{Deserialize, Serialize};
 
@@ -466,11 +465,60 @@ pub(crate) fn traces_transfer(base: &str, task: &Task) -> bool {
         && task.params.get("canvasSmartEdit").is_none()
 }
 
-pub fn execute(
+// Publish in completion order so a slow first request never blocks a preview.
+fn parallel_images<T: Send>(
+    count: usize,
+    run: impl FnOnce(usize) -> Result<Vec<T>, String> + Clone + Send,
+    mut publish: impl FnMut(&[T]),
+) -> Result<Vec<T>, String> {
+    if count == 1 { return run(0); }
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut errors = Vec::new();
+        for slot in 0..count {
+            let request = run.clone();
+            let sender = tx.clone();
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+                let trace = transfer::Recording::start();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| request(slot)))
+                    .unwrap_or_else(|_| Err("生图线程异常退出".into()));
+                let _ = sender.send((slot, result, trace.finish()));
+            });
+            if let Err(error) = worker {
+                errors.push(format!("无法启动生图线程：{error}"));
+            }
+        }
+        drop(tx);
+        let mut outputs = Vec::new();
+        for (slot, result, trace) in rx {
+            transfer::append_slot(slot, trace);
+            match result {
+                Ok(images) if images.is_empty() => errors.push("接口未返回图片".to_string()),
+                Ok(images) => {
+                    outputs.extend(images);
+                    publish(&outputs);
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+        if outputs.is_empty() {
+            return Err(errors.into_iter().next().unwrap_or_else(|| "接口未返回图片".into()));
+        }
+        Ok(outputs)
+    })
+}
+
+#[cfg(test)]
+fn execute(base_url: &str, api_key: &str, task: &Task, output_dir: &Path) -> Result<Vec<String>, String> {
+    execute_streaming(base_url, api_key, task, output_dir, |_| {})
+}
+
+pub fn execute_streaming(
     base_url: &str,
     api_key: &str,
     task: &Task,
     output_dir: &Path,
+    publish: impl FnMut(&[String]),
 ) -> Result<Vec<String>, String> {
     if task.kind == TaskKind::Video { return Err("视频任务不能使用图片接口".into()); }
     std::fs::create_dir_all(output_dir).map_err(|e| format!("无法创建输出目录：{e}"))?;
@@ -490,7 +538,7 @@ pub fn execute(
         fit_reference_upload(&mut references, limit, None)?;
     }
 
-    let count = if task.result_paths.is_empty() { task.requested_images() } else { 1 };
+    let count = task.requested_images();
 
     let output_format = ImageOutputFormat::from_params(&task.params)?;
     let req = UnifiedImageRequest {
@@ -501,7 +549,7 @@ pub fn execute(
         gemini_image_size: None,
         quality: task.params.get("quality").and_then(|v| v.as_str()),
         output_format,
-        count,
+        count: 1,
         references,
         mask: None,
     };
@@ -509,13 +557,20 @@ pub fn execute(
     transfer::mark("准备参考图", Some(req.references.iter().map(|r| r.bytes.len()).sum()));
     let client = image_request_client(&req, base_url)?;
     let channel = Channel::from_base(base_url);
-    let items = match (channel, output_format) {
-        (Some(Channel::Personal), _) => return Err("专用视频 Key 不能用于生图".into()),
-        (Some(Channel::Standard), _) => yanzu::generate(&client, base_url, api_key, &req, &task.id, task.result_paths.len())?,
-        (_, Some(format)) => request_gemini_native_outputs(&client, base_url, api_key, &req, format)?,
-        (_, None) => execute_with_protocol_fallback(&client, base_url, api_key, req)?,
-    };
-    save_image_items(&client, &items, output_dir, &task.id, output_format, channel, task.result_paths.len())
+    let client = &client;
+    parallel_images(count, move |slot| {
+        let mut items = match (channel, output_format) {
+            (Some(Channel::Personal), _) => return Err("专用视频 Key 不能用于生图".into()),
+            (Some(Channel::Standard), _) => yanzu::generate(client, base_url, api_key, &req, &task.id, slot)?,
+            (_, Some(format)) => request_gemini_native_outputs(client, base_url, api_key, &req, format)?,
+            (_, None) => execute_with_protocol_fallback(client, base_url, api_key, req)?,
+        };
+        // A layered result has a PNG preview paired with its SVG.
+        items.truncate(if output_format == Some(ImageOutputFormat::LayeredSvg) { 2 } else { 1 });
+        // Keep already displayed files immutable across cancelled batch retries.
+        let offset = if count > 1 { (task.attempts - 1).max(0) as usize * 16 } else { 0 };
+        save_image_items(client, &items, output_dir, &task.id, output_format, channel, offset + slot)
+    }, publish)
 }
 
 pub fn inpaint_marked_region(
@@ -656,7 +711,7 @@ pub fn edit_canvas_image_bytes(
         gemini_image_size: edit.gemini_image_size,
         quality: edit.quality,
         output_format: None,
-        count,
+        count: 1,
         references: vec![ReferenceImage {
             bytes: edit.source,
             file_name: "source.png".to_string(),
@@ -665,20 +720,20 @@ pub fn edit_canvas_image_bytes(
         mask: edit.mask,
     };
     let client = image_request_client(&req, base_url)?;
-    if let Some(channel) = Channel::from_base(base_url) {
-        if channel == Channel::Personal {
-            return Err("专用视频 Key 不能用于编辑图片".into());
+    let client = &client;
+    let channel = Channel::from_base(base_url);
+    let id = uuid::Uuid::new_v4().to_string();
+    parallel_images(count, move |slot| {
+        if let Some(channel) = channel {
+            if channel == Channel::Personal {
+                return Err("专用视频 Key 不能用于编辑图片".into());
+            }
+            return yanzu::generate(client, base_url, api_key, &req, &id, slot)?
+                .iter().take(1).map(yanzu::image_bytes).collect();
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        return yanzu::generate(&client, base_url, api_key, &req, &id, 0)?
-            .iter().take(count).map(yanzu::image_bytes).collect();
-    }
-    let items = execute_with_protocol_fallback(&client, base_url, api_key, req)?;
-    items
-        .iter()
-        .take(count)
-        .map(|item| image_item_bytes(&client, item))
-        .collect()
+        execute_with_protocol_fallback(client, base_url, api_key, req)?
+            .iter().take(1).map(|item| image_item_bytes(client, item)).collect()
+    }, |_| {})
 }
 
 fn execute_with_protocol_fallback(

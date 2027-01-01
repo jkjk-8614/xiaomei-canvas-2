@@ -39,7 +39,7 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
   const { imagePathsByNode, imagePathsByNodeRef } = documentState
 
   const {
-    showNodePicker, resetConnectionDrag, connectionDragged, dragPort, findCardConnection, onConnect, onConnectStart,
+    showNodePicker, resetConnectionDrag, connectionDragged, dragPort, dragSources, findCardConnection, onConnect, onConnectStart,
     onConnectEnd, resizeSelectionNodes, resolveMultiConnectTarget, commitMultiConnect,
     openMultiSelectionPicker,
   } = useCanvasConnections({
@@ -294,7 +294,7 @@ export function useStageCatalog({ props, graphState, panels, documentState }: In
 
   return {
     groupMembers, selectionImagePaths, showNodePicker, insertWorkflow, directlySelected,
-    workflowSelection, resetConnectionDrag, dragPort, findCardConnection, connectionDragged, onConnect,
+    workflowSelection, resetConnectionDrag, dragPort, dragSources, findCardConnection, connectionDragged, onConnect,
     onConnectStart, onConnectEnd, tidyNodes, addSelectionRetouch, resizeSelectionNodes,
     resolveMultiConnectTarget, commitMultiConnect, openMultiSelectionPicker, isConnectionPicker,
     pickerPlacement, catalog, spawnFromCatalog,

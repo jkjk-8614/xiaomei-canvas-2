@@ -1,6 +1,6 @@
 import { createContext, useCallback } from 'react'
 import { useStoreApi, type Connection, type Node } from '@xyflow/react'
-import { canvasUploadItems } from './canvasNodePorts'
+import { canvasPorts, canvasUploadItems } from './canvasNodePorts'
 import { canvasNodeMinimumSize } from './canvasGraph'
 import { LAYER_OUTPUT_MINIMUM } from './canvasDefaults'
 
@@ -8,6 +8,17 @@ export type PickerConnection = {
   nodeId: string
   handleId: string | null
   type: 'source' | 'target'
+}
+
+// A group owns one output even when its children are also selected.
+export function selectedImageSources(nodes: Node[], from: PickerConnection): PickerConnection[] {
+  if (from.type !== 'source' || from.handleId !== 'image') return []
+  const selected = nodes.filter(node => node.selected && !node.hidden && !node.parentId)
+  if (selected.length < 2 || !selected.some(node => node.id === from.nodeId)) return []
+  const images = selected.filter(node => canvasPorts(node).outputs.includes('image'))
+  if (images.length < 2 || !images.some(node => node.id === from.nodeId)) return []
+  return images.sort((a, b) => Math.round(a.position.y / 90) - Math.round(b.position.y / 90)
+    || a.position.x - b.position.x).map(node => ({ nodeId: node.id, handleId: 'image', type: 'source' }))
 }
 
 export type MultiResizePatch = {
@@ -32,7 +43,7 @@ export type MultiConnectTargetMatch = {
 }
 
 const CARD_SNAP_PX = 64
-export const CardTargetContext = createContext(false)
+export const CardTargetContext = createContext<{ snapped: boolean; sources: PickerConnection[] }>({ snapped: false, sources: [] })
 
 // Use screen pixels at every zoom level. A direct hit takes precedence over nearby cards.
 export function useConnectionCandidates() {

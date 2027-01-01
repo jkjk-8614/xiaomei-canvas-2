@@ -206,7 +206,7 @@ export function useStageDocument({ props, graphState, panels, pointerState }: In
       }
       if (typeof patch !== 'function' && Array.isArray(patch.excludedLinkedPaths) && patch.excludedLinkedPaths.length) {
         const { nodes, edges } = graphRef.current
-        const removal = node?.type === 'paintNode' && !node.data.workshopManaged
+        const removal = (node?.type === 'paintNode' || node?.type === 'chatNode') && !node.data.workshopManaged
           ? detachPaintReferences(edges, node, patch.excludedLinkedPaths, edge => {
             const source = nodes.find(item => item.id === edge.source)
             return source ? linkedOutputImages(source, node, nodes, edges, imagePathsByNodeRef.current, edge.sourceHandle) : []

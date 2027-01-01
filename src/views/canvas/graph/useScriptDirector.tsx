@@ -1,4 +1,4 @@
-import { scriptTextGuide } from './scriptTextRules'
+import { narrationGuide, narrationModes, type NarrationMode } from './scriptTextRules'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import type { CanvasChatStreamEvent } from '../../../types'
@@ -10,11 +10,12 @@ import type { AdvancedData } from './advancedTypes'
 import type { useNodeAction } from './canvasNodeData'
 import { ModelFields, NodeImage, type NodePatch } from './CanvasNodeTools'
 import { finishActTiming, planBatches, scriptBatches, scriptSpecs } from './scriptTiming'
-import { parseScriptBreakdown, scriptDirectorPrompt } from './scriptBreakdown'
+import { parseScriptBreakdown, directorPrompt, validateVoiceover } from './scriptBreakdown'
 
 export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: ReturnType<typeof useNodeAction>, empty: boolean) {
   const providers = useWorkbench(state => state.providers)
   const chat = canvasChatOptions(providers, data.textModel)
+  const narrationMode = data.narrationMode ?? '口播无字幕'
   const references = data.connected?.image ?? []
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<ReturnType<typeof parseScriptBreakdown> & { timingNote?: string }>()
@@ -59,7 +60,7 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
         const request = data.request?.trim()
         let batches = scriptBatches(source, request)
         const breakdown: ReturnType<typeof parseScriptBreakdown> = {
-          table: { scriptSpecs: scriptSpecs(source, request), columns: [], rows: [], sections: [], shotRows: true }, skipped: [], incomplete: [],
+          table: { scriptSpecs: { ...scriptSpecs(source, request), narrationMode }, columns: [], rows: [], sections: [], shotRows: true }, skipped: [], incomplete: [],
         }
         const receive = (payload: CanvasChatStreamEvent) => {
           if (!job.id || payload?.runId !== job.id || current.current !== job) return
@@ -87,7 +88,7 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
           setPhase(target.start ? '补齐分镜 · ' + target.start + '–' + target.end + ' 秒' : '按脚本要求规划镜头…')
           const plan = await api.runCanvasChatStream({
             providerId, model, runId: job.id, imagePaths, maxTokens: 8192,
-            systemPrompt: '按原稿、视频规格和补充要求规划完整分镜。以剧情、动作和对白为切点，保留已有镜头顺序，不平均切段。每镜写简短画面提纲和正整数秒，核对总时长和镜数。只返回 JSON {"shots":[{"visual":"画面与对白要点","seconds":3}]}。' + scriptTextGuide + referenceGuide,
+            systemPrompt: '按原稿、视频规格和补充要求规划完整分镜。以剧情、动作和对白为切点，保留已有镜头顺序，不平均切段。每镜写简短画面提纲和正整数秒，核对总时长和镜数。只返回 JSON {"shots":[{"visual":"画面与对白要点","seconds":3}]}。' + narrationGuide(narrationMode) + referenceGuide,
             userPrompt: [source, request && '补充要求：' + request, scope].filter(Boolean).join('\n\n'),
           })
           if (current.current !== job || plan.cancelled) return
@@ -114,7 +115,7 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
           ].filter(Boolean).join('\n') : batch.act?.instruction
           const result = await api.runCanvasChatStream({
             providerId, model, runId: job.id, imagePaths, maxTokens: 8192,
-            systemPrompt: scriptDirectorPrompt + referenceGuide,
+            systemPrompt: directorPrompt(narrationMode) + referenceGuide,
             userPrompt: [source, request && '补充要求：' + request, timing, batch.numbers && '每个指定镜号只输出一个 shot。按原稿落实画面、运镜和台词，不能更换人物、场景或主题。'].filter(Boolean).join('\n\n'),
           })
           if (current.current !== job || result.cancelled) return
@@ -138,6 +139,7 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
         }
         if (total && breakdown.table.rows.reduce((sum, row) => sum + Number(row[5]), 0) !== total)
           throw Error('镜头总时长未达到要求，已保留原表，请重试')
+        validateVoiceover(breakdown.table.rows, narrationMode)
         const actNote = target.act && finishActTiming(breakdown.table, fixed, source, request)
         if (!actNote && !target.afterNumber && !target.replan && !breakdown.skipped.length && !breakdown.incomplete.length && empty && latestTable.current === data.table) patch({ table: breakdown.table })
         else setPreview({
@@ -193,6 +195,10 @@ export function useScriptDirector(data: AdvancedData, patch: NodePatch, action: 
         <input aria-label="拆镜要求" placeholder={references.length ? '例如：图1是产品，图2参考人物，时长30秒' : '按上游脚本拆镜，可补充镜数、时长或节奏'}
           value={data.request ?? ''} onKeyDown={event => event.stopPropagation()}
           onChange={event => patch({ request: event.target.value })} />
+        <select className="mt-ai-voiceover nodrag nopan" aria-label="口播与字幕" title="口播与字幕"
+          value={narrationMode} onChange={event => patch({ narrationMode: event.target.value as NarrationMode })}>
+          {narrationModes.map(mode => <option key={mode}>{mode}</option>)}
+        </select>
         <button type="button" className="canvas-mt-head-btn mt-ai-run" disabled={action.busy}
           title="将上游文字、脚本文件内容和参考图交给所选模型" onClick={run}>开始拆镜</button>
         <div className="mt-ai-references nowheel">

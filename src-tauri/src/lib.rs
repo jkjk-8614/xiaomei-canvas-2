@@ -201,7 +201,6 @@ pub fn run() {
       dreamina_approval::answer_dreamina_quote,
       commands::cancel_task,
       commands::retry_task,
-      commands::supplement_task,
       commands::delete_task,
       commands::remove_canvas_log,
       commands::discover_provider_models,

@@ -8,12 +8,13 @@ import {
   normalizeGroupedImageEdges, prepareMemberForImageGroup, restoreMemberFromGroup,
 } from '../graph/canvasGraph'
 import { EMPTY_GROUP_SIZE } from '../graph/canvasDefaults'
+import { reorderGroupImage } from '../graph/groupLayout'
 import { type useCanvasResults } from './useCanvasResults'
 import { type StageBindings } from './stageTypes'
 import { type useCanvasConnections } from './useCanvasConnections'
 
 type Options = Pick<StageBindings,
-  'pushToast' | 'recordEdit' | 'graphRef' | 'setNodes' | 'setEdges' | 'stageRef' | 'patchNodeData'
+  'pushToast' | 'recordEdit' | 'graphRef' | 'setNodes' | 'setEdges' | 'stageRef' | 'patchNodeData' | 'reactFlow'
 > & Pick<ReturnType<typeof useCanvasConnections>, 'showNodePicker'> & Pick<ReturnType<typeof useCanvasResults>, 'imagePathsByNodeRef'> & {
   groupMembers: Node[]
   selectionImagePaths: string[]
@@ -28,7 +29,7 @@ type Options = Pick<StageBindings,
 
 export function useNodeDrag({
   groupMembers, pushToast, recordEdit, imagePathsByNodeRef, graphRef, setNodes, setEdges,
-  selectionImagePaths, stageRef, setAlignmentLines, dragFollowRef, followDownstream,
+  selectionImagePaths, stageRef, reactFlow, setAlignmentLines, dragFollowRef, followDownstream,
   setDraggedNodeIds, alignGuides, setDropHoverGroupId, patchNodeData, setPicker, showNodePicker,
 }: Options) {
 
@@ -58,7 +59,7 @@ export function useNodeDrag({
     return findDropTargetContainer(draggedNodes, current, imagePathsByNodeRef.current, EMPTY_GROUP_SIZE)
   }, [imagePathsByNodeRef])
 
-  const dropIntoContainer = useCallback((node: Node, draggedNodes: Node[]) => {
+  const dropIntoContainer = useCallback((node: Node, draggedNodes: Node[], event: MouseEvent | TouchEvent) => {
     const activeDragged = draggedNodes.length > 0 ? draggedNodes : [node]
     if (activeDragged.some(item => item.type === 'group')) return
     const current = graphRef.current.nodes
@@ -103,6 +104,16 @@ export function useNodeDrag({
     }
 
     // 命中普通 group 分组
+    if (activeDragged.length === 1 && node.parentId === target.id) {
+      const point = 'changedTouches' in event ? event.changedTouches[0] : event
+      if (!point) return
+      const drop = reactFlow.screenToFlowPosition({ x: point.clientX, y: point.clientY })
+      const origin = canvasNodePosition(target, current)
+      setNodes(nodes => reorderGroupImage(nodes, target, node.id, {
+        x: drop.x - origin.x, y: drop.y - origin.y,
+      }, pathsMap))
+      return
+    }
     const moving = activeDragged
       .map(item => current.find(existing => existing.id === item.id))
       .filter((item): item is Node => Boolean(item && item.parentId !== target.id))
@@ -139,7 +150,7 @@ export function useNodeDrag({
     setNodes(nextNodes)
     setEdges(currentEdges => normalizeGroupedImageEdges(nextNodes, currentEdges, pathsMap))
     pushToast({ title: incomingMembers.length > 1 ? `已收入 ${incomingMembers.length} 项至分组` : '已收入分组', body: '', tone: 'success' })
-  }, [graphRef, imagePathsByNodeRef, findHoveredContainer, pushToast, setEdges, setNodes])
+  }, [graphRef, imagePathsByNodeRef, findHoveredContainer, pushToast, setEdges, setNodes, reactFlow])
 
   const frameDrag = useRef<{ id: string; path: string; origin: XYPosition } | null>(null)
   const frameAtPointer = useCallback((event: MouseEvent | TouchEvent, sourceId?: string) => {
@@ -279,7 +290,7 @@ export function useNodeDrag({
       }))
       return
     }
-    dropIntoContainer(node, draggedNodes)
+    dropIntoContainer(node, draggedNodes, event)
   }, [setDraggedNodeIds, graphRef, setDropHoverGroupId, setAlignmentLines, dragFollowRef, dropIntoContainer, frameAtPointer, patchNodeData, setNodes])
   const handleSelectionDragStart = useCallback(() => { recordEdit() }, [recordEdit])
   const handlePaneClick = useCallback(() => {

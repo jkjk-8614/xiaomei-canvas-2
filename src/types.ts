@@ -106,6 +106,7 @@ export interface TaskParams {
   n?: number
   quality?: 'auto' | 'low' | 'medium' | 'high'
   concurrentBatch?: boolean
+  artworkBatch?: { id: string; total: number }
   protectCanvasResult?: boolean
   outputFormat?: ImageOutputFormat
   canvasExpansion?: {

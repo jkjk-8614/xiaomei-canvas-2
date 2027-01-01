@@ -56,7 +56,10 @@ async function setup(t, graph, tasks, viewport) {
       window.currentTasks = [...window.currentTasks, task]
       return task
     }
-    api.readCanvasImagePreview = async () => { throw new Error('no preview') }
+    api.readCanvasImagePreview = async path => {
+      if (!graph.nodes.some(node => node.type === 'uploadNode' && node.data.path === path)) throw new Error('no preview')
+      return { dataUrl: document.createElement('canvas').toDataURL(), width: 300, height: 150 }
+    }
     api.readImageDataUrl = async () => { throw new Error('no image') }
     api.canvasImageSize = async () => [0, 0]
     useWorkbench.setState({
@@ -282,7 +285,7 @@ test('a running two-image edit shows two side-by-side slots with one cancel butt
     window.currentTasks = [{ ...window.currentTasks[0], status: 'succeeded', resultPaths: ['only.jpg'] }]
     useWorkbench.setState(tasksStatePatch(window.currentTasks))
   })
-  await page.locator('.paint-partial-result').getByText('已生成 1/2 张', { exact: true }).waitFor()
+  await page.locator('.paint-partial-result').getByText('已生成 1/2 张 · 部分完成', { exact: true }).waitFor()
   assert.equal(await page.locator('.paint-pending-images').count(), 0)
 })
 
@@ -551,4 +554,43 @@ test('一键套图和批量执行可独立创建，卡片不再切换模式', as
   }
   assert.equal(await page.locator('.canvas-kind-batch_gen').count(), 1)
   assert.equal(await page.locator('.canvas-kind-batch_loop .canvas-batch-loop').count(), 1)
+})
+
+test('image group drops use the pointer cell even with an off-center grab at reduced zoom', async t => {
+  const group = { id: 'group', type: 'group', position: { x: 200, y: 180 }, data: { groupImageEdge: 120 } }
+  const images = Array.from({ length: 8 }, (_, i) => ({
+    id: 'img-' + i, type: 'uploadNode', parentId: group.id,
+    position: { x: 12 + i % 3 * 128, y: 36 + Math.floor(i / 3) * 128 },
+    data: { path: i + '.jpg', label: i + '.jpg' },
+  }))
+  const graph = paintGraph({ providerId: 'preset-6789api', model: 'gpt-image-2', n: 1 })
+  graph.nodes[0].position = { x: 800, y: 120 }
+  graph.nodes.push(group, ...images)
+  graph.edges.push({ id: 'refs', source: group.id, target: 'paint-1', sourceHandle: 'image', targetHandle: 'paint-input', type: 'removable' })
+  const page = await setup(t, graph, [], { x: 50, y: 30, zoom: 0.75 })
+  await page.evaluate(async () => { await import('/src/App.css'); await import('/src/index.css') })
+  const tile = i => page.locator('.react-flow__node[data-id="img-' + i + '"]')
+  await tile(4).locator('.upload-preview-img').waitFor()
+  const drag = async (from, to) => {
+    const a = await tile(from).boundingBox()
+    const b = await tile(to).boundingBox()
+    await page.mouse.move(a.x + a.width * 0.15, a.y + a.height * 0.5)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width * 0.65, b.y + b.height * 0.6, { steps: 12 })
+    await page.mouse.up()
+    await page.waitForFunction(({ id, x, y }) => {
+      const box = document.querySelector('[data-id="' + id + '"]').getBoundingClientRect()
+      return Math.abs(box.x - x) < 1 && Math.abs(box.y - y) < 1
+    }, { id: 'img-' + from, x: b.x, y: b.y })
+  }
+  await drag(4, 3)
+  await drag(4, 7)
+  await page.keyboard.press('Control+z')
+  await page.waitForFunction(() => document.querySelector('[data-id="img-4"]').getBoundingClientRect().x <
+    document.querySelector('[data-id="img-3"]').getBoundingClientRect().x)
+  await page.locator('.react-flow__node-paintNode').click()
+  await page.locator('.composer-go-btn').click()
+  await page.waitForFunction(() => window.currentTasks.length > 0)
+  assert.deepEqual(await page.evaluate(() => window.currentTasks[0].referencePaths),
+    [0, 1, 2, 4, 3, 5, 6, 7].map(i => i + '.jpg'))
 })

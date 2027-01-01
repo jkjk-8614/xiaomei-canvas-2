@@ -65,7 +65,7 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
   const archivedResults = importedMedia.flatMap(media =>
     media.path && media.previewPath && !media.missing ? [media.path] : [])
   const submissionError = paintSubmissionError(data)
-  const showPaintStatus = !busy && !comfyOutcome && !data.renderResult &&
+  const showPaintStatus = !busy && !comfyOutcome && !data.renderResult && !linkedTask?.resultPaths.length &&
     (Boolean(submissionError) || linkedTask?.status === 'failed' || linkedTask?.status === 'cancelled')
   const resultTask = linkedTask?.resultPaths.length ? linkedTask : keepPreviousResult ? fallbackCompletedTask : undefined
   const taskResultPaths = resultTask?.resultPaths
@@ -102,6 +102,8 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
   const originalPath = linkedTask?.status === 'succeeded' && linkedTask.kind === 'image2image'
     && unedited && linkedTask.referencePaths.length === 1 && linkedTask.resultPaths.includes(originalResult) && linkedTask.referencePaths[0] !== result
     ? linkedTask.referencePaths[0] : undefined
+  const liveResult = Boolean(busy && result && linkedTask?.status === 'running' && linkedTask.resultPaths.length)
+  const waitingForResult = busy && !liveResult
   const hasResult = Boolean(result)
   const sliceGallery = Boolean(data.gridSlices && data.gridSlices.length > 1 && !linkedTask?.resultPaths.length)
   const showSlices = sliceGallery && !data.gridSlicesFolded
@@ -203,7 +205,7 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
         <div className={'nx-node paint-node-card' + (data.renderResult ? ' is-render-result' : '') + (retouchOutput ? ' is-retouch-result' : '') +
         (comfyOutcome ? ' is-comfy-result' : '') + (singleImageResult ? ' is-single-result' : '') + (inGroup ? ' is-in-group' : '') +
         (focused ? ' is-focused-result' : emptyPreview ? ' is-placeholder' : '') +
-        (busy ? ' is-waiting-preview' : '')}
+        (waitingForResult ? ' is-waiting-preview' : '')}
         style={inGroup ? groupSize : singleImageResult || focused || data.renderResult ? { width: resultWidth } : undefined}>
         {busy && <span className="canvas-activity-border" aria-hidden="true" />}
         {comfyOutcome && result && <span className="canvas-comfy-result-done"><IconCheck size={12} />已完成</span>}
@@ -240,16 +242,16 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
           </div> : result ? (
             <div className="paint-result-frame" data-paint-result={result} data-rotating={focused && rotationPreview?.path === result}>
               {resultUrl ? <button type="button" className="canvas-uploaded-preview-button"
-                aria-label={`放大预览 ${resultName}`} aria-haspopup="dialog" aria-disabled={busy || undefined}
-                tabIndex={busy ? -1 : undefined} title={busy ? undefined : '双击放大预览'}
+                aria-label={`放大预览 ${resultName}`} aria-haspopup="dialog" aria-disabled={waitingForResult || undefined}
+                tabIndex={waitingForResult ? -1 : undefined} title={waitingForResult ? undefined : '双击放大预览'}
                 onClick={event => {
-                  if (event.detail !== 0 || busy) return
+                  if (event.detail !== 0 || waitingForResult) return
                   event.stopPropagation()
                   setPreviewResultPath(result)
                 }}
                 onDoubleClick={event => {
                   event.stopPropagation()
-                  if (!busy) setPreviewResultPath(result)
+                  if (!waitingForResult) setPreviewResultPath(result)
                 }}>
                 <CanvasZoomImage key={result} path={result} preview={resultPreview} src={resultUrl} alt={fileName(result)}
                   className="paint-result-img" draggable={false} decoding="async"
@@ -284,13 +286,15 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
               <span>{data.subtitle || '使用模型生成或编辑图片'}</span>
             </>
           )}
-          {busy && <PaintProgressPanel progress={paintProgress}
+          {waitingForResult && <PaintProgressPanel progress={paintProgress}
             count={paintProgress.taskId ? linkedTask?.params.n : data.n} />}
         </div>
+        {liveResult && <PaintProgressPanel progress={paintProgress} count={requestedImages}
+          completed={linkedTask?.resultPaths.length} />}
         {!busy && !inGroup && !comfyOutcome && linkedTask?.status === 'succeeded' &&
           activeTaskPaths === linkedTask.resultPaths && linkedTask.resultPaths.length < requestedImages &&
           <div className="paint-partial-result"><ImageBatchStatus task={linkedTask} /></div>}
-        {!busy && results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
+        {!waitingForResult && results.length > 1 && !sliceGallery && <div className="paint-result-pages nodrag nopan" aria-label="切换绘画结果">
           {results.map((path, index) => <button type="button" key={originals[index]}
             title={fileName(path)} aria-pressed={index === resultIndex} aria-label={'选择绘画结果 ' + (index + 1)}
             onClick={() => setActiveResult(index)}><PaintResultThumbnail path={path} number={index + 1} /></button>)}
@@ -313,7 +317,7 @@ export const PaintNodeCard = memo(function PaintNodeCard({ id, data, selected, d
         </div>}
 
         {!inGroup && <ImageOutputPort id={id} empty={emptyPreview && !result}
-          onAdd={result && !inMultiSelection ? data.onAddFromResult : undefined} />}
+          onAdd={result ? data.onAddFromResult : undefined} />}
       </div>}
 
       {(showSingleOverlays || showComposer) && <PaintNodeFloatingOverlays

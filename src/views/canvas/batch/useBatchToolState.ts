@@ -137,7 +137,13 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
   const customPlan = isDetail && !!screens.length && screens.every(row => row.detail?.scene)
   function startCustom(replace = false) {
     const settings = detailOptions(products.length, references.length)
-    if (!replace && customPlan && settings.count === screens.length) {
+    const rows = customRows(settings, data.request ?? '', data.upstreamText, references)
+    if (!replace && customPlan && rows.length === screens.length &&
+      rows.every((row, i) => {
+        const original = screens[i].detail?.imported
+        return row.detail.imported?.prompt === original?.prompt && row.detail.imported?.reference === original?.reference
+      })) {
+      setReplacePlan(false)
       patch({ batchOverviewOpen: true }, false)
       return
     }
@@ -146,8 +152,20 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       return
     }
     setReplacePlan(false)
-    const rows = customRows(settings, data.request ?? '', data.upstreamText, references)
-    patch({ screens: composeScreens(rows, settings), detailStudies: [], batchOverviewOpen: true })
+    patch({ screens: composeScreens(rows, { ...settings, count: rows.length }), screenCount: rows.length,
+      detailStudies: [], batchOverviewOpen: true })
+  }
+
+  function artworkPrompt(item: Screen, productCount: number) {
+    const d = item.detail
+    if (!d?.manual || !d.imported) return item.prompt
+    return [
+      data.productName && '商品：' + data.productName,
+      productCount && '前 ' + productCount + ' 张为商品图，保持商品外观、结构和标识。',
+      (d.reference || d.singleImage) && '第 ' + (productCount + 1) + ' 张为本屏构图与光色参考，不复制文字和品牌。',
+      item.prompt,
+      data.visual?.trim() && '统一视觉要求：\n' + data.visual.trim(),
+    ].filter(Boolean).join('\n')
   }
 
   function screenSize(row: Screen) {
@@ -315,10 +333,11 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       workflow.current = undefined
     }
   })
-  async function submitBatch(jobs: ArtworkJob[], submit: (job: ArtworkJob, concurrent: boolean) => Promise<Task>, record: (position: number, taskId: string) => Record<string, unknown>) {
+  async function submitBatch(jobs: ArtworkJob[], submit: ReturnType<typeof artworkSubmitter>, record: (position: number, taskId: string) => Record<string, unknown>) {
     const copy = jobs.flatMap(job => job.localTypography ? [job.localTypography] : [])
     if (copy.length) await api.checkCanvasFonts(copy)
     const ids = [...(data.taskIds ?? [])]
+    const batch = jobs.length > 1 ? { id: crypto.randomUUID(), total: jobs.length } : undefined
     submittedBatchIds.current = []
     stopBatch.current = false
     setRunningBatch(true)
@@ -326,7 +345,8 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       for (const [position, job] of jobs.entries()) {
         if (stopBatch.current) break
         workflow.current?.signal.throwIfAborted()
-        const task = await submit(job, !sequential && jobs.length > 1)
+        const task = await submit(job, batch)
+        if (batch) useWorkbench.getState().trackSubmittedTask(task)
         workflow.current?.track(task)
         submittedBatchIds.current.push(task.id)
         ids.push(task.id)
@@ -370,8 +390,8 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
       upstreamText && !item.detail?.manual && '上游资料仅供核对商品外观，不印出文字。\n' + upstreamText,
       !item.detail && goods.length && `前 ${goods.length} 张是商品外观依据，保持结构和标识。`,
       extras.length && `随后 ${extras.length} 张为共用赠品素材，自然组合排版。`,
-      item.detail?.manual && bound.length > goods.length && `第 ${goods.length + 1} 张为本屏构图与光色参考，不复制文字和品牌。`,
-      item.prompt,
+      item.detail?.manual && !item.detail.imported && bound.length > goods.length && `第 ${goods.length + 1} 张为本屏构图与光色参考，不复制文字和品牌。`,
+      artworkPrompt(item, goods.length),
       useMask && '末图为保护标记，保持标记处的形状和边缘。',
       (!item.detail || item.detail.manual) && backgroundRule(item.detail?.textPosition ?? item.textPosition,
         !!localTypography || (!isSku && copyMode === '预留文案区域')),
@@ -380,12 +400,12 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
   }
 
   function artworkSubmitter(model: ReturnType<typeof selectedModel>) {
-    return (job: ArtworkJob, concurrentBatch: boolean) => api.createTask({
+    return (job: ArtworkJob, artworkBatch: Task['params']['artworkBatch']) => api.createTask({
       kind: job.paths.length ? 'image2image' : 'text2image',
       ...model,
       prompt: continuity ? job.prompt + '\n' + continuity + '仅生成当前一屏，不生成多屏拼图。' : job.prompt,
       referencePaths: job.paths,
-      params: { size: job.size ?? outputSize, n: 1, quality: qualityValue, concurrentBatch: concurrentBatch || undefined,
+      params: { size: job.size ?? outputSize, n: 1, quality: qualityValue, artworkBatch, concurrentBatch: (!sequential && !!artworkBatch) || undefined,
         ...(job.localTypography ? { localTypography: job.localTypography } : {}) },
     })
   }
@@ -407,7 +427,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
         const useMask = protection && screen.detail.visible
         const context = screen.detail.manual ? '' : upstreamText
         const prompt = [context && '上游商品资料（仅供核对，不扩展图中文字）\n' + context,
-          screen.prompt, useMask && '末图为保护标记，保持标记处的形状和边缘。'].filter(Boolean).join('\n')
+          artworkPrompt(screen, products.length), useMask && '末图为保护标记，保持标记处的形状和边缘。'].filter(Boolean).join('\n')
         const bound = detailPaths(screen.detail, products, references)
         if (!bound.length) throw new Error('本屏未绑定参考图，请添加商品图或选择参考图')
         return { paths: useMask && protection ? [...bound, protection] : bound, prompt, size: screenSize(screen) }
@@ -469,7 +489,7 @@ export function useBatchToolState({ data, patch, action }: Inputs) {
 
   return {
     isSku, skuItems, missingSkuProducts, products, screens, customPlan, detailOptions, references,
-    composeScreens, activeItems, localFont, localArtworkJob, gifts, activeSkuTemplate, screenSize,
+    composeScreens, activeItems, localFont, localArtworkJob, artworkPrompt, gifts, activeSkuTemplate, screenSize,
     qualityValue, locked, planning, setPlanning, planSkuCopy, planScreens, providers, sequential,
     batchRatioValue, batchResolutionValue, customBatchRatio, customBatchRes, linkedProducts,
     localProducts, updateSlotLocal, linkedGifts, localGifts, templateCandidate, setTemplateCandidate,

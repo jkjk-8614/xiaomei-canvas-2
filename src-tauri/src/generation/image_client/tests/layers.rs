@@ -143,12 +143,16 @@ fn nano_banana_native_outputs_keep_alpha_and_pair_svg_with_png() {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><text>Poster</text></svg>"#;
     let b64 = base64::engine::general_purpose::STANDARD;
     let png_part = serde_json::json!({"inlineData": {"mimeType": "image/png", "data": b64.encode(&png)}});
+    // Keep the header and IDAT length but cut the compressed pixels short.
+    let idat = png.windows(4).position(|chunk| chunk == b"IDAT").unwrap();
+    let truncated = serde_json::json!({"inlineData": {"mimeType": "image/png", "data": b64.encode(&png[..idat + 5])}});
     let opaque_part = serde_json::json!({"inlineData": {"mimeType": "image/png", "data": b64.encode(opaque_png.into_inner())}});
     let svg_part = serde_json::json!({"inlineData": {"mimeType": "image/svg+xml", "data": b64.encode(svg)}});
     let thought = serde_json::json!({"thought": true, "inlineData": {"mimeType": "image/png", "data": "ignored"}});
 
     for (format, parts, count, expected) in [
         ("transparent_png", vec![thought.clone(), png_part.clone()], 1, Ok(vec!["t-0.png"])),
+        ("transparent_png", vec![truncated], 1, Err("PNG 无法读取")),
         ("layered_svg", vec![thought, svg_part, png_part.clone()], 2,
             Ok(vec!["t-0.png", "t-0.svg", "t-1.png", "t-1.svg"])),
         ("layered_svg", vec![png_part], 1, Err("未返回分层 SVG")),
@@ -185,8 +189,16 @@ fn nano_banana_native_outputs_keep_alpha_and_pair_svg_with_png() {
                 assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
             }
             Ok(files) => {
-                let paths = result.unwrap();
+                let mut paths = result.unwrap();
                 assert_eq!(paths.len(), files.len());
+                if format == "layered_svg" {
+                    // Workers publish in completion order. Verify each pair before sorting.
+                    for pair in paths.chunks_exact(2) {
+                        assert!(pair[0].ends_with(".png"));
+                        assert_eq!(Path::new(&pair[0]).with_extension("svg"), Path::new(&pair[1]));
+                    }
+                    paths.sort();
+                }
                 for (path, file) in paths.iter().zip(files) {
                     assert_eq!(Path::new(path), dir.join(file));
                     let expected_bytes = if file.ends_with(".svg") { svg.as_slice() } else { png.as_slice() };

@@ -28,6 +28,52 @@ async function previewPage(t, deviceScaleFactor=1) {
   return {page,dataUrl,errors}
 }
 
+test('Zoom keeps the preview until the original decodes and ignores failed or stale upgrades', {timeout:30000}, async t=>{
+  const {page,dataUrl,errors}=await previewPage(t)
+  await page.evaluate(url=>{
+    const {react,dom,api,ReactFlowProvider,useStoreApi,CanvasZoomImage}=window.fixture
+    const preview={url,width:1280,height:1920}
+    let attempt=0
+    api.canvasOriginalUrl=async()=> 'http://xmpreview.localhost/detail-'+(++attempt)
+    function Card(){
+      const store=useStoreApi()
+      window.zoomTo=z=>store.setState({transform:[0,0,z]})
+      return react.createElement(CanvasZoomImage,{path:'photo',preview,src:url,width:240,height:360})
+    }
+    dom.createRoot(document.getElementById('root')).render(
+      react.createElement(ReactFlowProvider,null,react.createElement(Card)))
+  },dataUrl)
+  await page.waitForFunction(()=>document.images[0]?.naturalWidth===320)
+  const zoom=z=>page.evaluate(z=>window.zoomTo(z),z)
+  const checkPreview=async()=>assert.equal(await page.evaluate(url=>{
+    const img=document.images[0]
+    return img.src===url && img.complete && img.naturalWidth===320
+  },dataUrl),true)
+  const respond=route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},contentType:'image/png',
+    body:Buffer.from(dataUrl.split(',')[1],'base64')})
+  async function startUpgrade(attempt){
+    const request=Promise.withResolvers()
+    await page.route('**/detail-'+attempt,route=>request.resolve(route))
+    await zoom(4)
+    return request.promise
+  }
+  const failed=await startUpgrade(1)
+  await checkPreview()
+  await failed.abort()
+  await zoom(1)
+  await page.waitForTimeout(250)
+  await checkPreview()
+  const stale=await startUpgrade(2)
+  await zoom(1)
+  await page.waitForTimeout(250)
+  await respond(stale)
+  const current=await startUpgrade(3)
+  await checkPreview()
+  await respond(current)
+  await page.waitForFunction(()=>document.images[0].src.endsWith('detail-3') && document.images[0].naturalWidth>0)
+  assert.deepEqual(errors,[])
+})
+
 test('14 blocked canvas URLs recover once each and a missing file still reports failure', {timeout:30000}, async t=>{
   const {page,dataUrl,errors}=await previewPage(t)
   await page.route('http://xmpreview.localhost/**',route=>route.abort())

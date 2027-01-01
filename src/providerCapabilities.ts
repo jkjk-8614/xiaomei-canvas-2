@@ -340,9 +340,13 @@ export function videoModelsForProvider(provider: Provider): string[] {
   if (isRunwayProvider(provider)) {
     if (!provider.models.length) return ['gen4.5', 'seedance2_5']
   }
-  return provider.models.filter(model =>
-    !videoService(model) && (provider.modelKinds?.[model] === 'video'
-      || (!provider.modelKinds?.[model] && isLikelyVideoModelName(model))))
+  return stripPlaceholderModels(provider.models).filter(model => {
+    if (videoService(model)) return false
+    const kind = provider.modelKinds?.[model]
+    if (kind !== undefined) return kind === 'video'
+    return isLikelyVideoModelName(model)
+      && !modelWords(shortModelName(model)).some(word => OTHER_NON_IMAGE_WORDS.has(word))
+  })
 }
 
 export function canvasVideoProviders(providers: Provider[]) {

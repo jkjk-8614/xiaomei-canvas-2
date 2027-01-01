@@ -24,6 +24,101 @@ async function openWorkbench(t) {
   return page
 }
 
+test('图层素材选择器在分页和预览前排除音视频', async t => {
+  const page = await openWorkbench(t)
+  await page.evaluate(() => {
+    const { api, showLayerPicker } = window.app
+    window.previews = []
+    api.listAssets = async () => Array.from({ length: 19 }, (_, id) => {
+      const path = id === 18 ? '商品.PNG' : id % 2 ? '配音.wav' : '展示.MP4'
+      return { id, path, name: path }
+    })
+    api.readAssetPreview = async id => {
+      window.previews.push(id)
+      return { dataUrl: '' }
+    }
+    showLayerPicker()
+  })
+  await page.locator('.ls-assets button').first().waitFor()
+  assert.deepEqual(await page.locator('.ls-assets button').allTextContents(), ['商品.PNG'])
+  await page.getByTitle('商品.PNG').click()
+  assert.deepEqual(await page.evaluate(() => [window.picked, window.previews]), ['商品.PNG', [18]])
+})
+
+test('并发预览只释放被替换的临时图片，保留仍在使用的缩略图和大图', async t => {
+  const page = await openWorkbench(t)
+  const result = await page.evaluate(async () => {
+    const { api, store } = window.app
+    const live = new Set()
+    const create = URL.createObjectURL.bind(URL)
+    const revoke = URL.revokeObjectURL.bind(URL)
+    URL.createObjectURL = blob => {
+      const url = create(blob)
+      live.add(url)
+      return url
+    }
+    URL.revokeObjectURL = url => { live.delete(url); revoke(url) }
+    const dataUrl = document.createElement('canvas').toDataURL()
+    api.canvasImageSize = async () => [1600, 900]
+    api.readImageDataUrl = async () => dataUrl
+    const checks = []
+    for (const path of ['fallback.png', 'normal.png']) {
+      const started = Promise.withResolvers()
+      const pending = Promise.withResolvers()
+      api.readCanvasImagePreview = async (_, edge) => {
+        if (edge === 384) {
+          started.resolve()
+          await pending.promise
+        }
+        if (path === 'fallback.png') throw Error('preview unavailable')
+        return { dataUrl, width: 1600, height: 900 }
+      }
+      const { ensureCanvasPreview } = store.getState()
+      const thumb = ensureCanvasPreview(path, 'image', { maxEdge: 384 })
+      await started.promise
+      await ensureCanvasPreview(path)
+      pending.resolve()
+      await thumb
+      const { url, thumbUrl } = store.getState().canvasPreviewCache[path]
+      checks.push([live.size, live.has(url), live.has(thumbUrl)])
+    }
+    return checks
+  })
+  assert.deepEqual(result, [[1, true, false], [3, true, true]])
+})
+
+test('artwork alerts once per run, then separately for a manual retry', async t => {
+  const page = await openWorkbench(t)
+  const messages = await page.evaluate(async () => {
+    const { api, store, tasksStatePatch } = window.app
+    const messages = []
+    const task = (id, status, attempts = 1) => ({
+      id, status, attempts, model: 'image', kind: 'text2image',
+      params: { n: 1, artworkBatch: { id: id[0], total: 2 } },
+      resultPaths: status === 'succeeded' ? [id + '.png'] : [],
+    })
+    store.setState({ ...tasksStatePatch([task('a1', 'running')]), pushToast: toast => messages.push(toast.body) })
+    const refresh = async (...tasks) => {
+      api.listTasks = async () => tasks
+      await store.getState().refreshTasks()
+    }
+    const first = task('a1', 'succeeded')
+    await refresh(first)
+    await refresh(first, task('a2', 'running'), task('b1', 'running'), task('b2', 'running'))
+    if (messages.length) throw Error('early notification')
+    const other = [task('b1', 'succeeded'), task('b2', 'succeeded')]
+    await refresh(first, task('a2', 'running'), ...other)
+    await refresh(first, task('a2', 'failed'), ...other)
+    await refresh(first, task('a2', 'running', 2), ...other)
+    await refresh(first, task('a2', 'succeeded', 2), ...other)
+    return messages
+  })
+  assert.equal(messages.length, 3)
+  assert.match(messages[0], /2\/2/)
+  assert.match(messages[1], /1\/2/)
+  assert.match(messages[2], /生成 1 张图片/)
+})
+
 test('history removes only confirmed visible rows, keeping failed and running items selected', async t => {
   const page = await openWorkbench(t)
   await page.evaluate(() => {

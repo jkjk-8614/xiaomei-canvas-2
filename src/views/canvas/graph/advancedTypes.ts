@@ -1,3 +1,4 @@
+import type { NarrationMode } from './scriptTextRules'
 import { type WorkflowJob } from '../workflow/canvasWorkflowRun'
 import { type ComponentProps } from 'react'
 import { type Rect, type XYPosition } from '@xyflow/react'
@@ -109,6 +110,7 @@ export type AdvancedData = import('../images/imageAdjustments').AdjustmentSettin
   strength?: number
   preserveLight?: boolean
   request?: string
+  narrationMode?: NarrationMode
   textMode?: string
   keepMarks?: boolean
   templateSize?: boolean

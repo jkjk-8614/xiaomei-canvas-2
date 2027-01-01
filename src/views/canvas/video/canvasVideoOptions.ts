@@ -59,6 +59,7 @@ type Video6789Canonical =
   | 'Magi2'
   | 'minimax-h3'
   | 'muse-video'
+  | 'muse-video-2-稳定'
   | typeof SEEDANCE_6789_PER_SECOND
 
 const video6789Models: Record<Video6789Canonical, {
@@ -102,6 +103,16 @@ const video6789Models: Record<Video6789Canonical, {
     defaultDuration: 5,
     ticks: [5, 8, 10, 15],
     maxImages: 9,
+  },
+  'muse-video-2-稳定': {
+    aspects: VIDEO_ASPECTS_8,
+    resolutions: ['720P'],
+    defaultResolution: '720P',
+    minDuration: 4,
+    maxDuration: 30,
+    defaultDuration: 10,
+    ticks: [4, 10, 15, 20, 30],
+    maxImages: 20,
   },
   'muse-video': {
     aspects: ['16:9', '9:16'],
@@ -154,6 +165,7 @@ export function canonical6789VideoModel(model: string): Video6789Canonical | und
     case 'happywan': return 'Happywan'
     case 'magi2': return 'Magi2'
     case 'minimax-h3': return 'minimax-h3'
+    case 'muse-video-2-稳定': return 'muse-video-2-稳定'
     case 'muse-video': return 'muse-video'
     default: return undefined
   }
@@ -166,7 +178,9 @@ export function video6789Options(base: string, model: string, mode?: VideoModeKe
   const options = video6789Models[canonical]
   const happy = canonical === 'Happywan'
   const seedance = canonical === SEEDANCE_6789_PER_SECOND
-  const maxVideos = seedance ? 10 : canonical === 'Magi2' ? 5 : 0
+  const muse2 = canonical === 'muse-video-2-稳定'
+  const supportsFrames = happy || muse2
+  const maxVideos = seedance ? 10 : canonical === 'Magi2' || muse2 ? 5 : 0
   const maxAudio = happy ? 10 : maxVideos
   const maxTotalReferences = happy ? 50 : options.maxImages + maxVideos + maxAudio
   const resolutionReasons: Partial<Record<string, string>> = {}
@@ -194,8 +208,8 @@ export function video6789Options(base: string, model: string, mode?: VideoModeKe
     maxDuration: options.maxDuration,
     defaultDuration: options.defaultDuration,
     ticks: options.ticks,
-    modes: happy ? ['text', 'auto', 'image', 'keyframes'] : ['text', 'auto', 'image'],
-    modeReasons: happy ? {} : {
+    modes: supportsFrames ? ['text', 'auto', 'image', 'keyframes'] : ['text', 'auto', 'image'],
+    modeReasons: supportsFrames ? {} : {
       keyframes: '6789 该型号的创建接口未列出独立首尾帧字段',
     },
     showOptions: true,
@@ -207,7 +221,7 @@ export function video6789Options(base: string, model: string, mode?: VideoModeKe
     maxTotalReferences,
     audioRequiresImage: false,
     promptLimit: options.promptLimit,
-    frameRequirementKind: happy ? 'first_required' : 'none',
+    frameRequirementKind: supportsFrames ? 'first_required' : 'none',
     requiresHttpsReference: true,
     supportsReferenceStorage: true,
     maxCount: 1,
@@ -563,7 +577,9 @@ export function canvasVideoOptions(
     caps = buildGenericHttpCapabilities(model, is6789VideoBase(active?.baseUrl ?? ''))
   }
 
-  const target = duration ?? caps.defaultDuration
+  const target = video6789 && canonical6789VideoModel(model) === 'muse-video-2-稳定'
+    ? Math.round(duration ?? caps.defaultDuration)
+    : duration ?? caps.defaultDuration
   const seconds = caps.durations
     ? caps.durations.findLast(s => s <= target) ?? caps.durations[0]
     : Math.min(caps.maxDuration, Math.max(caps.minDuration, target))

@@ -58,7 +58,9 @@ export function resolveVideoSettings(data: VideoNodeData, { providers, modelsByP
 
   // 先解析基础能力以确定安全模式，再按最终模式解析依赖模式的清晰度限制
   const baseOptions = canvasVideoOptions(active, model, data.videoDuration)
-  const selectedMode: VideoModeKey = baseOptions.caps.modes.includes(normalizedSavedMode)
+  const useTableImages = !data.videoMode && normalizedSavedMode === 'text' &&
+    data.connected['table:reference']?.length && references.length > 0
+  const selectedMode: VideoModeKey = !useTableImages && baseOptions.caps.modes.includes(normalizedSavedMode)
     ? normalizedSavedMode
     : flow
       ? 'auto'

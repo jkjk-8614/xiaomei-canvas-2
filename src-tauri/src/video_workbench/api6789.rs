@@ -2,6 +2,8 @@ use super::*;
 
 pub(super) const SEEDANCE_PER_SECOND: &str = "seedance2.5（满血版-按秒）";
 
+const MUSE_2: &str = "muse-video-2-稳定";
+
 fn is_6789_videos_base(base: &str) -> bool {
     reqwest::Url::parse(base.trim()).is_ok_and(|url| {
         url.scheme() == "https"
@@ -23,6 +25,7 @@ pub(super) fn canonical_6789_video_model(model: &str) -> Option<&'static str> {
         "happywan" => Some("Happywan"),
         "magi2" => Some("Magi2"),
         "minimax-h3" => Some("minimax-h3"),
+        MUSE_2 => Some(MUSE_2),
         "muse-video" => Some("muse-video"),
         _ => None,
     }
@@ -82,10 +85,11 @@ fn attach_6789_media(
 ) -> Result<(), String> {
     let (audio_limit, video_limit) = match model {
         "Happywan" => (10, 0),
-        "Magi2" => (5, 5),
+        "Magi2" | MUSE_2 => (5, 5),
         SEEDANCE_PER_SECOND => (10, 10),
         _ => (0, 0),
     };
+    let mut media_order = Vec::new();
     let mut images = Vec::new();
     let mut sounds = Vec::new();
     let mut clips = Vec::new();
@@ -105,6 +109,11 @@ fn attach_6789_media(
         if uploader.is_some_and(|u| !u.supports_reference(mime)) {
             return Err("6789 临时图床不支持此格式，请使用 PNG、JPEG、WebP、MP4、MOV、WebM、MP3、WAV 或 M4A".into());
         }
+        if model == MUSE_2 {
+            media_order.push(if mime.starts_with("image/") { ("image", images.len()) }
+                else if mime.starts_with("audio/") { ("audio", sounds.len()) }
+                else { ("video", clips.len()) });
+        }
         if mime.starts_with("image/") {
             images.push(path.clone());
         } else if mime.starts_with("audio/") {
@@ -121,28 +130,30 @@ fn attach_6789_media(
     }
     let frame = job.params.get("frameMode").filter(|v| !v.is_null());
     if let Some(mode) = frame {
-        if model != "Happywan" || !sounds.is_empty() || !clips.is_empty()
+        if !(model == MUSE_2 || (model == "Happywan" && sounds.is_empty())) || !clips.is_empty()
             || !matches!((mode.as_str(), images.len()), (Some("first"), 1) | (Some("both"), 2))
         {
-            return Err("6789 Happywan 需要首帧，尾帧可选，不能混用其他参考素材".into());
+            return Err(format!("6789 {model} 需要首帧，尾帧可选，请检查帧数和参考素材"));
         }
     }
     if job.image_paths.is_empty() { return Ok(()); }
     let hint = format!("{model} 需要 HTTPS 素材直链，请配置图床或自有 HTTPS 公网地址");
     if uploader.is_none() && !prefix.trim().starts_with("https://") { return Err(hint); }
     let https = |s: &str| reqwest::Url::parse(s).is_ok_and(|url| url.scheme() == "https" && url.host().is_some());
+    let mut muse_links = std::collections::HashMap::new();
     if !images.is_empty() {
         let links = video_image_references(&images, prefix, uploader)?;
         if !links.iter().all(|link| https(link)) { return Err(hint); }
         for (index, link) in links.iter().enumerate() {
             check(link, index)?;
         }
-        if frame.is_some() {
+        if frame.is_some() && model != MUSE_2 {
             body["first_frame_image"] = links[0].clone().into();
             if let Some(last) = links.get(1) { body["last_frame_image"] = last.clone().into(); }
             return Ok(());
         }
         match model {
+            MUSE_2 => { muse_links.insert("image", links); }
             "muse-video" => body["references"] = links.into_iter().map(|source|
                 serde_json::json!({"type":"image","role":"reference","source":source})
             ).collect::<Vec<_>>().into(),
@@ -163,8 +174,25 @@ fn attach_6789_media(
             if !https(&link) { return Err(hint); }
             links.push(link);
         }
+        if model == MUSE_2 {
+            muse_links.insert(if kind == "audios" { "audio" } else { "video" }, links);
+            continue;
+        }
         let key = if model == SEEDANCE_PER_SECOND { format!("reference_{kind}") } else { kind.into() };
         body[key] = links.into();
+    }
+    if model == MUSE_2 {
+        let inputs: Vec<_> = media_order.into_iter().map(|(kind, index)| {
+            let role = match kind {
+                "audio" => "audio_reference",
+                "image" if frame.is_some() && index == 0 => "first_frame",
+                "image" if frame.is_some() => "last_frame",
+                _ => "reference",
+            };
+            let url = &muse_links[kind][index];
+            serde_json::json!({"kind":kind, "role":role, "url":url})
+        }).collect();
+        body["media_inputs"] = inputs.into();
     }
     Ok(())
 }
@@ -178,20 +206,25 @@ pub(super) fn video_6789_request(
     uploader: Option<&crate::media_storage::MediaUploader>,
     check: ImageCheck<'_>,
 ) -> Result<reqwest::blocking::RequestBuilder, String> {
-    let seconds = job.params["duration"].as_u64().unwrap_or(10);
-    let ratio = job.params["ratio"].as_str().unwrap_or("9:16");
     let raw_model = job.model.as_str();
     let model = canonical_6789_video_model(raw_model)
         .ok_or_else(|| format!("未知的 6789 视频型号：{raw_model}"))?;
+    let seconds = match job.params.get("duration") {
+        Some(value) if model == MUSE_2 => value.as_u64().ok_or("Muse Video 2 时长必须为 4–30 的整数秒")?,
+        value => value.and_then(|v| v.as_u64()).unwrap_or(10),
+    };
+    let ratio = job.params["ratio"].as_str().unwrap_or(if model == MUSE_2 { "16:9" } else { "9:16" });
     let (min, max, limit, prompt_limit) = match model {
         "Happywan" => (2, 45, 50, None),
         "Magi2" => (4, 15, 10, Some(20_000)),
         "minimax-h3" => (5, 15, 9, None),
+        MUSE_2 => (4, 30, 20, None),
         "muse-video" => (1, 10, 8, Some(15_000)),
         SEEDANCE_PER_SECOND => (5, 30, 30, None),
         _ => return Err(format!("未知的 6789 视频型号：{raw_model}")),
     };
     let valid_ratio = match model {
+        MUSE_2 => matches!(ratio, "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "3:2" | "2:3" | "21:9"),
         "muse-video" => matches!(ratio, "16:9" | "9:16"),
         SEEDANCE_PER_SECOND => matches!(ratio, "16:9" | "9:16" | "1:1"),
         "minimax-h3" => true, // minimax_size validates the pixel mapping.
@@ -207,8 +240,9 @@ pub(super) fn video_6789_request(
         return Err(format!("{model} 提示词最多支持 {cap} 个字符"));
     }
     let mut body = serde_json::json!({
-        "model": model, "prompt": job.prompt, "seconds": seconds,
+        "model": model, "prompt": job.prompt,
     });
+    body[if model == MUSE_2 { "duration_seconds" } else { "seconds" }] = seconds.into();
     let resolution = job.params["resolution"].as_str()
         .unwrap_or(if model == "minimax-h3" { "768p" } else { "720p" }).to_ascii_lowercase();
     if model == "minimax-h3" {
@@ -219,7 +253,10 @@ pub(super) fn video_6789_request(
             else { "multi-reference" }.into();
     } else {
         body["aspect_ratio"] = ratio.into();
-        if model == "muse-video" {
+        if model == MUSE_2 {
+            body["resolution"] = "720p".into();
+            body["generate_audio"] = true.into();
+        } else if model == "muse-video" {
             body["resolution"] = "720p".into();
             body["n"] = 1.into();
         } else if model != "Magi2" {

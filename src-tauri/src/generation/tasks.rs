@@ -116,6 +116,42 @@ impl Task {
     }
 
     #[cfg(any(windows, test))]
+    pub fn notification_message(&self, conn: &Connection) -> AppResult<Option<String>> {
+        let batch = &self.params["artworkBatch"];
+        let (Some(id), Some(total)) = (batch["id"].as_str(), batch["total"].as_u64()) else {
+            return Ok(self.completion_message());
+        };
+        if self.attempts > 1 {
+            return Ok(self.completion_message());
+        }
+        if !matches!(self.status, TaskStatus::Succeeded | TaskStatus::Failed) {
+            return Ok(None);
+        }
+        // Sequential runs may still have screens that haven't been submitted.
+        let mut stmt = conn.prepare(
+            "SELECT * FROM tasks WHERE json_extract(params, '$.artworkBatch.id') = ?1",
+        )?;
+        let mut finished = 0;
+        let mut images = 0;
+        let mut start = self.created_at;
+        for row in stmt.query_map([id], row_to_task)? {
+            let task = row?;
+            if !matches!(task.status, TaskStatus::Succeeded | TaskStatus::Failed) {
+                return Ok(None);
+            }
+            finished += 1;
+            start = start.min(task.created_at);
+            if task.status == TaskStatus::Succeeded {
+                images += task.result_paths.len();
+            }
+        }
+        let seconds = (self.updated_at - start).max(0);
+        Ok((finished == total && images > 0).then(|| {
+            format!("{} 批量生成结束，已生成 {images}/{total} 张图片，耗时 {seconds} 秒", self.model)
+        }))
+    }
+
+    #[cfg(any(windows, test))]
     pub fn completion_message(&self) -> Option<String> {
         let count = self.result_paths.len();
         (self.status == TaskStatus::Succeeded && count > 0)
@@ -329,12 +365,13 @@ pub struct TaskActivity {
     status: String,
     attempts: i64,
     updated_at: i64,
+    output_count: usize,
 }
 
 // Poll the status index without deserializing historical prompts, masks and result paths.
 pub fn activity(conn: &Connection) -> AppResult<Vec<TaskActivity>> {
     let mut stmt = conn.prepare(
-        "SELECT id, status, attempts, updated_at FROM tasks WHERE status IN ('queued', 'running')",
+        "SELECT id, status, attempts, updated_at, json_array_length(result_paths) FROM tasks WHERE status IN ('queued', 'running')",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(TaskActivity {
@@ -342,6 +379,7 @@ pub fn activity(conn: &Connection) -> AppResult<Vec<TaskActivity>> {
             status: row.get(1)?,
             attempts: row.get(2)?,
             updated_at: row.get(3)?,
+            output_count: row.get(4)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -427,32 +465,6 @@ pub fn cancel(conn: &Connection, id: &str) -> AppResult<Task> {
     transition(conn, id, TaskStatus::Cancelled, None)
 }
 
-// Reopen a completed task only after confirmation for this exact shortfall.
-pub fn supplement(conn: &Connection, id: &str, missing: usize) -> AppResult<Task> {
-    let tx = conn.unchecked_transaction()?;
-    let task = get(&tx, id)?;
-    let provider = providers::get(&tx, &task.provider_id)?;
-    if task.status != TaskStatus::Succeeded || task.kind == TaskKind::Video
-        || task.result_paths.is_empty() || task.requested_images().checked_sub(task.result_paths.len()) != Some(missing)
-        || missing == 0 || task.remote_id.is_some() || provider.transport != providers::Transport::Http
-        || task.params.get("canvasExpansion").is_some() || task.params.get("canvasSmartEdit").is_some()
-    {
-        return Err(AppError::State("任务已变化或不支持补图，请刷新历史记录".into()));
-    }
-    validate_http_image_model(&provider, &task.model)?;
-    if task.kind == TaskKind::Image2Image {
-        validate_reference_paths(&task.reference_paths)?;
-    }
-    let queued = queue_supplement(&tx, id)?;
-    tx.commit()?;
-    Ok(queued)
-}
-
-fn queue_supplement(conn: &Connection, id: &str) -> AppResult<Task> {
-    conn.execute("UPDATE tasks SET status='queued', started_at=NULL, updated_at=?2, transfer_details=NULL WHERE id=?1", params![id, now()])?;
-    get(conn, id)
-}
-
 pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
     let tx = conn.unchecked_transaction()?;
     let task = get(&tx, id)?;
@@ -473,6 +485,10 @@ pub fn retry(conn: &Connection, id: &str) -> AppResult<Task> {
         && task.error.as_deref() == Some("即梦画布 CLI：This operation does not have the required approval.")
     {
         set_remote_id(&tx, id, None)?;
+    }
+    if task.kind != TaskKind::Video && !task.result_paths.is_empty() {
+        // A new attempt must not advertise the previous attempt's previews.
+        tx.execute("UPDATE tasks SET result_paths='[]' WHERE id=?1", [id])?;
     }
     let queued = transition(&tx, id, TaskStatus::Queued, None)?;
     tx.commit()?;
@@ -582,6 +598,16 @@ pub fn finish(conn: &Connection, id: &str, outcome: Result<Vec<String>, String>)
     finish_with_details(conn, id, outcome, None)
 }
 
+// Never publish late responses into a cancelled or superseded attempt.
+pub(crate) fn publish_images(conn: &Connection, task: &Task, paths: &[String]) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE tasks SET result_paths=?2, updated_at=?3
+         WHERE id=?1 AND status='running' AND attempts=?4",
+        params![task.id, serde_json::json!(paths).to_string(), now(), task.attempts],
+    )?;
+    Ok(changed == 1)
+}
+
 pub(crate) fn finish_with_details(
     conn: &Connection,
     id: &str,
@@ -594,17 +620,7 @@ pub(crate) fn finish_with_details(
         return Ok(current);
     }
     match outcome {
-        Ok(mut paths) => {
-            // Only explicitly reopened image jobs run with existing outputs.
-            let mut more = false;
-            if current.kind != TaskKind::Video && !current.result_paths.is_empty() {
-                let added = paths.iter().filter(|p| !p.ends_with(".svg")).count();
-                if added == 0 {
-                    return transition_with_details(conn, id, TaskStatus::Failed, Some("补图未返回图片".into()), details);
-                }
-                more = current.result_paths.len() + added < current.requested_images();
-                paths = [current.result_paths, current.svg_paths, paths].concat();
-            }
+        Ok(paths) => {
             // A rejected completion must leave the previous result paths intact.
             let tx = conn.unchecked_transaction()?;
             tx.execute(
@@ -612,8 +628,6 @@ pub(crate) fn finish_with_details(
                 params![id, serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())],
             )?;
             let finished = transition_with_details(&tx, id, TaskStatus::Succeeded, None, details)?;
-            // Save each image before scheduling the next paid request.
-            let finished = if more { queue_supplement(&tx, id)? } else { finished };
             tx.commit()?;
             Ok(finished)
         }
@@ -677,31 +691,22 @@ mod tests {
     }
 
     #[test]
-    fn supplement_keeps_outputs_and_stops_at_requested_count() {
+    fn running_images_are_visible_before_completion_and_late_updates_are_ignored() {
         let conn = setup();
-        let mut input = text_input("test");
-        input.params = serde_json::json!({"n":4});
-        create(&conn, "batch", input).unwrap();
-        claim_next(&conn, false, &[]).unwrap();
-        let first = finish(&conn, "batch", Ok(vec!["0.png".into()])).unwrap();
-        assert!(first.completion_message().unwrap().contains("1/4"));
-        assert!(supplement(&conn, "batch", 2).is_err());
-        supplement(&conn, "batch", 3).unwrap();
-        assert!(supplement(&conn, "batch", 3).is_err());
-        claim_next(&conn, false, &[]).unwrap();
-        assert_eq!(finish(&conn, "batch", Ok(vec!["1.png".into()])).unwrap().status, TaskStatus::Queued);
-        claim_next(&conn, false, &[]).unwrap();
-        let failed = finish(&conn, "batch", Err("offline".into())).unwrap();
-        assert_eq!(failed.result_paths, ["0.png", "1.png"]);
-        retry(&conn, "batch").unwrap();
-        for i in 2..4 {
-            claim_next(&conn, false, &[]).unwrap().unwrap();
-            finish(&conn, "batch", Ok(vec![format!("{i}.png")])).unwrap();
-        }
-        let done = get(&conn, "batch").unwrap();
-        assert_eq!(done.result_paths, ["0.png", "1.png", "2.png", "3.png"]);
-        assert_eq!(done.status, TaskStatus::Succeeded);
-        assert!(supplement(&conn, "batch", 1).is_err());
+        create(&conn, "batch", text_input("test")).unwrap();
+        let task = claim_next(&conn, false, &[]).unwrap().unwrap();
+        let first = vec!["batch-3.png".to_string()];
+        assert!(publish_images(&conn, &task, &first).unwrap());
+        assert_eq!(activity(&conn).unwrap()[0].output_count, 1);
+        let live = get(&conn, "batch").unwrap();
+        assert_eq!(live.status, TaskStatus::Running);
+        assert_eq!(live.result_paths, first);
+        cancel(&conn, "batch").unwrap();
+        assert!(!publish_images(&conn, &task, &["late.png".into()]).unwrap());
+        assert_eq!(get(&conn, "batch").unwrap().result_paths, first);
+        assert!(retry(&conn, "batch").unwrap().result_paths.is_empty());
+        claim_next(&conn, false, &[]).unwrap().unwrap();
+        assert!(!publish_images(&conn, &task, &["late.png".into()]).unwrap());
     }
 
     #[test]
@@ -913,6 +918,28 @@ mod tests {
         assert_eq!(done.attempts, 1);
         assert!(done.started_at.is_some());
         assert!(run_once(&conn, &Ok1).unwrap().is_none());
+    }
+
+    #[test]
+    fn artwork_notification_waits_for_all_screens() {
+        for sequential in [true, false] {
+            let conn = setup();
+            let submit = |id| {
+                let mut input = text_input("a");
+                input.params = serde_json::json!({"artworkBatch":{"id":"run","total":2}});
+                create(&conn, id, input).unwrap();
+                claim_next(&conn, false, &[]).unwrap().unwrap();
+            };
+            submit("first");
+            if !sequential { submit("second"); }
+            let first = finish(&conn, "first", Ok(vec!["a.png".into()])).unwrap();
+            assert_eq!(first.notification_message(&conn).unwrap(), None);
+            if sequential { submit("second"); }
+            let outcome = if sequential { Ok(vec!["b.png".into()]) } else { Err("timeout".into()) };
+            let second = finish(&conn, "second", outcome).unwrap();
+            let message = second.notification_message(&conn).unwrap().unwrap();
+            assert!(message.contains(if sequential { "2/2" } else { "1/2" }));
+        }
     }
 
     #[test]

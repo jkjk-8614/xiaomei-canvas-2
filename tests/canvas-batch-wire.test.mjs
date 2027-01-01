@@ -49,6 +49,57 @@ test('clone and batch reference wiring, prompt alignment and independent overvie
     await page.addStyleTag({content:'.canvas-fullscreen{height:100vh}' })
     return page
   }
+  await t.test('only dragging a batch result outside its overview creates a copy', async () => {
+    const page = await openStage()
+    page.setDefaultTimeout(4000)
+    await page.evaluate(() => {
+      localStorage.setItem('xiaomei-canvas-viewport:test',JSON.stringify({x:80,y:80,zoom:0.5}))
+      window.renderStage({nodes:[{id:'batch',type:'specialistNode',position:{x:0,y:0},
+        data:{kind:'batch_gen',title:'Batch',screens:[{headline:'A',prompt:'test',taskId:'screen-task'}]}}],edges:[]})
+    })
+    const result = page.locator('.canvas-batch-result-preview')
+    await result.waitFor()
+    const nodes = page.locator('.react-flow__node')
+    const box = await result.boundingBox()
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    for (const end of [x + 15, 1700]) {
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(end,y,{steps:12})
+      await page.mouse.up()
+      if (end === 1700) await nodes.nth(1).waitFor()
+      assert.equal(await nodes.count(), end === 1700 ? 2 : 1)
+      assert.equal(await result.getAttribute('data-batch-result'),'screen.png')
+    }
+    assert.equal(await page.locator('.canvas-node-edit-dialog:open').count(),0)
+    await result.dblclick()
+    await page.locator('.canvas-node-edit-dialog:open').waitFor()
+    await page.close()
+  })
+  await t.test('chat keeps the gallery wire until the last thumbnail is removed', async () => {
+    const page = await openStage()
+    page.setDefaultTimeout(5000)
+    await page.evaluate(() => {
+      const uploadImages = ['front.png', 'side.png', 'back.png'].map(path => ({path, label:path}))
+      window.renderStage({nodes:[
+        {id:'gallery',type:'uploadNode',position:{x:0,y:0},data:{path:'front.png',uploadImages}},
+        {id:'chat',type:'chatNode',position:{x:650,y:0},data:{}},
+      ],edges:[{id:'wire',source:'gallery',sourceHandle:'image',target:'chat',targetHandle:'chat-input'}]})
+    })
+    const thumbs = page.locator('.canvas-reference-thumb')
+    const wire = page.locator('.react-flow__edge')
+    await thumbs.nth(2).waitFor({state:'attached'})
+    await wire.waitFor({state:'attached'})
+    for (let remaining = 2; remaining >= 0; remaining--) {
+      await thumbs.first().locator('.canvas-reference-remove').evaluate(button => button.click())
+      await thumbs.nth(remaining).waitFor({state:'detached'})
+      assert.equal(await thumbs.count(), remaining)
+      if (!remaining) await wire.waitFor({state:'detached'})
+      assert.equal(await wire.count(), remaining ? 1 : 0)
+    }
+    await page.close()
+  })
   for (const parallel of [2, 1]) {
     const page = await openStage()
     await page.evaluate(parallel => {

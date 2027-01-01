@@ -3,9 +3,13 @@ import test from 'node:test'
 import { readCanvasViewport, rememberCanvasViewport, shouldCullCanvasNodes } from '../src/views/canvas/canvasViewport.ts'
 
 test('ordinary graphs keep node identity while very large graphs bound the mounted nodes', () => {
-  assert.equal(shouldCullCanvasNodes(81), false)
-  assert.equal(shouldCullCanvasNodes(150), false)
-  assert.equal(shouldCullCanvasNodes(151), true)
+  const nodes = Array.from({ length: 150 }, () => ({ data: {} }))
+  assert.equal(shouldCullCanvasNodes(nodes), false)
+  assert.equal(shouldCullCanvasNodes([...nodes, { data: {} }]), true)
+  const batch = { data: { kind: 'batch_gen' } }
+  assert.equal(shouldCullCanvasNodes([...nodes, batch]), false)
+  assert.equal(shouldCullCanvasNodes([...nodes, { ...batch, hidden: true }]), true)
+  assert.equal(shouldCullCanvasNodes([...nodes, { data: { ...batch.data, batchOverviewOpen: false } }]), true)
 })
 
 test('each canvas restores its own pan and zoom, even without graph edits', () => {

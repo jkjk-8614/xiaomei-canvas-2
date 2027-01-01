@@ -339,9 +339,13 @@ test('成片下载 504 时显示自动重试，沿用原任务取回视频', asy
   })
   await page.getByRole('button', { name: /运行/ }).click()
   await page.getByText('视频已生成，正在重试下载…').waitFor()
+  await page.getByText('成片暂不可用（HTTP 504 Gateway Timeout），稍后继续查询').waitFor()
+  await page.getByRole('button', { name: '复制错误' }).waitFor()
+  await page.getByRole('button', { name: '立即查询' }).waitFor()
   assert.equal(await page.locator('.canvas-render-task-icon').count(), 0)
   await page.clock.fastForward(11000)
   await page.waitForFunction(() => window.latestNodeData.videoStatus === 'SUCCEEDED')
+  assert.equal(await page.locator('.canvas-video-fault-box').count(), 0)
   assert.deepEqual(await page.evaluate(() => [window.submittedJobs.length, window.polledJobIds, window.latestNodeData.resultPath]),
     [1, ['job-async-1', 'job-async-1'], 'D:\\outputs\\async.mp4'])
 })
@@ -426,6 +430,8 @@ test('锁定产品按图片独立编号，跟随排序，丢失时阻止提交�
   assert.match(job.prompt, /^【锁定产品】.*@图2.*其他图片仅参考场景.*数字日期/)
   assert.ok(job.prompt.endsWith('客厅全景\n推进镜头'))
   await page.evaluate(() => window.setNodeData({ imageOrder: ['item.png','room.png','voice.wav'] }))
+  await product.locator('option:first-child[value="item.png"]').waitFor({ state: 'attached' })
+  assert.equal(await product.inputValue(), 'item.png')
   assert.equal(await product.locator('option:checked').textContent(), '产品图 · 图1')
   await page.evaluate(() => window.setNodeData({ videoReferences: ['room.png'] }))
   await page.getByText(/当前参考中缺少已锁定/).first().waitFor()
@@ -546,8 +552,30 @@ test('6789API Happywan 保留参考图、画幅、分辨率和时长', async t =
   assert.equal(job.params.duration, 15)
 })
 
+test('6789 Muse Video 2 默认 10 秒，滑杆可直接提交 30 秒', async t => {
+  const model = 'muse-video-2-稳定'
+  const page = await mountVideoNode(t, {
+    providers: [{ ...provider6789, models: [model], modelKinds: { [model]: 'video' } }],
+    initialData: { title: '视频', kind: 'video', request: '产品展示', connected: {},
+      imageModel: { providerId: provider6789.id, model }, videoMode: 'text' },
+  })
+  await page.getByLabel('视频生成参数').click()
+  const slider = page.getByRole('slider', { name: '视频时长（秒）' })
+  assert.equal(await slider.getAttribute('min'), '4')
+  assert.equal(await slider.getAttribute('max'), '30')
+  assert.equal(await slider.inputValue(), '10')
+  await slider.press('End')
+  await page.getByRole('button', { name: '关闭参数面板' }).click()
+  await page.getByRole('button', { name: /运行/ }).click()
+  await page.waitForFunction(() => window.submittedJobs.length === 1)
+  const params = await page.evaluate(() => window.submittedJobs[0].params)
+  assert.equal(params.duration, 30)
+  assert.equal(params.resolution, '720P')
+})
+
 for (const [model, max, ratio, resolution, duration] of [
   ['minimax-h3', 9, '3:4', '768P', 15],
+  ['muse-video-2-稳定', 30, '3:4', '720P', 30],
   ['muse-video', 8, '16:9', '720P', 10],
   ['seedance2.5（满血版-按秒）', 50, '16:9', '720P', 30],
 ]) {

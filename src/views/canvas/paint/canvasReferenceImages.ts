@@ -1,12 +1,13 @@
 import type { Edge, Node } from '@xyflow/react'
 import type { ScreenInputEdge } from '../graph/graphTypes'
 
-// A single image can be disconnected. Shared inputs must keep forwarding their other contents.
+// Disconnect exhausted image links while keeping shared images and mixed text inputs.
 export function detachPaintReferences(
   edges: ScreenInputEdge[], target: Node, excluded: string[], imagesFor: (edge: Edge) => string[],
 ) {
   const previous = new Set(Array.isArray(target.data.excludedLinkedPaths) ? target.data.excludedLinkedPaths : [])
   const removed = new Set(excluded.filter(path => !previous.has(path)))
+  const suppressed = new Set(excluded)
   const disconnect = new Set<string>()
   const detached = new Set<string>()
   const shared = new Set<string>()
@@ -14,15 +15,13 @@ export function detachPaintReferences(
     if (edge.target !== target.id || edge.targetHandle === 'archive') continue
     const port = edge.sourceHandle?.split(':')[0] ?? 'image'
     if (!edge.screenInputPath && port !== 'image' && port !== 'mixed') continue
-    const paths = edge.screenInputPath ? [edge.screenInputPath] : imagesFor(edge)
-    for (const raw of paths) {
-      const path = raw.trim()
-      if (!removed.has(path)) continue
-      if (edge.screenInputPath || (paths.length === 1 && port === 'image')) {
-        disconnect.add(edge.id)
-        detached.add(path)
-      } else shared.add(path)
-    }
+    const paths = (edge.screenInputPath ? [edge.screenInputPath] : imagesFor(edge))
+      .map(path => path.trim()).filter(Boolean)
+    const exhausted = (edge.screenInputPath || port === 'image') &&
+      paths.some(path => removed.has(path)) && paths.every(path => suppressed.has(path))
+    if (exhausted) disconnect.add(edge.id)
+    const affected = exhausted ? detached : shared
+    for (const path of paths) affected.add(path)
   }
   return { disconnect, excludedLinkedPaths: excluded.filter(path => !detached.has(path) || shared.has(path)) }
 }

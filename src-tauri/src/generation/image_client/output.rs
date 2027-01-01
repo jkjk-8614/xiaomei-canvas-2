@@ -32,11 +32,18 @@ pub(super) fn save_image_items(
                 (idx, "png")
             };
             if extension == "png" && output_format.is_some() {
-                let decoder = image::codecs::png::PngDecoder::new(Cursor::new(&bytes))
-                    .map_err(|err| format!("接口返回的 PNG 无法读取：{err}"))?;
-                if output_format == Some(ImageOutputFormat::TransparentPng) && !decoder.color_type().has_alpha() {
+                let invalid = |err| format!("接口返回的 PNG 无法读取：{err}");
+                let mut decoder = png::Decoder::new(Cursor::new(&bytes));
+                decoder.set_transformations(png::Transformations::EXPAND);
+                let mut reader = decoder.read_info().map_err(invalid)?;
+                if output_format == Some(ImageOutputFormat::TransparentPng)
+                    && !matches!(reader.output_color_type().0, png::ColorType::Rgba | png::ColorType::GrayscaleAlpha)
+                {
                     return Err("接口返回的 PNG 没有透明通道。请确认当前 API 平台支持透明 PNG 输出".into());
                 }
+                // A valid header alone does not guarantee a usable preview. Avoid a full 8K buffer.
+                while reader.next_row().map_err(invalid)?.is_some() {}
+                reader.finish().map_err(invalid)?;
             }
             let index = offset + index;
             let target = output_dir.join(format!("{task_id}-{index}.{extension}"));

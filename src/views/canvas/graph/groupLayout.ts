@@ -164,6 +164,30 @@ export function orderedGroupImages(members: Node[]) {
   })
 }
 
+export function reorderGroupImage(nodes: Node[], group: Node, memberId: string, point: XYPosition, paths: CanvasImagePathMap) {
+  const members = nodes.filter(item => item.parentId === group.id)
+  const moving = members.find(item => item.id === memberId)
+  if (!moving || members.length < 2 || !canvasGroupChrome(members, paths).imageGroup) return nodes
+
+  // 拖动中的节点坐标已改变，只用其余成员还原原有顺序。
+  const ordered = orderedGroupImages(members.filter(item => item !== moving))
+  const mode = groupArrangement(group)
+  const edge = canvasGroupImageSize(group).width
+  const pitch = edge + GROUP_IMAGE_GAP
+  const columns = canvasGroupColumns(members.length, true, mode)
+  const column = Math.floor((point.x - GROUP_IMAGE_PADDING + GROUP_IMAGE_GAP / 2) / pitch)
+  const row = Math.floor((point.y - GROUP_IMAGE_HEADER_HEIGHT + GROUP_IMAGE_GAP / 2) / pitch)
+  const index = Math.max(0, row) * columns + Math.max(0, Math.min(columns - 1, column))
+  ordered.splice(index, 0, moving)
+  const { positions } = imageGroupGrid(ordered, edge, mode)
+  let cursor = 0
+  return nodes.map(item => {
+    if (item.parentId !== group.id) return item
+    const member = ordered[cursor++]
+    return { ...member, dragging: false, position: positions.get(member.id)! }
+  })
+}
+
 export function imageGroupGrid(members: Node[], edge: number, mode: CanvasArrangement = 'grid') {
   const columns = canvasGroupColumns(members.length, true, mode)
   const rows = Math.ceil(members.length / columns)

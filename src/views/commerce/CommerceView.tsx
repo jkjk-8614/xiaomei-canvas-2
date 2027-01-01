@@ -8,7 +8,7 @@ import { AssetsView } from '../assets/AssetsView'
 import { PromptsView } from '../prompts/PromptsView'
 import { AssetWorkflowsPanel, SkillLibrary } from '../assets/AssetWorkflowsAndSkills'
 import { CommerceDesktop, type CommerceMaterials } from './CommerceDesktop'
-import { appendCollectRecord, commerceWebUrl, loadCommerceHistory, saveCommerceHistory } from './commerceStorage'
+import { appendCollectRecord, updateCommerceHistory, loadCommerceHistory, saveCommerceHistory } from './commerceStorage'
 import { IconImage, IconImageTool, IconSparkle } from '../../components/NavIcons'
 
 /* =========================================================================
@@ -43,11 +43,10 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
   const [useSearch, setUseSearch] = useState(false)
   const [showResearch, setShowResearch] = useState(true)
 
-  const rememberLink = useCallback((value: string) => {
-    const url = commerceWebUrl(value)
+  const rememberLink = useCallback((value: string, title?: string) => {
     const links = historyRef.current
-    if (!url || links[0] === url) return
-    const next = [url, ...links.filter((link) => link !== url)].slice(0, 200)
+    const next = updateCommerceHistory(links, value, title)
+    if (next === links) return
     historyRef.current = next
     setRecentLinks(next)
     try {
@@ -249,7 +248,7 @@ export function CommerceAnalysisView({ visible }: { visible: boolean }) {
           </div>
           <div className="muted">最近访问</div>
           <ul className="nx-task-list">
-            {recentLinks.slice(0, 8).map((lnk) => (
+            {recentLinks.slice(0, 8).map(({ url: lnk }) => (
               <li
                 key={lnk}
                 className="task-item"

@@ -623,7 +623,7 @@ export function CanvasVideoNode({
                   const desc = caps.frameRequirementKind === 'last_required' && modeKey === 'keyframes'
                     ? '尾帧必填，首帧可选，仅支持 2–8 秒'
                     : caps.frameRequirementKind === 'first_required'
-                    ? ({ keyframes: '首帧必填，尾帧可选，单独提交', image: '用一张图片指定首帧', auto: caps.adapterKind === 'api_6789' ? '参考图片和音频，合计最多 50 项' : description, text: description })[modeKey]
+                    ? ({ keyframes: '首帧必填，尾帧可选，单独提交', image: '用一张图片指定首帧', auto: caps.adapterKind === 'api_6789' && !caps.maxVideos ? '参考图片和音频，合计最多 50 项' : description, text: description })[modeKey]
                     : description
                   const reason = caps.modeReasons[modeKey] ?? '当前平台或模型不支持此模式'
                   return (

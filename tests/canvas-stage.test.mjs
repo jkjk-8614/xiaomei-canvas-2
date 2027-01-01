@@ -13,6 +13,20 @@ const { createNodeSelector, createBatchSelector } =
 const { orderedCodexImages, codexSelectionImages } = await server.ssrLoadModule('/src/views/canvas/assistant/codexImageOrder.ts')
 
 const { canvasResultPosition } = await server.ssrLoadModule('/src/views/canvas/graph/resultLayout.ts')
+const { selectedImageSources } = await server.ssrLoadModule('/src/views/canvas/graph/selectionGeometry.ts')
+
+test('dragging either image output includes the selected group once and skips its children', () => {
+  const image = { id: 'photo', type: 'uploadNode', selected: true, position: { x: 0, y: 300 }, data: { path: 'sample.png' } }
+  const group = { id: 'group', type: 'group', selected: true, position: { x: 0, y: 0 }, data: {} }
+  const nodes = [image, group, { ...image, id: 'child', parentId: group.id },
+    { ...image, id: 'hidden', hidden: true }, { ...image, id: 'other', selected: false }]
+  const source = nodeId => ({ nodeId, handleId: 'image', type: 'source' })
+  const expected = [source(group.id), source(image.id)]
+  for (const start of expected) assert.deepEqual(selectedImageSources(nodes, start), expected)
+  assert.deepEqual(selectedImageSources(nodes, source('other')), [])
+  assert.deepEqual(selectedImageSources(nodes, { ...source(image.id), type: 'target' }), [])
+  assert.deepEqual(selectedImageSources([group], source(group.id)), [])
+})
 
 test('Codex uses visible paint inputs only when the node has no output', () => {
   const node = { type: 'paintNode', data: {

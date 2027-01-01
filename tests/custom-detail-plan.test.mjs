@@ -22,7 +22,19 @@ test('七屏两张参考图只分配给前两屏', () => {
   assert.deepEqual(rows.map(row => row.detail.reference), ['a.png', 'b.png', null, null, null, null, null])
 })
 
-test('七屏十一图本地策划，第二屏可取消、保存和独立生图', async t => {
+test('整套文案保留多行、参数和共同说明，错误分屏不截断', () => {
+  const parse = text => customRows({ count: 7 }, text, '', ['ref'])
+  const rows = parse('蓝色背景\r\n## 第一屏：外观\r\n【第2屏】\r\n容量；20L\r\n\r\n3mm\n5mm\n8mm')
+  assert.deepEqual(rows.map(r => r.prompt), ['蓝色背景\n外观', '蓝色背景\n容量；20L\r\n\r\n3mm\n5mm\n8mm'])
+  assert.deepEqual(rows.map(r => r.detail.reference), ['ref', null])
+  assert.equal(customRows({ count: 5 }, '', '第1张：商品')[0].prompt, '商品')
+  assert.throws(() => parse('【第1屏】\n第2屏：参数'), /没有内容/)
+  assert.throws(() => parse('第1屏：商品\n第3屏：参数'), /连续编号/)
+  assert.throws(() => parse('第1屏：商品\n第1屏：参数'), /连续编号/)
+  assert.throws(() => parse(Array.from({ length: 21 }, (_, i) => '第' + (i + 1) + '屏：商品').join('\n')), /20 屏/)
+})
+
+async function customPage(t) {
   const bundle = await build({ configFile: false, logLevel: 'error',
     define: { 'process.env.NODE_ENV': '"production"' },
     build: { write: false, lib: { entry: 'tests/canvas-navigation-fixture.js', name: 'customDetail', formats: ['iife'] } } })
@@ -58,8 +70,47 @@ test('七屏十一图本地策划，第二屏可取消、保存和独立生图',
     }] })
   })
   const button = name => page.getByRole('button', { name, exact: true })
+  return { page, button, edit: button('编辑提示词') }
+}
+
+test('整套粘贴后本地拆屏，保留编辑，提交时逐屏匹配并合并最新视觉要求', async t => {
+  const { page, button, edit } = await customPage(t)
+  const request = page.getByLabel('提示词 / 产品卖点', { exact: true })
+  await request.fill('【第1屏】\n全貌\n【第2屏】\n烫金；细节')
+  await page.getByLabel('统一视觉要求', { exact: true }).fill('旧风格')
   await button('自定义策划').click()
-  const edit = button('编辑提示词')
+  await edit.nth(1).waitFor()
+  assert.equal(await edit.count(), 2)
+  await edit.first().click()
+  const prompt = page.getByLabel('本屏提示词')
+  assert.equal(await prompt.inputValue(), '全貌')
+  await prompt.fill('正面全貌')
+  await button('仅保存参数').click()
+  await button('自定义策划').click()
+  await page.getByLabel('统一视觉要求', { exact: true }).fill('柔光白底')
+  await page.locator('.canvas-batch-primary-run').click()
+  await page.waitForFunction(() => window.requests.length >= 2)
+  const jobs = await page.evaluate(() => window.requests)
+  assert.deepEqual(jobs.map(job => job.referencePaths), [['goods.png', '0.png'], ['goods.png', '1.png']])
+  for (const job of jobs) {
+    assert.match(job.prompt, /红包/)
+    assert.equal(job.prompt.split('柔光白底').length, 2)
+    assert.doesNotMatch(job.prompt, /旧风格/)
+  }
+  assert.match(jobs[0].prompt, /正面全貌/)
+  assert.doesNotMatch(jobs[0].prompt, /烫金/)
+  assert.match(jobs[1].prompt, /烫金；细节/)
+  assert.doesNotMatch(jobs[1].prompt, /全貌/)
+  await request.fill('第1屏：新版\n第2屏：背面')
+  await button('自定义策划').click()
+  await button('替换为自定义策划').click()
+  await edit.first().click()
+  assert.equal(await prompt.inputValue(), '新版')
+})
+
+test('七屏十一图本地策划，第二屏可取消、保存和独立生图', async t => {
+  const { page, button, edit } = await customPage(t)
+  await button('自定义策划').click()
   await edit.nth(6).waitFor()
   assert.equal(await edit.count(), 7)
   await edit.nth(1).click()

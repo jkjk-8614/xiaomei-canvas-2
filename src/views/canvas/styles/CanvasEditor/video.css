@@ -308,6 +308,7 @@
 }
 .canvas-video-fault-summary {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--desktop-fg);
   font-weight: var(--c-weight-medium);
 }

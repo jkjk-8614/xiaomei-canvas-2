@@ -86,6 +86,7 @@ export interface DetailScreen {
   specs: string
   visible: boolean
   manual?: boolean
+  imported?: { prompt: string; reference: string | null }
   person?: boolean
 }
 

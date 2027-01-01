@@ -239,7 +239,15 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
     const timer = window.setTimeout(async () => {
       try {
         const url = await loadDetail(path, detailLevel)
-        if (!cancelled && url) setDetail(url)
+        if (cancelled || !url) return
+        // A registered preview URL can still fail in WebView2. Keep the
+        // displayed image intact until the replacement is ready to paint.
+        const candidate = new Image()
+        if (isCanvasPreviewProtocolUrl(url)) candidate.crossOrigin = 'anonymous'
+        else if (props.crossOrigin != null) candidate.crossOrigin = props.crossOrigin
+        candidate.src = url
+        await candidate.decode()
+        if (!cancelled) setDetail(url)
       } catch {
         // The file may have moved since its preview was cached.
       }
@@ -248,7 +256,7 @@ export function CanvasZoomImage({ path, preview, src, onLoad, onError, ...props 
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [detailLevel, path])
+  }, [detailLevel, path, props.crossOrigin])
 
   const activeSrc = detail ?? thumbnail ?? src
   return <img loading="lazy" decoding="async" {...props}

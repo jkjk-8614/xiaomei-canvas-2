@@ -241,6 +241,7 @@ fn spawn_image_worker(
             Ok(provider)
         });
         image_client::transfer::mark("检查图床及自动上传", None);
+        let staged = task.params.get("localTypography").is_some();
         let outcome = crate::canvas_fonts::generate(&task, &out_dir, |task, out_dir| match (provider, web_site) {
             (Err(err), _) => Err(err.to_string()),
             (Ok(_), Some(site)) => site.execute(
@@ -280,7 +281,14 @@ fn spawn_image_worker(
                     crate::canvas_nodes::run_smart_edit_task(&provider.base_url, &key, task, out_dir)
                         .map_err(|error| error.to_string())
                 }
-                Some(key) => image_client::execute(&provider.base_url, &key, task, out_dir),
+                Some(key) => image_client::execute_streaming(&provider.base_url, &key, task, out_dir, |paths| {
+                    // Typography renders to a temporary staging directory first.
+                    if staged { return; }
+                    let published = lock(&state).and_then(|conn| tasks::publish_images(&conn, task, paths));
+                    if matches!(published, Ok(true)) {
+                        let _ = app.emit("image-task-progress", &task.id);
+                    }
+                }),
                 None => Err("未配置该平台的密钥".into()),
             },
             (Ok(_), None) => Err("此平台不支持生图".into()),
@@ -310,6 +318,14 @@ fn spawn_image_worker(
         } else {
             tasks::finish_with_details(&guard, &task.id, outcome, details.as_deref())
         };
+        // Decide before releasing the DB lock so only the last worker sees a complete batch.
+        #[cfg(windows)]
+        let notification = finished.as_ref().ok().and_then(|done| {
+            done.notification_message(&guard).unwrap_or_else(|err| {
+                log::warn!("读取生成通知失败：{err}");
+                None
+            })
+        });
         let Ok(mut in_flight) = in_flight.lock() else {
             return;
         };
@@ -333,7 +349,7 @@ fn spawn_image_worker(
             Err(err) => log::error!("写回任务结果失败：{err}"),
             #[cfg(windows)]
             Ok(done) => {
-                if let Some(message) = done.completion_message()
+                if let Some(message) = notification
                     && lock(&state)
                         .and_then(|conn| read_app_preferences(&conn, &state.current_output_dir()))
                         .is_ok_and(|prefs| prefs.notifies(done.kind == tasks::TaskKind::Video))

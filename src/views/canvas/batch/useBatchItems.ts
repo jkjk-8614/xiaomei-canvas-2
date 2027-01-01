@@ -18,7 +18,7 @@ interface Inputs {
 export function useBatchItems({ batchToolState, patch, data, id, action }: Inputs) {
   const {
     isSku, skuItems, missingSkuProducts, products, screens, customPlan, detailOptions, references,
-    composeScreens, activeItems, localFont, localArtworkJob, gifts, activeSkuTemplate, screenSize,
+    composeScreens, activeItems, localFont, localArtworkJob, artworkPrompt, gifts, activeSkuTemplate, screenSize,
     qualityValue, locked,
   } = batchToolState
 
@@ -110,7 +110,7 @@ export function useBatchItems({ batchToolState, patch, data, id, action }: Input
       : [...new Set(detailPaths(item.detail, products, references))]
     data.onSpawnBatchPaint(id, {
       title: item.headline || (isSku ? `SKU ${index + 1}` : `第 ${index + 1} 屏`),
-      prompt: local?.prompt ?? item.prompt,
+      prompt: local?.prompt ?? artworkPrompt(item, products.length),
       localTypography: local?.localTypography,
       referencePaths: local?.paths ?? (resultPath ? [...new Set(item.detail?.reference !== undefined
         ? [...refs, resultPath] : [resultPath, ...refs])] : refs),

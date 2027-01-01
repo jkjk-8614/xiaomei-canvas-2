@@ -95,6 +95,35 @@ test('推荐 API 只列出两个平台，已配置的其他平台仍可从侧栏
   assert.equal(await page.getByLabel('请求地址').inputValue(), 'https://ai.comfly.org')
 })
 
+test('离开 API 设置要确认放弃草稿，打开历史抽屉不丢失编辑', async t => {
+  const page = await settingsPage(t)
+  await page.evaluate(() => {
+    window.fixture.useWorkbench.getState().setTab('settings')
+    window.prompts = 0
+    window.confirm = () => { window.prompts++; return false }
+  })
+  await page.getByText('新增', { exact: true }).click()
+  await page.getByText('添加模型', { exact: true }).click()
+  const input = page.getByPlaceholder('输入模型 ID')
+  await input.fill('qa-manual')
+  const state = await page.evaluate(() => {
+    const { getState } = window.fixture.useWorkbench
+    getState().setTab('settings')
+    getState().setTab('history')
+    const before = [window.prompts, getState().historyOpen]
+    getState().openChatSession('qa')
+    getState().setTab('canvas')
+    return [...before, window.prompts, getState().tab, getState().pendingChatSessionId]
+  })
+  assert.deepEqual(state, [0, true, 2, 'settings', undefined])
+  assert.equal(await input.inputValue(), 'qa-manual')
+  assert.equal(await page.evaluate(() => {
+    window.confirm = () => true
+    window.fixture.useWorkbench.getState().setTab('canvas')
+    return window.fixture.useWorkbench.getState().tab
+  }), 'canvas')
+})
+
 test('推荐 API 可添加彦祖、拉取模型并单独配置专用视频', { timeout: 30000 }, async t => {
   const page = await settingsPage(t)
   const click = name => page.getByRole('button', { name, exact: true }).click()

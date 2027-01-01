@@ -183,6 +183,36 @@ fn video_6789_model_payloads() {
         "model":"muse-video","seconds":8,"aspect_ratio":"16:9","resolution":"720p","n":1,
         "references":[{"type":"image","role":"reference","source":"https://cdn.test/one.png"}],"prompt":"test"
     }));
+    let mut muse = job.clone();
+    muse.model = "muse-video-2-稳定".into();
+    muse.params = serde_json::json!({"duration":30,"resolution":"1080P","ratio":"3:2"});
+    muse.image_paths.extend(["a.wav".into(), "b.mov".into(), "one.png".into()]);
+    let result = payload(&muse).unwrap();
+    assert_eq!(result["duration_seconds"], 30);
+    assert_eq!(result["resolution"], "720p");
+    assert!(result.get("seconds").is_none() && result.get("images").is_none());
+    let inputs = &result["media_inputs"];
+    assert_eq!(inputs[0], inputs[3]);
+    assert_eq!(inputs[1]["role"], "audio_reference");
+    assert_eq!(inputs[2]["url"], "https://cdn.test/b.mov");
+    muse.params["frameMode"] = "both".into();
+    assert!(payload(&muse).is_err());
+    muse.image_paths.remove(2);
+    let frames = payload(&muse).unwrap();
+    assert_eq!(frames["media_inputs"][0]["role"], "first_frame");
+    assert_eq!(frames["media_inputs"][2]["role"], "last_frame");
+    muse.image_paths.clear();
+    muse.params = serde_json::json!({});
+    let text = payload(&muse).unwrap();
+    assert_eq!(text["duration_seconds"], 10);
+    assert_eq!(text["aspect_ratio"], "16:9");
+    assert!(text.get("media_inputs").is_none());
+    for invalid in [serde_json::json!(3), serde_json::json!(31), serde_json::json!(4.5)] {
+        muse.params["duration"] = invalid;
+        assert!(payload(&muse).is_err());
+    }
+    muse.params["duration"] = 4.into();
+    assert_eq!(payload(&muse).unwrap()["duration_seconds"], 4);
     job.model = SEEDANCE_PER_SECOND.into();
     assert_eq!(payload(&job).unwrap(), serde_json::json!({
         "model":SEEDANCE_PER_SECOND,"seconds":8,"aspect_ratio":"16:9","resolution":"720p",

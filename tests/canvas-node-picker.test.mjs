@@ -86,6 +86,79 @@ async function setup(t, viewport = { width: 1400, height: 900 }, graph = { nodes
   return page
 }
 
+test('智能对话经分镜表向视频传递全部和单镜脚本及参考图', async t => {
+  const page = await setup(t, undefined, { nodes: [
+    { id: 'chat', type: 'chatNode', position: { x: -1800, y: 0 },
+      data: { title: '智能对话', downstreamMode: 'text_and_image', referencePaths: ['a.png', 'b.jpg'] } },
+    { id: 'table', type: 'specialistNode', position: { x: -1300, y: 0 },
+      data: { kind: 'multi_table', title: '分镜表', table: { shotRows: true,
+        columns: ['镜号', '画面内容', '时长'], rows: [['1', '晨光', '5'], ['2', '夜色', '5']] } } },
+    ...['all', 'one'].map((id, i) => ({ id, type: 'specialistNode', position: { x: i * 450, y: 0 },
+      data: { kind: 'video', title: '视频', imageModel: { providerId: 'preset-6789api', model: 'Happywan' } } })),
+  ], edges: [
+    { id: 'input', source: 'chat', sourceHandle: 'mixed', target: 'table', targetHandle: 'table' },
+    { id: 'out', source: 'table', sourceHandle: 'prompt', target: 'all', targetHandle: 'video-input' },
+    { id: 'shot', source: 'table', sourceHandle: 'prompt:shot:1', target: 'one', targetHandle: 'video-input' },
+  ] })
+  page.setDefaultTimeout(5000)
+  await page.evaluate(async () => {
+    const { useWorkbench } = await import('/src/store.ts')
+    useWorkbench.setState({ providers: [{ ...useWorkbench.getState().providers[0],
+      models: ['Happywan'], modelKinds: { Happywan: 'video' } }] })
+  })
+  for (const id of ['all', 'one']) {
+    await page.locator(`.react-flow__node[data-id="${id}"]`).click({ position: { x: 30, y: 15 } })
+    const refs = page.locator('.canvas-video-reference.is-linked .canvas-video-reference-name')
+    await refs.first().waitFor()
+    assert.deepEqual(await refs.allTextContents(), ['a.png', 'b.jpg'])
+    const dock = await page.locator('.paint-upstream pre').textContent()
+    assert.match(dock, /夜色/)
+    assert.equal(dock.includes('晨光'), id === 'all')
+  }
+  await page.getByRole('button', { name: 'T 仅文本' }).click()
+  await page.locator('.react-flow__node[data-id="all"]').click({ position: { x: 30, y: 15 } })
+  await page.locator('.canvas-video-dock-head').waitFor()
+  assert.equal(await page.locator('.canvas-video-reference').count(), 0)
+  assert.match(await page.locator('.paint-upstream pre').textContent(), /晨光/)
+})
+
+test('分镜表滚动后输出按钮跟随固定表头和可见行', async t => {
+  const page = await setup(t, undefined, { nodes: [{
+    id: 'table', type: 'specialistNode', position: { x: 0, y: 0 },
+    data: { kind: 'multi_table', title: '分镜表', table: {
+      shotRows: true, columns: ['镜号', '画面内容', '时长'],
+      rows: Array.from({ length: 60 }, (_, i) => [String(i + 1), '窗外的风景', '5']),
+    } },
+  }], edges: [] })
+  const card = page.locator('.canvas-kind-multi_table')
+  const slots = card.locator('.canvas-mt-rail-slot')
+  await slots.last().waitFor({ state: 'attached' })
+  for (const fraction of [1, 0.5, 0]) {
+    await card.locator('.canvas-mt-scroll').evaluate((el, fraction) => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) * fraction
+    }, fraction)
+    await card.locator('.canvas-mt-rail-slot.is-clipped').first().waitFor({ state: 'attached' })
+    await page.waitForFunction(fraction => {
+      const slots = document.querySelectorAll('.canvas-mt-rail-slot')
+      const hidden = i => slots[i].classList.contains('is-clipped')
+      return hidden(0) === (fraction > 0) && hidden(slots.length - 1) === (fraction < 1)
+    }, fraction)
+    const aligned = await card.evaluate(el => {
+      const rect = selector => el.querySelector(selector).getBoundingClientRect()
+      const center = box => box.top + box.height / 2
+      const head = rect('thead th')
+      const bottom = rect('.canvas-mt-scroll').bottom
+      const visible = [...el.querySelectorAll('.canvas-mt-rail-slot:not(.is-clipped)')]
+      return Math.abs(center(rect('.canvas-mt-rail-all')) - center(head)) < 3 &&
+        visible.length > 0 && visible.every(slot => {
+          const y = center(slot.getBoundingClientRect())
+          return y >= head.bottom && y <= bottom
+        })
+    })
+    assert.ok(aligned)
+  }
+})
+
 test('节点分类覆盖全部目录且不重复不遗漏', async t => {
   const page = await setup(t)
   const summary = await page.evaluate(async () => {

@@ -169,16 +169,64 @@ test('script output keeps section names and omits blank shots', async () => {
 
 const { parseScriptBreakdown } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
 
+test('口播无字幕允许空镜，拦截缺失口播和字幕指令，口播只传给视频', async () => {
+  const { directorPrompt, validateVoiceover } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
+  const { readShotTable, tablePaintDrafts } = await import('../src/views/canvas/graph/tableStoryboard.ts')
+  const { voiceoverRule, shotTextRule } = await import('../src/views/canvas/graph/scriptTextRules.ts')
+  assert.match(directorPrompt('口播无字幕'), /全片必须有口播/)
+  assert.doesNotMatch(directorPrompt('口播无字幕'), /指定字幕/)
+  const { table } = parseScriptBreakdown(JSON.stringify({ sections: [{ shots: [
+    { visual: '窗边', audio: '风声', seconds: 2 },
+    { visual: '杯子近景', audio: '口播：早上好。', seconds: 2 },
+  ] }] }))
+  validateVoiceover(table.rows, '口播无字幕')
+  assert.throws(() => validateVoiceover(table.rows.slice(0, 1), '口播无字幕'), /未识别到口播/)
+  table.scriptSpecs = { voiceoverOnly: true }
+  const { shots, refs } = readShotTable(table)
+  const drafts = tablePaintDrafts(shots, refs)
+  assert.match(shots[1].videoPrompt, /口播：早上好/)
+  for (const draft of drafts) {
+    assert.ok(draft.prompt.includes(voiceoverRule))
+    assert.ok(!draft.prompt.includes(shotTextRule))
+    assert.doesNotMatch(draft.prompt, /早上好/)
+  }
+  table.rows[1][11] = '指定字幕：早上好'
+  assert.throws(() => validateVoiceover(table.rows, '口播无字幕'), /字幕指令/)
+})
+
+test('口播和字幕占位符不算实际台词，保留以无开头的完整句子', async () => {
+  const { validateVoiceover } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
+  const row = Array(12).fill('')
+  row[4] = '旁白：无。\n音效：风声'
+  validateVoiceover([row], '纯动画无口播')
+  assert.throws(() => validateVoiceover([row], '口播无字幕'), /未识别到口播/)
+  row[4] = '口播：无论多远，都会到达。'
+  validateVoiceover([row], '口播无字幕')
+  row[11] = '指定字幕：无'
+  assert.throws(() => validateVoiceover([row], '口播+字幕'), /缺少指定字幕/)
+})
+
 test('分镜原字保留，旁白仅进视频，指定字幕限对应镜头', async () => {
-  const { scriptDirectorPrompt } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
+  const { directorPrompt, validateVoiceover } = await import('../src/views/canvas/graph/scriptBreakdown.ts')
   const { readShotTable, tablePaintDrafts } = await import('../src/views/canvas/graph/tableStoryboard.ts')
   const { shotTextRule, withShotTextRule } = await import('../src/views/canvas/graph/scriptTextRules.ts')
-  assert.match(scriptDirectorPrompt, /默认不添加字幕/)
-  assert.match(scriptDirectorPrompt, /指定字幕/)
+  assert.match(directorPrompt('口播+字幕'), /指定字幕/)
+  assert.doesNotMatch(directorPrompt('纯动画无口播'), /全片必须有口播|口播：/)
   const { table } = parseScriptBreakdown(JSON.stringify({ sections: [{ shots: [
     { visual: '包装原字「春」', audio: '旁白：新的一天', seconds: 3 },
     { visual: '礼盒远景', effects: '指定字幕：再会，末秒显示', seconds: 2 },
   ] }] }))
+  const row = [...table.rows[0]]
+  assert.throws(() => validateVoiceover([row], '纯动画无口播'), /仍含台词/)
+  assert.throws(() => validateVoiceover([row], '口播+字幕'), /缺少指定字幕/)
+  row[11] = '指定字幕：新的一天，0至3秒'
+  validateVoiceover([row], '口播+字幕')
+  const promptFor = narrationMode => readShotTable({ ...table, rows: [row], scriptSpecs: { narrationMode } }).shots[0].videoPrompt
+  assert.match(promptFor('口播+字幕'), /同步显示/)
+  row[4] = '风声'
+  row[11] = ''
+  validateVoiceover([row], '纯动画无口播')
+  assert.match(promptFor('纯动画无口播'), /纯动画无口播/)
   const { shots, refs } = readShotTable(table)
   const drafts = tablePaintDrafts(shots, refs)
   assert.match(drafts[0].prompt, /包装原字「春」/)

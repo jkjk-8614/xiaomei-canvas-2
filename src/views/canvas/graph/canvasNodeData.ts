@@ -1,3 +1,4 @@
+import type { NarrationMode } from './scriptTextRules'
 import { useRef, useState } from 'react'
 import { useStore, type NodeProps } from '@xyflow/react'
 import { api, type CanvasMaskStroke, type CanvasRegion } from '../../../api'
@@ -55,7 +56,7 @@ export const DEFAULT_COMPOSER_INSETS = { top: 60, bottom: 64, right: 124 }
 export const VIDEO_TIMELINE_DESCRIPTION = '编排画面、配音、字幕并导出成片'
 export { CANVAS_IMAGE_RESOLUTIONS, sizedRatio } from './canvasImageSizing'
 export type Camera = typeof DEFAULT_CAMERA & { target?: 'subject' | 'camera' }
-export type Table = { columns: string[]; rows: string[][]; scriptSpecs?: { ratio?: string; style?: string }; shotRows?: boolean; sections?: { start: number; title: string }[] }
+export type Table = { columns: string[]; rows: string[][]; scriptSpecs?: { narrationMode?: NarrationMode; voiceoverOnly?: boolean; ratio?: string; style?: string }; shotRows?: boolean; sections?: { start: number; title: string }[] }
 export type CanvasFusionAlignment = 'auto' | 'crop' | 'manual'
 export type CanvasFusionCrop = { source: string; preview: string; region: CanvasRegion }
 

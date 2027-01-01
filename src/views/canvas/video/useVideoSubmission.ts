@@ -1,4 +1,4 @@
-import { shotTextRule, withShotTextRule } from '../graph/scriptTextRules'
+import { shotRules, withShotTextRule } from '../graph/scriptTextRules'
 import { useLayoutEffect, useRef } from 'react'
 import { resolveVideoSettings } from './videoSettings'
 import { videoSignature } from './mediaInputs'
@@ -173,7 +173,8 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
       const enhancedPrompt = data.videoEnhancePrompt
         ? await Promise.race([stopped, optimizeCanvasPrompt('视频', canvasChatOptions(configured, data.textModel).selection, data.request ?? '', effectiveUpstreamText)])
         : baseText
-      const videoText = effectiveUpstreamText?.includes(shotTextRule) ? withShotTextRule(enhancedPrompt) : enhancedPrompt
+      const rule = shotRules.find(text => effectiveUpstreamText?.includes(text))
+      const videoText = rule ? withShotTextRule(enhancedPrompt, rule) : enhancedPrompt
       const finalPrompt = [settings.productPrompt, videoText, data.videoLockCamera ? '固定镜头，保持相机位置、焦距和构图。' : '']
         .filter(Boolean)
         .join('\n')
@@ -182,7 +183,7 @@ export function useVideoSubmission({ canvasVideoNodeState, videoPrompt, data }: 
         throw new Error(model + ' 最终提示词超出上限，请缩短提示词或关闭附加提示选项')
       }
       if (yanzu || genericHttp) {
-        const happyFrames = caps.adapterKind === 'api_6789' && caps.frameRequirementKind === 'first_required'
+        const happyFrames = caps.adapterKind === 'api_6789' && model.trim().toLowerCase() === 'happywan'
           && (keyframeMode || selectedMode === 'image')
         if (happyFrames) {
           const sizes = await Promise.race([stopped, Promise.all(workbenchPaths.map(path => api.canvasImageSize(path)))])

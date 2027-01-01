@@ -217,16 +217,6 @@ pub fn cancel_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
 }
 
 #[tauri::command(async)]
-pub fn supplement_task(state: State<'_, AppState>, id: String, missing: usize) -> AppResult<Task> {
-    let task = {
-        let conn = lock(&state)?;
-        tasks::supplement(&conn, &id, missing)?
-    };
-    state.notify();
-    Ok(task)
-}
-
-#[tauri::command(async)]
 pub fn retry_task(state: State<'_, AppState>, id: String) -> AppResult<Task> {
     let task = {
         let conn = lock(&state)?;

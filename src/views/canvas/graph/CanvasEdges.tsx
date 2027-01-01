@@ -1,6 +1,6 @@
 import { memo, useContext } from 'react'
 import {
-  BaseEdge, EdgeLabelRenderer, getBezierPath, getStraightPath, type ConnectionLineComponentProps, type Edge,
+  BaseEdge, EdgeLabelRenderer, getBezierPath, getStraightPath, useReactFlow, type ConnectionLineComponentProps, type Edge,
   type EdgeProps,
 } from '@xyflow/react'
 import { CardTargetContext } from './selectionGeometry'
@@ -51,13 +51,26 @@ export const RemovableEdge = memo(function RemovableEdge({
   )
 })
 
-export function CanvasConnectionLine({ fromX, fromY, fromPosition, toX, toY, toPosition, connectionStatus }: ConnectionLineComponentProps) {
-  const hasCardTarget = useContext(CardTargetContext)
+export function CanvasConnectionLine({ fromNode, fromX, fromY, fromPosition, toX, toY, toPosition, connectionStatus }: ConnectionLineComponentProps) {
+  const { snapped: hasCardTarget, sources } = useContext(CardTargetContext)
+  const { getInternalNode } = useReactFlow()
   const [path] = getBezierPath({ sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition,
     targetX: toX, targetY: toY, targetPosition: toPosition })
   const snapped = connectionStatus === 'valid' || hasCardTarget
   return <g className="canvas-connection-preview" aria-hidden="true">
     <path d={path} className={`react-flow__connection-path${snapped ? ' is-snapped' : ''}`} />
+    {sources.map(source => {
+      if (source.nodeId === fromNode.id) return null
+      const node = getInternalNode(source.nodeId)
+      const handle = node?.internals.handleBounds?.source?.find(port => port.id === source.handleId)
+      if (!node || !handle) return null
+      const { x, y } = node.internals.positionAbsolute
+      const [extraPath] = getBezierPath({
+        sourceX: x + handle.x + handle.width, sourceY: y + handle.y + handle.height / 2,
+        sourcePosition: handle.position, targetX: toX, targetY: toY, targetPosition: toPosition,
+      })
+      return <path key={source.nodeId} d={extraPath} className={`react-flow__connection-path${snapped ? ' is-snapped' : ''}`} />
+    })}
     {!snapped && <g transform={`translate(${toX}, ${toY})`}>
       <circle r={6} />
       <path d="M -2.5 0 H 2.5 M 0 -2.5 V 2.5" />

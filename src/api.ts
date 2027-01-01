@@ -463,7 +463,7 @@ export const api = {
   clearWebSearchKey: () => call<void>('clear_web_search_key'),
   searchWeb: (query: string, key?: string) => call<WebSearchResult[]>('search_web', { query, key }),
 
-  taskActivity: () => call<Pick<Task, 'id' | 'status' | 'attempts' | 'updatedAt'>[]>('task_activity'),
+  taskActivity: () => call<(Pick<Task, 'id' | 'status' | 'attempts' | 'updatedAt'> & { outputCount: number })[]>('task_activity'),
   listTasks: (status?: TaskStatus) =>
     call<Task[]>('list_tasks', status ? { status } : {}).then(tasks => tasks.map(localizedTask)),
   createTask: (input: TaskInput) => call<Task>('create_task', { input }).then(localizedTask),
@@ -473,7 +473,6 @@ export const api = {
   answerDreaminaQuote: (id: string, approved: boolean) =>
     call<void>('answer_dreamina_quote', { id, approved }),
   cancelTask: (id: string) => call<Task>('cancel_task', { id }).then(localizedTask),
-  supplementTask: (id: string, missing: number) => call<Task>('supplement_task', { id, missing }).then(localizedTask),
   retryTask: (id: string) => call<Task>('retry_task', { id }).then(localizedTask),
   deleteTask: (id: string) => call<void>('delete_task', { id }),
   removeCanvasLog: (id: string, cleanMedia: boolean) =>

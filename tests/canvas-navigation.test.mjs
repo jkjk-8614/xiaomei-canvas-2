@@ -338,6 +338,26 @@ test('zooming into a very tall upload requests bounded detail and keeps a usable
   assert.deepEqual(await page.evaluate(() => window.originalReads), [])
 })
 
+test('zooming into batch results keeps the image when its parent leaves a large canvas viewport', async t => {
+  const nodes = Array.from({ length: 151 }, (_, i) => ({
+    id: String(i), type: 'uploadNode', data: {}, position: { x: i * 400, y: 0 },
+  }))
+  const page = await openCanvas(t, { nodes, zoom: 0.3, testPreviewLoading: true })
+  const image = page.locator('.canvas-batch-result-preview img')
+  await image.waitFor()
+  const box = await image.boundingBox()
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, -2200)
+  await page.waitForFunction(() => Number(document.querySelector('.canvas-nav-slider').value) === 200)
+  await page.waitForTimeout(350)
+  assert.equal(await image.count(), 1)
+  const parent = await page.locator('.react-flow__node[data-id="batch"]').boundingBox()
+  assert.ok(parent.x + parent.width < 0)
+  assert.ok(await image.evaluate((img, p) => img.naturalWidth > 0 &&
+    document.elementsFromPoint(p.x, p.y).some(el => el.closest('.canvas-batch-result-preview')), point))
+})
+
 test('visible images load first and giant originals stay out of hover, zoom and failed previews', async t => {
   const page = await openCanvas(t, { testPreviewLoading: true })
   const image = page.locator('.react-flow__node[data-id="large"] .upload-preview-img')

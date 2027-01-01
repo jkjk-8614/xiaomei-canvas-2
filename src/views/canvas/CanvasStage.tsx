@@ -108,7 +108,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
   } = actions
   const { decoratedSpecsById, decoratedNodes, decoratedEdges } = display
   const {
-    directlySelected, workflowSelection, insertWorkflow, resetConnectionDrag, dragPort,
+    directlySelected, workflowSelection, insertWorkflow, resetConnectionDrag, dragPort, dragSources,
     findCardConnection, connectionDragged, showNodePicker, onConnect, onConnectStart, onConnectEnd,
     tidyNodes, groupMembers, selectionImagePaths, addSelectionRetouch, resizeSelectionNodes,
     resolveMultiConnectTarget, commitMultiConnect, openMultiSelectionPicker, isConnectionPicker,
@@ -416,7 +416,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
           }
         }}
       >
-        <CardTargetContext value={multiConnectTargetId !== null}>
+        <CardTargetContext value={{ snapped: multiConnectTargetId !== null, sources: dragSources }}>
         <CanvasInitialViewportContext value={initialViewportHint}>
         <DramaOutput value={async (id, delivery, signal, report) => {
           const current = graphRef.current.nodes
@@ -452,7 +452,7 @@ export function CanvasStageInner(props: CanvasStageProps) {
           } else documentState.patchNodeData(id, event)
         }}>
         <ReactFlow
-          onlyRenderVisibleElements={!mountWorkflow && shouldCullCanvasNodes(nodes.length)}
+          onlyRenderVisibleElements={!mountWorkflow && shouldCullCanvasNodes(decoratedNodes)}
           nodes={decoratedNodes}
           edges={decoratedEdges}
           onNodesChange={measureNewNodes}

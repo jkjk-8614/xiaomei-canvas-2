@@ -1,5 +1,5 @@
 import { createContext } from 'react'
-import type { Viewport } from '@xyflow/react'
+import type { Node, Viewport } from '@xyflow/react'
 
 export interface CanvasInitialViewportHint {
   zoom: number
@@ -14,10 +14,11 @@ export const CanvasInitialViewportContext = createContext<CanvasInitialViewportH
 export const MIN_CANVAS_ZOOM = 0.01
 export const MAX_CANVAS_ZOOM = 4
 
-// Keep ordinary graphs stable through navigation. Offscreen image surfaces use
-// content-visibility and lazy loading. Very large graphs also need a DOM bound.
-export function shouldCullCanvasNodes(nodeCount: number) {
-  return nodeCount > 150
+export function shouldCullCanvasNodes(nodes: readonly Pick<Node, 'data' | 'hidden'>[]) {
+  // React Flow measures only the main card. A movable batch overview can
+  // fill the viewport even when its owning card is entirely offscreen.
+  return nodes.length > 150 && !nodes.some(({ hidden, data }) =>
+    !hidden && data.kind === 'batch_gen' && data.batchOverviewOpen !== false)
 }
 
 const key = (id: string) => `xiaomei-canvas-viewport:${id}`

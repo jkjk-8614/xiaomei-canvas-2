@@ -81,6 +81,28 @@ async function mountCreative(t) {
   return page
 }
 
+test('带货脚本缺少成功记录或生成失败后仍可删除，运行时保持只读', async t => {
+  const page = await mountCreative(t)
+  const card = page.locator('.video-creative').filter({ hasText: '带货脚本' })
+  const script = card.getByLabel('编辑分析结果')
+  for (const status of [undefined, 'failed', 'cancelled', 'succeeded']) {
+    await page.evaluate(status => {
+      window.patchNodeData('product_video', { outputText: '脚本内容', chatRun: status && { status } })
+    }, status)
+    await page.waitForFunction(el => el.value === '脚本内容', await script.elementHandle())
+    assert.ok(await script.isEditable())
+    await script.press('End')
+    await script.press('Backspace')
+    assert.equal(await script.inputValue(), '脚本内')
+    await script.press('Control+a')
+    await script.press('Delete')
+    assert.equal(await page.evaluate(() => window.reloadGraph().nodes.find(n => n.id === 'product_video').data.outputText), '')
+    await script.fill('改稿')
+  }
+  await page.evaluate(() => window.patchNodeData('product_video', { running: true }))
+  await page.waitForFunction(el => el.readOnly, await script.elementHandle())
+})
+
 test('手动生图与下游视频同时启动时只提交一次，并把新图传给视频', async t => {
   const page = await mountCreative(t)
   const result = await page.evaluate(async () => {

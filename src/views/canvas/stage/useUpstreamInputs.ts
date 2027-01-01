@@ -1,5 +1,5 @@
 import { adjustmentPrompt, isAdjustment } from '../images/imageAdjustments'
-import { shotTextRule } from '../graph/scriptTextRules'
+import { tableTextRule } from '../graph/scriptTextRules'
 import { useWorkbench } from '../../../store'
 import { resolveVideoSettings, videoChoices } from '../video/videoSettings'
 import { workshopVideoPrompt } from '../video/workshopMentions'
@@ -18,7 +18,7 @@ import { type ScreenInputEdge } from '../graph/canvasGraph'
 import { type ChatNodeData, type PromptNodeData } from '../graph/nodeTypes'
 import { guardPrompt } from '../paint/paintRequest'
 import { inferencePrompt } from '../video/videoCreative'
-import { linkedOutputImages } from '../batch/batchOutputs'
+import { effectiveOutputPort, linkedOutputImages } from '../batch/batchOutputs'
 import { type StageBindings } from './stageTypes'
 import { type useCanvasResults } from './useCanvasResults'
 
@@ -98,7 +98,7 @@ export function useUpstreamInputs({
         if (target?.data.retouchRunId && src.data.kind === 'product_retouch') continue
         if (renderResult && (src.data.kind === 'ai_render' || src.data.kind === 'local_fusion'
           || target?.data.comfyOutcome && src.data.kind === 'comfy_flow')) continue
-        const sourcePort = portType(edge.sourceHandle) ?? 'image'
+        const sourcePort = effectiveOutputPort(src, edge)
         if (target?.data.kind === 'video' && (edge.targetHandle === 'video' || edge.targetHandle === 'audio')) {
           append(sourcePort + ':reference', [src.id])
         }
@@ -127,6 +127,9 @@ export function useUpstreamInputs({
         if (sourcePort === 'image' || sourcePort === 'mixed') {
           const kind = src.data.kind
           const forwarded = linkedOutputImages(src, target, sourceNodes, sourceEdges, pathsByNode, edge.sourceHandle)
+          if (kind === 'multi_table' && target?.data.kind === 'video' && forwarded.length) {
+            append('table:reference', [src.id])
+          }
           if (edge.targetHandle === 'image:frames') {
             append('image:frames', forwarded)
             continue
@@ -209,7 +212,7 @@ export function useUpstreamInputs({
               promptParts.push(output)
               const table = src.data.table as Table | undefined
               if (src.data.kind === 'multi_table' && (table?.sections?.length || table?.shotRows) &&
-                (target?.data.kind === 'video' || target?.type === 'paintNode')) promptParts.push(shotTextRule)
+                (target?.data.kind === 'video' || target?.type === 'paintNode')) promptParts.push(tableTextRule(table.scriptSpecs))
             }
           } else if (note) promptParts.push(note)
         } else if (src.type === 'chatNode') {

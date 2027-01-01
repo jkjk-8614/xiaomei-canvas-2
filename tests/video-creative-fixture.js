@@ -72,6 +72,7 @@ function App() {
   const actions = useNodeExecution({ ...options, patchNodeData, ...inputs })
   useEffect(() => {
     window.upstream = inputs.collectUpstreamForNode
+    window.patchNodeData = patchNodeData
     window.ensure = actions.ensureUpstreamExecuted
     window.paint = actions.runPaintNode
     window.prepare = actions.ensureUpstreamForInteractiveNode

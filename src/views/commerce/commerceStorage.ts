@@ -48,14 +48,52 @@ function loadBrowserList(key: string): unknown[] {
   }
 }
 
-export function loadCommerceHistory(): string[] {
+export type CommerceVisit = { url: string; title?: string }
+
+export function loadCommerceHistory(): CommerceVisit[] {
   return loadBrowserList(HISTORY_STORAGE_KEY).flatMap((item) => {
-    const url = typeof item === 'string' ? commerceWebUrl(item) : undefined
-    return url ? [url] : []
+    const entry = typeof item === 'string' ? { url: item } : item
+    if (!entry || typeof entry !== 'object' || !('url' in entry) || typeof entry.url !== 'string') return []
+    const url = commerceWebUrl(entry.url)
+    const title = 'title' in entry && typeof entry.title === 'string' ? entry.title.trim() : ''
+    return url ? [{ url, title }] : []
   })
 }
 
-export function saveCommerceHistory(links: string[]) {
+export function updateCommerceHistory(links: CommerceVisit[], value: string, pageTitle?: string) {
+  const url = commerceWebUrl(value)
+  if (!url) return links
+  const previous = links.find((item) => item.url === url)
+  if (pageTitle !== undefined) {
+    // Late titles must never reorder visits or restore cleared history.
+    const title = pageTitle.trim().slice(0, 500)
+    const host = new URL(url).hostname.replace(/^www\./, '')
+    if (!previous || !title || title === previous.title || /^https?:\/\//i.test(title)
+      || title.replace(/^www\./, '') === host || title.startsWith(host + '/')) return links
+    return links.map((item) => item === previous ? { url, title } : item)
+  }
+  if (links[0]?.url === url) return links
+  return [previous ?? { url }, ...links.filter((item) => item.url !== url)].slice(0, 200)
+}
+
+export function commerceHistoryTitle({ url, title }: CommerceVisit, source: string) {
+  if (title) return title
+  const { hostname, pathname, searchParams } = new URL(url)
+  const site = /(^|\.)tmall\.com$/.test(hostname) ? '天猫'
+    : /(^|\.)taobao\.com$/.test(hostname) ? '淘宝' : source
+  if (site === '天猫' || site === '淘宝') {
+    if (hostname.startsWith('passport.') || hostname.startsWith('login.')) return site + '登录'
+    if (hostname === 'click.mz.simba.taobao.com') return '淘宝推广链接'
+    if (pathname === '/category.htm') return site + '店铺分类'
+    if (pathname === '/item.htm') {
+      const id = searchParams.get('id')
+      return site + '商品详情' + (id && /^\d+$/.test(id) ? ' · ' + id : '')
+    }
+  }
+  return site
+}
+
+export function saveCommerceHistory(links: CommerceVisit[]) {
   localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(links))
 }
 
